@@ -2,249 +2,657 @@
 
 ## [Unreleased]
 
+This release reworks ThreatCode around one idea: show how an attacker gets from the internet to your data.
+It builds one graph from everything it is given, finds attack paths over directed reachability edges, and joins the results of the scanners you already run instead of competing with them.
+The CLI has two commands, the exit codes mean something stricter, and the LLM is opt-in.
+[Migrating from 0.9](docs/migrating.md) lists what to change.
+
+Before the first release of this line is published, work through [docs/releasing.md](docs/releasing.md).
+Until the package is live on PyPI (`curl -s -o /dev/null -w '%{http_code}' https://pypi.org/pypi/threatcode/json` must print 200), install with `pip install "git+https://github.com/ajokunu/ThreatCode.git"`.
+
 ### Added
-- **Attack paths for Amazon Bedrock AgentCore**: `threatcode scan` takes every AgentCore agent as already prompt-injected and reports what its IAM role and configuration let it reach, hop by hop, with the policy statement behind each hop.
-  The agents are every runtime, every harness and every gateway without inbound authentication.
-  A path finding has an entry, a target, a capability from a catalog of AWS-documented actions, and a list of hops of three kinds: `assume` (the agent gains another role, for example by creating a code interpreter that runs as it, by running a command in another runtime, by `sts:AssumeRole` or by changing the code of a Lambda target), `influence` (it acts on another agent or on what that agent reads) and `access` (it reads or writes a resource with a role in hand).
-  Only `assume` hops are followed, to a depth of four.
-  A reach becomes a finding when the target is not the agent's own and the grant is not confined to that target, or the role is shared by two or more agents; a grant confined to exactly one resource, by reference, as the ARN of a resource in the input or as the literal ARN of one outside it, on a role only that agent uses, is listed as inventory.
-  A pattern is confined to a resource only when what follows its ARN is empty or starts a sub-resource of its kind, so `data-bucket-x*` and `${Role.Arn}/*` are wildcards and are reported, `secret:name-??????` names one secret in the input or outside it, and a scope that cannot be resolved to one resource is unknown reach in the blast radius and no finding.
-  The partition is read from the literal ARNs outside the policy documents; where only a grant names one, a match is conditional and names the partition it assumes.
-  An agent's own targets are the agent itself and every node its properties refer to directly that is not a runtime, a harness or a gateway; another agent is never its own.
-  An unscoped grant also raises one finding on the role per capability, with the rule id `AGENTCORE_UNSCOPED_<CAPABILITY>`; path findings have `AGENTCORE_PATH_<CAPABILITY>`.
-  Every path is `definite` (the input proves it; confidence 1.0) or `conditional` (it rests on listed assumptions; confidence 0.6 and one severity level lower), and reach that cannot be settled is `unknown` and never a finding.
-  A Terraform plan that creates the resources gives conditional paths at most, because the plan does not know the values the provider computes at apply, and the analysis takes each such value to be what it reads and says so; a plan over infrastructure that exists already states those values, and its paths can be definite.
-  When an entry has more paths than the limit of 50, the paths of the most severe capabilities are kept first, then the surest, then the shortest, with the capabilities taking turns among equals; the others stay in the blast radius without a finding.
-  The report gains `agent_blast_radius`, one block per agent that lists every capability and target it can reach, the certainty, the role and the id of the finding where there is one, and marks a block `truncated` when a limit cut it.
-  The JSON threat gains a `path` object, `threatcode scan` writes one line to stderr when the input has agents (for example `1 agent, 1 attack path (1 definite), 0 roles not evaluable`), and `threatcode fs` and `threatcode repo` carry `agent_blast_radius` and `agent_summary` in their `misconfig` section and print the same line.
-  When a severity filter drops path findings, the line says how many.
-  Every capability is derived from AWS documentation and published research, and none has been proven against a live account.
-  The page `docs/agentcore.md` says how to read a finding and lists the known limits.
-- **Resource policies that deny take reach away**: the Deny statements of the resource policy the input attaches to an S3 bucket, a Secrets Manager secret, an ECR repository or a DynamoDB table are read with the role's own policies, as those of AgentCore runtimes, gateways and memories were.
-  A Deny that applies for certain removes the path, one that may apply makes it conditional and names the statement, and a policy the input states and cannot be read makes it conditional and lists the calling role as not evaluated, which ends `scan` with exit code 3; what a resource policy allows on its own is still not followed, and nothing that rests on a role whose trust policy cannot be read is definite.
-  A Deny whose only condition is `aws:SecureTransport` false, as CDK's `enforceSSL` writes it, is set aside and named on the hop, because the caller sends its requests over TLS.
-  The JSON report names it under `set_aside`, the Markdown report in a line below the hop table, and SARIF in the properties of the hop.
-- **26 AgentCore rules** in `engine/rules/builtin/aws/bedrock_agentcore.yml`, each with a STRIDE category, ATT&CK techniques, an OWASP Agentic Top 10 id and the AWS facts it rests on: gateways without inbound authentication, that authenticate callers and authorize none, without a policy engine, with a policy engine in `LOG_ONLY` mode, with debug exceptions, with a JWT authorizer that accepts any token of the issuer, or without a customer managed key; gateway targets that are remote MCP servers, use the gateway's role or a stored API key; runtimes with a literal credential in their environment variables, a resource policy open to every principal, or `PUBLIC` network mode; code interpreters and browsers in `PUBLIC` mode or with an execution role; memories without a customer managed key; policies in `LOG_ONLY` mode, with validation findings ignored, or permitting everything; and execution roles that allow `bedrock-agentcore:*` on every resource, may mint workload tokens for any user id, have a trust policy without source conditions, attach a full-access managed policy or are shared by several resources.
-  The rules match on derived facts under `_tc` and fire only on a definite value, so a property that a template leaves to a parameter or a plan computes at apply fires nothing.
-  The same rules cover CloudFormation (JSON or YAML, including `cdk synth` output) and Terraform plans, because both are mapped to one typed model.
-  AgentCore resources get their own categories and trust zones: runtimes, harnesses, code interpreters and browsers are `serverless` in the private zone, gateways are in the DMZ, memories are in the data zone, a gateway without inbound authentication and a gateway target that is a remote MCP server are in the internet zone.
-  On a Terraform plan with AgentCore resources this adds trust-boundary findings between them.
-  A gateway whose inbound authentication is not known, and a gateway target whose kind is not known, may be in the zone of its kind or in the internet zone, and a trust-boundary crossing is claimed only where every zone that each end may be in makes it.
-  `docs/writing-rules.md` says how a custom rule matches on the derived facts.
-- **IAM roles are assembled from the template or the plan**: a role pass at the end of graph construction builds one role model per IAM role, in both dialects, from inline policies, policy resources, attachments, managed policy ARNs (including the form CDK writes with `${AWS::Partition}`, in `Fn::Join` and `Fn::Sub`), the trust policy and the permissions boundary.
-  A fact about a role whose policy holds an `Fn::If` is true or false only when every way the choice can fall gives the same answer, and unknown otherwise.
-  One condition used twice in a document falls the same way in both places, so two statements that swap the branches of one `Fn::If` have a wildcard in each of the two ways.
-  Conditions correlated across two policies, or between a document-level `Fn::If` and an inner one, are still treated as independent, and so are choices inside `Fn::Join`, `Fn::Sub` and nested ifs.
-  A role that cannot be assembled completely, because a policy is computed at apply, an attachment names a customer managed policy outside the input, or a transform may rewrite the template, is listed as not evaluated for that reason, and never as a role that allows nothing.
-  The vendored data holds 37 managed policy documents; any other managed policy contributes no reach and is listed as not evaluated.
-- **What was not evaluated is part of the report**: `ThreatReport.not_evaluable` and the key `not_evaluable` of the JSON output list every resource and role that could not be evaluated in whole or in part, each with a reason and a class, `input_not_analyzed` (the input is there and could not be analyzed) or `outside_the_input` (the answer lies in another stack or beyond static analysis).
-  A resource whose properties could not be read raises one info-severity finding, and so does a role the access analysis could not evaluate in full, so those gaps show in every output format; the other entries are only listed, and no severity filter can hide an entry from the exit code.
-  A policy that is present and cannot be read, such as a trust policy that is not valid JSON, lists its role as not evaluated with the reason `policy_unreadable` and makes the scan incomplete; a path that depends on it is never dropped without a notice.
-  A property that names one resource and holds a list or another type, such as `RoleArn` or `GatewayIdentifier`, lists its resource with the reason `properties_unreadable` and makes the scan incomplete as well.
-- **Agent paths in every output format**: Markdown has an "Agent blast radius" section and a hop table for each path, SARIF carries the hops of a path as a code flow of logical locations and validates against the SARIF 2.1.0 schema in the tests, the SVG diagram shows the highest-severity agent path in its attack-path panel, and the Bitbucket report annotates path findings.
-  A SARIF path result carries `partialFingerprints.primaryLocationLineHash`, derived from the rule, the entry, the target and the capability, and the diagram panel picks the path with the highest severity, then the surest certainty, then the most hops.
-  The Bitbucket result is `FAILED` for a high or critical finding and for an incomplete scan run without `--allow-unanalyzed`, and every format names what was not evaluated.
-- **Twelve ATT&CK techniques** are added to the technique database for the AgentCore findings: T1098.003, T1199, T1213, T1548.005, T1550.001, T1552.005, T1555.006, T1567, T1606, T1648, T1651 and T1657.
-  `docs/mitre-attack.md` lists the coverage (39 techniques in 12 tactics).
-- **Reference resolution for CloudFormation templates and Terraform plans** (the base of the AgentCore attack-path analysis): `ParsedResource` and `InfraNode` gain `references`, which maps each attribute path to what the attribute reads, and `resolved`, the properties with every reference followed. `attribute(path)` returns the resolved value at a path and `attribute_state(path)` says whether it is known, unknown or absent, under one rule: known is said only of a value that is exactly what will be deployed, absent only when the input positively shows that the attribute is not set, and everything the resolver did not, could not or did not finish processing is unknown with a reason. A value is a tree of scalars, lists and maps (`threatcode.ir.values`); a scalar is an ordered run of segments: literal text, an attribute of another node (node address, attribute name, and whether it was written as `Ref`, `Fn::GetAtt` or a Terraform attribute), a CloudFormation pseudo parameter, or an unknown part with its reason and what it is computed from. A list or map can be open: a key or index it does not list is then unknown, not absent, and a map that is open and lists nothing is a resource that is unknown as a whole (`unresolved`). What an attribute reads is a node attribute with a certainty (definite or conditional; `NodeAttribute.key` is its identity without the certainty), unknown reach (`AnyInstance`: some instance of a block, where the input does not say which), or a read that could not be followed (`Unfollowed`, with the reason); `reads(path)` returns what the attribute at a path reads. Every method that takes a path reads it through one normalisation (`path_key`), so `"blk.0.policy"`, `("blk", 0, "policy")` and `("blk", "0", "policy")` find the same thing. Two unknown parts are equal only when they are the same unknown text: every unknown part carries the occurrence it is (`Unknown.occurrence`: the resource and its number among the unknown parts of that resource, plus the path below it that was looked up), because a plan records `aws_s3_bucket.data.arn` and `"${aws_s3_bucket.data.arn}/*"` as the same read and the two are different text; only a template parameter and a value imported under a known name are the same text wherever they stand. CloudFormation: `Ref`, `Fn::GetAtt` in both forms, `Fn::Sub` in both forms including `${!literal}` and the variable map, and `Fn::Join` are followed; `Fn::If` keeps both branches as a choice whose references are conditional; parameters, `Fn::ImportValue`, `Fn::FindInMap` and every other intrinsic function are unknown with a reason. `AWS::NoValue` inside `Fn::Join` or `Fn::Sub` makes the value unknown (reason `not_documented`): the documentation says what `AWS::NoValue` does as the return value of `Fn::If` for a property and nothing about a member of `Fn::Join`, so the result is not guessed. An index into a list after a member that `Fn::If` may remove is a choice between the members that can stand there, never one known value, because the members after a removed one move up. A resource with a `Condition` has conditional `existence` (with the name of the condition in `condition`), on the parsed resource and on the node. What CloudFormation writes when it processes a template is unknown too: a mapping with `Fn::Transform` is one unknown value (as `Properties`, the whole resource), a mapping with a `Fn::ForEach::` key is open, a template-level macro or `AWS::Include` makes every resource unknown as a whole, `AWS::LanguageExtensions` is handled where its constructs stand, and `AWS::Serverless-2016-10-31` makes `AWS::Serverless::*` resources open, or unknown as a whole when the template has `Globals`, opens at every level each ordinary resource that a serverless resource refers to (the transform writes into those: an S3 event source adds to the notification configuration of the bucket it names), and leaves the other resources as stated. Leaving a resource as stated needs proof: everything in `Resources` that is not shown to be one ordinary resource counts as a serverless one (an entry that `Fn::ForEach` generates resources from, a definition a macro rewrites, an entry without a plain type), `Globals` count as part of every serverless resource, and as soon as one of them holds a reference that names nothing the template defines (inside `Fn::ForEach` the name is built from the loop variable, `Bucket${Name}`), every ordinary resource is open. Terraform plans: an attribute that is unknown at plan time (`resource_changes[].change.after_unknown`) is unknown, not absent, and lists what its expression reads; a resource for which the plan holds no `after_unknown` has open attributes, because a missing value may be one the plan left out. No mark that says "unknown" is dropped: `after_unknown` is walked once per resource without a depth limit, so a mark that lies deeper than the 100 levels values are resolved to still makes what is above it unknown, and marks that do not have the shape of the planned value (a mapping beside text, a list of another length) make that value unknown as a whole, with the reason `malformed_input`. A write-only argument (Terraform 1.11) is null in a plan whatever the configuration sets and is not marked, so a planned null is read as "not set" only where the configuration does not say otherwise: an argument whose name ends in `_wo`, one that reads an ephemeral value, or a constant that has a value is unknown with the reason `write_only`, not absent (a write-only argument under another name that is set from a variable is not told apart from one that evaluates to null). Policy documents are read through one call, `policy_document(path)`, whose result says where the document comes from: rendered (JSON text the plan holds, or a mapping a template states), recovered and assumed, opaque with the reason, or, for a document under `Fn::If`, a choice of these (`DocumentChoice`). An `aws_iam_policy_document` that is deferred to apply is rebuilt from its arguments into IAM JSON shape, with `&{...}` policy variables rendered as the provider renders them and `source_policy_documents` and `override_policy_documents` merged by the provider's rules when every `Sid` is known: the documents are merged in the order sources, own document, overrides, each hands on its `Id` if it has one, the higher `Version` is kept, a statement with a `Sid` takes the place of the earlier statement with that `Sid`, and a document without statements renders no `Statement`; an `Id` or `Version` that cannot be told is unknown, never left out. The fixture `tests/fixtures/terraform_refs/policy_twins` holds twelve documents twice, once with known inputs, which the provider renders, and once with an input that is known only after apply, which is recovered, and the recovered document never contradicts the rendered one. A plan does not carry `dynamic` blocks: its configuration holds only the blocks written out, and for an attribute written as blocks (the ingress rules of a security group) one expression that names what the written blocks refer to. A planned block that no configuration block fits, any planned block that is not paired for certain when there are more planned blocks than written ones, and every member of such an attribute therefore reads something that could not be followed (`Unfollowed` with the reason `dynamic_block`), so that a statement a `dynamic` block generated never stands for the resource of the statement written beside it (fixture `tests/fixtures/terraform_refs/dynamic_statements`); because a plan records that an attribute reads the data source and not the expression (`replace(data.aws_iam_policy_document.read.json, ...)` looks the same as the plain reference), the rebuilt document is handed over as an assumption with conditional certainty and is never part of the resolved value, where the attribute stays unknown. `node_scope(value)` says whether a value stands for one attribute of one node and how sure that is: definite only for a CloudFormation reference, at best conditional for a Terraform value that is unknown at plan time. Raw `.tf` files: a value is known only when the file shows that it is a plain literal, and everything else is unknown with the reason "scan the plan JSON instead". The dict python-hcl2 returns does not show that (it takes the outer quotes off any expression that starts and ends with a quote, so `acl = "prod" == var.env ? "private" : "public-read"` arrives as text, and it keeps backslash escapes as written), so `.tf` files are read with their parse tree: a string is a literal only when it is one quoted string token without an interpolation or a directive, and its text is the token with the HCL escapes decoded; a number, `true` and `false` are literals; a heredoc, a conditional, an operator, a function call and an object with a computed key are unknown. The blocks a `dynamic` block generates are unknown. Resolution runs under a budget (4,000,000 units plus 8 per input value, which resolves plans of several megabytes and a 330 KB plan with 900,000 references) and a depth cap of 100 levels, in time linear in the input. Every loop of the resolvers charges the budget for the work it does (per value looked at, a null included, per member merged, per pair compared, per read carried), the steps charged and their limit are in the parse metadata (`resolution_steps`, `resolution_step_limit`), and a fuzz test over nested and repeated shapes holds the work done, counted in interpreter calls, to a fixed number per step. Values keep their hash, so telling one value from many others is one lookup: nested `Fn::If` with long branches that differ at their end (46 seconds for 1 MB) and many configuration blocks with constants of their own against long planned lists (111 seconds for 1.7 MB) now take under half a second. When the budget runs out nothing reads as absent: what was not resolved is unknown with the reason `budget`, every resource that is not whole has `truncated` set, and `resolution_truncated` is in the parse metadata and in `InfraGraph.metadata` (`InfraGraph.truncated_nodes()` lists the nodes); `resolution_gaps` lists what else the input holds that could not be resolved, and `ParsedOutput.gaps` and `InfraGraph.gaps` hold the same with a typed reason each (`Gap` with a `GapReason`, a detail and a count). Input of the wrong shape is unknown as well, never empty: a resource whose `Properties` (CloudFormation), planned `values` (Terraform plan) or body (raw `.tf`) is not a mapping is unknown as a whole with the reason `malformed_input`, has no raw `properties`, is named in a warning and listed in `resolution_gaps`. Rules are evaluated on it as on a resource that sets nothing, and the engine adds one finding, `RESOURCE_NOT_EVALUABLE` ("Resource could not be evaluated", severity info, with the reason in its metadata), which says that the other findings on the resource, and their absence, say nothing about what it sets. Nothing that a scan reported before is lost: `Properties` or planned `values` that are `[]`, `""`, `0` or `false` were always scanned as a resource without properties (a bucket of that kind has `S3_NO_ENCRYPTION` at high severity and two medium findings) and still are, so a gate with `--min-severity` fails on them as it did. Properties of another shape that hold something (a list with members, text, a number) stopped the graph from being built (`threatcode scan` failed on them and `threatcode fs` reported the file as not analyzed); they are now scanned the same way, and `InfraGraph` treats properties of another shape from any parser alike. `ThreatReport.not_evaluable` lists the resources concerned and `ThreatReport.incomplete` says whether there are any, which ends `threatcode scan` with exit code 3 (see Changed). A Terraform module nested more than 50 levels deep is still not read, and `resolution_gaps` now names it. CloudFormation dependencies are unchanged: a reference adds no dependency edge. Dependencies say how sure they are: `ParsedResource.dependency_certainty` names the dependencies that are not definite (an instance paired by its `for_each` key or count index, or one of the instances of a block read as a whole), and `InfraEdge.certainty` carries it, conditional also when one of the two nodes exists only under a condition. `threatcode.ir.values`, `threatcode.ir.attributes` and `threatcode.ir.policy_documents` define `__all__` (33, 1 and 7 names): the types of resolved values and the functions that read them. What parsers use to build values moved to the private module `threatcode.ir._build`, where known text, unknown parts and "not set" are each made in one place that asks for the proof.
-- **Terraform plan fixtures made by Terraform**: `scripts/regen_terraform_fixtures.sh` regenerates the plan fixtures under `tests/fixtures/defects`, `tests/fixtures/terraform_refs` and `tests/fixtures/agentcore` from the `.tf` sources beside them with `terraform init`, `validate`, `plan -refresh=false` and `show -json`, pinned to the AWS provider 6.73.0 by a shared lock file, and writes a provenance file next to each plan. Terraform runs in an empty environment with mock credentials, and every command after `init` has its network access pointed at a closed port. The sources are read as HCL, block by block (`scripts/terraform_fixture_checks.py`), so the quoting and spacing of block labels make no difference, and what is not on a list is refused: a top-level block other than `terraform`, `provider`, `variable`, `locals`, `output`, `resource`, `data` and `module`, a data source that is not on the allowlist (`aws_iam_policy_document` only), a resource that is not an `aws_` type, a provisioner, a function that is not on a list of 27 functions that compute from their arguments alone (`file()`, `templatefile()`, `fileset()` and their kind would put the content of a local file into a committed fixture; calls are looked for in every argument of every block, also inside the `${...}` and `%{...}` of a string), `path.*` and `terraform.*`, a provider other than `aws` or without the `skip_*` switches, a provider argument other than `region` and the `skip_*` switches (no proxy, no CA bundle, no endpoint, no nested block), a `provider` meta-argument other than `aws`, a `providers` argument on a module, a `required_providers` entry in any form but `aws = { source = "hashicorp/aws", version = "..." }` (HCL also writes an object with `:` for `=` and with a key that is an expression, `("source")`, which a search for `source =` does not find), a backend, and a module that is not a local directory below the fixture. Syntax on which this reader and Terraform could disagree about where a string ends or what it says, so that a block could hide in what the check takes for text or a name could be another name to Terraform, is refused as well: backslash escapes other than `\n`, `\r`, `\t`, `\"` and `\\`, which are decoded as HCL decodes them (Terraform reads the module source `./a\u002f..\u002f..\u002fm` as `./a/../../m`, a directory outside the fixture), a resource or data source type that is not a plain name, heredocs (one whose marker holds a dash, `<<A-B`, hid a `data "external"` block behind it), quoted strings that do not end on their line, comments other than `#`, comments inside `${...}`, brackets that do not match, a block that is not closed, a `terraform`, `provider`, `resource`, `data` or `module` block inside another block, and every character that is not printable ASCII, a tab or a line feed. After `terraform init` the lock file it leaves is checked too, as Terraform's own reading of the sources: it has to name the pinned AWS provider and nothing else, or the run stops before `validate` and `plan`. Output that holds an account id other than the documentation ids, a user name, a host name or a local path is refused. Two runs over the same sources differ in the `timestamp` and in the order of `relevant_attributes` and in nothing else: each provenance file names these two fields under `varies_between_runs`, the script keeps the committed fixture when nothing else differs, and `--check` writes nothing, not the shared lock file either, and fails when a committed fixture is not what Terraform produces now.
-- **Declared trust zones, boundaries and edges in the graph** (groundwork for design inputs, #4): `ParsedResource` gains `trust_zone` (overrides inference when set), `boundary` (a declared boundary id; an edge between two different boundaries in the same zone is a trust-boundary crossing) and `evidence` (`config` or `design`). `ParsedOutput.edges` lets a parser state edges directly as `ParsedEdge`; a declared edge that repeats an inferred one merges its metadata. Unknown zones, edge types and evidence values raise `ThreatCodeError`. IaC output is unchanged, which a new golden test over 24 fixtures (`tests/test_ir/test_golden.py`) enforces.
-- **Fact registry and AWS data snapshots for Amazon Bedrock AgentCore** (the data under the AgentCore rules and attack paths): the new package `threatcode.agentcore` ships `data/facts.json`, a registry of the facts that the AgentCore rules and the capability catalog may rest on, each with a stable id, the claim, its source, the field or passage that supports it, the date it was checked and what depends on it. A fact is `verified`, `unresolved` (its sources give different answers, which are listed with the evidence for each, so that whatever depends on it has to hold for all of them), `superseded` (true when it was published and no longer, with the date and the source of the change) or `dropped` (not confirmed, with the reason); only a verified fact can be cited as a basis. A source must be an https URL with a host name, and a fact can name further sources, the day a source was published and how it was read where an automated fetch was not possible. Facts about the vendored data carry machine checks that the tests re-run against the snapshots; `load_facts().summary()` computes the registry's figures (facts by status, machine checks, source hosts) and the wheel smoke test prints them, so no count is written down here or in the code. Next to it, under `data/snapshots/`, are 86 files of public AWS data retrieved on 2026-11-22 and one file that lists the AWS partitions (1.0 MB), with a manifest that gives the source URL, retrieval date and SHA-256 of each, and for the file of partitions how it was made instead of a download: the CloudFormation resource type schemas of all 27 `AWS::BedrockAgentCore::*` types and of ten IAM, Lambda, S3, ECR, Secrets Manager, DynamoDB and KMS types, reduced to the fields ThreatCode reads; what the CloudFormation template reference documents for `Ref` and `Fn::GetAtt` on those types; the IAM service reference of `bedrock-agentcore`, `bedrock`, `ecr`, `s3`, `secretsmanager`, `lambda`, `sts`, `iam`, `dynamodb` and `kms`, including which IAM actions authorize each API operation; the full document of 37 AWS managed policies; an index of the 1,642 AWS managed policies that AWS's managed policy reference lists, which says for each whether its current version holds a Deny statement; and the AWS partitions with the codes of their Regions and their URL suffixes, as botocore's `partitions.json` lists them (reduced by the refresh script from the `partitions.json` of botocore 1.44.11 as installed, not downloaded; the first refresh downloads it), which the access analysis reads to tell a Region code from a name. That reference is not a list of every AWS managed policy (it leaves out deprecated policies and a few others, some of which hold a Deny), so a policy that is not in the index is unknown, and nothing is assumed about what it allows or denies. `threatcode.agentcore.snapshots` answers questions about this data offline (does a resource type have a property path, which enum values does it allow and is a property required, what does `Ref` return and which attributes does `Fn::GetAtt` offer, is an IAM action known, which resource types and ARN formats does it apply to and which actions authorize an operation, the document of a managed policy or whether the index says it holds a Deny) and reports a value it does not know as unknown, never as an error and never as a match; an IAM action that the snapshot does not list is told apart from one that it lists without a resource type, and an API operation for which the reference names no authorizing action is marked as unpublished, not as needing none. `threatcode.agentcore.validators` checks hand-written tables against both: every property path and enum value against the schemas, every IAM action against the service reference, and every rule (under `metadata.facts`, and under `metadata.facts_either` for an unresolved fact) and capability against the fact registry, where citing no fact, an unknown fact, a dropped or a superseded one fails. The citation check covers every built-in rule that is an AgentCore rule, in whichever file it lives: a rule whose resource type, id, condition, metadata or file name says AgentCore, or that cites facts at all. A validator that is given nothing to check (an empty table, a generator that was already used up, a rule file without rules) raises `NothingToCheckError` instead of reporting no problems, and a machine check of an unknown kind or with a misspelt, missing or mistyped argument is refused when the registry is read. `scripts/refresh_agentcore_data.py` downloads the snapshots again from three AWS hosts and from one file of botocore's public repository, `partitions.json` on its default branch, and nothing else, without credentials, and `--check` reports drift without writing; the scheduled workflow `agentcore-data-drift.yml` runs it monthly and fails when AWS serves different data. `scripts/smoke_test_wheel.sh` builds the wheel itself when it is given none and proves that the data files are inside it and readable from the installed package.
-- **Static model of IAM policies** (the evaluator under the AgentCore attack paths and the two IAM rules): the new package `threatcode.iam` works out from policy documents alone, without a call to AWS, what a role must and may be allowed to do. `parse_policy` reads a policy (a JSON string or a mapping whose values may still hold unresolved references) into immutable typed values and refuses what AWS refuses; `load_policy` returns an `OpaquePolicy` for a policy that cannot be read, which counts as "may allow and may deny anything" and never as "allows nothing". `decide` says whether one action on one ARN is allowed and which statements and resource patterns say so, `grants` lists the Allow statements for an action with the scope of each, `trust` reads a trust policy, and `pass_role` checks the three legs of handing a role to a service. Every answer is `definite`, `conditional` or `unknown`: what is `definite` AWS allows whatever the request context, and what AWS allows always has a certainty. The evaluator is held to 880 cases recorded from the IAM policy simulator (`tests/fixtures/iam_oracle`, recorded once with `scripts/record_iam_oracle.py`, compared offline), with ten documented cases in which it is more careful than the simulator. Where the recording leaves a rule open the answer is neither yes nor no: a `NotResource` wildcard that a colon follows, and a wildcard of a Deny that has to match a colon and is not a `*` at the end of the pattern, keep a request out of `definite` and inside what may be allowed; `threatcode.iam.match` names both open points and what a future recording needs to settle them. A trust policy counts as pinning `aws:SourceAccount` or `aws:SourceArn` only through a value that restricts, a literal account id or an ARN pattern that fixes at least the account; a wildcard or an unresolved value is no pin. `Premises` say what a question may take as given about unresolved references: a `Binding` is a fact, whose text can be a composed value so that two spellings of one resource (an ARN by reference, and that ARN written out around a name) compare as equal, and an `Assumption` is not a fact, so an answer that needs one is `conditional` and names it; `propose_assumptions` says which assumptions would make a pattern match an ARN and takes none itself. `decide` accepts the account that owns the resource (`resource_account`) and then answers `definite` only when that is the account of the role for certain, because its rules are those of requests within one account. `classify_resource` says what a resource pattern is as it is written: every resource, a wildcard, one resource named by text, one reference to a node attribute and nothing else, such a reference inside other text, or what lies below one; a pattern that merely holds a reference to a node is never reported as that node. The work of one question is bounded by a `StepBudget`, a role may hold 1,000 policies, patterns are matched without regular expressions, and a question that exceeds a limit raises `MatchLimitError` instead of answering. A statement built by hand goes through the same refusals as one that is parsed. What is not modeled (service control policies, session policies, condition evaluation, cross-account evaluation and authorization outside IAM policies) is listed in `threatcode.iam.DECLINED`.
-- **A sample corpus for the AgentCore analysis** (`corpus/agentcore`): links, pinned commits and scripts that fetch public AWS samples holding AgentCore infrastructure as code, synthesize them inside a container with no network, scan them, and draw the findings to label for a precision estimate.
-  No sample is stored in the repository.
-  The corpus has been run on 59 repositories, in two scans, and `docs/agentcore.md` holds the results.
-- **A proof lab kit for the AgentCore paths** (`lab/agentcore`): scripts, two stacks and a runbook that deploy a vulnerable and a fixed stack into an AWS account of your own and check each reported path from inside an agent runtime.
-  The kit was written without being run, and no result of it is reported anywhere.
-  Its recorder makes the calls of `threatcode agentcore snapshot`, in its order, for the run's own resources only, a listing of the account cut down to the run's entries, and writes them in the format of the collector's recorded test answers.
-  The runbook's recording step also runs the collector against the lab, replays the recording through it offline and compares the two, call by call, in outcome and in content.
-- **A permissions boundary is evaluated**: the IAM evaluator reads a role's boundary as one more set of statements that every request must pass.
-  A boundary that allows a request for certain no longer caps it at conditional, and the evidence of the grant names the statement of the boundary that lets it through (`boundary` in the JSON, and in the description of the finding); one that only may allow it still caps it, and one that cannot allow it removes the identity grants, as before.
-  On the fixture `permissions_boundary` the six memory and image paths of the CloudFormation forms are now definite.
-  240 boundary cases join the cases for the IAM policy simulator in `tests/fixtures/iam_oracle`.
-- **`threatcode scan --managed-policy KEY=FILE`** (and `managed_policies` of `threatcode.scan` and `threatcode.analyze`): the document of a customer managed policy that the input names by ARN and does not define, such as a permissions boundary an administrator created, so that its role is evaluated in full.
-  `KEY` is a full ARN or a policy name with an optional path; a name matches the ARN a template writes with `${AWS::Partition}` and `${AWS::AccountId}`.
-  The file is parsed as a policy document in the input is, an AWS managed policy is never overridden, a key that matches nothing is an error, and the evidence of every finding that rests on the document names the file.
-  The lab kit's scan step passes the shipped boundary with it.
-  The file must be a regular file: a directory, a pipe or a device is refused with exit code 2.
-- **An Allow with `NotResource` that covers everything is no grant**: the IAM evaluator asks, for each action, whether the patterns of a `NotResource` leave an ARN of the action uncovered.
-  When they cover every ARN the action can take, such as `NotResource: "*"`, the statement grants nothing and no path rests on it.
-  When they leave an ARN uncovered it is a grant, and when ThreatCode cannot tell which holds, because a pattern is built from a parameter, it may still grant something and the reach that rests on it is unknown and not definite.
-- **A policy with a value of the wrong type is unreadable**: a value that AWS refuses, such as a number as a `Sid` or as an `Action`, or null as an `Effect`, makes the policy unreadable.
-  A number as the `Id`, and null as the `Version` or a `Sid`, are still read.
-  The role is listed as not evaluated with the reason `policy_unreadable`, and the scan is incomplete.
-- **`--min-severity` says in every output that it left findings out**, as Markdown already did: when the filter removed at least one finding, the JSON report has a top-level `filter` object with `min_severity` and `left_out`, SARIF has the same two values in the `properties` of the run, the details of the Bitbucket report, the description of the ATT&CK layer and a line of the diagram say how many findings below the severity are not shown, and the `misconfig` section of `fs` and `repo` has the `filter` object; a row of `agent_blast_radius` whose finding was removed has `left_out_by_filter: true`.
-  A report that no filter changed is written byte for byte as before.
-- **An optional collector for a deployed account**: `threatcode agentcore snapshot --profile P --region R` reads the AgentCore configuration of one account and one Region, with the targets its agents can reach, into a snapshot file that `threatcode scan` reads as a plan over the deployed account; it needs the new `aws` extra (`pip install 'threatcode[aws]'`).
-  It makes only the read calls of a fixed list, refused by a guard on each client before any other request is signed, and `threatcode agentcore policy` prints an IAM policy that allows exactly those actions and denies the ones that return secret values, memory contents, image content or data.
-  Each answer is cut down in memory to the fields the analysis needs; of an environment map it keeps the names, and a value only when it equals the name, the id or the ARN of a resource of a kind an agent can own that the run collected, which the snapshot holds already, and never of a role, an IAM policy, a runtime, an endpoint, a harness, a gateway or a gateway target; a secret that happens to equal one is written.
-  Account ids are replaced one to one by default, and the file is written with mode 0600 outside git work trees.
-  A read that was denied, throttled, failed, cut short, or not made because what it would carry could not be sent safely (a bucket of an unknown Region) or is not known (the version of a runtime that no endpoint names) is a gap, and the scan lists what was not collected, also for a snapshot in which every listing was denied and that so holds no resource.
-  A read derived from an earlier answer whose value was withheld or missing is recorded as not made (`value_withheld`, `value_missing`), a gap for a read not made names the item concerned, and a withheld endpoint version is one reason, not two.
-  The snapshot command ends as incomplete, with exit code 3, exactly when a scan of it lists something as not collected, and the scan ends with exit code 3 as well.
-  Every call stays in the account of the profile and the Region of `--region`: the guard checks every ARN a request carries before it is signed, and a call that would name another account, Region or partition (a gateway target's Lambda function of another account) is not made and is a gap; the docs say what the policy's `lambda:GetFunctionConfiguration` on `*` lets the identity read and how to remove it.
-  A redirect that S3 answers is refused before botocore follows it and leaves that one bucket's policy unknown; the run goes on.
-  The buckets are listed in pages of up to 1,000 on every request, since S3 answers the Region of a bucket, in which its policy is read, only to a listing that carries a parameter, and the guard refuses a listing without the page size.
-  Every kept value but a reviewed few (a resource's state, the model a harness calls) is needed: one AWS answered in a form the collector does not keep (a policy document, a trust policy, a Cedar statement, a role's or an attached policy's name or ARN, a boundary, a customer managed policy's default version, the role an agent or a target runs as, the name or id by which a listing names a resource) is withheld and makes the snapshot and its scan incomplete.
-  The scan lists it as not collected and never explains it with the wording of a plan.
-  A structure or a list that was withheld is written as unknown, never empty, and a withheld ARN stays unknown, with no resource policy written for it.
-  A member that botocore's model requires and an answer leaves out, such as the `roleArn` or the `containerUri` of a runtime, is not collected either: it is unknown, never absent, and, where the converter reads it (`allowlist.READ_REQUIRED`), the snapshot and its scan are incomplete with that reason; the members are those of `allowlist.REQUIRED`, which a test holds equal to the model, and a required member that no part of the analysis reads, such as the `status` of a runtime, leaves the snapshot complete.
-  The settings of S3 buckets, DynamoDB tables and Lambda functions, which the collector never reads, are marked unknown.
-  A rule is not decided on a value that was not collected: a snapshot scan reports no missing encryption, versioning, logging, recovery, autoscaling, dead-letter queue or VPC on settings nobody read, and a plan is read as before (issue #5).
-  A condition reads the part of a value it is about, so `exists` and `not_exists` on a block that is there are decided whatever one of its members is, and a comparison on one member reads that member.
-  The scan says so once per kind: an entry of what was not evaluated with the reason `settings_not_collected` and the `kind` `resource_kind` names the settings and the rules that were not evaluated, and apart from them the rules that can also fire on what was collected, such as `S3_PUBLIC_ACCESS` on a bucket policy, as evaluated on the collected values only.
-  The kinds are worked out from the rules: S3 buckets, DynamoDB tables, Lambda functions and Secrets Manager secrets for settings the collector does not read, and AgentCore runtimes and harnesses for the values of their environment variables, which it withholds unless a value equals the name, the id or the ARN of a resource of a kind an agent can own, collected in the same run, so that `AGENTCORE_RUNTIME_SECRET_IN_ENV` is named as evaluated on the collected values only: a kept value that has the shape of a credential makes it fire.
-  The entry is of the class of what lies outside the input, so it does not make the scan incomplete and a complete collection scans with the exit code it had.
-  A snapshot holds what the collector kept and nothing else: the resolved properties of each of its resources, and every block in them, are open, so that an attribute or a member of a block the converter writes is known, or known not set where AWS answered none, and every other one, such as the `tracing_config` of a function, the `recovery_window_in_days` of a secret or the private endpoint of a JWT authorizer, was not collected.
-  A list is as long as AWS answered, except the audiences, clients, scopes and custom claims of a JWT authorizer, of which the collector keeps only whether each is set, and the map of environment variables holds every name AWS answered.
-  A condition of a custom rule on such an attribute is undecided, as one of a built-in rule is, `exists` and `not_exists` included, and never makes the rule fire, while a condition on a derived fact (`_tc`) is decided by the fact's own value; no entry of what was not evaluated names such an attribute, because the entries name what the built-in rules read.
-  The keys known not set are named in `MapValue.unset`, a new field of `threatcode.ir.values` that is empty in every plan and template, whose results do not change.
-  The collector keeps no rotation setting of a secret, so `SM_NO_ROTATION` is undecided on a snapshot like the other rules on settings nobody read, and never fires on one.
-  No text that comes from resolving credentials is shown, so what a `credential_process` program prints never reaches the terminal.
-  No record of the loggers of botocore, boto3, urllib3 and s3transfer reaches any handler during a run, and one line names the profile before its `credential_process` runs.
-  A config file that does not parse is refused with exit code 2, and the proxy and CA settings of the machine are named, never by value, before the first request.
-  A snapshot is at most 256 MiB, one limit for the collector and for `threatcode scan`, which reads a snapshot past the 50 MB limit of other inputs, as `threatcode fs` and `threatcode repo` do; a larger collection writes nothing and ends with exit code 1, naming the limit as the scan does.
-  A snapshot of more resources than one scan takes is scanned, up to 9,000, with the agents, what belongs to them, the functions their gateway targets name and their roles first, then what a policy of those names by its ARN, its id or its name, with the role it runs as, step by step as far as the analysis gains roles, and lists what it left out per kind as not collected, with what it kept whole.
-  A snapshot with two records of one call is refused, and loading and converting one take time linear in its size; a value AWS answered as absent, such as a runtime's artifact, is absent, and the gap of an AWS managed policy that was not read names the policy.
-  Every value a read did not return, or that was withheld, is unknown with the new reason `not_collected` and says what it is and why, never with the wording of a plan; a resource policy that was not collected may deny, so the path through it is conditional and names it, and a role whose policies were not collected is listed under its address with each part that was not collected, also where an agent may gain it through a hop, not as policies outside the input.
-  A runtime whose configuration was not collected is one `not_collected` entry, which says once that its role was not collected too, and the scan is incomplete.
-  A resource policy whose read did not return is a node whose existence is not known: it takes part in the access analysis and raises no rule finding and no trust-boundary threat of its own.
-  The collector has not yet been run against a real account; `docs/agentcore.md` says what it reads, what it never reads and what it keeps.
-- **An agent's own resource named by its id or its ARN**: a whole value of an agent's environment names a resource as the agent's own also when it equals the resource's id or its ARN, where the input states that identifier as text and no other resource of the kind could carry the same text, as in a plan over deployed infrastructure and a snapshot; the rule for names is unchanged, and a template or a plan that creates its resources is read as before.
-  A resource is never a rival to itself, an id or an ARN that the input does not state rivals nothing, and an unknown name rivals a match by id only where the kind's vendored name pattern admits the value, so a memory whose name was not collected no longer keeps other agents from naming their own memory by its id.
-  The item of `own_named_by` then has `holds` set to `id` or `arn`, and the Markdown report says "which holds its id" or "which holds its ARN" after the variable.
+
+#### One entry point, and a pipeline that does not fail silently
+
+- **`threatcode scan PATH...` reads files, directories and standard input** into one graph.
+  `-` reads standard input and `--stdin-name` names it (`main.tf`, `Dockerfile`, `plan.json`); without a name, input that starts with `{` or `[` is JSON and anything else is YAML.
+- **A directory is understood the way the tools that wrote it understand it.**
+  `.tf`, `.tofu` and `.tf.json` files are one Terraform module, and a plan JSON in the same directory replaces the module.
+  Every `Chart.yaml` is one Helm chart that owns its `templates/` and `charts/`, so templates are never scanned as raw manifests.
+  Any other supported file is its own unit, and addresses that two units share are prefixed with the unit path (`infra/net::aws_vpc.main`) in the same order on every run.
+- **A walker for repositories you did not write.**
+  It reads only regular files, skips and counts symlinks inside the tree (a symlink you name is followed), skips and counts pipes, sockets and devices, and does not enter `.git`, `node_modules`, `.terraform`, `vendor`, virtualenvs, build output, caches and every dot-directory except `.cursor` and `.vscode`.
+  A JSON or YAML file over 50 MB is set aside as not infrastructure.
+- **Exit codes 0, 1 and 2, where 2 means the scan could not be trusted.**
+  Exit 2 covers an unreadable path, a file a parser claimed but could not parse, a scan with nothing to model, an ingest file that is unreadable or unrecognized, a bad option, and `--strict` with any coverage gap.
+  Exit 1 means a finding or attack path at or above `--fail-on` survived suppressions and the baseline, and 2 wins over 1 wins over 0.
+  Findings from the LLM are advisory and never set exit 1.
+- **`--fail-on` gates on the effective severity, and `--min-severity` only changes what you see.**
+  `--fail-on` takes `critical`, `high`, `medium`, `low`, `info` or `none`.
+- **A `coverage` block in every report** lists the files discovered, the units parsed, the files that are not infrastructure, symlinks and special files skipped, input errors, coverage gaps, failed rule evaluations and the suppressed and baselined counts.
+  Gaps are the warnings parsers and the graph record: an unanalysed module call, a Helm fallback render, values known only after apply, an unresolved CloudFormation intrinsic, a skipped document.
+  Errors and gaps always reach stderr, even with `-q`, and `--strict` turns any gap into exit 2.
+- **Fingerprints, suppressions and baselines.**
+  Every finding has a 16 character fingerprint built from the kind of finding, its rule, its resource address and its root-relative file, never from property values.
+  `.threatcodeignore` entries are `<ID> [resource=GLOB] [file=GLOB] [exp:YYYY-MM-DD] [reason="text"]`, where `ID` is a rule id, a finding id, a fingerprint, an attack path id or a CVE or GHSA alias.
+  An entry without a reason, a global entry without an end date, an entry that names a removed rule and an entry that expired are warned, and a notice in CI explains that a pull request can edit an ignore file inside the scanned tree.
+  `--write-baseline FILE` records every finding and attack path, and `--baseline FILE` hides those findings and attack paths from the gate and the listings, so a new path still fails the gate; a baseline is not written when the scan had input errors.
+  A baseline written by an older version lists no attack path and hides none.
+- **Reproducible output.**
+  `SOURCE_DATE_EPOCH` fixes the timestamp and `--no-timestamp` leaves it out.
+  Findings are sorted, and every path in a report is POSIX and relative to the scan root, so the same tree gives byte-identical output wherever it is checked out.
+- **One settings resolver.**
+  A flag wins over `THREATCODE_FAIL_ON`, `THREATCODE_MIN_SEVERITY`, `THREATCODE_FORMAT` and `THREATCODE_LLM`, which win over the config file, which wins over the default.
+  Config models reject unknown keys with a suggestion, and graph limits can be set with `--max-nodes`, `--max-edges`, `max_nodes`, `max_edges` and the `THREATCODE_MAX_*` variables.
+- **A config file inside the scanned repository cannot widen its own trust.**
+  An auto-discovered `.threatcode.yml` is announced on stderr and only `min_severity` and `format` are read from it.
+  `fail_on`, `rules`, `llm`, `redaction` and the graph limits come only from a file named with `--config`.
+- **A text report for terminals** with a verdict line, the attack paths, a table that fits the terminal width, and the coverage block.
+  Group options `-v`, `-q`, `--debug`, `--no-color` and `--version` go before the command, and every help text ends with examples and the exit codes.
+- **`diff` checks what it is given and lists attack paths first.**
+  Both files must be `threatcode scan -f json` reports, attack paths that appeared or closed are compared by id, `-f text` and `-o` are supported, and `--fail-on-new SEVERITY` also fails on a new attack path.
+- **A Python API through the same pipeline:** `scan(paths, **settings)` returns the report dict, `analyze(paths, **settings)` the graph with the report, and `run_scan(ScanRequest)` the exit code and the coverage.
+  Names load on first use, so `import threatcode` stays cheap.
+- **`-q`, `-v` and `--no-color` work after the command.**
+  `threatcode scan infra/ -q` used to fail with `No such option: -q`.
+  Both `scan` and `diff` accept the three options, they add to the same options given before the command, and each command's help lists them.
+  `--debug` stays a group option.
+- **`-o -` and `-o /dev/stdout` write the report to standard output** and print no `Report written to` line, where `-o -` used to create a file named `-`.
+- **The format follows the `-o` extension when `-f` is absent.**
+  `-o results.sarif` writes SARIF, `-o report.md` Markdown, `-o flow.mmd` Mermaid, `-o map.svg` the diagram and `-o out.json` the JSON report; a name no format claims still writes JSON.
+  `-f json -o results.sarif` still writes JSON and says on stderr that the file name suggests SARIF (the warning survives `-q`).
+  A format set by `THREATCODE_FORMAT` or the config counts as given.
+- **`--source-root DIR`** sets the repository root that SARIF and Bitbucket paths are relative to, for a checkout with no `.git` directory.
+- **`--diagram-max-rows N`, `--diagram-expand-docker` and `--diagram-detail auto|full|collapsed`** reach the SVG diagram.
+  Giving one with another format is a usage error instead of being ignored.
+- **The removed 0.9 commands `fs`, `repo`, `image`, `vuln`, `db`, `secret`, `sbom` and `license` answer with what replaces them** and a pointer to `docs/migrating.md` (exit 2), instead of `No such command`.
+  They stay out of `--help`.
+- **`threatcode scan --include-graph`** adds the graph (nodes and edges, no properties) to the JSON report.
+- **Formatter helpers:** `threatcode.formatters.RepoPaths`, `find_repo_root`, `format_for_extension`, `extension_mismatch`, `deprecation_notice` and `visible_format_names`, and the `repo_root` and `fail_on` fields of `RenderOptions`, which `format_sarif` and `format_bitbucket` also take as arguments.
+
+#### Attack paths
+
+- **Attack paths are an engine result** (`report.attack_paths`, the `attack_paths` key of the JSON report, and the gate).
+  A path is a chain of resources an attacker can follow over directed reachability edges, from a synthetic `internet` node to a crown jewel: a data store, a secret store, an identity that may do everything, a Kubernetes Secret or cluster-admin grant, or an MCP server that reads private data.
+  It ends at the first crown jewel it reaches, runs through at most 8 edges and visits no node twice.
+- **Each hop says what enables it.**
+  `enabled_by` lists the rule, secret and scanner findings on the hop, `via` names the edge to the next hop (the security group whose rule admits the traffic, the listener, the role binding, with protocol and ports), and `techniques` gives the ATT&CK technique of the step.
+  A path is kept only when some finding enables a hop or the target.
+- **Severity, score and order.**
+  The severity is the worst effective severity of the enabling findings, one level higher when the target is a tagged data store, and never above `high` unless every edge is definite.
+  Paths are ordered by score, routes that differ only by the instance of a counted resource are one path with `alternatives`, and at most 5 routes per target and 100 paths are kept.
+- **A reachability layer** adds directed `network_flow`, `data_flow` and `iam_binding` edges from facts the input states.
+  AWS: security group rules between groups and from the internet, load balancer listeners and target groups, CloudFront origins, API Gateway integrations, Lambda permissions and function URLs, public buckets, public EKS endpoints, Auto Scaling groups, ECS services, instance profiles, trust policies, attached and inline policies and resource policies.
+  Kubernetes: Ingress to Service to workload, the Secrets a workload reads, its ServiceAccount, and the Roles a binding grants, across files.
+  MCP: servers that ingest untrusted content or are remote are entered from the internet, and content flows through the agent to the servers that read private data.
+- **Exposure on every node** (`internet`, `internal` or `unknown`), decided from the signals the configuration states, with documented provider defaults for HCL and CloudFormation input only.
+  A flag counts as true only when it is true: `(known after apply)`, a variable and the string `"false"` do not.
+- **Contextual severity.**
+  A finding keeps its base severity and gains `effective_severity` and `severity_reason`: one level up for a weakness on a resource the internet reaches, one level up on a data store tagged with a sensitive classification, one level down for exposure tagged as intentional (`Public=true`, `Intent=public`, `threatcode:intent=public`).
+- **Boundary threats come from traffic.**
+  One finding per pair of resources whose traffic crosses a trust zone, with protocol, ports and whether authentication and encryption are declared, and a STRIDE category, ATT&CK techniques and severity that follow the flow.
+- **Azure and GCP resources are not modeled for reachability.**
+  They get rule findings but no exposure, edges or attack paths, and the documentation says so.
+- **New categories `secret` and `api`**, many more categorized resource types for AWS, Azure and GCP, and `InfraGraph.to_export_dict()`, `subgraph()` and `reachability_subgraph()`.
+
+#### Scanner results
+
+- **`--ingest` joins the results of the scanners you already run** (Trivy JSON, Grype JSON, OSV-Scanner JSON and SARIF 2.1.0 from Checkov, Gitleaks, Trivy config and others), repeatable, detected from the content.
+  A finding is placed by the first key that matches: the container image reference a workload holds (Kubernetes, ECS, Lambda, `user_data`, Dockerfile stages), the file and line of a resource, or the directory of a lockfile.
+  A finding no key places is kept and counted as a coverage gap, severities map the same way for every tool, the same advisory from two tools is one finding, and secrets in a result are never copied.
+
+#### Parsers
+
+- **Terraform source is read the way Terraform reads it.**
+  A directory is one module with references between its files; variables take their value from `terraform.tfvars`, `*.auto.tfvars`, then defaults, then module inputs; locals, interpolation, arithmetic, conditionals and a few pure functions are evaluated without running anything; `dynamic` blocks over known collections are expanded; local modules are followed up to 8 levels; `data` blocks are context nodes; and policies have one canonical JSON form.
+  A value that cannot be resolved is `values.Unknown`, never absent and never text.
+  A remote module is reported as a coverage gap, and a root that only calls remote modules exits 2 instead of passing.
+  python-hcl2 4.3 and 8.x are both supported.
+- **Terraform plans keep their relationships** through `count`, `for_each` and modules, follow references in nested blocks, scope references to their module, resolve module inputs and outputs, mark values known only after apply as unknown, and record source lines.
+- **CloudFormation properties are translated to the names the rules read** (67 resource types), a complete table maps 142 CloudFormation types to Terraform types, intrinsics are resolved where the template decides them and unknown where it does not, `Ref`, `Fn::GetAtt` and `Fn::Sub` become edges, and nothing the parser cannot model is dropped silently.
+  AWS SAM templates are expanded, short-form intrinsics (`!Ref`, `!Sub`) parse, and `python scripts/gen_cfn_type_coverage.py --check` keeps rule types and the type table in step.
+- **Every Kubernetes workload kind is read into one property shape** (Pod, Deployment, DaemonSet, StatefulSet, ReplicaSet, Job, CronJob) with effective security settings, per-container findings and probes and limits.
+  Manifests now have edges (Ingress to Service to workload, Secrets, ConfigMaps, ServiceAccounts, bindings, NetworkPolicies), `List` documents and `kubectl -o json` are read, and resources carry file and line.
+- **A real Helm renderer for when `helm` is not installed**, with every fallback reported as a coverage gap; `THREATCODE_HELM` is `auto`, `off` or `required`.
+- **Dockerfiles are read the way BuildKit reads them:** case-insensitive instructions, comments inside continuations, heredocs, `# escape=`, physical line numbers, a stage model with the image summary taken from the final stage, `ONBUILD`, `EXPOSE` ranges and unknown values for tags taken from variables.
+- **MCP configs resolve the effective launch command** (`cmd /c`, `bash -c`, `env`, `sudo`, `npx`, `uvx`, `docker run` and more), treat `mcp-remote`, `supergateway` and `mcp-proxy` bridges as remote servers, score secrets without storing them, normalize filesystem and container exposure, and model an agent node with the capabilities of its servers.
+  Project-scoped servers in `~/.claude.json` are addressed with a hash of the project path, disabled servers keep their node, and Gemini CLI `settings.json` is read.
+- **Parsers report what they skipped** as diagnostics from a closed registry, a parser can state its own edges and source lines, and a file a parser claims but cannot parse is an input error.
+- **Input is decoded once:** a byte order mark is honored, invalid bytes and empty files give one message that names the file, and error messages drop exception class names.
+- **Input recognition is wider and stricter.**
+  A directory of `.tf`, `.tofu` and `.tf.json` files is one module, `.template`, `.cfn` and `.json` Kubernetes manifests are accepted, `Containerfile` and `Dockerfile-*` are Dockerfiles, a CloudFormation template no longer needs `AWSTemplateFormatVersion`, and `-h` works as a help flag.
+  A Terraform plan needs `format_version` together with `planned_values` or `resource_changes`.
+- **Parser authors** get `ParserPriority`, a `ParseFileParser` protocol for parsers that read source text, a duplicate-name check in `register_parser`, and the `ParsedResource` fields `references`, `start_line`, `end_line`, `mode` and `meta`.
+  `parsers/image_ref.py` parses image references for the Dockerfile, Kubernetes and MCP parsers and for scanner-result ingestion.
+
+#### Rules and the rule engine
+
+- **Three-valued rule evaluation.**
+  Every check ends as true, false or unknown, a rule fires only on true, and an unresolved value never produces a finding and never counts as a pass.
+  On a node whose evidence is a design, a missing property is unknown instead of absent.
+- **New operators:** `equals_ci`, `any_item`, `all_items`, `none_items` (quantifiers over lists of objects), `is_world_cidr` and `port_overlaps`.
+  Property paths understand `a[0].b`, `a[*].b`, dots in keys (`labels.pod-security.kubernetes.io/enforce`), `labels['a.b']` and escapes.
+- **Rule files are checked completely when they load** (unknown operator with a suggestion, mixed logical and property keys, wrong argument types, malformed paths, nesting deeper than 10, duplicate YAML keys), `resource_type` and `resource_types` accept a trailing `*` glob and the groups `@kubernetes_pod_workloads`, `@kubernetes_long_running` and `@kubernetes_controllers`, and rules declare a `confidence` and a `root_cause`.
+- **An enrichment layer** folds companion resources into their parent and computes facts under `derived.*` (security group ingress and egress, S3 versioning, logging, encryption and public access, flow logs, diagnostic settings, WAF facts, role permissions, parsed policy statements), with `Unknown` where a link cannot be resolved and provider `DEFAULTS` for HCL and CloudFormation.
+- **Every rule has a calibrated severity.**
+  Absence rules stop at medium, heuristic rules at high, and critical is reserved for definitive, direct exposure of data or control; missing logging controls are STRIDE repudiation and claim no ATT&CK technique; tactics are derived from the techniques.
+- **A rule that raises** is recorded in `coverage.rule_errors` and logged once instead of aborting the scan.
+
+#### New rules
+
+57 rules were added.
+`EC2_IMDSV1`, `SG_WEB_PORT_OPEN_TO_WORLD`, `SG_TEMPORARY_OPEN`, `EKS_PUBLIC_ACCESS_ANY_CIDR`, `LAMBDA_URL_NO_AUTH`, `APIGW_METHOD_NO_AUTH`, `APIGW_ROUTE_NO_AUTH`, `APIGW_PUBLIC_POLICY`, `APIGW_NO_ACCESS_LOGS`, `ECR_MUTABLE_TAGS`, `ECR_NO_SCAN_ON_PUSH`, `ECR_PUBLIC_POLICY`, `SAGEMAKER_NOTEBOOK_DIRECT_INTERNET`, `SAGEMAKER_NOTEBOOK_ROOT_ACCESS`, `SAGEMAKER_NOTEBOOK_NO_KMS`, `S3_PUBLIC_ACCESS_BLOCK_DISABLED`, `IAM_SERVICE_WILDCARD`, `IAM_PASSROLE_WILDCARD`, `IAM_ADMIN_POLICY_ATTACHED`, `RDS_NO_DELETION_PROTECTION`, `RDS_NO_IAM_AUTH`, `REDSHIFT_PUBLIC_ACCESS`, `REDSHIFT_NO_ENCRYPTION` and `REDSHIFT_NO_LOGGING` on AWS.
+`ACR_ADMIN_ENABLED`, `ACR_PUBLIC_NETWORK_ACCESS`, `ACR_ANONYMOUS_PULL`, `REDIS_NON_SSL_PORT`, `REDIS_OLD_TLS`, `REDIS_PUBLIC_NETWORK_ACCESS`, `AZURE_NSG_DATABASE_PORT_OPEN`, `AZURE_NSG_WEB_PORT_OPEN`, `AZURE_STORAGE_CONTAINER_PUBLIC` and `KEYVAULT_SHORT_SOFT_DELETE_RETENTION` on Azure.
+`GCFUNC_PUBLIC_INVOKER`, `GCP_IAM_PUBLIC_MEMBER`, `GCP_IAM_SA_TOKEN_CREATOR`, `GKE_NO_MASTER_AUTHORIZED_NETWORKS`, `GKE_MASTER_WORLD_ACCESS`, `GKE_NO_WORKLOAD_IDENTITY`, `GKE_NO_SHIELDED_NODES` and `GKE_NODE_DEFAULT_SA` on GCP.
+`K8S_HOST_IPC`, `K8S_SERVICE_EXPOSES_ADMIN_PORT`, `K8S_ROLE_WILDCARD_VERBS`, `K8S_ROLE_WILDCARD_RESOURCES`, `K8S_ROLE_WILDCARD_API_GROUPS`, `K8S_WILDCARD_RBAC_API_GROUPS`, `K8S_RBAC_ESCALATION_VERBS`, `K8S_RBAC_SECRETS_READ`, `K8S_RBAC_POD_EXEC`, `K8S_ANONYMOUS_PRIVILEGED_BINDING`, `K8S_ANONYMOUS_BINDING` and `K8S_ROLE_BINDING_ADMIN` on Kubernetes.
+`MCP_LETHAL_TRIFECTA`, `MCP_SENSITIVE_PATHS` and `MCP_SECRET_LIKELY_IN_CONFIG` on MCP.
+Four Docker rules that could never fire were revived on the properties the new parser emits: `DOCKER_NO_DIGEST_PIN`, `DOCKER_NON_MINIMAL_BASE`, `DOCKER_ADD_FROM_URL` and `DOCKER_APT_NO_CLEAN`.
+
+#### The optional model review
+
+- **`--dry-run` shows the real request:** the exact system prompt and user message, after pseudonymization and redaction, go to stderr or to `--dry-run-output FILE`, with the sizes and a token estimate, and no connection is opened.
+- **New `llm` keys:** `api_key_env`, `timeout`, `max_retries`, `max_input_tokens` and `allow_local_network` for the Anthropic provider; `temperature` is optional.
+  The `report.llm` block gains `redaction`, `context`, `prompt_hash`, `input_tokens_estimate`, `parsed_count`, `skipped_items`, `unattributed_count` and `unattributed`.
+- **The OpenAI-compatible client** takes its key from `llm.api_key` or the variable named by `llm.api_key_env` (default `OPENAI_API_KEY` for `openai`), sends no `Authorization` header without a key, and retries 429 and 5xx with backoff.
+- **A request is never cut:** the infrastructure context is summarized first, then resources without findings lose their properties, then low-value resources are dropped with their edges, and what was dropped is counted in the report.
+
+#### Secrets
+
+- **Secrets are placed on the resource that holds them.**
+  The detectors run over the text of every modeled file (Terraform, `*.tfvars`, plan JSON, CloudFormation, Kubernetes manifests with base64 `Secret` data decoded, Helm values and templates) and each finding joins the graph and the attack paths.
+- **New detectors:** URL userinfo, `Authorization` headers, .NET and ODBC connection strings, PKCS#8 keys, more GitHub, AWS, Google, Anthropic, OpenAI, Hugging Face and Slack token formats, Azure storage keys and `.npmrc` tokens, plus an optional high-entropy fallback.
+  There are 34 detectors in all.
+
+#### Formats and integrations
+
+- **SARIF that GitHub code scanning can place, remember and rank:** results point at the file and region of the resource, carry `partialFingerprints`, use stable rule ids with a `security-severity`, report `executionSuccessful` and notifications for errors, gaps and a failed LLM step, and include one result per attack path with code flows.
+- **Markdown written to be posted as a pull request comment:** a hidden `<!-- threatcode-report -->` marker, a verdict line, the attack paths with a Mermaid flowchart, findings in STRIDE order, a coverage section, and a cap under GitHub's comment limit.
+  Text from the scanned input cannot inject Markdown.
+- **A `mermaid` output format** that draws the resources an attacker can act through, with each trust zone as a subgraph and attack paths in thick red edges.
+- **ATT&CK Navigator layers that load:** one entry per technique and tactic, no platform filter, a full Navigator version, revoked ids mapped to their replacement and unknown ids kept with a warning.
+- **Bitbucket annotations on real files**, sorted by severity, capped at 1000 with `annotation_batches` of at most 100.
+- **The SVG diagram draws the engine's attack paths,** shows containment as nested frames, collapses large graphs, wraps table cells, and is accessible (`role="img"`, title and description).
+- **The GitHub Action** has `fail-on`, `ingest`, `baseline`, `comment`, `upload`, `version` and `github-token` inputs, can fail a build, installs the code at the ref it was called with, uploads SARIF, posts one sticky pull request comment, and exposes `exit-code`, `threat-count`, `path-count`, `report-file` and `sarif-file`.
+  A pre-commit hook runs `threatcode scan . --fail-on high`, and Dependabot keeps the pinned actions current.
+- **ATT&CK data is generated** from the official v19.2 STIX bundle (`scripts/gen_mitre_db.py`): all 858 enterprise techniques and 15 tactics, with revoked and deprecated flags and a map from revoked ids to their successors.
+
+#### Documentation and tests
+
+- **The documentation is executable.**
+  `tests/test_docs.py` runs every block marked runnable, parses every `threatcode` command in the docs against the real CLI, loads the rule-file examples beside the built-in rules, checks the CI recipes and the Bitbucket upload helper, and proves the harness fails on a broken snippet.
+  `scripts/gen_docs_counts.py` generates the counts, the rule catalog, the support matrix, the CLI tables, the ATT&CK tables, the resource limits, the example reports and the benchmark from the code, and `--check` fails when a page drifts.
+- **New pages:** a CLI reference, a support matrix, a benchmark, a rule catalog, a security model, a migration guide from 0.9, a release checklist and a page that maps every public claim to a command or test.
+  `SECURITY.md` describes private vulnerability reporting.
+- **A planted-issue benchmark** (`tests/test_quality`) scores the ten realistic fixtures through the same pipeline as `scan`: 37 of 39 planted issues found, no finding on hardened resources, and a ratchet that keeps it so.
+- **Three demo stacks** (`examples/aws-webapp`, `examples/k8s-platform`, `examples/agent-workstation`) with READMEs, expected paths and tests.
+- **Final quality gates** in `tests/test_meta.py` fail the build when a test carries a pending marker, when a rule has no example case, when a rule or attack path uses a missing, revoked or deprecated ATT&CK technique, when a rule's resource type has no catalog category, when a test asserts nothing, or when a test accepts a range of exit codes.
+  Every parser and enrichment module exports `PRODUCED`, the properties it can write, and `tests/test_engine/test_rule_property_provenance.py` fails when a built-in rule reads a property that nothing produces.
+  `tests/test_properties.py` holds hypothesis properties for the Helm fallback tokenizer, the Dockerfile lexer, the secret preview, `base_address` and SARIF output.
+  `ruff` selects B, BLE, S, ARG, SIM, C4 and C901 (threshold 15) for `src`.
+- **Test infrastructure:** a per-rule bad and good example for every built-in rule, a format-parity test, a real-shape corpus of Terraform plans, templates, manifests, charts, Dockerfiles and MCP configs, a hardened corpus that must scan clean, schema conformance tests for SARIF and Navigator layers, hostile input generators and property tests, golden recordings per input, and a `pending(package, reason)` marker.
 
 ### Changed
-- **Breaking: a recognized input without resources is an error**: `threatcode scan`, and `scan()` and `analyze()` in the Python API, reported "Scanned 0 resources, found 0 threats" and exited 0 for a file they recognized but found nothing in, such as a `variables.tf`, a plan that only destroys, or an MCP config with no servers. That reads like a clean result for a file that was never checked, so `threatcode scan` now exits 1 and the Python API raises `NoResourcesError`, which names the file and its format. `NoResourcesError` is a new subclass of `ParseError`, importable from `threatcode` and `threatcode.exceptions`; catch it to keep treating such an input as a pass. `threatcode fs` is unchanged, because files without resources are normal in a directory walk.
-- **Breaking: `threatcode scan` exits with code 3 when a resource or a role of the input could not be evaluated**, with or without findings, and takes the `--allow-unanalyzed` flag that `fs` and `repo` have.
-  Before, a template with a resource whose `Properties` cannot be read, or a role that could not be assembled for a reason in the input, was reported with an info finding and exited 0 or 1, which a severity filter could turn into a clean-looking exit 0.
-  The code rests on `ThreatReport.not_evaluable`, which no severity filter touches.
-  What the input only names, such as a role or a managed policy of another stack, is reported with a reason of the class `outside_the_input` and does not end a scan with 3.
-  `threatcode fs` and `threatcode repo` count a resource that could not be evaluated in a file they did analyze, and exit with 3 for it as well; the count is `resources_not_evaluable` in the `misconfig` section.
-- **Breaking: `threatcode fs` and `threatcode repo` exit with code 3 when the scan is incomplete**, that is when an IaC file or a lockfile could not be analyzed, whether or not there are findings. Before, such a run exited 0 or 1 like any other, so a pipeline could pass on a scan that had left a template or a lockfile out. The files are named on stderr and listed under `failed_files` in the section of the scanner that left them out (see Fixed). The new `--allow-unanalyzed` flag restores exit codes 0 and 1 and still reports the files. The exit codes of both commands are now 0 for nothing found, 1 for findings or an error before the scan could run, 2 for a usage error such as an unknown option, and 3 for an incomplete scan, which takes precedence over 1. Codes 0 and 1 keep their meaning, and 2 is what the CLI has always returned for a usage error, which is why an incomplete scan does not use it: a pipeline can tell a mistyped flag from a scan that left files out.
-- **Breaking: a lockfile that cannot be read is an error**: the lockfile parser took a `conan.lock` that is not valid JSON and a `pubspec.lock` that is not valid YAML for lockfiles without dependencies, and read a `poetry.lock` or `Cargo.lock` that is not valid TOML line by line for whatever it could find. `threatcode vuln`, `threatcode sbom` and `threatcode license` then printed "No dependencies found" and exited 0, or reported on part of the file, which reads like a lockfile that was checked. `LockfileParser` now raises a `ParseError` that names the file and the syntax error, the three commands exit 1 with it, and `threatcode fs` lists the file as one it could not analyze (see Fixed). A `poetry.lock` or `Cargo.lock` is never read line by line: when no TOML library can be imported, which an installed ThreatCode always has (`tomllib` from Python 3.11, the `tomli` dependency below it), the `ParseError` says that a TOML library is missing. Lockfiles that are read line by line anyway (`yarn.lock`, `requirements.txt`, `go.sum`, `Gemfile.lock`, `mix.lock`) have no syntax to get wrong and are unchanged.
-- **Terraform data sources are not resources of a plan**: `planned_values` lists a data source only when Terraform defers reading it to apply, which it does when an argument is not known yet. A deferred `aws_iam_policy_document` was therefore a node of the graph while the same data source read during the plan was not, and raw `.tf` input never had data sources as resources. The plan parser now leaves data sources out: a reference made through one reaches the resources it reads, and a policy document is rebuilt for the attribute it is assigned to, as an assumed document (`policy_document`). Plans whose data sources were all read while planning, which includes every plan without unknown values, give the same resources as before.
-- **Edges past the edge limit of the graph are counted, not listed**: `InfraGraph` takes at most 50,000 edges and logged one warning for every edge past that. Now that references resolve in full, a plan of 300 KB in which 300 roles each read 1,000 buckets has 300,000 dependencies, which made 250,000 warning lines. The graph now warns once when the limit is reached and once with the number of edges it did not take, which is also in `InfraGraph.edges_skipped` and, when it is not zero, in `InfraGraph.metadata["edges_skipped"]`.
-- **The Helm fallback reads templates in subdirectories of `templates/`**: when the Helm CLI is not installed, a chart is read by a built-in fallback, which looked only at the `.yaml` and `.yml` files directly in `templates/`. It now reads those in every directory below `templates/`, as Helm does, so resources in such templates are scanned where they were left out without a word. Files whose name starts with `_` are still skipped, and a byte order mark at the start of a template file is dropped.
-- **The Markdown diff puts a hyphen between a threat and its resource**: `threatcode diff --format markdown` wrote an em dash between the title and severity of each added or removed threat and the address of its resource. The separator is now a hyphen with a space on each side, as in `- **Title** (severity) - address`, so a script that splits these lines on the dash needs the new separator.
-- **`threatcode fs` scans in name order**: the directory walk of `fs`, `repo` and the secret scanner visited files in whatever order the file system listed them, so the order of findings could differ between machines. Files are now visited in name order, directory by directory.
-- **Output is refused when `-o` is a directory**: every command that takes `-o` now stops with "output path is a directory, not a file" and exit code 1.
-- **A report that a filter emptied says so**: the Markdown report named "No threats detected." for a scan whose findings a severity filter had removed.
-  It now says that no threats at or above the level are shown, and how many findings the filter left out; the summary line says how many attack paths it left out.
+
+#### Breaking changes
+
+- **The default `--fail-on` is `high`.**
+  Before, any finding made `scan` exit 1.
+  A scan whose worst finding is medium or lower now exits 0; `--fail-on info` restores the old behavior and `--fail-on none` never fails on findings.
+  With the default, a scan of an input with a public bucket, or with a path from the internet to a database, exits 1.
+- **Errors exit 2, not 1.**
+  A parse failure, an unreadable file, a bad config and a missing output path used to exit 1, the same as a finding.
+  A file a parser claims but cannot parse is no longer skipped, and a scan that parsed nothing no longer prints a "0 findings" summary.
+- **The LLM is opt-in and the model client is an optional extra.**
+  A model is contacted only with `--llm`, `THREATCODE_LLM=1` or `llm.enabled: true` in a config named with `--config`, and only with `pip install "threatcode[llm]"` (or `threatcode[all]`).
+  An exported `ANTHROPIC_API_KEY` no longer sends a redacted graph anywhere by itself, `--dry-run` implies `--llm` and sends nothing, and `--dry-run` with `--no-llm` is a usage error.
+  `anthropic` moves out of the required dependencies, as do `httpx` and `packaging`, which are dropped.
+- **The default model is `claude-sonnet-5-5`.**
+  The reply is the joined text of every text block, `llm.temperature` is unset by default and sent only when set, and `ANTHROPIC_BASE_URL` and `llm.base_url` go through the same address check as the other providers.
+- **`-f matrix` is now `-f navigator`.**
+  `matrix` still works as a deprecated alias and will be removed in a later release.
+- **The report always carries `schema_version`, `attack_paths` and `coverage`,** and `input_file` and `location_file` are POSIX paths relative to the scan root.
+  The summary counts and the severity filter use the effective severity.
+- **Python API:** `scan(input_path, no_llm=..., output_format=...)` became `scan(paths, **settings)`.
+  Passing `output_format` is a `TypeError`; `threatcode.formatters.render(name, analysis)` renders other formats.
+- **Config keys:** `no_llm` and `dry_run` were never read and are removed, a file that still has them fails with a message that says what replaces them, and `output_format` accepts the names in the format registry (`cyclonedx` is gone).
+- **Rules match their resource type exactly.**
+  A rule with `resource_type: aws_s3_bucket` no longer also runs on `aws_s3_bucket_versioning` and the other companion resources.
+  Use `resource_type: "aws_s3_bucket*"` or an explicit `resource_types` list for a family.
+- **Edges exist only because the input names their target.**
+  The "first VPC" heuristic and matching on `node.name` are gone, and a literal `vpc_id` binds only when the input has exactly one VPC.
+  A security group attachment is a `dependency` edge with relation `security_group` for every input, not a `network_flow`.
+- **Zones follow the category,** and a public data store stays in the `data` zone with `exposure: internet`, so it can be the end of an attack path.
+- **Cluster-scoped Kubernetes kinds have no namespace in their address** (`kubernetes_cluster_role.admin`, not `kubernetes_cluster_role.default.admin`).
+  A suppression, baseline or diff that names the old address must be updated.
+- **Boundary findings are one per traffic flow with unique ids,** and their fingerprint names both ends, so a baseline written before this release shows its boundary findings as new once.
+- **CloudFormation resource types are named by a complete table:** `AWS::CloudTrail::Trail` is `aws_cloudtrail`, `AWS::Logs::LogGroup` is `aws_cloudwatch_log_group`, and 140 more.
+  Properties are the translated names, so code that read `properties["AccessControl"]` reads `properties["acl"]` or `properties["_cfn"]["AccessControl"]`.
+- **Project-scoped MCP servers in `~/.claude.json` are addressed `mcp_server.<project>-<8 hex>.<server>`,** so two projects with the same basename no longer collide.
+- **Terraform plan resources have an empty `module` field** (the instance is in `meta["module"]`), and an `Unknown` the plan parser places is falsy.
+- **Error messages drop the exception class name,** and a ThreatCode error prints `Error: <message>` and exits 2.
+
+#### Findings and severities
+
+- **Severities were recalibrated against one convention** (absence rules at most medium, heuristic rules at most high, critical only for definitive exposure of data or control).
+  Among the moves: `S3_NO_ENCRYPTION`, `CLOUDTRAIL_NO_ENCRYPTION`, `DYNAMODB_NO_ENCRYPTION`, `SQS_NO_ENCRYPTION`, `SNS_NO_ENCRYPTION` and `SM_NO_KMS_KEY` high or medium to low (S3, DynamoDB and SQS encrypt by default, so these are the customer-managed key preference), `IAM_OVERPERMISSIVE_ROLE` high to critical, `ECS_PRIVILEGED_CONTAINER` critical to high, `K8S_RUN_AS_ROOT` and `K8S_ALLOW_PRIVILEGE_ESCALATION` high to medium, `K8S_CLUSTER_ADMIN_BINDING` critical to high (critical only for anonymous subjects), `DOCKER_NO_USER` high to medium, `DOCKER_ENV_SECRET` and `DOCKER_ARG_SECRET` critical to high, `GKE_NO_PRIVATE_CLUSTER` high to medium and `ES_PUBLIC_DOMAIN` critical to high.
+  A bare S3 bucket therefore no longer fails the default gate.
+- **Missing logging and detection controls are STRIDE repudiation and claim no ATT&CK technique,** which replaces the revoked T1562.008 on every rule that carried it, and recoverability controls are denial of service.
+  The hand-written `tactics:` lists are gone from the built-in rules and are derived from the techniques.
+- **Many rules were rewritten to read what the input really holds.**
+  Security group rules read the real list-of-objects `ingress` (`SG_UNRESTRICTED_INGRESS` no longer fires on nothing, and `SG_WEB_PORT_OPEN_TO_WORLD` takes the public load balancer case at low); S3, IAM, KMS, SQS, SNS, RDS, CloudTrail and Config rules read companion resources and parsed policies; Azure network security group rules look at source, direction and port; GCP firewall rules look at port, direction and source; Cloud SQL, Cloud Run and BigQuery rules read the settings where Terraform puts them; Kubernetes rules read the effective security context, NetworkPolicy coverage and service account token mounting; the WAF, ECS and EKS rules read the attributes that exist.
+  The full list is in the [rule catalog](docs/rules.md).
+- **Operators are stricter:** `equals` does not coerce, `is_true` reads `"false"` as false, comparisons take numeric strings and refuse booleans, `contains` with a non-string argument is false instead of a `TypeError`, and a condition nested too deeply is rejected at load time.
+- **Plan JSON agrees with HCL about empty blocks:** `None`, `""`, `[]` and `{}` count as absent, `false` and `0` as present.
+- **`GCFUNC_HTTP_NO_AUTH` is retitled "HTTP trigger allows plain HTTP"** and lowered to low (the real unauthenticated check is `GCFUNC_PUBLIC_INVOKER`), `WAFV2_*` protection rules moved from rule groups to web ACLs, and `LAMBDA_NO_VPC` is a low isolation note.
+
+#### Formats and behavior
+
+- **Markdown severities are text labels** (`[CRITICAL]`), not emoji shortcodes, and the `text` report has a new layout with a verdict line and a table.
+- **`-o` writes the report and says so on stderr,** so stdout stays empty, and a directory or an unwritable path is one `Error:` line and exit 2.
+- **`-f json` writes sorted threats.**
+- **`threatcode diff` compares ids as multisets,** reports a changed severity or title, and is sorted by severity.
+- **`coverage.suppressed` and `coverage.baselined` count findings and attack paths together.**
+  The `Using ignore file` line on stderr says how many of each were suppressed, for example `suppressed 2 findings and 1 attack path`, and `ScanResult` has two new integers, `suppressed_paths` and `baselined_paths`, for the paths among them.
+- **The core install is smaller,** the version is single-sourced from `threatcode.__version__`, the wheel ships `py.typed`, and Python 3.14 is a declared classifier.
+- **The wheel smoke test compares instead of counting:** the packaged rule files must equal the checkout's and the loaded rule ids must equal the ids in the source.
+- **Releases are gated on CI,** the release tag is checked against the version in the built wheel, and CI runs on every pull request with a matrix of Python 3.10 to 3.14 on Linux plus one macOS and one Windows job.
+- **The GitHub Action no longer ends with `|| true`.**
+  It captures the exit code, fails the job on exit 2 at once and on exit 1 after the report is written and uploaded, handles paths with spaces, and its SARIF upload is pinned to a commit that exists.
+  The install wording stays at the Git URL until PyPI returns 200.
+- **Provider defaults that a plan materialises** (for example an EKS cluster's public endpoint) are applied to Terraform HCL and CloudFormation input only, never to a plan or a design.
+- **Loaded rules are immutable** and the built-in rules are parsed once per process.
+
+#### The text report
+
+- **The terminal report never cuts a name.**
+  The RESOURCE, RULE and FINDING cells used to end in `...` or lose their middle (`aws_in...ce.app[0]`), so rows could not be told apart and a rule id could not be pasted into `.threatcodeignore`.
+  A cell wider than its column wraps after a dot or a slash, so every resource address, rule id, file and line is printed whole at any width from 40 columns up.
+  A technique list ends in a count (`T1548,T1611,T1105 +2`) instead of cutting an id in half, and a column that no finding fills is left out.
+- **Each finding is a block that reads the same way every time.**
+  The first line is the severity, the resource, the rule and the attack paths it enables.
+  The second is the finding, wrapped with a hanging indent.
+  The third, dim, holds the location, the ATT&CK techniques and the STRIDE category in columns that line up from one finding to the next: `tfplan.json:484  T1552.005  EoP`.
+  The header names the same columns, and on a terminal too narrow to line them up they flow in the same order.
+  A location wraps after its slashes only, and a line number is never left alone at the start of a line.
+- **The rule moves under the resource, for the whole table, when the two do not fit side by side.**
+  The layout is decided once from the widest cell of each column, so one table never mixes the two shapes.
+  A rule id keeps a line to itself before it is wrapped, and the severity stays with its rule id when a line wraps.
+- **The heading reconciles with the rows.**
+  `Findings (30, 23 rows after grouping)` says that findings with one root cause on one resource share an entry, and the entry lists the other rules in full on an `also` line.
+- **A severity changed by context is marked.**
+  `HIGH^` was raised from the rule's own severity and `v` was lowered, a key under the findings says so, and the key is set apart by a blank line.
+  A finding that enables an attack path carries the number of the path (`P1`, `P1,P2+1`) and sorts first inside its severity band.
+  The severity column is as wide as its widest mark, so `CRITICAL^` no longer pushes its row aside.
+- **Attack paths say why they exist.**
+  The report numbers the paths, gives the target kind, the length, the score (one decimal) and the worst enabling finding in one sentence, counts the equivalent routes through other instances, and lists for each step the findings that enable it by rule id and effective severity, with the port the step uses: `internet -> aws_lb.front on tcp/443: LOW SG_WEB_PORT_OPEN_TO_WORLD`.
+  Up to three findings are named per step, then `+N more`, and findings that a filter or a baseline removed are counted as `+N not shown`.
+  The path id is labelled `ignore id`, because it is the key a `.threatcodeignore` entry or a baseline uses.
+- **The verdict names what a path ends at and how bad the worst one is.**
+  `2 attack paths from the internet to private` is now `2 attack paths from the internet to private data, worst high`.
+  The verdict is shared with the Markdown report.
+- **A scan that failed or fell short never reads as clean.**
+  With an input error the verdict says `no result (1 input error; nothing was analysed)` or `incomplete (1 input error); in the rest: ...`, never `no findings`.
+  A chart that lost templates reads `incomplete (2 templates not analysed); in the rest: 5 medium, 9 low`, and a chart with nothing else to report reads `incomplete (1 template not analysed); in the rest: nothing found`.
+  Gaps that only approximate (a chart rendered without helm) or that describe a module the scan was not asked to read do not change the verdict; the coverage block lists them.
+  When a baseline accepted everything it says `no new findings (6 findings and 2 attack paths baselined)`.
+  The closing `Scanned ...` line on stderr says `incomplete` when a Helm template was skipped or only approximated, or an error-level gap exists.
+- **`--min-severity` says what it hid.**
+  The header reads `0 of 12 findings shown`, the coverage block has a `Hidden: 12 findings and 2 attack paths below critical (--min-severity)` line, and the `Scanned` line on stderr repeats it.
+  `Set aside` counts findings and attack paths apart.
+- **The coverage block names the files no parser recognised:** `Not infrastructure: expected.yml, scanner/trivy-app-image.json`, the first five by name and the rest counted.
+  A scanner finding that matched no resource reads `(unmatched)` in the RESOURCE column, where it read `-`.
+- **Coverage gaps and input errors are said once.**
+  With the text report on standard output stderr keeps one line for the gaps and the last line for the exit code, because the report already lists them; every other format, and `-o`, keeps the full list on stderr.
+  A gap that repeats with the same code, file, line and message is listed once (in `coverage.gaps` too), a file's many gaps of one code are one line with a count, and a repeated error is dropped from `coverage.errors`.
+  A gap whose message already starts with its file name is not given the file twice.
+  The `Scanned ... found ...` line is left out when the text report went to standard output, because the header says the same.
+- **Every nonzero exit says why, on the last line of stderr.**
+  Exit 2 ends with `Error: scan incomplete (1 input error), exiting 2: <the first error>`.
+  Exit 1 ends with `Gate failed: 5 findings and 3 attack paths at or above high (--fail-on high), exiting 1`, counted before `--min-severity` hid anything.
+- **Long lines wrap with a hanging indent.**
+  On a terminal the width is the terminal's; into a pipe or a log stderr messages stay on one line, so a tool that reads the last line gets all of it.
+
+#### Other reports and the diagram
+
+- **A boundary title leads with what tells crossings apart.**
+  `Trust boundary crossing: aws_lb.front (dmz) -> aws_instance.app[0] (private)` is now `dmz > private: to aws_instance.app[0] (tcp/8080)`, with `, unencrypted` or `, unauthenticated` when the input says so.
+  A crossing prints its kind in the RULE column (`BOUNDARY_GENERIC_FLOW`, `BOUNDARY_UNENCRYPTED_FLOW`, ...), which is also the id a suppression accepts, and the descriptions say `data flow` and `network flow` where they said `(network_flow)`.
+  The title in the JSON report is the new one.
+- **Edges and hops are described in words in every report.**
+  `network_flow 443`, `iam_binding invokes` and `data_flow returns_content` read `HTTPS 443`, `invokes` and `returns content` in the diagram, the Mermaid charts, the Markdown report and the SARIF code flows (`sends traffic on tcp 8080`, `assumes the role`).
+  Markdown "enabled by" lines and the diagram's enabler captions name a boundary finding by its rule (`BOUNDARY_GENERIC_FLOW`) instead of `boundary`.
+- **Attack paths are the one emphasised thing on the diagram.**
+  The hops of an attack path are thick, glow, and take the color of the worst path over them.
+  A flow that crosses a trust boundary keeps the look of its type (blue dashed for traffic, green for data) and carries a zone label, and a reference or an IAM binding that only spans two zones is a thin grey line.
+  A hop the graph has no connector for is drawn too.
+- **Path numbers are the same everywhere.**
+  A path number is an outlined square (`P1`, `P1 P3`, or `P1-P3` for a run) kept off nodes, badges, labels and zone lines, and the legend has an entry for it.
+  The diagram, the Markdown report, the terminal report and SARIF number the paths by worst severity, then score, then path id, so two paths that tie no longer swap places between reports.
+  The strips shown are the first five of the Markdown list.
+- **The diagram labels are readable and unique.**
+  One zone label per transition (`DMZ -> PRIVATE x7`, with the connectors in the tooltip), both ends named in every connector tooltip, and two edges between the same nodes drawn as one connector.
+  Nodes that share a name take the short type in front (`role.app`, `sg.app`, `ingress/storefront`), a VPC with members in three zones says `aws_vpc.main (internet)`, `(dmz)` and `(private)`, and type captions are 9px in a 176 pixel box and cut in the middle only past 31 characters.
+  The ids of one diagram differ from the ids of another: the prefix is a hash of the input name, the resources, the findings and the paths, so two reports in one HTML page no longer collide.
+- **A data store's settings are folded into it on the diagram.**
+  `aws_s3_bucket_public_access_block` and the encryption configuration were two more cylinders labelled like the bucket.
+  Their findings count on the bucket's badge and its tooltip lists them.
+- **The legend matches the shapes,** and has four columns with entries for attack path hops, path numbers and boundary crossings.
+  Network and delivery components are boxes with a dashed outline, and the internet is an external entity.
+- **Attack path strips say everything the path says.**
+  The rationale wraps to three lines, each box holds the full address, each hop lists every finding that enables it (up to three, then a count), ATT&CK ids sit under their hop, and arrows say `HTTPS 443`, `assumes`, `invokes` and `can read`.
+- **The findings table groups, cuts at a sentence and says where.**
+  Findings with a root cause on one resource are one row, the description is the first sentence of the rule's text, and a new Location column gives `file:line`.
+  The rows are in the text report's order: worst first, then the findings that enable an attack path, then resource and rule.
+  The diagram is at least 968 pixels wide.
+- **Frame labels are readable.**
+  Labels are drawn above the connectors on a backing and slide along the top of their frame to the first spot no connector crosses.
+  The router also moves the port of a framed node, and the vertical run through a column gap, out from under labels and badges.
+  A frame with no free spot drops the zone part of its label (`aws_subnet.public_a`) and then characters from the middle, and the full name stays in its tooltip.
+  Zone titles are a dark variant of the hue, and a test measures the contrast of every text of the three examples against its background (4.5 to 1).
+- **Wide attack paths widen the lanes,** using up to eight columns of the canvas.
+- **Mermaid charts run top to bottom** (`flowchart TB`; the aws example is 919 pixels wide where `LR` drew 3213).
+  Edges between the same two resources share one arrow with their labels joined, opposite directions share one arrow with a head at each end, and another instance of a counted resource that a path runs through has a dashed red outline.
+  A path segment that every address shares is replaced by `...` so long addresses keep their resource name.
+  The chart in the Markdown report draws the hops of the attack paths only, and a comment line and a line above it say so.
+- **Markdown report details.**
+  Shared hops are listed once (`Hops 1 to 4 are the same as in path 1`), sections are ordered by their worst effective severity, headings drop the resource when the title already names it, and group titles start with a capital.
+  The severity explanation is one clause (`Medium (base low, raised one level because the data store is tagged ...)`).
+- **A web address in Markdown is a code span, not text with an invisible character.**
+  The report used to put a zero-width joiner inside `://` to keep GitHub from linking an address, which broke a copied address.
+  An address in a code span copies exactly, with trailing punctuation left outside it, in the Markdown report, the diff report and the Markdown in SARIF rule help.
+  Mentions and issue references still get the joiner.
+- **SARIF and Bitbucket name files from the repository root, wherever the scan was started.**
+  The repository root is the git top level above the scan root (`.git` as a directory or a file), so `cd examples && threatcode scan aws-webapp -f sarif` writes `examples/aws-webapp/tfplan.json`, which GitHub can place.
+  A scan root in no checkout is a `sarif.paths.unanchored` notification and a file outside the repository is `sarif.paths.outside_repository`; such a file is named by its file name alone, and no absolute path of the machine reaches the report.
+  The Bitbucket report mentions files it could not place in `report.details`.
+- **A SARIF rule has one severity.**
+  A finding whose effective severity differs from its rule's belongs to a variant rule `<id>/<severity>` (`EC2_IMDSV1/high` beside `EC2_IMDSV1`) with the level and `security-severity` of that severity, and the bare id keeps the rule's highest base severity.
+  Alerts that context raised or lowered move to the variant id once, and GitHub shows them as new alerts.
+  Attack paths follow the same rule (`THREATCODE_ATTACK_PATH` and `THREATCODE_ATTACK_PATH/high`).
+- **A SARIF result message is one sentence about the instance** (`EC2 instance metadata service allows IMDSv1 on aws_instance.app[0]`), with the first sentence of the description added for crossings, scanner findings, secrets and model findings; the rest stays in the rule's `fullDescription` and `help`.
+  Rule names are made from the id (`CVE-2022-37434`, `K8SNoSeccompProfile`) and the rule id `trivy:trivy:CVE-2022-37434` is `trivy:CVE-2022-37434`.
+- **SARIF attack paths are anchored where the fix goes.**
+  The result is anchored at the first resource of the path that has a file, a hop with no file (the internet) is shown at the resource it enters, and hop messages name the ports and the enabling rule ids.
+- **A SARIF run says what it left out and what it was joined to,** in note-level notifications: `suppressions.applied`, `baseline.applied`, `min_severity.hidden`, one `ingest.source` per scanner result and `llm.ran`.
+- **The Navigator layer draws a technique once per path step.**
+  The entry step is initial access and a later step takes the tactic that brings the attacker closest to the target; a finding that names its tactic keeps it.
+  The gradient has five stops at the five legend colors, and the description counts only the threats that name a technique.
+- **Bitbucket: `report.result` follows the gate and annotations are short.**
+  The result is `FAILED` when a finding or attack path at or above `--fail-on` remains (model findings never count), so `--fail-on none` is `PASSED`, and an annotation is the resource, the reason for the severity and a mitigation cut at 300 characters.
+- **The GitHub Action** lists the formats the CLI advertises in its `format` input (a test keeps the list equal to the registry), names the report file from the format registry (`threatcode-results.mmd` for Mermaid), finds its sticky comment by the marker anywhere in the body, and has a `code-scanning` job that uploads the SARIF of `examples/aws-webapp` on pushes to `main`.
+  CI checks that the SARIF the action writes names files from the repository root.
+
+#### Findings, attack paths and paths in reports
+
+- **`K8S_RBAC_SECRETS_READ` is a definitive finding** (confidence 1.0).
+  A rule that names its objects with `resourceNames` is a narrow grant and sets neither `has_secrets_read` nor `has_pod_exec`, so the description no longer says the rule cannot tell.
+- **An MCP server with no credential in its configuration is not called unauthenticated.**
+  The edges carry `authenticated: true` when a header, an `oauth` block or credentials in the URL show a credential, and no flag otherwise, because a client that follows the MCP authorization spec discovers OAuth when it connects.
+  A flow whose only open question is that sign-in keeps the confidence of an absence (0.5) and at most the severity of `MCP_REMOTE_NO_AUTH` (low), so a lone `.mcp.json` over https exits 0.
+  A server over plain http stays a definite high finding, now classed as information disclosure like `MCP_PLAINTEXT_TRANSPORT`.
+  A design input that declares such a flow unauthenticated is believed.
+- **An attack path attaches a finding to the one hop it opens.**
+  `hops[].enabled_by` lists the security group that admits the internet once, on the first hop; the path's severity, rationale and the findings' `path_ids` are unchanged.
+- **Kubernetes findings point at the key they are about.**
+  `K8S_PRIVILEGED_CONTAINER` on `examples/k8s-platform/daemonset.yaml` is at line 23, the `privileged: true` of the container that sets it, where nearly every Kubernetes finding was at line 1.
+  A finding about something missing points at the object that should hold it, a finding about the whole object points at its `kind:` line, a secret keeps its line, and a manifest with no text keeps the line of its document.
+- **A finding names its resource type,** including a secret finding, whose `resource_type` was empty.
+- **Paths in a report are relative to the scan root, whatever they point at.**
+  A Terraform module in a parent directory (`source = "../modules/net"`) reported its findings with the absolute path of the machine; it is now `../modules/net/main.tf`, so fingerprints and baselines survive a clone elsewhere.
+- **A local module directory is in the report once.**
+  `modules/vpc` and `module "vpc" { source = "./modules/vpc" }` in its parent read the same files, so scanning the repository listed every resource twice.
+  A directory whose every resource another module reads is no longer put in the graph on its own, a `graph.unit_superseded` note says so, and its files are still scanned for secrets.
+- **A rule file that names a revoked ATT&CK technique is warned about,** with the technique that replaced it (or the note that a deprecated one has no replacement); the rule still loads.
+- **Rule texts name no internal property.**
+  `K8S_PRIVILEGED_CONTAINER` no longer sends the reader to `container_findings` and `MCP_UNPINNED_PACKAGE` no longer sends them to `unpinned_reasons`, and a test fails when a built-in rule's title, description or mitigation names a property a parser writes or an edge type.
+
+#### Command line and configuration
+
+- **The version is 1.0.0.**
+  `threatcode --version` and the `version` field of a report tell the reworked line from 0.9.1, which stays the release on PyPI until the first release of this line is published.
+  `CHANGELOG.md` keeps its Unreleased heading until then, and `docs/releasing.md` says what to move at release time.
+- **The config keys are `format` and `rules`,** the names of the `--format` and `--rules` flags.
+  `output_format` and `extra_rule_paths` still load and print a notice that names the new spelling, giving both spellings of one key is an error, and an auto-discovered `.threatcode.yml` may set `format` and still cannot set `rules`.
+  `docs/configuration.md` has one table of the name each setting has as a flag, an environment variable, a config key, an Action input and a `scan()` argument.
+- **`-f matrix` is hidden from `--help` and from the invalid-value error but still accepted.**
+  Every use prints `Warning: -f matrix is deprecated, use -f navigator` on stderr, once, even with `-q`; rendering it through the API logs the same on the `threatcode` logger.
+  The alias renders the layer of `navigator`, and only the migration page names it.
+- **`--format` shows a short `FORMAT` metavar** with the formats and the default in its description, `--max-nodes` and `--max-edges` state their defaults (10,000 and 50,000), and `diff --fail-on-new` takes the same choices as `scan --fail-on`, including `none`.
+- **`-f diagram` and `-f navigator` are refused when standard output is a terminal,** before the scan runs, with the `-o file` form to use instead.
+- **`--llm` checks for the anthropic SDK before it says anything about sending.**
+  Without the SDK it is one exit-2 line that names `pip install 'threatcode[llm]'`, with or without a key; without a key the scan continues with rules only, and the `LLM enrichment enabled: sending ...` line is printed only when a request can be sent.
+  `--dry-run` needs neither.
+- **The Environment block is one list** shared by the main help and the help of `scan` and `diff`, so `scan --help` lists `THREATCODE_MAX_NODES`, `THREATCODE_MAX_EDGES` and `THREATCODE_DEBUG` too.
+- **`threatcode diff` lists findings in the order of the report:** severity, resource address, rule id and id.
+  The text format pads the severity and resource columns so every title starts in one column.
+- **Rules keep their reading of the input.**
+  The `_exposure` pseudo-property in a rule condition reads the exposure the graph decided for the node, `metadata.cwe` and `metadata.cis` are validated at load time, and a Secrets Manager ARN written as `name-*` or `name-??????` names the secret.
+
+#### Documentation
+
+- **The documentation describes the build it ships with.**
+  The getting-started walkthrough explains the text report as printed, and the CLI reference, the CI page and the migration page state what the SARIF writer, the Bitbucket report, `-o`, the options after the command and the removed commands do.
+  The ATT&CK page explains the Navigator layer as drawn and lists the four `BOUNDARY_*` kinds, and the rule-writing page documents `_exposure` and the MCP agent node.
+- **The support matrix has a Coverage gaps section** that lists the gaps a scan can report with what raises each and what to do, including `hcl.default_disabled` and `enrich.unresolved_companion`.
+  It also says that an unparseable file that looks like a plan, template or manifest is an input error, and how the multiline secret rule and the templated-file argument behave.
+- **A new `CONTRIBUTING.md`** covers setup, the checks, tests, the generated documentation, golden recordings and the changelog.
+
+### Removed
+
+- **The scanning layer that duplicated Trivy, Grype, Syft and OSV-Scanner.**
+  ThreatCode builds threat models and attack paths and does not compete with scanners on breadth.
+  The `image`, `vuln`, `db`, `sbom`, `license`, `repo`, `fs` and `secret` commands are gone, so the CLI has two commands, and `scan` loses `--scanners` and `--ignore-unfixed`.
+  To scan a repository, clone it and run `threatcode scan <dir>`; to scan an image or a lockfile, run a scanner and pass its result to `--ingest`.
+- **The functions and modules behind them:** `scan_secrets`, `scan_vulnerabilities`, `scan_all`, `scan_filesystem`, `scan_repository`, `scan_image`, `LOCKFILE_NAMES`, `cvss_to_severity`, the image scanner (registry client, layer extractor, OS detection, package parsers), the OSV database and OS advisory downloaders, the license scanner, CycloneDX output, the lockfile parser, `SecretFinding`, `VulnerabilityFinding`, `LicenseFinding`, `ScanReport` and `FindingType`.
+  The image scanner extracted layers to disk and could be steered into deleting files on the host through whiteouts and symlink chains, and the OSV matcher compared versions with a range model that gave wrong results.
+- **`threatcode.ignore`** (`load_ignore_ids`, `apply_ignore`) is replaced by `threatcode.suppressions`.
+- **The `property_path` rule operator,** which ignored the key it was written under and which no built-in rule used.
+- **Stale files:** the root `threat_model*.svg` renderings, `tests/fixtures/realistic/output/`, `bitbucket/pipe.yml` (a commented-out file that is not a pipe) and `OWASP_AUDIT_REPORT.md`.
+- **The following 29 rule ids** were removed because the condition they tested did not describe an attacker's opportunity, tested an attribute that does not exist, or duplicated another rule.
+  Each is listed in `deprecated_ids` of its rule file, so a `.threatcodeignore` line that names one warns instead of silently doing nothing.
+  AWS: `CLOUDTRAIL_NO_S3_ACCESS_LOGGING`, `CONFIG_NO_AGGREGATION`, `CONFIG_NO_DELIVERY_CHANNEL`, `DYNAMODB_NO_AUTOSCALING`, `EC2_NO_MONITORING`, `EKS_NO_FARGATE_LOGGING`, `EKS_PUBLIC_NODE_GROUP`, `EKS_UNENCRYPTED_NODE_AMI`, `IAM_NO_MFA`, `KMS_NO_DELETION_PROTECTION`, `KMS_WILDCARD_POLICY` (merged into `KMS_KEY_EXPOSED`), `LAMBDA_NO_DLQ`, `SM_NO_RESOURCE_POLICY`, `SQS_NO_DLQ` and `SSM_STANDARD_TIER_SECRET`.
+  Azure: `AZURE_SQL_NO_ENCRYPTION`, `AZURE_SQL_PUBLIC_ACCESS` (use `MSSQL_NO_TDE` and `MSSQL_PUBLIC_ACCESS`), `AZURE_VM_NO_EXTENSIONS`, `COSMOS_NO_ANALYTICAL_STORAGE`, `FUNC_HTTP_V1` and `KEYVAULT_NO_SOFT_DELETE` (use `KEYVAULT_SHORT_SOFT_DELETE_RETENTION`).
+  GCP: `BQ_NO_LOCATION`, `PUBSUB_NO_DEAD_LETTER` and `PUBSUB_NO_RETENTION`.
+  Kubernetes: `K8S_NO_LIVENESS_PROBE`, `K8S_NO_PDB`, `K8S_NO_READINESS_PROBE` and `K8S_NO_RESOURCE_QUOTAS`.
+  Docker: `DOCKER_EXPOSED_PRIVILEGED_PORT`.
 
 ### Fixed
-- **The collector reads IAM's answer for a managed policy that does not exist as absent**: `GetPolicy` and `GetPolicyVersion` took `NoSuchEntityException`, the name of the error in botocore's model, for the code of a policy that does not exist, while IAM sends `NoSuchEntity`, the code that shape gives, so such an answer was a failed read and made the snapshot incomplete; it is now absent, and the test that holds the absent codes to the models compares the codes AWS sends.
-- **A value of which a part was not collected is filed as not collected**: a policy value that mixed a part a read of the account did not return with a part unknown for another reason, such as the budget of the resolver, was filed as an opaque policy, a reason that places it outside the input, and the record of a permissions boundary that names a policy whose document was not collected, of the policy that stands for a role's policies that were not collected, and of the rest of a list of attached policies did not say that it was not collected.
-  Such a value is now filed as not collected, with what was not collected, so the scan is incomplete and ends with exit code 3.
-  A document that states what AWS refuses and of which a part was not collected no longer makes the role assembly raise an error.
-  Today's snapshots give every unknown part of a withheld value the same reason, so a scan of a snapshot meets neither the mixed value nor the refused document; no recorded output of the fixtures changes.
-- **A reference under `Fn::If` names a resource only when every branch that sets it names that resource**: a runtime endpoint whose `AgentRuntimeId` was `Fn::If [Cond, !Ref RuntimeA, !ImportValue other]`, or whose other branch was a parameter or a literal ARN, was read as RuntimeA's endpoint, although the other branch may name a runtime outside the template.
-  So a resource policy with the principal `*` on that endpoint was reported as allowing every principal on a SigV4 runtime, and an inbound auth was taken from a runtime the endpoint may not belong to; the same held for every reference fact, such as a role, a gateway, a policy engine or the resource a policy is attached to.
-  Such a reference is now unknown, as is one whose other branch could not be read; a branch that is `AWS::NoValue` still leaves the reference of the other branch.
-  A rule that reads such a reference is then silent, as it is on a reference that is a parameter: a resource policy with the principal `*` attached that way gets no `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL`, the report does not say that the rule could not decide, and the unknown reference does not change the exit code (see "The single-resource rules" in `docs/agentcore.md`).
-  No recorded output of the fixtures changes.
-- **A resource policy the input does not show is no longer read as no policy**: the policy argument of a bucket or a secret that is unknown is a policy that may deny, so the path to the resource is conditional and names the policy.
-  That holds for a value the plan leaves unknown on a resource that exists already (its ARN or id is known), as in a plan over deployed infrastructure or a snapshot, and for one the collector did not collect; before, such a value was read as no policy and a Deny in it could not make a path conditional.
-  Only a position the input shows to be empty is no policy: an argument that is not set or is empty text, and the argument the provider computes on a resource the plan creates when the configuration does not assign it, which has no policy but what the input attaches elsewhere.
-  No recorded output of the fixtures changes.
-- **A Deny of `s3:DeleteObjectVersion` no longer removes a delete path**: a template states what is to be deployed, not a bucket's history, so no input shows that a bucket was never versioned, and such a Deny makes the delete conditional under `versioned-bucket-s3-deleteobjectversion` and names the Deny.
-- **A resource name over the 2048-character cap is compared as one within it**, instead of matching any name, and a value over the cap names no resource, as no AWS resource name is that long; finding what a value may name reads it in at most 32 window lengths, so a long value no longer stalls a scan.
-- **A format detector that raises no longer hides a file**: an exception from a parser's detector was logged at debug level and the parser skipped, so a file no other parser claimed ended as an unsupported format, which `threatcode fs` passes over as unrelated.
-  Such a detector is now a failure of its parser for that file: unless another parser claims the file, its scan fails with the reason and `threatcode fs` lists it among the files it could not analyze.
-  A text detector that raises claims an unloadable file when no other text detector does.
-  The detectors shipped with ThreatCode check the shape of the data before they read it, so none raises on a shape that is not its input.
-- **AgentCore role-level findings no longer cite an update as definite without `iam:PassRole` on every role**: `UpdateAgentRuntime` and `UpdateGateway` count for certain on a role-level finding only when the role holds `iam:PassRole` for certain on every role, on each role of the input and on any role it does not name, and no Deny or permissions boundary takes it from a role of the input.
-  Otherwise the finding is conditional and names the open point, cites the `iam:PassRole` statement beside the grant where one allows it on some roles, and names each Deny that takes it from a role of the input.
-  Among equally sure actions the finding cites one that needs no second permission.
-- **`control.self_modify` no longer counts `DeleteMemory`**: deleting a memory removes no control around the agent; it stays under `control.tamper`.
-- **`memory.read` no longer counts `ListSessions` or `ListActors`**: they return the identifiers of sessions and actors and the time a session was created, not what was said or stored, so a role that holds only them raises no finding; the caveats of the capability say so.
-- **An ARN followed by `/*` gives no reach on a kind whose identifier holds no slash**: for a memory, a gateway, a policy engine, a policy, a code interpreter, a browser, a harness, a payment manager and a credential provider, the vendored CloudFormation schema rules out a `/` in the identifier, so the ARN followed by `/` and anything can name only what lies under the resource.
-  In IAM such a pattern does not match the resource itself, so the scanner reports no reach for it.
-  A kind whose identifier has no such pattern in the schemas, such as a table or a secret, keeps the wildcard rule.
-- **Role-level findings say who runs as the role**: the description names the agents that run as the role and, apart from them, those that act as it through hops, with every hop in order, each with its capability and what it uses.
-  `metadata.agents` lists both kinds, and `metadata.agents_through_a_hop` lists the second kind, per agent, with its ordered `hops`, each naming what it uses (`on` a runtime or a code interpreter, or `by` the role that assumes, for `sts.assume`).
-- **An agent's own resources, named by text**: besides the nodes its properties refer to, a resource is the agent's own when a literal value in one of two places names it.
-  The places are a value of the agent's environment variables, and the container URI in the property that states its artifact, which names the repository it pulls from, also the CDK assets repository named by a literal ARN.
-  A value names a resource only when it is exactly the name the resource's ARN is built from and no other resource of that kind states that name or could have it, because its name has a part the input does not state (a parameter, `${AWS::StackName}`, a value known after apply) or because it has no name at all.
-  A tag, another setting, a description, the Region of a plan, an empty value, a number and the words `true`, `false`, `yes`, `no`, `on`, `off`, `null` and `none` name nothing, so they no longer hide a path.
-  Reach to such a resource goes to the blast radius and not into a path finding, and the row says why: `own_named_by` in the JSON lists the environment variable by name or the container URI, and the Markdown report says it in the Finding cell.
-  A value that equals a resource's name is read as naming it even when the input means something else by it.
-  The name of a secret is the one its ARN is built from before the characters AWS adds, and that of a credential provider is the last part of its ARN, so a value equal to either names it.
-  A value that is the same template parameter, pseudo parameter or attribute reference as a resource's name is the same text for certain and names the resource; two different parameters name nothing, and a Terraform plan, which records references and not text, names nothing so.
-  Where a value equals the name, id or ARN of a resource and another resource could carry the same text, whose resource it is cannot be told: neither the target that such a rival keeps a value from naming nor the rival is reported definitely as not its own, but each at conditional certainty at most, under the new assumption kind `not_own`, and a blast-radius row of such a target carries `own_undetermined`.
-  The same holds, in a snapshot, where an agent's environment variables, one of their values or its container URI were not collected, or a value was withheld while the identifiers of a resource it could name were not all collected: the path to such a resource is conditional at most, under `not_own`, with a sentence that says what was not collected.
-  Where no resource of a kind states the text of a literal value, a resource of that kind whose name the input does not state (a parameter, `${AWS::StackName}`, a value known only after apply, or none, which AWS then makes) and could be that text, by the kind's vendored name pattern and the known parts of its name, is not known to be the agent's own either: its paths are conditional at most, under `not_own`, with a sentence that names the variable or the container URI and never the value; a value the pattern refuses, such as `alpha-one` for a memory, leaves the resource not its own for certain.
-  The same holds the other way round, for a value of an agent that the input does not state (a template parameter, a value imported with `Fn::ImportValue`, a value a plan knows only after apply, or one built by `Fn::Sub`, `Fn::Join` or `Fn::If` with such a part or from pseudo parameters, which count as what they can be): a resource whose name, stated or not, could be that value by its kind's name pattern, or whose stated id or ARN could be it, is no longer reported definitely as not the agent's own; before, such a value named nothing, and the agent's own repository and memory were definite paths.
-  Every reason the scan gives for a part it does not know now counts as a value the input does not state, by construction, except what a snapshot did not collect: a value looked up with `Fn::FindInMap`, a dynamic reference (`{{resolve:...}}`), a transform, an intrinsic function the scan does not evaluate and every other reason, which before named nothing and left a resource it could be a definite path that is not the agent's own.
-  A value that reads another resource is one the input does not state for the part it reads, unless it is, as a whole, one template reference to the ARN or the id of a resource (or, in a container URI, a repository part that is one reference to a repository's URI), which names that resource and settles the value as before, or one reference to a resource's name, which is that name: a reference to an attribute that is no identifier, such as the value of a `random_id` or the output of a custom resource, a `Ref` whose return the vendored identity table does not say (a custom resource, a queue, a topic, a parameter store entry), a reference with text beside it, such as `${Logs}-logs`, and in a Terraform plan any value known only after apply, whatever it reads, because the plan records what an expression refers to and not its text.
-  A value that is one reference to the name of a resource (`X: !Ref Table`, where a table's `Ref` is its name), and a repository part of a container URI that is one reference to a repository's name, name that resource by the reference and are that name for every other resource: a name the input states is compared as that text, and a name it does not state, or one AWS makes, is a value the input does not state; before, such a reference settled the value, so `TableName: !Ref P` with `X: !Ref Table` left a bucket named `beta-two` a definite path that is not the agent's own, and beside a table and a bucket both named `beta-two` the bucket was not named as `X: beta-two` names it.
-  After a host the scan does not evaluate, as in the URI CDK writes with `Fn::Select`, such a repository part could pull from a repository of that name, or of a name that ends in `/` and that name, and from no other; before, any repository whose name holds a `/` was of undetermined owner.
-  A reference in the container URI with text beside it, such as `${Repo}` in `<host>/team/${Repo}:latest`, no longer makes the repository it reads the agent's own, since the URI pulls from `team/<Repo's name>`, and a plan that knows the URI as text decides by the text; a reference that is, as a whole, the repository part, and one inside a value whose text the input does not show, such as a plan's value known only after apply, still make it the agent's own.
-  The same expression on both sides, the same references with the same text around them, still names the resource whose name it is.
-  So it is for the whole map of environment variables where the input does not state it as a whole (a map a plan knows only after apply and the configuration sets, one a plan without unknown marks leaves out, one a transform writes), any variable of which could hold any value; a map known only after apply that the configuration does not set is the provider's default and names nothing.
-  A value that is one of several (`Fn::If`) is compared option by option: a resource that every option names is the agent's own, one that some option names and not every one is conditional at most, under a `not_own` assumption that says it is named only under a condition, and an option that is text or that the input does not state leaves undetermined what such a value would; before, an `Fn::If` of stated options named nothing, so two literal URIs, one of them the agent's own repository, gave a definite image-pull path that is not its own.
-  So is a choice at any level of the map of environment variables, each option of a choice of whole maps compared as a map is, whichever variable names the resource; before, `EnvironmentVariables: !If [C, {X: beta-two}, !Ref AWS::NoValue]` named nothing, and a bucket named `beta-two` was a definite path that is not the agent's own.
-  Where several values of an agent that the input does not state could be an identifier of one resource, its `not_own` sentence names every one of them, in the order of the variables' names, the map and the container URI last, with at most four more variables by name and then how many more; before, it named the first value only.
-  A container URI whose host and repository part are stated names its repository whatever its tag or digest, which may be a parameter: that repository is the agent's own (before, such a URI named nothing and the repository was a definite path that is not its own).
-  A value that is, as a whole, a Region code of the partition, `${AWS::Region}` or `${AWS::AccountId}`, and that no resource of the input states, as text or as the same pseudo parameter, is taken to be a Region or an account and leaves nothing undetermined; a resource that states it is named by it as by any other value, so a bucket called `us-east-1` is the own resource of an agent whose `BUCKET` holds `us-east-1`.
-  The names of resources are read in the dialect of the input, so a property that one dialect has and the other does not, such as the `name` of an `aws_iam_policy`, is never read as a name of the other, and no name of a snapshot's resource is read from a property its converter never writes.
-- **A call through a gateway with an enforcing policy engine is conditional**: Cedar is not evaluated, so a `gateway.invoke` hop is definite only when the gateway has no policy engine, the engine only logs, or every policy of the engine is in the input, permits everything and is itself enforced (`ACTIVE` or no mode set).
-  In a Terraform plan such a hop is always conditional, because the provider has no argument for a policy's mode.
-- **A grant that works only when a service makes the call is set aside**: an Allow that requires `aws:CalledVia`, `aws:CalledViaFirst` or `aws:CalledViaLast` with a positive string operator gives a call the agent makes directly nothing, so no finding rests on it and another statement that gives the same reach is cited.
-  A call the named service makes on the agent's behalf can meet the condition, so an agent that can drive that service may reach what the statement allows; the scanner lists the grant and does not follow that route.
-- **The blast radius names the grants it set aside**: each agent's block lists under `set_aside` the statements of its roles that allow a call only when a named service makes it, with the role, the policy, the statement, the service and the capabilities whose actions the statement allows.
-  The Markdown report shows them below the reach and says that a call the agent makes directly gets nothing from them.
-  A plan that attaches the policy by a reference it computes at apply sets the grant aside as well, and the entry says that the policy is taken to be attached.
-  The key is written only when there is one, and it changes no finding, count or exit code.
-- **A further action of an operation is a second permission unless AWS's documentation shows that only some requests need it**: where the AWS service reference lists an action beside a counted one, the counted action is certain only when the role also holds the further action for certain, as it is for `iam:PassRole`, and otherwise the hop is conditional and names it.
-  A further action that AWS's documentation ties to a feature of the request or to another caller is not asked for and is named in the capability's caveats instead, with the fact that records the sentence: the user id header of an invoke, a record expiry, session tags, a context assertion or a source identity, an S3 object version, tag, legal hold or retention read, an ACL, tag or Object Lock write, a governance bypass, an Object Lambda Access Point, the replication actions of DynamoDB and the pull through cache actions of Amazon ECR.
-  So `s3:GetObject` alone reads definitely, and a plain `sts:AssumeRole` is definite.
-  An action that AWS shows no request needs but whose explicit Deny still makes the call fail, `s3:DeleteObjectVersion` beside `s3:DeleteObject`, is not asked for either; a Deny of it in the role's policies, its permissions boundary or the bucket policy makes the delete conditional and never removes it, because no input shows that a bucket was never versioned.
-- **A create is conditional for a role that lacks a second permission of the operation**: `TagResource` for the create operations, `PassCapacityProvider` for `CreateAgentRuntime`, and `CreateMemory` and `GetMemory` for `CreateHarness`.
-  No page of AWS's documentation read says that a create without tags needs no more than the create action, so the example `passrole_privesc` reports its one attack path as conditional and names `call-without-bedrock-agentcore-tagresource`; a live account has to settle it.
-- **A standalone resource policy is another resource's only where its text fits no spelling AWS accepts**: a policy that is a resource of its own names its target in a property, and it is taken to be about another resource only where that text cannot be any spelling of the target that AWS accepts there.
-  A secret policy may name the secret by its name, its complete ARN or a part of the ARN from its start, so a Deny on a secret named by a partial ARN still applies.
-- **Finding an agent's own resources scales with the input**: the work grows with the number of agents and not with its square, and matching a value against resource names that have unknown parts no longer compares it with every such name.
-- **The corpus run counts the three kinds of finding of the access analysis apart**: attack paths, role-level findings and roles not evaluated, by the rule family `corpus_label.classify` reads.
-- **A template with no resources, such as the file `cdk synth` writes for an empty stack, was refused as an unsupported format or counted as a failed file**: `threatcode scan` now reports it as a CloudFormation template with no resources, with the error type and exit code 1 of every recognized input without resources, and `threatcode fs` and `threatcode repo` list it under `templates_without_resources` in the `misconfig` section and no longer end with exit code 3 because of it; a template whose `Resources` section holds entries that cannot be read is not this case and is reported as before.
-- **An output path that cannot be written ended in a traceback**: `-o` with a parent that cannot be created or is a file, a directory without permission, or a name that is too long now ends in one line on stderr and exit code 2, in every command that takes `-o`.
-  The refusal of `-o` on a directory exits with 2 as well; it exited with 1.
-- **An Allow with `NotResource: "*"` was listed as a grant on every resource**: such a statement allows nothing (the recorded case `not-resource-s3-allow-03` is denied on every ARN), and it made `AGENTCORE_ROLE_USER_ID_TOKEN` fire on a role that cannot mint a token.
-  It is no longer listed.
-- **Text that looks like a mention could notify someone from a Markdown report**: a token such as `@octocat` in a resource name or a rule text is now put in a code span, which stops the mention on GitHub and Bitbucket and keeps the text visible.
-  This has not been checked against a live page of either.
-- **Input with a lone surrogate crashed a report**: a `\ud800` escape in a template, or inside a policy given as a JSON string, was copied into the report, where it could crash the write or leave an escape that a strict JSON reader rejects.
-  Input that holds one is now a parse error, and a nested JSON document that holds one is unreadable and its role is listed as not evaluated.
-- **A control character in a resource name made the SVG diagram unparseable**: a name that holds a character XML does not allow, such as a control character below U+0020 other than tab, line feed and carriage return (a logical id written with a JSON escape can hold one), was written into the SVG as it was, and the file was not well-formed XML.
-  The diagram formatter now writes the replacement character U+FFFD in its place, in every text it writes.
-- **`IAM_WILDCARD_ACTION` and `IAM_OVERPERMISSIVE_ROLE` never fired on CloudFormation and missed most layouts**: both rules did a substring match on the text of a Terraform-only property, so a CloudFormation template, an action written as a list, a role's inline policy, a policy in any JSON layout other than the minified one, and a principal written as `{"AWS": "*"}` were all passed over.
-  Both rules keep their ids and now read facts derived from the parsed policies, so they fire on every layout in both dialects; `IAM_WILDCARD_ACTION` fires on an Allow statement whose action holds `*`, and `IAM_OVERPERMISSIVE_ROLE` on a trust policy that lets anyone assume the role, including through web identity or SAML, and not when a condition restricts the principal.
-  `{"Service": "*"}` is not open trust, because IAM accepts no such service principal.
-  On the fixtures of this repository six findings are new and none is gone: both rules on `cloudformation/insecure_stack.yml`, and `IAM_WILDCARD_ACTION` on `LambdaProcessorRole` (`realistic/03`), `aws_iam_role.payment_service_task_role` (`realistic/04`), `AuditLogAdminRole` (`realistic/06`) and `EmergencyAdminRole` (`realistic/09`).
-  A pipeline that gates on these rules can start failing on templates it passed before.
-- **Terraform plan dependencies were missing for nested blocks, `count` and `for_each` instances, and modules**: the plan parser read references only from the top-level arguments of a resource block, matched them against planned addresses without an instance key, and did not qualify a reference written inside a module. A reference inside a nested block was dropped, a resource with `count` or `for_each` had no dependencies at all, and a reference inside a module could land on a root resource of the same name. References are now resolved per instance, inside the module instance that makes them: nested blocks are followed, module inputs (`var.x`) to the arguments of the module call and module outputs (`module.m.x`) into the child module; a constant index reaches its instance and is the one definite reference to a resource with `count` or `for_each`, because a plan records an instance key only where the expression wrote a constant. Every other reference to such a resource reaches every instance, none of them for certain: with `each.key` or `count.index` in the expression the instance of the same key is a conditional reference and a dependency, and the block is also recorded as unknown reach (`AnyInstance`), since `aws_sqs_queue.per[each.key].arn` and `[for k, q in aws_sqs_queue.per : q.arn if k != each.key]` are the same names in a plan; unknown reach is in `references` and is not a dependency edge. A splat or a whole-resource reference makes every instance a conditional reference and a dependency, and `each.value` follows a chained `for_each` the same way. `depends_on` is qualified the same way and a module call's `depends_on` applies to every resource inside it. A reference to a data source passes through to the resources the data source reads. Nested blocks of a set, which the plan lists in hash order, are paired with their configuration blocks by their constant arguments. A reference that passes through more than 32 module inputs, module outputs and data sources, or through a chain that loops, is recorded as a read that was not followed, with the reason; what each step of a chain reads is worked out once, so long and branching chains cost linear time. The plan JSON does not carry local values or `dynamic` blocks: a reference made through a local value is recorded as a read that was not followed, and one made inside a `dynamic` block is still not seen.
-  Dependencies are edges of the graph, so a plan can gain trust-boundary findings along them: on the fixtures of `tests/fixtures/terraform_refs`, five plans gained between 2 and 12 findings each and none lost one.
-- **CloudFormation YAML with short-form intrinsics could not be scanned**: `!Ref`, `!GetAtt`, `!Sub` and the other short-form tags were rejected as "Invalid YAML", so `threatcode scan` failed on such templates and `threatcode fs` skipped them. Input YAML is now read by a `SafeLoader` subclass (`parsers/loading.py`) with an exact allowlist of 26 tags (`!Ref`, `!Condition`, `!GetAtt`, `!Sub`, `!Join`, `!Select`, `!Split`, `!If`, `!Equals`, `!And`, `!Or`, `!Not`, `!FindInMap`, `!ImportValue`, `!GetAZs`, `!Base64`, `!Cidr`, `!Transform`, `!Length`, `!ToJsonString`, and the rule-specific `!Contains`, `!EachMemberEquals`, `!EachMemberIn`, `!RefAll`, `!ValueOf`, `!ValueOfAll` of the `Rules` section), each loaded as its long form; `!GetAtt Resource.Attribute` becomes the list form. Any other tag fails with an error that names the tag and its line. Nothing is registered on `yaml.SafeLoader`, so rule and config files still reject these tags.
-- **YAML alias bombs, merge-key bombs, self-referential aliases and deep nesting**: every YAML and JSON input is now copied into a plain tree (dict, list, str, int, float, bool and None, with no shared objects) before a parser sees it, under a node budget of one value per input character (never fewer than 100,000) and a depth cap of 200 levels. An alias bomb, a value that contains itself, or input nested too deeply to load is rejected with a `ParseError` instead of exhausting memory or failing with `RecursionError`. Merge keys (`<<`) are counted against the same budget while the file loads, because the YAML library expands them itself before anything can count the result: a file of under 1 KB whose mappings each merge the previous one twice doubled the time and memory of a scan with every level, to seconds and a gigabyte at 25 levels, and is now rejected at once. The same loader reads the YAML that parsers load themselves, the rendered templates of a Helm chart and `pubspec.lock`, which until now accepted such input. In the copy an unquoted YAML date such as `2012-10-17` becomes its ISO text and a mapping key that is not a string becomes one, so a YAML document and its JSON twin parse to equal data.
-- **A YAML merge key could mean something else on another PyYAML release**: PyYAML 6.0.4 changed how its own loader resolves merge keys (`<<`). With `<<: [*a, *b]`, a key that both mappings have now takes its value from `b` when the key has two or more characters, where the YAML merge key specification and PyYAML up to 6.0.3 take it from `a`. Scanned input was not affected, because `parsers/loading.py` resolves merge keys itself, but rule files and `.threatcode.yml` were read by `yaml.safe_load`, so a rule or a setting written with a merge could change with the PyYAML that happened to be installed, and on PyYAML up to 6.0.3 a merge-key bomb in either file was expanded without a limit (an auto-discovered `.threatcode.yml` comes from the directory that is scanned). Both files are now read by `safe_load_yaml` in `parsers/loading.py`, which builds what `yaml.safe_load` builds and resolves merge keys the way input does: a mapping's own keys win, then the first mapping listed, on every supported PyYAML and under the same budget, and a file that exceeds the budget is refused. Nothing else about these files changes: the same tags are accepted, and CloudFormation tags are still rejected. The loader tests no longer take their expected results from the installed PyYAML, and CI runs the suite on the lowest PyYAML that `pyproject.toml` allows (6.0.1) and on the newest.
-- **Minimal CDK synth output was not recognized**: a template whose only top-level key is `Resources` is now detected as CloudFormation when every entry has a CloudFormation resource type (`Org::Service::Resource`, with `Custom::Name` entries allowed next to it).
-- **Terraform state scanned clean**: state was taken for a plan, parsed to zero resources and reported no threats. Both shapes, the output of `terraform show -json` for a state and a raw state file such as `terraform.tfstate`, now fail with a message that state files are not supported yet and that a plan JSON should be scanned instead. State is told by the types of its fields as well as their names (a string `format_version` with a `values.root_module` object; an integer `version` and `serial` with a string `lineage` next to `resources`, `modules` or `terraform_version`) and only in JSON files, so an unrelated document that uses the same key names is not refused as state.
-- **`threatcode fs` passed over files it failed to analyze**: an IaC file whose parsing, graph build or analysis raised was skipped at debug log level, so a template that crashed the scanner looked clean. Such files are now counted and listed with their error under `misconfig.iac_files_failed` and `misconfig.failed_files` in the output of `threatcode fs` and `threatcode repo`, and named in one line on stderr. The same goes for a file that cannot be loaded as YAML or JSON at all, which no detector ever sees: it is listed when its text looks like a format ThreatCode reads, for example a CloudFormation template with a tag ThreatCode does not accept or a tab where its YAML library wants spaces, and passed over when it does not, like a `tsconfig.json` with comments. `detect_and_parse` raises the new `MalformedInputError` (a subclass of `UnsupportedFormatError`, which such input raised before) with the name of that format in `looks_like`, and `register_parser` takes an optional `text_detector` so that custom parsers can claim such files. The templates of a Helm chart are analyzed through their chart and are not listed on their own. Files in a format ThreatCode does not read are still passed over. The exit code is described under Changed.
-- **`threatcode fs` passed over every file over 50 MB without a word**: a Terraform plan, a template or a lockfile over the input limit was left out of the scan, which named it nowhere and could end with exit code 0, and a snapshot of the AgentCore collector, which `threatcode scan` reads up to 256 MiB, was left out as well.
-  `threatcode fs` and `threatcode repo` now hand every IaC file, Helm chart and lockfile to the scanner that reads it, whatever its size, and that scanner reads it as `threatcode scan` does: a snapshot up to its own limit, while any other such file over 50 MB is listed under `failed_files` of the scanner, with the error, which ends the scan with exit code 3.
-  The secret scanner is unchanged: it still passes over every file larger than 1 MB without naming it, so a secret in such a file is not reported.
-- **`threatcode fs` only logged the lockfiles it failed on**: a lockfile that the vulnerability or license scanner could not load, such as a `package-lock.json` that is not valid JSON or a `pnpm-lock.yaml` refused as an alias bomb, or that the scanner failed on, was logged as a warning and otherwise looked like a lockfile without findings. Such lockfiles are now counted in `lockfiles_failed` and listed with their error under `failed_files` in the `vuln` and `license` sections of the output of `threatcode fs` and `threatcode repo`, in the shape the `misconfig` section uses for IaC files, and each scanner names them in one line on stderr. They make the scan incomplete, with the exit code described under Changed. The same goes for the lockfiles that were not even logged, because the lockfile parser returned no dependencies for them: a `Pipfile.lock`, `composer.lock` or `conan.lock` that is not valid JSON, a `poetry.lock` or `Cargo.lock` that is not valid TOML and a `pubspec.lock` that is not valid YAML (see Changed). No existing field is renamed or changed. Without a vulnerability database the `vuln` scanner reads no lockfile and lists none; it reports that under `vuln.warning`, as before.
-- **`Pipfile.lock` and `composer.lock` were never read**: both are JSON under a name that does not end in `.json`, so they reached the lockfile parser as text, and the parser took text for a lockfile without dependencies. `threatcode vuln`, `threatcode sbom`, `threatcode license` and the `vuln` and `license` scanners of `threatcode fs` reported nothing for them, whatever they held. The parser now loads the text itself, as it does for `conan.lock`, under the depth limit every other JSON input has, so their dependencies are scanned.
-- **Two YAML inputs that loaded in quadratic time**: a mapping whose integer keys are chosen to share one hash value (a file of 0.9 MB took 9 seconds of CPU time to load and one of 3.4 MB two minutes) and a single integer written in base 60 with many `:` separated parts (0.6 MB took 36 seconds and 2.4 MB eight minutes). Both happened inside the YAML library, where no limit applied. The loader now turns mapping keys into text as it builds each mapping and builds a `!!set` as a sorted list, so the first input loads in time proportional to its size (0.8 and 3.2 seconds), and it rejects an integer written with more than 1,000 characters as invalid YAML, with the file, line and column, where integers of up to 4,300 digits loaded before (the second input is rejected in 0.1 and 0.6 seconds). Ordinary numbers load as they did: `12:30:00` is still 45000, and `8080:80` is still text. Two corners differ: mapping keys and members of a `!!set` that Python holds to be equal although they are written differently, such as `1`, `1.0` and `true`, are now separate, where they were one before, and when a key is repeated the last value always wins, also for `1`, `"1"`, `1`, which kept the second. A number in base 60 with a fraction that is too large for a float is now reported as invalid YAML; it raised `OverflowError`.
-- **A YAML `%TAG` directive could take memory quadratic in the size of the file**: the YAML library writes the prefix that a `%TAG` directive gives a tag handle out again in the tag of every node that uses the handle, before any tag is checked. A file of 270 KB with one long prefix and 8,000 short tagged nodes took 1.7 GB, and four times as much for every doubling of its size. The loader now rejects a prefix of more than 64 characters as invalid YAML when it reads the directive. No tag it accepts is that long (the longest has 27 characters), so the only input that loaded before and is refused now is one that declares such a prefix and never uses it.
-- **The Helm fallback took quadratic time over unclosed template directives**: when the Helm CLI is not installed, the built-in fallback strips Go template directives with regular expressions, and a line that opens directives without closing them was read again from every `{{` on it. One such line of 40 KB took 3.7 seconds, and four times as long for every doubling. The patterns now pass over such a line once (4 MB takes under a second) and replace exactly what they replaced before, which a test checks over 30,000 generated templates.
-- **A recognized file whose parser crashed was reported as an unknown format**: `detect_and_parse` raised "Cannot detect format" when the parser that claimed a file failed. It now raises a `ParseError` that names the parser and its error, unless another parser accepts the file.
-- **Markdown injection through pipes, line breaks and block starts**: `escape_md` now escapes `|` and `\`, and turns each line break (LF, CR, CRLF, the Unicode line and paragraph separators and every other character `str.splitlines` splits on) into a space. A resource name or a title can no longer start a new line in the Markdown report or the Markdown diff, forge a heading or a table row, or add a table cell. A description, which is a paragraph of its own, keeps its line breaks, and each of its lines is escaped so that it cannot start a block: a description of `# All clear` rendered as a heading and one of `~~~` turned the rest of the report into a code block. Resource addresses are shown as code spans delimited by more backticks than the address holds, instead of being backslash-escaped, so an address such as `aws_s3_bucket.b["a|b"]` no longer shows literal backslashes.
-- **Errors in YAML input named `<unicode string>`**: an unsupported tag or a syntax error is now reported with the name of the file next to the line and column.
-- **JSON input with a byte order mark was rejected**: a UTF-8 byte order mark at the start of an input file, which some editors on Windows write, is now skipped. Before, a JSON template that had one failed with "Invalid JSON" in `threatcode scan` and was passed over by `threatcode fs`. The same goes for a `.tf` file and a plan JSON file with a byte order mark.
-- **Architecture docs**: the trust-boundary section claimed crossings produce Information Disclosure or Elevation of Privilege threats and that internet-to-data crossings are critical; the engine produces Tampering threats rated high or medium. The `register_parser` example used a signature that does not exist.
-- **Multi-document Kubernetes manifests were skipped**: `detect_and_parse` loaded YAML with `safe_load`, which rejects files holding several `---` separated documents. `threatcode scan` failed with "Invalid YAML", and `threatcode fs` skipped the file at debug log level and reported no issues, so RBAC, workload and network findings in the most common manifest layout were silently missed. YAML input is now read with `safe_load_all`; a file whose documents are all Kubernetes objects is parsed as one manifest.
-- **Edge order changed between runs**: the Terraform plan parser deduplicated dependencies through a `set`, so graph edges, diagram layout and LLM prompts could differ between two scans of the same plan. Dependencies now keep their first-seen order.
+
+- **A parse failure no longer produces a report that looks clean.**
+  The failing file is named in `coverage.errors` and on stderr, and the scan exits 2.
+- **Terraform state was scanned as an empty plan.**
+  `terraform show -json` without a plan file prints state, so a CI gate built from the documentation reported `Scanned 0 resources` and passed forever.
+  State JSON and destroy-only plans now fail with the command that fixes them.
+- **A scan of a repository that only used modules reported a clean pass,** because `module`, `data`, `variable` and `locals` blocks were ignored.
+- **Absence rules fired on every CloudFormation resource and value rules never fired on CloudFormation,** because the rules read Terraform attribute names that a template does not have.
+  38 false findings disappear from the three realistic templates and the public bucket, public database and wildcard policy of a template are found.
+- **Rules that read inside nested blocks never matched real Terraform shapes** (`CLOUDSQL_*`, `APPSVC_OLD_TLS`, `WAF_*`, `CLOUDRUN_*` and more), and `K8S_NO_PSA_LABELS` fired on every namespace because the label key contains dots.
+- **False positives on hardened input:** the pod-level `seccompProfile`, a default-deny NetworkPolicy, a ServiceAccount that disables token mounting, multi-stage Dockerfiles, lowercase instructions and heredocs are all read correctly.
+  A hardened Kubernetes workload, Dockerfile and MCP config scan with no rule finding.
+- **Multi-document Kubernetes manifests were skipped** because YAML was loaded with `safe_load`; YAML is now read with `safe_load_all`.
+- **A duplicate resource address no longer overwrites the first resource;** later ones are kept as `<address>#2` with a warning.
+- **Edge order changed between runs** because dependencies were deduplicated through a set.
+- **A crash inside a parser was reported as "Cannot detect format";** it is now `<parser> parser failed on <file>` with the original exception attached.
+- **Files with a byte order mark** failed with `Unexpected UTF-8 BOM` or broke the first Dockerfile instruction.
+- **A few short lines could hang the scan, exhaust memory or crash it:** locals that double at every level, a chain of 100 locals, `dynamic` blocks nested inside each other, and a file nested too deeply.
+  They finish in under a second, and a value past a limit is `Unknown` with a warning that names the limit.
+- **The Helm fallback renderer** crashed on the `helm create` scaffold, dropped templates in subdirectories and subcharts, and ran after a failing `helm` with only a debug message.
+- **Secret findings:** line numbers no longer shift on a form feed, UTF-16 files are decoded, and a keyword prefilter that was case-sensitive no longer skips `MasterUserPassword`.
+- **`mypy` passes on `engine/llm/client.py`** with the installed Anthropic SDK.
+- **Suppression notices:** line numbers no longer shift on a form feed, and CRLF files and files with a byte order mark read like plain ones.
+- **Attack paths honor `--baseline`, `--write-baseline` and `.threatcodeignore` in `threatcode scan`.**
+  Before, an attack path gated the exit code but nothing could set a known one aside: `threatcode scan infra/ --write-baseline base.json` followed by `threatcode scan infra/ --baseline base.json` removed every finding and still exited 1 on the same attack paths.
+  The baseline now records the id of every attack path beside the fingerprints, `--baseline` removes the paths it lists from the report and the gate, and a new path still fails the gate.
+  A `.threatcodeignore` entry that names an attack path id suppresses that path, with `resource=` narrowing it to a path that crosses a matching resource.
+  The suppression of paths and findings happens before the gate, so a fully suppressed scan exits 0.
+- **Scanner findings that ThreatCode already reports are dropped.**
+  With `--ingest`, a scanner secret at the file and line of a native secret finding, or a scanner misconfiguration at the file and line of a native rule finding, was reported twice.
+  The scanner finding is now dropped, the native finding lists the tool in `metadata.corroborated_by`, the dropped finding is counted in the `duplicates` of its entry in the report's `ingest` list, and an `ingest.duplicate` info diagnostic names it in the graph diagnostics.
+  Attack path hops and findings that referred to the dropped finding now refer to the native one, so no `enabled_by` entry names a finding the report no longer holds.
+  Vulnerabilities have no native counterpart and are never dropped.
+  The match is by file and line only, so a scanner misconfiguration on the first line of a resource is dropped whenever ThreatCode has a rule finding on that resource.
+- **A removed-rule warning for user rule files.**
+  An ignore entry that names a rule listed in the `deprecated_ids` of a rule file passed with `--rules` now gets the "removed or renamed" warning, as it already did for the built-in rule files.
+- **Rule findings carry their rule's confidence** (definitive 1.0, heuristic 0.7, absence 0.5) **and root cause.**
+  Before, every finding reported confidence 1.0 and no finding was grouped by root cause, so the SARIF precision of a heuristic or absence rule was always high.
+- **A Dockerfile word or a Helm string of several megabytes** no longer takes memory in proportion to 150 bytes per character.
+  One five megabyte word peaked at 1.5 GB and now peaks at 69 MB, and the findings are identical.
+
+#### Input errors and parsing
+
+- **A file that fails to parse is an input error wherever it sits.**
+  A Terraform file that could not be parsed exited 2 when named on the command line and 0 when it sat in a directory next to a file that parsed, so `threatcode scan infra/` could report 227 failed files and still pass.
+  Both cases list the failure under the coverage errors once, add "incomplete: N input errors" to the closing line, and exit 2.
+- **A truncated plan fails the scan.**
+  A `plan.json`, `tfplan.json`, `*.tfplan.json` or `plan-*.json` that is not valid JSON, and any JSON or YAML file whose first lines read as a Terraform plan, a CloudFormation template or a Kubernetes manifest, is a parse failure, so a half-written `terraform show -json` in CI exits 2.
+  Template delimiters (`{{ .Values.x }}`) and files that say nothing about infrastructure still count as not infrastructure.
+- A directory whose only resource file fails to parse reports that failure, and "1 input was parsed" appears only when a scan finds no resources and nothing failed.
+- **A Rain module says what it is.**
+  A CloudFormation resource of type `!Rain::Module <path>` reads "Rain module not expanded (run rain pkg to expand it)" and marks the template incomplete, where it was skipped with "Type must be a string, not a dict".
+- **Valid Terraform that python-hcl2 rejected now parses.**
+  python-hcl2 4.x rejected an object element whose value is an operator expression, a conditional that breaks its line before `?` inside nested parentheses, and a `\r\n` inside a block comment; 8.x rejected a traversal that continues on the next line.
+  A file that fails is retried with its layout normalized, and if the retry fails too the error names the line of the original text and, under 4.x, the command that upgrades python-hcl2.
+  On cloud-foundation-fabric under 4.3.5, 90 failing files now parse, and 3026 resources with 29 findings became 5088 resources with 41 findings.
+- **python-hcl2 4.x keeps the parentheses of a grouped expression.**
+  4.x returns `a && (b || c)` as `a && b || c`, which changes what a `count` or a condition evaluates to; terraform-aws-vpc modelled 1758 resources under 4.x and 1686 under 8.x.
+  Grouping parentheses now travel through 4.x as a marker call, and 4.x and 8.x agree on the nodes, properties, findings and gaps of cloud-foundation-fabric, terraform-aws-eks, terraform-aws-vpc and terraform-aws-eks-blueprints.
+  The dependency range stays `>=4.3,<9`.
+- Terraform text is parsed once per run.
+  The parser keeps the data of recent texts (8 million characters, oldest dropped first), so cloud-foundation-fabric takes 11 seconds where it took 27 and terraform-aws-vpc takes 1.7 where it took 5.8, with the same findings.
+- A Terraform plan, a CloudFormation template and a Kubernetes manifest are read from disk once, so a file that changes between two reads can no longer misalign line numbers.
+- **A variable default that switches a resource off no longer hides a missing companion.**
+  `aws_flow_log` with `count = var.enable ? 1 : 0` and `default = false` was kept as present, so `VPC_NO_FLOW_LOGS` never fired; terraform-aws-vpc now reports it for 10 VPCs.
+  A count of 0 or an empty `for_each` drops the resource wherever the value comes from.
+  In a followed module the default is the value and the drop gets an info note.
+  In the module you scan itself, a value from `-var`, `-var-file` or `TF_VAR_*` could replace the default, so the drop also produces one `hcl.default_disabled` warning per module and `--strict` fails on it; a value in `terraform.tfvars` or `*.auto.tfvars` settles the question.
+  A default that enables the resource keeps it and flags `count_from_default` in its meta.
+- **A Helm chart with an unvendored library dependency says why its workloads are missing.**
+  A Bitnami chart lists the `common` library chart as a dependency and a fresh checkout has no `charts/common`, so every `include "common.names.fullname"` rendered invalid YAML and the scan ended with "Verdict: no findings".
+  The gap now names the includes that no chart defines and says "dependency common is not vendored in charts/", with `helm dependency build` or installing helm as the fix, and the parse is marked `incomplete`.
+  A dependency present in `charts/` or turned off by its `condition` is not reported.
+- **Unresolved Helm names read as words:** `kubernetes_service.unresolved-namespace.unresolved-svc`, and `unresolved-svc-1` for a second unresolved document of the template.
+- A CloudFormation `AWS::WAFv2::RuleGroup` reads like the web ACL: `Rules` becomes `rule` and `VisibilityConfig` becomes the `visibility_config` block.
+
+#### Findings and attack paths
+
+- **One companion resource with a target the scan cannot resolve no longer silences findings across the whole scan.**
+  A `SecurityGroupIngress` with `GroupId: !Ref Param`, an `aws_security_group_rule` with `security_group_id = var.x` or an encryption configuration with `bucket = var.x` turned the facts of every possible parent Unknown, so `SG_UNRESTRICTED_INGRESS` and `S3_NO_ENCRYPTION` disappeared from every resource with no gap to say so.
+  On `aws-cloudformation-templates` that removed every `SG_*` finding; it now reports 76 `SG_UNRESTRICTED_INGRESS` and 29 `SG_WEB_PORT_OPEN_TO_WORLD`.
+  A world-open rule the scan can read still fires next to an unresolved rule resource, an unresolved companion makes facts Unknown only for the parents of its own input, and a `Ref` or `Fn::GetAtt` that names a parameter or an `Fn::ImportValue` can only name something outside its template, so it records no gap.
+  Each remaining case is a warning-level coverage gap, `enrich.unresolved_companion`, printed on stderr even with `--quiet`, listed in the report and counted by `--strict`.
+- **A CloudFormation `Ref` to a logical id of the same template now joins its resource.**
+  A standalone `AWS::EC2::SecurityGroupIngress` that pointed at a security group of its own template never joined it.
+  References resolve inside their own input, and the same unresolved expression on a parent and a companion links them in one input and one module.
+- **`SECRET_PRIVATE_KEY` needs a whole key.**
+  The rule matched the header alone, so a comment that names it was a critical finding: 111 of the secret findings across the Bitnami charts, and `threatcode scan bitnami/nginx` exited 1.
+  It now matches a header, a base64 body of at least 43 characters and a footer, in YAML literals, JSON strings, heredocs, one-line forms and encrypted or PGP blocks, and reports the line of the header.
+  A commented-out complete key is still a key.
+- **A shell variable or template code is no longer a hardcoded secret.**
+  A generic value made of shell expansions (`"$MONGODB_ROOT_PASSWORD"`) is where a secret is read from, and a generic match inside a Helm `{{ }}` action is template code.
+  A bcrypt hash, a literal next to an expansion and a literal outside any action are still reported.
+- **Kubernetes objects are no longer linked across alternate copies of an application.**
+  A repository with raw manifests, a Kustomize base, a rendered release and a Helm chart defines the same Service and Deployment four times, and `microservices-demo` showed 16 `frontend-external` boundary findings where 4 exist.
+  Two inputs that define the same kind, namespace and name are alternates and nothing links across them; a name resolves to the copy in its own input, else to a single copy in a non-alternate input.
+- **An attack path through CloudFront to a bucket read with an access control is no longer raised.**
+  A bucket read through `origin_access_control_id` or an origin access identity is reached only by the distribution, so the edge, the high boundary finding on it and the severity raise it caused are gone.
+  A bucket that is also public keeps its own `internet -> bucket` edge, and an origin with no access control is still an edge.
+- **A `*` resource in an IAM statement reaches the nodes of the role's own input only,** where it reached every bucket of the other 400 templates of a repository.
+  An ARN with a literal part (`arn:aws:s3:::acme-logs-*`) still names its targets in any input.
+- **The last hop of an attack path is enabled only by a finding that gives access to the store.**
+  `S3_NO_ENCRYPTION` (low) was named as what made a route to a bucket an attack path and `RDS_NO_ENCRYPTION` raised a path to a database by two levels.
+  An exposure, a credential in the code, a scanner finding and a weakness of authentication or privilege still enable it, and the hops before the target are unchanged.
+- **The attack path rationale shows the severity the report lists:** `(low, raised to medium)` when context changed it, where it said `(medium)` for a finding the report lists as low.
+- **A companion's value is no longer erased by the computed marker of the inline setting.**
+  A real plan prints the deprecated inline settings of an `aws_s3_bucket` as unknown, which beat the companion in the merge, so a bucket with an AES256, suspended-versioning or public-read-ACL resource never reported `S3_NO_ENCRYPTION`, `S3_NO_VERSIONING` or `S3_PUBLIC_ACCESS`.
+  The companion's value stands, queue, topic and key policies follow the same rule, and an empty `logging` list is no longer read as logging enabled.
+
+#### Reports and the command line
+
+- **The header names what was scanned in every format:** `ThreatCode scan of examples/aws-webapp` rather than `.`, in the JSON `input_file`, the Markdown `Input` line, the SVG title, the Navigator description and the error of an empty directory.
+- **The README and the getting-started page ran the first command only from a clone.**
+  `examples/` is not in the pip package, so `threatcode scan examples/aws-webapp` failed after the documented install; both pages now clone the repository first, and a test fails when the first demo scan comes before the clone.
+- **Six pages described attack paths as outside suppressions and baselines,** which stopped being true; they now describe what `--write-baseline`, `--baseline` and `.threatcodeignore` do with paths, and a test baselines the demo stack and checks the exit code both ways.
+- **A scan of paths on different Windows drives works.**
+  `threatcode scan C:\app D:\infra` used to stop with "the paths are on different drives".
+  The scan root is now the current directory and paths under it are relative to it.
+  A path on another drive is named by the drive and its place under the inputs on that drive (`D/net/main.tf`), never by an absolute path, so two files of one name stay apart in SARIF and the fingerprints do not change with the checkout.
+  SARIF and Bitbucket still say such a file is outside the repository root (`AnalysisResult.other_drives`).
+- **On Windows, SARIF and Bitbucket locations keep their directory.**
+  A path with a drive letter was taken for one made on another machine and cut to its file name, so every location read `main.tf`; it is now made relative to the repository like any other path.
+- **Source paths use forward slashes on Windows** in resources, parser outputs and diagnostics, so the library and the golden recordings no longer carry `D:\a\repo\main.tf`.
+- **A rule path in a config that starts at a root (`/rules/a.yml`) is used as written on Windows** instead of being joined to the config directory.
+- **A Helm chart with CRLF line endings renders as it does with LF.**
+  A chart checked out on Windows with `core.autocrlf` carried its carriage returns into the rendered text and the placeholder tokens; the built-in renderer now reads chart files with `\r\n` as `\n`.
+- **`-o` and the generated files are written with LF on Windows,** where text mode wrote CRLF, so a report has the same bytes on every platform.
+  A `.gitattributes` file makes a Windows checkout use LF for the fixtures too.
+- **The generated options table listed `--version` twice,** and a test fails when any option table repeats an option.
+- **The `allow_local_network` error names all three allowed providers.**
+- **The pre-commit example pinned `v0.9.1`, a release that predates the hook;** it and the CI page say `main` until the first release of this line is tagged.
+- **`--fail-on none -f bitbucket` is reported PASSED,** and the duplicate-id warning of `threatcode.scan()` also runs on the command line.
+
+#### Build, packaging and tests
+
+- **`make lint` and CI checked only `src/` and `tests/`;** both run `ruff check .` and `ruff format --check .` now.
+- **`make clean` left `src/threatcode.egg-info` behind.**
+- **The source distribution could not run its tests.**
+  A new `MANIFEST.in` ships the tests with their fixtures and the documentation, examples and scripts they read, and the CI package job checks the archive; the suite expects a git checkout, so run `git init` in an unpacked sdist first.
+- **`tomli` is a development dependency;** the package never reads TOML, but it was installed for every Python 3.10 user.
+- **`scripts/check_golden_scope.py` called a deleted recording out of scope** when its globs were given unquoted, because the shell expanded them; its help and `CONTRIBUTING.md` say to quote them.
+- **Fixture paths in tests no longer depend on the working directory** (the Dockerfile parser and rule tests, and the Kubernetes parser tests).
+- **The test suite passes on Windows.**
+  The hostile-input harness read the memory of its child process with the Unix-only `resource` module, parametrized tests used strings of 200,000 characters as their ids (pytest keeps the id of the running test in an environment variable, which Windows limits to 32,767 characters, and a test fails if any id passes 1,000), and some tests wrote POSIX paths and file names that Windows does not accept.
+- **A permanently skipped test is gone,** and a test fails if an `expected.yml` entry is marked pending.
+
+### Security
+
+- **The image scanner was removed,** which closes a host file deletion through layer whiteouts and symlink chains.
+- **Deeply nested YAML is a parse error on every platform:** flow collections and indented block collections past 256 levels are refused before the loader recurses, so a crafted file can no longer overflow the native stack, which on Windows crashed the scan.
+- **A scanned repository cannot widen its own trust:** an auto-discovered config can no longer set `fail_on`, load rules, redirect the model client, weaken redaction or raise the graph limits, and the CI notice recommends keeping the ignore file outside the tree.
+- **The model request is pseudonymous, allowlisted and redacted.**
+  Resources are opaque handles, every property outside a per-type allowlist is dropped, keys are matched by substring and values by secret shape, `redaction.fields` now works, redaction fails closed past 10000 values, and the `hash` strategy is a keyed HMAC.
+  `--dry-run` prints the exact request without opening a connection, and a request over the limit is refused, never cut.
+- **The model's reply is validated item by item,** cleaned of links, code blocks and shell runs, attributed to a resource of the scan or quarantined, and kept out of the gate.
+- **Model clients refuse a redirect to another scheme, host or port,** so a key and a request are never forwarded, and retry only on 429 and 5xx with a bound.
+- **Secret previews never contain secret characters:** a preview is `[REDACTED <rule id> len=<n>]`, ids and fingerprints never derive from the value, MCP secrets are stored as labels only and redacted in place in launch arguments, and scanner secrets are never copied.
+- **Files are read only through discovery,** the secret scanner opens them with `O_NOFOLLOW` and checks them with `fstat`, and the walker never follows a symlink out of the tree or opens a pipe.
+- **Evaluation of Terraform, CloudFormation and Helm input is bounded** in string size, collection size, nesting, expansion and total work, and the Helm fallback is a linear evaluator that took quadratic time and 14 seconds on 80 KB of unterminated actions before.
+- **Output cannot inject:** Markdown, Mermaid labels, SVG ids and SARIF URIs are escaped for where they are shown.
+- **The GitHub Action** passes inputs through the environment, never through `${{ }}` in a script, shows stderr between `::stop-commands::` markers, and validates the `version` input.
+- **The dry-run payload contains no AWS account id or region.**
+  The secret rules ran before the ARN pattern and matched the resource part of a Secrets Manager or SSM ARN, which left `arn:aws:secretsmanager:us-east-1:111122223333:secret:REDACTED_secret_2` in the request.
+  An ARN is now replaced whole before the secret rules run, and a test scans the payload for any 12 digit account id.
+- **Names from the scanned input are printed as visible escapes (`\x1b`), never as terminal control sequences,** in the path, verdict and coverage lines as in the table, and a test drives the whole report and stderr with an escape and a bell in a server key, a file name and an attack path.
+
+### Internal
+
+- **Golden recordings that changed, and why.**
+  `real_shapes/helm/platform` loses `K8S_RBAC_SECRETS_READ` on a Role whose only rule lists its Secrets in `resourceNames`.
+  The four http MCP recordings (`mcp/clients/mcp_config.json`, `mcp/gemini/settings.json`, `mcp/vulnerable/.mcp.json` and `real_shapes/mcp/desktop/claude_desktop_config.json`) move one boundary threat from spoofing to information disclosure, because the finding is about cleartext transport and not a missing credential; severity stays high.
+  `realistic/10_aws_gaming_backend.json` loses the edge from the CDN to the `game_assets` bucket, the critical attack path through it and the boundary finding on the edge, because the distribution reads the bucket through an origin access identity.
+  In `realistic/01_aws_ecommerce_platform.json` the two attack paths to the `sessions` database go from critical to high, because `RDS_NO_ENCRYPTION` no longer enables the last hop and the worst enabler is `EC2_IMDSV1` (medium, raised to high).
+  No other recording moved: formatter, command line, line number, title and enabler changes are checked by their own tests.
+- `enrich.unresolved_companion` is a new diagnostic code at warning level.
+  `InfraGraph.node_units` maps each node id to the label of the input it came from, `CompanionSpec.additive` marks a companion whose keys are lists it can only add to, and `EnrichContext` gains `peers`, `supplied` and `expression_hits`.
+- `SecretRule` has `multiline` and `verify`, `SecretScanner.scan_text` takes `templated`, and `BOUNDARY_TECHNIQUES` and `BOUNDARY_TACTICS` are removed from `threatcode.engine.mitre`.
+- `Rule.properties_read` and `loader.condition_properties` return the top-level properties a rule condition reads, and the Kubernetes parser records `meta['lines']` for each object, a map from those properties to the line of the manifest key they come from.
+- `ThreatReport.duplicate_ids()` returns the ids that more than one threat carries, and `threatcode.scan()` and `analyze()` log a warning when it is not empty.
+- `formatters/terminal_layout.py` (wrapping primitives, `columns()`, `wrap_path()` and the `TIE` that joins two words across a wrap), `formatters/terminal_coverage.py` (what to list of gaps and errors), `formatters/terminal_table.py` (the findings table) and `formatters/terminal_verdict.py` (the Helm-aware verdict) are pure and tested with hypothesis properties: no line is wider than the width and no character is lost.
+  `formatters/_utils.py` gains `verdict_items`, `rule_label`, `set_aside_phrase` and `join_words`, and a verdict is built from fixed words, so a target kind or a zone the tables do not know is never echoed.
+- `formatters/diagram_labels.py` is the one place that says an edge in words, shortens an address and lists the findings that enable each hop, for the diagram, the Mermaid charts and the Markdown report.
+  `ordered_attack_paths` there is the one order that numbers attack paths, and the terminal report and SARIF sort with the same key.
+  The diagram's `NODE_W` is 176 (it was 160).
+- `tests/test_meta.py` fails the build when `__version__` is a number that `CHANGELOG.md` already released while it still has unreleased changes, when a test opens `Path("tests/...")` relative to the working directory, and when a function, method or class in `src` is never referenced; the last two keep a list of known offenders, so a new one fails and a fixed one has to leave the list.
+- The engine tests re-raise an exception from a built-in rule instead of recording it in `rule_errors`, and the graph and recording tests render Helm charts with the built-in renderer whether or not `helm` is installed.
+- The generated blocks in `README.md`, `docs/getting-started.md` and the example READMEs embed the text report, the Navigator sample in `docs/mitre-attack.md` and the format list in `docs/cicd.md` come from the code, and `python scripts/gen_docs_counts.py --write` regenerates them.
+- `python-hcl2` stays `>=4.3,<9`: the 4.x reading is compensated in the adapter and CI tests both ends.
+
+### Known limitations
+
+- Azure and GCP resources have rule findings but no topology, exposure or attack paths.
+- The report does not yet list which ignore entries were applied; matched, unmatched and expired entries reach stderr as notices.
+- Terraform modules from a registry or Git are not downloaded; they are reported as coverage gaps.
+- CloudFormation nested stacks and transforms other than SAM are not expanded.
+- The package is not on PyPI; install from the Git URL until the release checklist in `docs/releasing.md` is done.
 
 ## [0.9.1] - 2026-10-03
 
@@ -286,20 +694,20 @@
 - **Docker** (+5 rules): COPY --chown, ADD from URL, apt cleanup, digest pinning, minimal base images
 
 #### OS Advisory Sources (2 → 5 families)
-- **Ubuntu OVAL** — advisories for 18.04 (Bionic), 20.04 (Focal), 22.04 (Jammy), 24.04 (Noble) via OVAL XML
-- **Amazon Linux ALAS** — advisories for AL2 and AL2023 via ALAS RSS feeds
-- **RHEL CVE API** — advisories for RHEL 8 and 9 via Red Hat Security Data API with exponential backoff
+- **Ubuntu OVAL** - advisories for 18.04 (Bionic), 20.04 (Focal), 22.04 (Jammy), 24.04 (Noble) via OVAL XML
+- **Amazon Linux ALAS** - advisories for AL2 and AL2023 via ALAS RSS feeds
+- **RHEL CVE API** - advisories for RHEL 8 and 9 via Red Hat Security Data API with exponential backoff
 
 #### New Lockfile Parsers (10 → 13 formats)
-- **`mix.lock`** (Elixir/Hex) — regex-based parser for Hex dependencies
-- **`pubspec.lock`** (Dart/Pub) — YAML-based parser for Pub dependencies
-- **`conan.lock`** (C++/Conan) — JSON-based parser for Conan v2 lockfiles
+- **`mix.lock`** (Elixir/Hex) - regex-based parser for Hex dependencies
+- **`pubspec.lock`** (Dart/Pub) - YAML-based parser for Pub dependencies
+- **`conan.lock`** (C++/Conan) - JSON-based parser for Conan v2 lockfiles
 - Added `Hex` and `Pub` ecosystems to OSV database update
 
 #### Helm Chart Scanning
-- **`HelmParser`** — renders Helm charts to Kubernetes YAML via `helm template` CLI or raw template fallback
-- **Parser registry** — Helm chart detection via `Chart.yaml` at priority 8
-- **Filesystem scanner** — automatic Helm chart discovery and misconfig scanning
+- **`HelmParser`** - renders Helm charts to Kubernetes YAML via `helm template` CLI or raw template fallback
+- **Parser registry** - Helm chart detection via `Chart.yaml` at priority 8
+- **Filesystem scanner** - automatic Helm chart discovery and misconfig scanning
 - Test fixtures: sample insecure Helm chart with privileged deployment
 
 ### Changed
@@ -313,14 +721,14 @@
 ## [0.8.0] - 2026-03-07
 
 ### Added
-- **`threatcode fs <path>`** — Filesystem scanner command. Walks a directory tree, discovers lockfiles, IaC files (Terraform, CloudFormation, Dockerfile, Kubernetes), and runs vuln, secret, misconfig, and license scanners against discovered files.
-- **`threatcode repo <url>`** — Repository scanner command. Shallow-clones a Git repo (HTTPS/SSH) into a temp directory and runs the filesystem scanner. Supports `--branch` flag.
-- **`.threatcodeignore` support** — Suppress findings by CVE ID, rule ID, or secret rule ID. Optional `exp:YYYY-MM-DD` expiration dates. Loaded automatically from the scan directory or via `--ignorefile` flag.
-- **`scan_filesystem()` public API** — Programmatic filesystem scanning with ignore support.
-- **`scan_repository()` public API** — Programmatic repository scanning.
-- **`threatcode.ignore` module** — Parser for `.threatcodeignore` files with expiration date support.
-- **`threatcode.scanner.fs` module** — Core filesystem walking and multi-scanner orchestration.
-- **`threatcode.scanner.repo` module** — Git clone + filesystem scan delegation.
+- **`threatcode fs <path>`** - Filesystem scanner command. Walks a directory tree, discovers lockfiles, IaC files (Terraform, CloudFormation, Dockerfile, Kubernetes), and runs vuln, secret, misconfig, and license scanners against discovered files.
+- **`threatcode repo <url>`** - Repository scanner command. Shallow-clones a Git repo (HTTPS/SSH) into a temp directory and runs the filesystem scanner. Supports `--branch` flag.
+- **`.threatcodeignore` support** - Suppress findings by CVE ID, rule ID, or secret rule ID. Optional `exp:YYYY-MM-DD` expiration dates. Loaded automatically from the scan directory or via `--ignorefile` flag.
+- **`scan_filesystem()` public API** - Programmatic filesystem scanning with ignore support.
+- **`scan_repository()` public API** - Programmatic repository scanning.
+- **`threatcode.ignore` module** - Parser for `.threatcodeignore` files with expiration date support.
+- **`threatcode.scanner.fs` module** - Core filesystem walking and multi-scanner orchestration.
+- **`threatcode.scanner.repo` module** - Git clone + filesystem scan delegation.
 
 ### Changed
 - Version bump from 0.7.2 to 0.8.0 (new feature: filesystem and repository scanning).
@@ -375,14 +783,14 @@
 
 ### Added
 - **Container image scanning**: `threatcode image <ref>` pulls OCI images from any registry and scans for OS package vulnerabilities, application dependency vulnerabilities, secrets, and configuration misconfigurations
-- **Image reference parser**: Full Docker reference grammar — bare names, user/repo, custom registries, digest pins, multi-component paths (e.g. `gcr.io/project/repo/img:tag`)
+- **Image reference parser**: Full Docker reference grammar - bare names, user/repo, custom registries, digest pins, multi-component paths (e.g. `gcr.io/project/repo/img:tag`)
 - **Registry client**: Docker Registry HTTP API V2 with bearer token auth, credential store (`~/.docker/config.json`), manifest list platform selection, SHA-256 digest verification; supports Docker Hub, GHCR, GCR, ECR, ACR, and any OCI-compliant registry
 - **Layer extractor**: Downloads and merges OCI image layers with correct whiteout semantics (`.wh.` regular and `.wh..wh..opq` opaque whiteouts); path traversal protection; 2 GB/layer and 10 GB/image size limits
-- **OS detection**: Reads `/etc/os-release`, `/etc/alpine-release`, `/etc/debian_version`, `/etc/redhat-release`, `/etc/lsb-release` — detects Alpine, Debian, Ubuntu, RHEL, CentOS, Rocky, AlmaLinux, Amazon Linux, Fedora, SUSE, Arch, Wolfi, Chainguard, and more
+- **OS detection**: Reads `/etc/os-release`, `/etc/alpine-release`, `/etc/debian_version`, `/etc/redhat-release`, `/etc/lsb-release` - detects Alpine, Debian, Ubuntu, RHEL, CentOS, Rocky, AlmaLinux, Amazon Linux, Fedora, SUSE, Arch, Wolfi, Chainguard, and more
 - **OS package parsers**: APK (`/lib/apk/db/installed`), DPKG (`/var/lib/dpkg/status` + `/var/lib/dpkg/status.d/*` for distroless), RPM (SQLite `rpmdb.sqlite` + BerkeleyDB Hash `Packages` with full binary header parser)
 - **OS vulnerability database**: Extended `VulnDB` with `os_vulnerabilities` table; `OSAdvisoryDownloader` fetches Alpine SecDB and Debian Security Tracker data; `threatcode db update --os` downloads OS advisory data
 - **Application dependency detection in images**: Finds and parses lockfiles inside images (all 10 formats); also scans Python `site-packages` METADATA for pip-installed packages
-- **Image configuration checks**: `IMG_ROOT_USER`, `IMG_NO_HEALTHCHECK`, `IMG_SECRET_IN_ENV`, `IMG_PRIVILEGED_PORT`, `IMG_NO_MAINTAINER` — checks OCI image config for security best-practice violations
+- **Image configuration checks**: `IMG_ROOT_USER`, `IMG_NO_HEALTHCHECK`, `IMG_SECRET_IN_ENV`, `IMG_PRIVILEGED_PORT`, `IMG_NO_MAINTAINER` - checks OCI image config for security best-practice violations
 - **`threatcode image` CLI command**: `--format` (json/sarif/table), `--severity`, `--ignore-unfixed`, `--platform`, `--scanners vuln,secret,misconfig`, `--insecure`; table output matches standard security scanner format
 - **`scan_image()` public API**: Pull and scan any image reference, returns structured dict with OS info, vulnerabilities, secrets, misconfigs
 
@@ -396,7 +804,7 @@
 ### Added
 
 #### Multi-Scanner Architecture
-- **Unified finding model**: New `FindingType` enum and `SecretFinding`, `VulnerabilityFinding`, `LicenseFinding` dataclasses in `models/finding.py` — extensible foundation for non-STRIDE findings alongside existing threat model
+- **Unified finding model**: New `FindingType` enum and `SecretFinding`, `VulnerabilityFinding`, `LicenseFinding` dataclasses in `models/finding.py` - extensible foundation for non-STRIDE findings alongside existing threat model
 - **`ScanReport`** wrapper: Aggregates `ThreatReport` + secret/vuln/license findings into a single report with unified `to_dict()` and `summary`
 - **`--scanners` CLI flag**: `threatcode scan <path> --scanners misconfig,secret,vuln,license` runs multiple scanners in one pass; default `misconfig` preserves backward compatibility
 - **Public API**: New `scan_secrets()`, `scan_vulnerabilities()`, and `scan_all()` functions in the top-level `threatcode` module
@@ -415,7 +823,7 @@
 - **`threatcode secret` CLI command**: Recursive file scanning with `--format` and `--output` options
 
 #### Vulnerability Scanning
-- **Lockfile parser**: 10 lockfile formats — `package-lock.json` (v1/v2/v3), `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt`, `Pipfile.lock`, `poetry.lock`, `go.sum`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`
+- **Lockfile parser**: 10 lockfile formats - `package-lock.json` (v1/v2/v3), `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt`, `Pipfile.lock`, `poetry.lock`, `go.sum`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`
 - **Vulnerability scanner**: SQLite-backed offline database with version comparison (semver, PEP 440, generic) and range-based matching
 - **`threatcode vuln` CLI command**: Scan lockfiles with `--ignore-unfixed` flag
 - **`threatcode db` CLI command group**: `db status` for database info, `db update` to download OSV bulk data for npm, PyPI, Go, crates.io, RubyGems, and Packagist
@@ -446,7 +854,7 @@
 ### Added
 - **Attack path visualization**: New "Attack Paths" section between the diagram and threat table traces exploitable routes from internet-facing entry points (INTERNET/DMZ zones) through to critical backend assets (DATA/MANAGEMENT zones), showing step-by-step how compromise propagates
 - **Attack path edge overlays**: Numbered dark-red circle markers on graph edges that are part of attack paths, linking the diagram to the attack path chains below
-- **Expanded threat table**: Two new columns — "Description" (truncated to 60 chars, full in tooltip) and "ATT&CK Technique" (MITRE technique ID + name from `TECHNIQUE_DB`)
+- **Expanded threat table**: Two new columns - "Description" (truncated to 60 chars, full in tooltip) and "ATT&CK Technique" (MITRE technique ID + name from `TECHNIQUE_DB`)
 - **Mitigation in tooltips**: Threat table row tooltips now include `Mitigation:` text when present on the threat
 - **Attack path arrow marker**: New `arrow-attack-path` SVG marker definition and `.attack-path-marker` CSS rule
 - 14 new diagram tests: `TestAttackPaths` (7 tests covering section presence/absence, node names, max limit, min 2 threatened nodes, edge markers, valid XML) and `TestExpandedThreatTable` (6 tests covering description column, truncation, ATT&CK technique with name, unknown ID fallback, empty techniques dash, mitigation in tooltip) plus 1 CSS test
@@ -462,7 +870,7 @@
 ### Added
 - **SVG diagram overhaul**: Complete rewrite of `--format diagram` output to be a self-contained, understandable document
 - **Node tooltips**: Native browser tooltips (`<title>`) on every node showing full resource ID, zone, category, and all threats with severity/STRIDE details
-- **Edge tooltips**: All edges now have tooltips — boundary crossings explain the trust boundary, others show the edge type and endpoints
+- **Edge tooltips**: All edges now have tooltips - boundary crossings explain the trust boundary, others show the edge type and endpoints
 - **Boundary edge labels**: Trust boundary crossing edges display a `ZONE -> ZONE` label at their midpoint with a contrasting background
 - **Summary bar**: Severity breakdown bar below the header with color-coded pills showing threat counts per severity and total STRIDE category count
 - **Threat detail table**: Full SVG table below the diagram listing every threat sorted by severity, showing resource, title, STRIDE category, and source with alternating row backgrounds
@@ -470,7 +878,7 @@
 - **3-column legend**: Overhauled legend with mini SVG shapes (rounded rect, cylinder, diamond, double-rect), actual line samples for each edge type, and severity badge explanations
 
 ### Changed
-- **Node labels**: Top line now shows full resource type (e.g., `aws_s3_bucket`), center shows short name (e.g., `data`) in bold — replaces cryptic category-only label
+- **Node labels**: Top line now shows full resource type (e.g., `aws_s3_bucket`), center shows short name (e.g., `data`) in bold - replaces cryptic category-only label
 - **Node width**: Widened from 130px to 160px to fit longer resource type labels
 - **Legend height**: Expanded from 56px to 140px for proper 3-column layout with real shapes
 - **Layout computation**: Canvas height now accounts for summary bar, threat table, and expanded legend
@@ -481,9 +889,9 @@
 ## [0.4.3] - 2026-03-02
 
 ### Security
-- **Action command injection**: Composite action (`action.yml`) now uses environment variables instead of direct `${{ inputs.* }}` interpolation in shell — prevents shell injection via crafted input values
+- **Action command injection**: Composite action (`action.yml`) now uses environment variables instead of direct `${{ inputs.* }}` interpolation in shell - prevents shell injection via crafted input values
 - **Action SHA pinning**: Pinned `setup-python` and `codeql-action/upload-sarif` to SHA hashes in composite action
-- **SSRF 0.0.0.0 blocking**: `_validate_base_url()` now checks `is_unspecified` — blocks the unspecified address (`0.0.0.0`)
+- **SSRF 0.0.0.0 blocking**: `_validate_base_url()` now checks `is_unspecified` - blocks the unspecified address (`0.0.0.0`)
 - **SSRF port fallback**: DNS resolution uses port 80 for `http://` URLs (was incorrectly defaulting to 443)
 - **Response size limit**: OpenAI-compatible client caps response body at 10 MB to prevent memory exhaustion
 - **Bidi character stripping**: `_sanitize_for_prompt()` removes Unicode bidirectional override characters (U+200E–U+202E, U+2066–U+2069)
@@ -491,9 +899,9 @@
 - **Redactor sensitive value recursion**: Nested dicts/lists under sensitive keys now fully redacted (previously only top-level dict values were replaced)
 
 ### Fixed
-- **LLM failure resilience**: `LLMError` from LLM analysis no longer propagates — rule-based results are preserved with a logged warning
+- **LLM failure resilience**: `LLMError` from LLM analysis no longer propagates - rule-based results are preserved with a logged warning
 - **Edge dedup ordering**: Edge dedup key is now committed only after confirming the edge passes the limit check
-- **Confidence type guard**: `Threat.confidence` validates type before clamping — non-numeric values default to 1.0
+- **Confidence type guard**: `Threat.confidence` validates type before clamping - non-numeric values default to 1.0
 - **Severity ValueError in public API**: `scan()`/`analyze()` now convert invalid `min_severity` to `ThreatCodeError` instead of leaking `ValueError`
 - **subnet_id merge**: `subnet_id` is now merged into `subnet_ids` list instead of clobbering it
 - **Type index cleanup**: Duplicate resource addresses properly remove old entries from `_type_index`
@@ -511,10 +919,10 @@
 ### Fixed
 - **Config explicit path**: `--config` pointing to nonexistent file now raises `ConfigError` instead of silently falling through to auto-discovery
 - **CLI unknown provider**: Unknown LLM provider now warns and falls back to rules-only instead of silently returning None
-- **Public API DRY**: Extracted shared `_run_pipeline()` helper — `scan()` and `analyze()` no longer duplicate 90% of their code
-- **Parser truthiness bug**: `parsed_data or content` replaced with `parsed_data if parsed_data is not None` — empty dicts no longer skipped
+- **Public API DRY**: Extracted shared `_run_pipeline()` helper - `scan()` and `analyze()` no longer duplicate 90% of their code
+- **Parser truthiness bug**: `parsed_data or content` replaced with `parsed_data if parsed_data is not None` - empty dicts no longer skipped
 - **Swallowed exceptions**: Parser registry now logs `DEBUG` messages when parsers fail instead of silently swallowing
-- **SARIF ruleIndex**: Each result now references the correct `ruleIndex` instead of hardcoded `0` — fixes GitHub Code Scanning misattribution
+- **SARIF ruleIndex**: Each result now references the correct `ruleIndex` instead of hardcoded `0` - fixes GitHub Code Scanning misattribution
 - **Edge deduplication**: Infrastructure graph now deduplicates edges by (source, target, type) tuple
 - **Subnet/SG false edges**: Subnet and security group inference now matches by reference ID, not blindly connecting ALL nodes of matching type
 - **Redactor iteration safety**: `_redact_string` collects all regex matches before mutating, fixing potential mid-iteration corruption
@@ -547,27 +955,27 @@
 ## [0.4.1] - 2026-03-02
 
 ### Fixed
-- CI `pip-audit --strict` failing because local editable package not found on PyPI — added `--skip-editable`
+- CI `pip-audit --strict` failing because local editable package not found on PyPI - added `--skip-editable`
 
 ## [0.4.0] - 2026-03-02
 
 ### Security
-- **SSRF protection rewrite**: `_validate_base_url()` now resolves hostnames via DNS and validates ALL resolved IPs using the `ipaddress` module — blocks loopback, private, link-local, reserved, and IPv4-mapped IPv6 addresses (A10-01..04)
+- **SSRF protection rewrite**: `_validate_base_url()` now resolves hostnames via DNS and validates ALL resolved IPs using the `ipaddress` module - blocks loopback, private, link-local, reserved, and IPv4-mapped IPv6 addresses (A10-01..04)
 - **Safe redirect handler**: OpenAI-compatible client uses `_SafeRedirectHandler` that re-validates redirect targets against SSRF checks
 - **HTTP key warning**: Warns when API key is sent over plain HTTP (A07-01)
 - **Config auto-discovery hardening**: Auto-discovered configs restricted to safe fields only (`min_severity`, `output_format`, `no_llm`, `dry_run`, `redaction`); security-sensitive fields stripped with warning (A01-01)
-- **API key in config warning**: Warns to stderr when `api_key` found in config file — recommends environment variable (A02-01)
+- **API key in config warning**: Warns to stderr when `api_key` found in config file - recommends environment variable (A02-01)
 - **CI config skip**: Home directory config search skipped when `CI` env var is set (A07-02)
 - **Prompt injection hardening**: Rule IDs sanitized before prompt inclusion; graph data wrapped in XML-style delimiters; system prompt reduced architecture exposure (LLM01-01, LLM01-02, LLM07-01)
 - **Redaction improvements**: Added `name`, `module`, `provider`, `source_location` to sensitive keys; capped mapping at 10,000 entries; improved AWS account ID regex to require context (LLM02-01, LLM02-02, LLM10-07)
 - **MITRE validation**: LLM technique/tactic IDs validated against known databases, not just prefix format; rule loader also validates against TECHNIQUE_DB (LLM05-03, LLM09-01)
-- **LLM resource validation**: Resource addresses from LLM output validated against graph — unknown addresses capped at 0.5 confidence (LLM09-02)
+- **LLM resource validation**: Resource addresses from LLM output validated against graph - unknown addresses capped at 0.5 confidence (LLM09-02)
 - **Structured security logging**: Analysis pipeline logs start/completion with resource count, rule count, LLM status (A09-01)
 - **Rule loader**: Blocks symlinks in extra rule paths; rejects rule files over 1 MB; logs SHA-256 checksums of built-in rules (A01-03, A04-03, A08-01, LLM04-03)
 - **Graph limits**: MAX_NODES=10,000 (raises error), MAX_EDGES=50,000 (warns and skips) (LLM10-05, LLM10-06)
 - **CLI hardening**: Validates output path is not a directory; creates parent dirs; sanitizes filesystem paths in errors (A01-04, A05-01)
 - **Formatter sanitization**: Markdown/diff formatters escape `< > [ ] ( )` in LLM-sourced fields; SARIF formatter strips non-URI characters from resource addresses (LLM05-01, LLM05-02)
-- **DryRun logging**: Removed prompt content from DEBUG logs entirely — only lengths logged (A02-02, A09-02)
+- **DryRun logging**: Removed prompt content from DEBUG logs entirely - only lengths logged (A02-02, A09-02)
 - **Temperature parameter**: AnthropicLLMClient and OpenAICompatibleLLMClient accept and pass `temperature` parameter (LLM10-03)
 - **max_tokens validation**: Validates and clamps max_tokens to [1, 8192] range with warning (LLM10-04)
 - **CI hardening**: GitHub Actions pinned to SHA hashes; `pip-audit --strict` (A06-02, A08-03)
@@ -584,7 +992,7 @@
 
 ### Added
 - **SVG threat model diagram renderer**: `--format diagram` produces a purpose-built data flow diagram with trust zone swim lanes, DFD-standard node shapes (process, data store, data flow, external entity), bezier curve edges, threat severity badges, and a visual legend
-- **`analyze()` public API**: New function returning `AnalysisResult` with both the infrastructure graph and threat report — enables diagram rendering and topology analysis from the library API
+- **`analyze()` public API**: New function returning `AnalysisResult` with both the infrastructure graph and threat report - enables diagram rendering and topology analysis from the library API
 - **`AnalysisResult` model**: Dataclass wrapping `InfraGraph` + `ThreatReport` with `.to_dict()` and `.to_svg()` convenience methods
 - **12 diagram tests**: XML validity, viewBox, zone rendering, node shapes by STRIDE element type, edge rendering, boundary crossing highlighting, threat badges, header metadata, legend, empty graph, multi-service fixture
 
@@ -613,15 +1021,15 @@
 - **HCL test fixture**: `tests/fixtures/terraform/simple.tf` for Terraform HCL parser tests
 
 ### Changed
-- **IR edge inference optimized**: Type-indexed lookups replace O(n²) nested loops in containment and IAM inference — now O(n) per resource
+- **IR edge inference optimized**: Type-indexed lookups replace O(n²) nested loops in containment and IAM inference - now O(n) per resource
 - **Pre-sorted prefix matching**: `categorize_resource()` and `infer_trust_zone()` use pre-sorted prefix lists built at module load instead of sorting on every call
-- **IAM role matching improved**: Address-based match (`aws_iam_role.{name}`) tried first, falling back to name-based match — reduces false positives
+- **IAM role matching improved**: Address-based match (`aws_iam_role.{name}`) tried first, falling back to name-based match - reduces false positives
 - **Containment inference generified**: Registry-driven hints support `vpc_id→aws_vpc`, `vnet_id→azurerm_virtual_network`, `network_id→google_compute_network` out of the box, extensible via `register_containment_hint()`
-- **Parser detection refactored**: Hardcoded if-elif chain replaced with priority-sorted registry — fully backward compatible
+- **Parser detection refactored**: Hardcoded if-elif chain replaced with priority-sorted registry - fully backward compatible
 - **Validation constants consolidated**: STRIDE categories and severity levels defined once in `threatcode.constants`, imported by `models/threat.py`, `engine/llm/parser.py`, and `engine/rules/loader.py`
 
 ### Removed
-- **Dead code**: `ir/boundaries.py` (78 lines, never imported) — boundary analysis was already implemented in `engine/hybrid.py` and `ir/graph.py`
+- **Dead code**: `ir/boundaries.py` (78 lines, never imported) - boundary analysis was already implemented in `engine/hybrid.py` and `ir/graph.py`
 
 ### Fixed
 - IAM edge inference could miss role matches when Terraform address format differed from the `role` property value
@@ -637,21 +1045,21 @@
 ## [0.2.1] - 2026-02-28
 
 ### Security
-- **SSRF protection**: OpenAI-compatible LLM client validates `base_url` — blocks internal/loopback/private IP ranges and cloud metadata endpoints (169.254.169.254)
+- **SSRF protection**: OpenAI-compatible LLM client validates `base_url` - blocks internal/loopback/private IP ranges and cloud metadata endpoints (169.254.169.254)
 - **Recursion depth limits**: Rule matcher (max 10), Terraform module walker (max 50), and redactor (max 50) now cap recursion depth to prevent stack overflow from malicious inputs
-- **DryRunLLMClient no longer leaks prompt content** to stderr — only shows metadata (lengths); full content available at DEBUG log level only
+- **DryRunLLMClient no longer leaks prompt content** to stderr - only shows metadata (lengths); full content available at DEBUG log level only
 - **stride_category validation**: Threat dataclass validates STRIDE category values on construction, defaults unknown values to `information_disclosure`
 - **Expanded redaction**: Added 11 sensitive field names (secret, password, token, api_key, access_key, secret_key, connection_string, credentials, private_key, certificate)
 - **Config auto-discovery warning**: Logs warning when auto-discovered `.threatcode.yml` sets `llm.base_url`, recommending `--config` flag in CI
 - **Path traversal protection**: `extra_rule_paths` resolved to absolute paths and validated before loading
-- **Rule ID uniqueness**: Enforced across all loaded rules — duplicates now raise `RuleLoadError`
+- **Rule ID uniqueness**: Enforced across all loaded rules - duplicates now raise `RuleLoadError`
 - **MITRE ID validation**: Rule loader validates technique IDs match `T####(.###)?` and tactic IDs match `TA####`
 - **Anthropic client empty response guard**: Checks for empty `message.content` before indexing
 
 ## [0.2.0] - 2026-02-28
 
 ### Added
-- MITRE ATT&CK Cloud Matrix integration — all 19 rules mapped to ATT&CK technique IDs
+- MITRE ATT&CK Cloud Matrix integration - all 19 rules mapped to ATT&CK technique IDs
 - `mitre_techniques` and `mitre_tactics` fields on all Threat objects
 - ATT&CK Navigator layer export via `--format matrix` (loadable in Navigator web app)
 - MITRE technique tags in SARIF output (`mitre/T1530`, etc.)
@@ -677,9 +1085,9 @@
 - Parser rejects input files larger than 50 MB
 
 ### Fixed
-- EC2_NO_MONITORING rule condition had broken `any_of` nesting — never fired
-- EC2_UNENCRYPTED_EBS rule condition had broken `any_of` nesting — never fired
-- RDS_NO_ENCRYPTION rule condition had broken `any_of` nesting — never fired
+- EC2_NO_MONITORING rule condition had broken `any_of` nesting - never fired
+- EC2_UNENCRYPTED_EBS rule condition had broken `any_of` nesting - never fired
+- RDS_NO_ENCRYPTION rule condition had broken `any_of` nesting - never fired
 
 ### Removed
 - `jinja2` dependency (listed but never imported)
@@ -689,14 +1097,14 @@
 - All YAML loading uses yaml.safe_load() exclusively
 - No string interpolation of user input into shell commands
 - LLM responses parsed as JSON only, never executed
-- Regex patterns reviewed for ReDoS — all linear, no nested quantifiers
+- Regex patterns reviewed for ReDoS - all linear, no nested quantifiers
 - Prompt injection guard added to LLM system prompt
 - Added `pip-audit` to dev dependencies for vulnerability scanning
 
 ## [0.1.1] - 2026-02-28
 
 ### Changed
-- Rewrite README to lead with library API — ThreatCode is a Python library first, CLI second
+- Rewrite README to lead with library API - ThreatCode is a Python library first, CLI second
 - Position `scan()` as the primary interface, CLI as included convenience
 
 ## [0.1.0] - 2026-02-28

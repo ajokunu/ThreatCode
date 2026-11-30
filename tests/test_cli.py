@@ -1,229 +1,1036 @@
-"""Tests for threatcode.cli."""
+"""Tests for threatcode.cli: the exit-code matrix, options, output and error handling."""
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import re
+import shutil
 import socket
-from collections.abc import Callable
-from dataclasses import replace
+import subprocess
+import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-import click
 import pytest
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 
-from tests.test_formatters import agent_reports
-from threatcode.cli import (
-    EXIT_INCOMPLETE_SCAN,
-    _agent_summary_line,
-    _not_evaluated_line,
-    _scan_exit_code,
-    cli,
-)
-from threatcode.models.report import (
-    NotEvaluable,
-    NotEvaluableClass,
-    NotEvaluableKind,
-    NotEvaluableReason,
-    ThreatReport,
-)
-from threatcode.models.threat import Severity
+from threatcode import __version__
+from threatcode.cli import cli
+from threatcode.engine.rules.loader import load_builtin_rules
+from threatcode.exceptions import LLMError
+from threatcode.formatters import format_names, visible_format_names
 
 if TYPE_CHECKING:
     from tests.conftest import FakeLLMServer
 
+REPO_ROOT = Path(__file__).parent.parent
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
+SHAPES = FIXTURES_DIR / "input_shapes"
 K8S_FIXTURE = FIXTURES_DIR / "kubernetes" / "insecure_deployment.yml"
+SIMPLE_TF = FIXTURES_DIR / "terraform" / "simple_exposed.tf"
+SIMPLE_PLAN = FIXTURES_DIR / "terraform" / "simple_s3.plan.json"
+INSECURE_PLAN = FIXTURES_DIR / "terraform" / "multi_service_insecure.plan.json"
+WEBAPP_EXAMPLE = REPO_ROOT / "examples" / "aws-webapp"
+HYBRID_TF = FIXTURES_DIR / "realistic" / "05_hybrid_vpn_datacenter.tf"
+SECRETS_TREE = FIXTURES_DIR / "secrets" / "iac"
+GITLEAKS_SARIF = FIXTURES_DIR / "ingest" / "sarif-gitleaks.json"
+CHECKOV_SARIF = FIXTURES_DIR / "ingest" / "sarif-checkov.json"
+BUCKET = 'resource "aws_s3_bucket" "{name}" {{\n  bucket = "{name}"\n}}\n'
+EXPOSED = (
+    'resource "aws_lambda_function_url" "{name}" {{\n'
+    '  function_name      = "{name}"\n'
+    '  authorization_type = "NONE"\n'
+    "}}\n"
+)
+BAD_TF = 'resource "aws_s3_bucket" "broken" {\n  bucket = \n'
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+REMOVED_COMMANDS = ["image", "vuln", "db", "sbom", "license", "repo", "fs", "secret"]
 
 
-class TestScanCommand:
-    def test_scan_json_output(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "scan",
-                str(FIXTURES_DIR / "terraform" / "simple_s3.plan.json"),
-                "--no-llm",
-                "--format",
-                "json",
-            ],
+@pytest.fixture(autouse=True)
+def hermetic_environment(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No home config, no THREATCODE_* variables and no API key leak into a test."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name in (
+        "CI",
+        "NO_COLOR",
+        "SOURCE_DATE_EPOCH",
+        "THREATCODE_FAIL_ON",
+        "THREATCODE_MIN_SEVERITY",
+        "THREATCODE_FORMAT",
+        "THREATCODE_LLM",
+        "THREATCODE_DEBUG",
+        "ANTHROPIC_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def invoke(*args: str | Path, input: str | bytes | None = None, color: bool = False) -> Result:
+    return CliRunner().invoke(cli, [str(a) for a in args], input=input, color=color)
+
+
+def report_of(result: Result) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(result.stdout)
+    return data
+
+
+def write(root: Path, relative: str, text: str) -> Path:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def bucket(name: str) -> str:
+    return BUCKET.format(name=name)
+
+
+def exposed(name: str) -> str:
+    """A function URL with no authentication: the one high finding a gate test can rely on."""
+    return EXPOSED.format(name=name)
+
+
+class TestFindingProvenance:
+    """A finding says how sure its rule is and what has to change, as the rule declares it."""
+
+    CONFIDENCE = {"definitive": 1.0, "heuristic": 0.7, "absence": 0.5}
+
+    def test_a_rule_finding_carries_the_confidence_and_root_cause_of_its_rule(self) -> None:
+        rules = {rule.id: rule for rule in load_builtin_rules()}
+        data = report_of(invoke("scan", INSECURE_PLAN, "--no-timestamp"))
+        findings = [t for t in data["threats"] if t["source"] == "rule"]
+        assert findings
+        for finding in findings:
+            rule = rules[finding["rule_id"]]
+            assert finding["confidence"] == self.CONFIDENCE[rule.confidence], rule.id
+            assert finding.get("root_cause", "") == rule.root_cause, rule.id
+        # Not vacuous: the fixture trips rules of all three kinds and some that name a cause
+        assert {f["confidence"] for f in findings} == {1.0, 0.7, 0.5}
+        assert any(f.get("root_cause") for f in findings)
+
+    def test_absence_findings_are_the_least_certain_and_never_critical(self) -> None:
+        data = report_of(invoke("scan", INSECURE_PLAN))
+        rules = {rule.id: rule for rule in load_builtin_rules()}
+        absent = [
+            t
+            for t in data["threats"]
+            if rules.get(t["rule_id"], None) and rules[t["rule_id"]].confidence == "absence"
+        ]
+        assert absent
+        assert all(t["confidence"] == 0.5 for t in absent)
+        assert all(t["severity"] in ("medium", "low", "info") for t in absent)
+
+    def test_sarif_precision_follows_the_confidence(self) -> None:
+        """A rule is as precise as its least certain finding: 1.0 high, 0.7 medium, 0.5 low."""
+        report = report_of(invoke("scan", INSECURE_PLAN, "--no-timestamp"))
+        least: dict[str, float] = {}
+        for finding in report["threats"]:
+            if finding["source"] == "rule":
+                rule_id = finding["rule_id"]
+                least[rule_id] = min(finding["confidence"], least.get(rule_id, 1.0))
+        sarif = json.loads(invoke("scan", INSECURE_PLAN, "-f", "sarif").stdout)
+        precision = {
+            rule["id"]: rule["properties"]["precision"]
+            for rule in sarif["runs"][0]["tool"]["driver"]["rules"]
+        }
+        expected = {1.0: "high", 0.7: "medium", 0.5: "low"}
+        assert {precision[rule_id] for rule_id in least} == {"high", "medium", "low"}
+        for rule_id, confidence in least.items():
+            assert precision[rule_id] == expected[confidence], rule_id
+
+
+class TestScanFormats:
+    def test_json_output_is_the_v2_report(self) -> None:
+        result = invoke("scan", SIMPLE_PLAN, "-f", "json")
+        assert result.exit_code == 1
+        data = report_of(result)
+        assert data["schema_version"] == "2"
+        assert data["threats"]
+        assert set(data) >= {"attack_paths", "coverage", "summary", "total_threats"}
+
+    @pytest.mark.parametrize(
+        ("fmt", "needle"),
+        [
+            ("markdown", "ThreatCode Threat Model Report"),
+            ("sarif", '"version": "2.1.0"'),
+            ("bitbucket", '"report"'),
+            ("navigator", '"techniques"'),
+            ("diagram", "<svg"),
+            ("text", "ThreatCode scan of tests/fixtures/terraform/simple_s3.plan.json"),
+        ],
+    )
+    def test_every_format_renders(self, fmt: str, needle: str) -> None:
+        result = invoke("scan", SIMPLE_PLAN, "-f", fmt)
+        assert result.exit_code == 1, result.stderr
+        assert needle in result.stdout
+
+    def test_the_matrix_alias_still_renders_the_navigator_layer(self) -> None:
+        """``matrix`` is the old name of ``navigator``; it keeps working and says nothing new."""
+        old = invoke("scan", SIMPLE_PLAN, "-f", "matrix", "--no-timestamp")
+        new = invoke("scan", SIMPLE_PLAN, "-f", "navigator", "--no-timestamp")
+        assert old.exit_code == 1
+        assert new.exit_code == 1
+        assert old.stdout == new.stdout
+
+    def test_the_format_choices_come_from_the_registry(self) -> None:
+        scan_command = cli.commands["scan"]
+        choice = next(p for p in scan_command.params if p.name == "output_format").type
+        assert list(choice.choices) == visible_format_names()  # type: ignore[attr-defined]
+        # the deprecated alias is accepted but not advertised
+        assert "matrix" in format_names()
+        assert "matrix" not in choice.choices  # type: ignore[attr-defined]
+
+    def test_an_unknown_format_is_a_usage_error(self) -> None:
+        result = invoke("scan", SIMPLE_PLAN, "-f", "yaml")
+        assert result.exit_code == 2
+        assert "Invalid value for '--format'" in result.stderr
+
+    def test_hcl_file(self) -> None:
+        result = invoke("scan", SIMPLE_TF)
+        assert result.exit_code == 1
+        assert len(report_of(result)["threats"]) == 6
+
+
+class TestExitCodeMatrix:
+    @pytest.mark.parametrize(
+        ("fail_on", "expected"),
+        [("critical", 0), ("high", 1), ("medium", 1), ("low", 1), ("info", 1), ("none", 0)],
+    )
+    def test_findings_at_and_below_the_threshold(self, fail_on: str, expected: int) -> None:
+        # simple_exposed.tf: one high, three medium and two low findings, nothing critical
+        assert invoke("scan", SIMPLE_TF, "--fail-on", fail_on).exit_code == expected
+
+    def test_the_default_threshold_is_high(self) -> None:
+        # secure_deployment.yml has medium and low findings and nothing above
+        secure = FIXTURES_DIR / "kubernetes" / "secure_deployment.yml"
+        severities = {
+            t["severity"] for t in report_of(invoke("scan", secure, "--fail-on", "none"))["threats"]
+        }
+        assert severities == {"medium", "low"}
+        assert invoke("scan", secure).exit_code == 0
+        assert invoke("scan", secure, "--fail-on", "high").exit_code == 0
+        assert invoke("scan", secure, "--fail-on", "medium").exit_code == 1
+
+    def test_findings_below_the_gate_exit_zero(self) -> None:
+        """The hardened Dockerfile has a low finding; the default gate is high."""
+        result = invoke("scan", FIXTURES_DIR / "docker" / "secure.Dockerfile", "-f", "json")
+        assert result.exit_code == 0
+        summary = report_of(result)["summary"]
+        assert summary
+        assert set(summary) <= {"medium", "low", "info"}
+        assert "found 1 finding" in result.stderr
+
+    def test_a_parse_failure_exits_two_and_names_the_file(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", BAD_TF)
+        result = invoke("scan", tmp_path)
+        assert result.exit_code == 2
+        assert (
+            "Error: scan incomplete (1 input error), exiting 2: Invalid HCL in main.tf"
+            in result.stderr
         )
-        # Exit code 1 means threats were found (expected for insecure fixture)
-        assert result.exit_code in (0, 1)
-        assert '"threats"' in result.output
+        assert "Traceback" not in result.output
 
-    def test_scan_markdown_output(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "scan",
-                str(FIXTURES_DIR / "terraform" / "simple_s3.plan.json"),
-                "--no-llm",
-                "--format",
-                "markdown",
-            ],
+    def test_a_parse_failure_still_prints_the_partial_report(self, tmp_path: Path) -> None:
+        write(tmp_path, "good/main.tf", bucket("fine"))
+        write(tmp_path, "bad/main.tf", BAD_TF)
+        result = invoke("scan", tmp_path)
+        assert result.exit_code == 2
+        data = report_of(result)
+        # The file inside the module that failed, not the directory (or `.`)
+        assert data["coverage"]["errors"][0]["file"] == "bad/main.tf"
+        assert any(t["resource_address"] == "aws_s3_bucket.fine" for t in data["threats"])
+
+    def test_nothing_found_exits_two(self, tmp_path: Path) -> None:
+        write(tmp_path, "README.md", "# nothing\n")
+        result = invoke("scan", tmp_path)
+        assert result.exit_code == 2
+        assert "no supported infrastructure files found" in result.stderr
+
+    def test_zero_resources_exits_two(self, tmp_path: Path) -> None:
+        write(tmp_path, "vars.tf", 'variable "region" {\n  default = "x"\n}\n')
+        result = invoke("scan", tmp_path)
+        assert result.exit_code == 2
+        assert "produced no resources" in result.stderr
+
+    def test_the_ingest_seam_exits_two_naming_the_file(self, tmp_path: Path) -> None:
+        junk = write(tmp_path, "junk.json", "{}")
+        result = invoke("scan", SIMPLE_TF, "--ingest", junk)
+        assert result.exit_code == 2
+        assert "Error: " in result.stderr
+        assert "junk.json" in result.stderr
+        assert "Traceback" not in result.output
+
+    def test_a_missing_path_exits_two(self, tmp_path: Path) -> None:
+        result = invoke("scan", tmp_path / "nope.tf")
+        assert result.exit_code == 2
+        assert "Error: path not found" in result.stderr
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["scan"],
+            ["scan", str(SIMPLE_TF), "--fail-on", "sometimes"],
+            ["scan", str(SIMPLE_TF), "--min-severity", "none"],
+            ["scan", str(SIMPLE_TF), "--bogus"],
+            ["scan", str(SIMPLE_TF), "--max-nodes", "0"],
+            ["bogus-command"],
+        ],
+    )
+    def test_click_usage_errors_stay_two(self, args: list[str]) -> None:
+        result = invoke(*args)
+        assert result.exit_code == 2
+        assert "Usage:" in result.stderr
+
+    def test_fully_suppressed_scans_exit_zero(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", bucket("one"))
+        rules = sorted(
+            {
+                t["rule_id"]
+                for t in report_of(invoke("scan", tmp_path, "--fail-on", "none"))["threats"]
+            }
         )
-        assert result.exit_code in (0, 1)
-        assert "ThreatCode" in result.output
+        write(tmp_path, ".threatcodeignore", "\n".join(rules) + "\n")
+        result = invoke("scan", tmp_path, "--fail-on", "info")
+        assert result.exit_code == 0
+        assert report_of(result)["threats"] == []
 
-    def test_scan_sarif_output(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "scan",
-                str(FIXTURES_DIR / "terraform" / "simple_s3.plan.json"),
-                "--no-llm",
-                "--format",
-                "sarif",
-            ],
+    def test_write_baseline_exits_zero_unless_an_input_error_occurred(self, tmp_path: Path) -> None:
+        baseline = tmp_path / "baseline.json"
+        ok = invoke("scan", SIMPLE_TF, "--write-baseline", baseline)
+        assert ok.exit_code == 0
+        assert json.loads(baseline.read_text())["entries"]
+        bad = write(tmp_path / "bad", "main.tf", BAD_TF)
+        failed = invoke("scan", bad, "--write-baseline", tmp_path / "other.json")
+        assert failed.exit_code == 2
+        assert not (tmp_path / "other.json").exists()
+
+
+class TestStrictAndGaps:
+    @pytest.fixture
+    def gappy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import threatcode.parsers as parsers
+        from threatcode.diagnostics import Diagnostic
+
+        real = parsers.detect_and_parse
+
+        def patched(path: str | Path) -> Any:
+            parsed = real(path)
+            parsed.diagnostics.append(
+                Diagnostic(
+                    "warning",
+                    "hcl.module_call_skipped",
+                    "module call 'vpc' was not analysed",
+                    file=str(path),
+                    line=7,
+                )
+            )
+            return parsed
+
+        monkeypatch.setattr(parsers, "detect_and_parse", patched)
+
+    def test_gaps_are_printed_on_stderr_and_do_not_fail_by_default(self, gappy: None) -> None:
+        result = invoke("scan", SIMPLE_TF, "--fail-on", "none")
+        assert result.exit_code == 0
+        assert "Coverage gaps (1)" in result.stderr
+        assert "[hcl.module_call_skipped] simple_exposed.tf:7" in result.stderr
+        assert "Coverage gaps" not in result.stdout
+        assert report_of(result)["coverage"]["gaps"][0]["code"] == "hcl.module_call_skipped"
+
+    def test_gaps_survive_quiet(self, gappy: None) -> None:
+        result = invoke("-q", "scan", SIMPLE_TF, "--fail-on", "none")
+        assert "Coverage gaps (1)" in result.stderr
+        assert "Scanned " not in result.stderr
+
+    def test_strict_turns_a_gap_into_exit_two(self, gappy: None) -> None:
+        result = invoke("scan", SIMPLE_TF, "--fail-on", "none", "--strict")
+        assert result.exit_code == 2
+        assert "--strict: coverage gaps make this scan fail" in result.stderr
+
+    def test_strict_without_gaps_changes_nothing(self) -> None:
+        result = invoke("scan", SIMPLE_TF, "--strict", "--fail-on", "none", "-f", "json")
+        assert result.exit_code == 0
+        assert "Coverage gaps" not in result.stderr
+        assert report_of(result)["threats"]
+
+    def test_errors_survive_quiet(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", BAD_TF)
+        result = invoke("-q", "scan", tmp_path)
+        assert result.exit_code == 2
+        assert "Error: scan incomplete (1 input error), exiting 2" in result.stderr
+
+    def test_text_report_lists_the_gap_too(self, gappy: None) -> None:
+        result = invoke("scan", SIMPLE_TF, "-f", "text", "--fail-on", "none")
+        assert "Gaps (1):" in result.stdout
+        assert "[hcl.module_call_skipped]" in result.stdout
+
+    def test_failed_rules_are_counted_once_on_stderr(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import threatcode.engine.hybrid as hybrid
+
+        real = hybrid.matches_rule
+
+        def flaky(rule: Any, node: Any) -> Any:
+            if rule.id.startswith("S3_NO_"):
+                raise RuntimeError("boom")
+            return real(rule, node)
+
+        monkeypatch.setattr(hybrid, "matches_rule", flaky)
+        result = invoke("scan", SIMPLE_TF, "--fail-on", "none")
+        assert result.stderr.count("rule evaluations failed") == 1
+        assert "see rule_errors in the JSON report" in result.stderr
+        assert report_of(result)["coverage"]["rule_errors"] == len(report_of(result)["rule_errors"])
+
+
+class TestOutputFiles:
+    def test_output_goes_to_the_file_and_the_message_to_stderr(self, tmp_path: Path) -> None:
+        out = tmp_path / "out" / "report.json"
+        result = invoke("scan", SIMPLE_PLAN, "-f", "json", "-o", out)
+        assert result.stdout == ""
+        assert f"Report written to {out}" in result.stderr
+        assert json.loads(out.read_text())["threats"]
+        assert out.read_text().endswith("\n")
+
+    def test_the_acceptance_invocation(self, tmp_path: Path) -> None:
+        out = tmp_path / "tc_scan.json"
+        result = invoke(
+            "scan", SIMPLE_TF, "--no-timestamp", "--fail-on", "info", "-f", "json", "-o", out
         )
-        assert result.exit_code in (0, 1)
-        assert "sarifLog" in result.output or "$schema" in result.output
+        assert result.exit_code == 1
+        assert "timestamp" not in json.loads(out.read_text())
 
-    def test_scan_nonexistent_file(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(cli, ["scan", "/nonexistent/file.json", "--no-llm"])
-        assert result.exit_code != 0
+    def test_a_directory_is_rejected_before_scanning_without_a_traceback(
+        self, tmp_path: Path
+    ) -> None:
+        result = invoke("scan", SIMPLE_TF, "-o", tmp_path)
+        assert result.exit_code == 2
+        assert f"Error: cannot write {tmp_path}: it is a directory, not a file" in result.stderr
+        assert "Traceback" not in result.output
+        assert result.stdout == ""
 
-    def test_scan_with_min_severity_filter(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "scan",
-                str(FIXTURES_DIR / "terraform" / "simple_s3.plan.json"),
-                "--no-llm",
-                "--min-severity",
-                "critical",
-                "--format",
-                "json",
-            ],
+    def test_an_unwritable_path_is_one_line(self, tmp_path: Path) -> None:
+        blocker = write(tmp_path, "file", "x")
+        result = invoke("scan", SIMPLE_TF, "-o", blocker / "child.json")
+        assert result.exit_code == 2
+        lines = [line for line in result.stderr.splitlines() if line.startswith("Error:")]
+        assert len(lines) == 1
+        assert f"cannot write {blocker / 'child.json'}:" in lines[0]
+        assert "Traceback" not in result.output
+
+    def test_the_baseline_path_is_checked_too(self, tmp_path: Path) -> None:
+        result = invoke("scan", SIMPLE_TF, "--write-baseline", tmp_path)
+        assert result.exit_code == 2
+        assert f"Error: cannot write {tmp_path}: it is a directory" in result.stderr
+
+    def test_quiet_hides_the_written_to_message(self, tmp_path: Path) -> None:
+        result = invoke("-q", "scan", SIMPLE_TF, "-o", tmp_path / "r.json")
+        assert "written to" not in result.stderr
+        assert (tmp_path / "r.json").exists()
+
+    def test_the_baseline_message_names_the_file(self, tmp_path: Path) -> None:
+        result = invoke("scan", SIMPLE_TF, "--write-baseline", tmp_path / "b.json")
+        assert f"Baseline written to {tmp_path / 'b.json'}" in result.stderr
+
+
+class TestStdin:
+    def test_a_named_stdin_is_detected_by_the_name(self) -> None:
+        result = invoke(
+            "scan", "-", "--stdin-name", "main.tf", "--fail-on", "none", input=bucket("piped")
         )
-        assert result.exit_code in (0, 1)
+        assert result.exit_code == 0
+        data = report_of(result)
+        assert data["input_file"] == "main.tf"
+        assert {t["resource_address"] for t in data["threats"]} == {"aws_s3_bucket.piped"}
 
-    def test_scan_write_to_file(self, tmp_path: Path) -> None:
-        out_file = tmp_path / "output.json"
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "scan",
-                str(FIXTURES_DIR / "terraform" / "simple_s3.plan.json"),
-                "--no-llm",
-                "--format",
-                "json",
-                "--output",
-                str(out_file),
-            ],
-        )
-        assert result.exit_code in (0, 1)
-        assert out_file.exists()
-        assert '"threats"' in out_file.read_text()
+    def test_a_terraform_plan_pipe(self) -> None:
+        result = invoke("scan", "-", "-f", "json", input=SIMPLE_PLAN.read_text())
+        assert result.exit_code == 1
+        assert report_of(result)["input_file"] == "stdin.json"
 
-    def test_scan_secure_fixture_runs_successfully(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "scan",
-                str(FIXTURES_DIR / "terraform" / "multi_service_secure.plan.json"),
-                "--no-llm",
-                "--format",
-                "json",
-            ],
-        )
-        # Boundary threats may still be generated, so exit code 0 or 1
-        assert result.exit_code in (0, 1)
-        assert '"threats"' in result.output
+    def test_an_empty_pipe_is_a_usage_error(self) -> None:
+        result = invoke("scan", "-", input="")
+        assert result.exit_code == 2
+        assert "standard input is empty" in result.stderr
 
-    def test_scan_bitbucket_format(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "scan",
-                str(FIXTURES_DIR / "terraform" / "simple_s3.plan.json"),
-                "--no-llm",
-                "--format",
-                "bitbucket",
-            ],
-        )
-        assert result.exit_code in (0, 1)
-        assert '"report"' in result.output
+    def test_a_bad_stdin_name_is_a_usage_error(self) -> None:
+        result = invoke("scan", "-", "--stdin-name", "../x.tf", input=bucket("p"))
+        assert result.exit_code == 2
+        assert "--stdin-name must be a plain file name" in result.stderr
 
-    def test_scan_hcl_file(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "scan",
-                str(FIXTURES_DIR / "terraform" / "simple.tf"),
-                "--no-llm",
-                "--format",
-                "json",
-            ],
+
+class TestTtyDefaultAndColor:
+    @pytest.fixture
+    def tty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("threatcode.cli._stdout_is_tty", lambda: True)
+
+    def test_a_pipe_gets_json(self) -> None:
+        assert invoke("scan", SIMPLE_TF).stdout.lstrip().startswith("{")
+
+    def test_a_terminal_gets_text(self, tty: None) -> None:
+        out = invoke("scan", SIMPLE_TF).stdout
+        assert out.startswith("ThreatCode scan of tests/fixtures/terraform/simple_exposed.tf")
+        assert not out.lstrip().startswith("{")
+
+    def test_a_terminal_with_an_output_file_still_gets_json(
+        self, tty: None, tmp_path: Path
+    ) -> None:
+        invoke("scan", SIMPLE_TF, "-o", tmp_path / "r.out")
+        assert (tmp_path / "r.out").read_text().lstrip().startswith("{")
+
+    def test_an_explicit_format_wins_over_the_terminal_default(self, tty: None) -> None:
+        assert invoke("scan", SIMPLE_TF, "-f", "json").stdout.lstrip().startswith("{")
+
+    def test_the_config_format_wins_over_the_terminal_default(
+        self, tty: None, tmp_path: Path
+    ) -> None:
+        config = write(tmp_path, "c.yml", "output_format: markdown\n")
+        out = invoke("scan", SIMPLE_TF, "-c", config).stdout
+        assert out.startswith("# ThreatCode Threat Model Report")
+
+    def test_a_terminal_gets_color(self, tty: None) -> None:
+        assert ANSI.search(invoke("scan", SIMPLE_TF, color=True).stdout)
+
+    def test_no_color_env_removes_it(self, tty: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("NO_COLOR", "1")
+        assert not ANSI.search(invoke("scan", SIMPLE_TF, color=True).stdout)
+
+    def test_the_no_color_flag_removes_it(self, tty: None) -> None:
+        assert not ANSI.search(invoke("--no-color", "scan", SIMPLE_TF, color=True).stdout)
+
+    def test_a_pipe_never_gets_color_even_when_text_is_asked_for(self) -> None:
+        out = invoke("scan", SIMPLE_TF, "-f", "text", color=True).stdout
+        assert not ANSI.search(out)
+        assert out.startswith("ThreatCode scan")
+
+    def test_diagram_to_a_terminal_without_a_file_is_refused(self, tty: None) -> None:
+        result = invoke("scan", SIMPLE_TF, "-f", "diagram")
+        assert result.exit_code == 2
+        assert "pass -o file.svg" in result.stderr
+        assert "<svg" not in result.stdout
+
+
+class TestSettingsPrecedence:
+    def test_the_flag_beats_the_environment_beats_the_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = write(tmp_path, "c.yml", "fail_on: none\n")
+        assert invoke("scan", SIMPLE_TF, "-c", config).exit_code == 0
+        monkeypatch.setenv("THREATCODE_FAIL_ON", "high")
+        assert invoke("scan", SIMPLE_TF, "-c", config).exit_code == 1
+        assert invoke("scan", SIMPLE_TF, "-c", config, "--fail-on", "critical").exit_code == 0
+
+    def test_min_severity_precedence(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        config = write(tmp_path, "c.yml", "min_severity: critical\nfail_on: none\n")
+        assert report_of(invoke("scan", SIMPLE_TF, "-c", config))["threats"] == []
+        monkeypatch.setenv("THREATCODE_MIN_SEVERITY", "high")
+        assert len(report_of(invoke("scan", SIMPLE_TF, "-c", config))["threats"]) == 1
+        flagged = invoke("scan", SIMPLE_TF, "-c", config, "--min-severity", "medium")
+        assert len(report_of(flagged)["threats"]) == 4
+
+    def test_format_precedence(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        config = write(tmp_path, "c.yml", "output_format: markdown\nfail_on: none\n")
+        assert invoke("scan", SIMPLE_TF, "-c", config).stdout.startswith("# ThreatCode")
+        monkeypatch.setenv("THREATCODE_FORMAT", "text")
+        assert invoke("scan", SIMPLE_TF, "-c", config).stdout.startswith("ThreatCode scan")
+        assert invoke("scan", SIMPLE_TF, "-c", config, "-f", "json").stdout.startswith("{")
+
+    def test_min_severity_is_display_only_the_gate_still_sees_everything(self) -> None:
+        shown = invoke("scan", SIMPLE_TF, "--min-severity", "critical")
+        assert report_of(shown)["threats"] == []
+        assert shown.exit_code == 1
+
+    def test_the_click_options_default_to_none_so_presence_is_detectable(self) -> None:
+        params = {p.name: p for p in cli.commands["scan"].params}
+        for name in ("output_format", "min_severity", "fail_on", "llm"):
+            assert params[name].default is None, name
+
+    def test_an_invalid_environment_value_is_a_config_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("THREATCODE_FAIL_ON", "sometimes")
+        result = invoke("scan", SIMPLE_TF)
+        assert result.exit_code == 2
+        assert "Error: THREATCODE_FAIL_ON must be one of" in result.stderr
+
+    def test_config_errors_are_exit_two_and_one_line(self, tmp_path: Path) -> None:
+        config = write(tmp_path, "c.yml", "min_severty: high\n")
+        result = invoke("scan", SIMPLE_TF, "-c", config)
+        assert result.exit_code == 2
+        assert "min_severty: unknown key (did you mean 'min_severity'?)" in result.stderr
+        assert "Traceback" not in result.output
+
+    def test_a_config_that_is_a_list_is_exit_two_not_a_traceback(self, tmp_path: Path) -> None:
+        result = invoke("scan", SIMPLE_TF, "-c", write(tmp_path, "c.yml", "- a\n- b\n"))
+        assert result.exit_code == 2
+        assert "must be a mapping" in result.stderr
+        assert "AttributeError" not in result.output
+
+    def test_a_missing_config_file_is_a_clean_error(self, tmp_path: Path) -> None:
+        result = invoke("scan", K8S_FIXTURE, "-c", tmp_path / "missing.yml")
+        assert result.exit_code == 2
+        assert "Error: Config file not found" in result.stderr
+        assert "Traceback" not in result.output
+
+
+class TestAutoDiscoveredConfig:
+    def _tree(self, tmp_path: Path, config: str) -> Path:
+        root = tmp_path / "repo"
+        write(root, "main.tf", exposed("one"))
+        write(root, ".threatcode.yml", config)
+        return root
+
+    def test_the_gate_cannot_be_disabled_by_the_scanned_repository(self, tmp_path: Path) -> None:
+        root = self._tree(tmp_path, "fail_on: none\n")
+        result = invoke("scan", root)
+        assert result.exit_code == 1
+        assert "restricted fields ['fail_on']" in result.stderr
+        assert "honored only from --config" in result.stderr
+
+    def test_the_safe_fields_are_used_and_announced(self, tmp_path: Path) -> None:
+        root = self._tree(tmp_path, "min_severity: high\noutput_format: markdown\n")
+        result = invoke("scan", root, "--fail-on", "none")
+        assert result.stdout.startswith("# ThreatCode Threat Model Report")
+        assert "(auto-discovered); fields used: min_severity, output_format" in result.stderr
+        assert str(root / ".threatcode.yml") in result.stderr
+
+    def test_quiet_hides_the_announcement_but_not_the_ignored_warning(self, tmp_path: Path) -> None:
+        root = self._tree(tmp_path, "min_severity: high\nfail_on: none\n")
+        result = invoke("-q", "scan", root)
+        assert "auto-discovered" not in result.stderr
+        assert "restricted fields ['fail_on']" in result.stderr
+
+    def test_an_explicit_config_may_set_the_gate_and_is_not_announced_as_discovered(
+        self, tmp_path: Path
+    ) -> None:
+        root = self._tree(tmp_path, "fail_on: none\n")
+        trusted = write(tmp_path, "trusted.yml", "fail_on: none\n")
+        result = invoke("scan", root, "-c", trusted)
+        assert result.exit_code == 0
+        assert "auto-discovered" not in result.stderr
+
+    def test_a_config_in_the_current_directory_is_found_too(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        write(elsewhere, "main.tf", bucket("one"))
+        cwd = tmp_path / "cwd"
+        write(cwd, ".threatcode.yml", "min_severity: critical\n")
+        monkeypatch.chdir(cwd)
+        result = invoke("scan", elsewhere, "--fail-on", "none")
+        assert report_of(result)["threats"] == []
+        assert "auto-discovered" in result.stderr
+
+    def test_a_bad_safe_field_in_a_discovered_config_is_an_error(self, tmp_path: Path) -> None:
+        root = self._tree(tmp_path, "min_severity: extreme\n")
+        result = invoke("scan", root)
+        assert result.exit_code == 2
+        assert "min_severity" in result.stderr
+
+
+class TestSuppressionsAndBaselineFlags:
+    def test_the_ignore_file_used_and_the_count_are_printed(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", bucket("one"))
+        write(tmp_path, ".threatcodeignore", "S3_NO_ENCRYPTION\nS3_NO_LOGGING\nGHOST\n")
+        result = invoke("scan", tmp_path, "--fail-on", "none")
+        assert (
+            f"Using ignore file {tmp_path / '.threatcodeignore'} (3 active entries)"
+            in result.stderr
         )
-        assert result.exit_code in (0, 1)
+        assert "suppressed 2 findings" in result.stderr
+        assert "GHOST matched no finding" in result.stderr
+        assert report_of(result)["coverage"]["suppressed"] == 2
+
+    def test_an_entry_naming_a_rule_a_user_rule_file_deprecated_warns(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", bucket("one"))
+        rules = write(tmp_path, "mine.yml", "deprecated_ids:\n  - MY_OLD_RULE\nrules: []\n")
+        write(tmp_path, ".threatcodeignore", 'MY_OLD_RULE exp:2099-12-31 reason="was accepted"\n')
+        with_rules = invoke("scan", tmp_path, "--rules", rules, "--fail-on", "none")
+        assert "MY_OLD_RULE names a rule that was removed or renamed" in with_rules.stderr
+        without = invoke("scan", tmp_path, "--fail-on", "none")
+        assert "removed or renamed" not in without.stderr
+
+    def test_no_ignore(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", exposed("one"))
+        write(tmp_path, ".threatcodeignore", "LAMBDA_URL_NO_AUTH\n")
+        result = invoke("scan", tmp_path, "--no-ignore")
+        assert result.exit_code == 1
+        assert "ignore file" not in result.stderr
+
+    def test_an_explicit_ignore_file(self, tmp_path: Path) -> None:
+        write(tmp_path / "src", "main.tf", bucket("one"))
+        custom = write(tmp_path, "mine.ignore", "S3_NO_ENCRYPTION\n")
+        result = invoke("scan", tmp_path / "src", "--ignore-file", custom, "--fail-on", "none")
+        assert report_of(result)["coverage"]["suppressed"] == 1
+
+    def test_a_missing_explicit_ignore_file_is_exit_two(self, tmp_path: Path) -> None:
+        result = invoke("scan", SIMPLE_TF, "--ignore-file", tmp_path / "nope")
+        assert result.exit_code == 2
+        assert "Ignore file not found" in result.stderr
+
+    def test_ignore_file_and_no_ignore_together_are_a_usage_error(self, tmp_path: Path) -> None:
+        result = invoke("scan", SIMPLE_TF, "--ignore-file", tmp_path / "x", "--no-ignore")
+        assert result.exit_code == 2
+        assert "contradict" in result.stderr
+
+    def test_an_expired_entry_is_warned_and_does_not_suppress(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", exposed("one"))
+        write(tmp_path, ".threatcodeignore", "LAMBDA_URL_NO_AUTH exp:2020-01-01\n")
+        result = invoke("scan", tmp_path)
+        assert result.exit_code == 1
+        assert "expired on 2020-01-01" in result.stderr
+
+    def test_a_baseline_hides_known_findings_from_the_gate(self, tmp_path: Path) -> None:
+        baseline = tmp_path / "baseline.json"
+        assert invoke("scan", SIMPLE_TF, "--write-baseline", baseline).exit_code == 0
+        again = invoke("scan", SIMPLE_TF, "--baseline", baseline, "--fail-on", "info")
+        assert again.exit_code == 0
+        data = report_of(again)
+        assert data["threats"] == []
+        assert data["coverage"]["baselined"] == 6
+        assert "6 findings baselined" in again.stderr
+
+    def test_a_bad_baseline_is_exit_two(self, tmp_path: Path) -> None:
+        result = invoke("scan", SIMPLE_TF, "--baseline", write(tmp_path, "b.json", "{}"))
+        assert result.exit_code == 2
+        assert "not a ThreatCode baseline" in result.stderr
+
+
+class TestAttackPathsHonorSuppressionsAndBaselines:
+    """An attack path gates the exit code, so the ways to set a known one aside must reach it."""
+
+    @staticmethod
+    def path_ids(result: Result) -> list[str]:
+        return [path["id"] for path in report_of(result)["attack_paths"]]
+
+    @pytest.fixture
+    def baseline(self, tmp_path: Path) -> Path:
+        written = tmp_path / "baseline.json"
+        assert invoke("scan", WEBAPP_EXAMPLE, "--write-baseline", written).exit_code == 0
+        return written
+
+    def test_the_example_fails_the_gate_on_its_attack_paths(self) -> None:
+        result = invoke("scan", WEBAPP_EXAMPLE)
+        assert result.exit_code == 1
+        assert len(self.path_ids(result)) == 3
+
+    def test_the_baseline_records_every_finding_and_attack_path(self, baseline: Path) -> None:
+        document = json.loads(baseline.read_text(encoding="utf-8"))
+        again = invoke("scan", WEBAPP_EXAMPLE, "--fail-on", "none")
+        assert [p["id"] for p in document["attack_paths"]] == sorted(self.path_ids(again))
+        assert len(document["attack_paths"]) == 3
+        assert document["entries"]
+
+    def test_a_baseline_hides_known_attack_paths_from_the_gate_and_the_listing(
+        self, baseline: Path
+    ) -> None:
+        before = report_of(invoke("scan", WEBAPP_EXAMPLE, "--fail-on", "none"))
+        again = invoke("scan", WEBAPP_EXAMPLE, "--baseline", baseline)
+        assert again.exit_code == 0
+        data = report_of(again)
+        assert data["threats"] == []
+        assert data["attack_paths"] == []
+        assert data["coverage"]["baselined"] == len(before["threats"]) + len(before["attack_paths"])
+
+    def test_the_summary_line_counts_what_the_baseline_set_aside(self, baseline: Path) -> None:
+        again = invoke("scan", WEBAPP_EXAMPLE, "--baseline", baseline)
+        assert re.search(
+            r"found 0 findings \(\d+ findings and 3 attack paths baselined\)", again.stderr
+        )
+
+    def test_an_attack_path_the_baseline_does_not_list_still_fails_the_gate(
+        self, baseline: Path
+    ) -> None:
+        document = json.loads(baseline.read_text(encoding="utf-8"))
+        new = document["attack_paths"].pop(0)["id"]
+        baseline.write_text(json.dumps(document), encoding="utf-8")
+        again = invoke("scan", WEBAPP_EXAMPLE, "--baseline", baseline)
+        assert again.exit_code == 1
+        data = report_of(again)
+        assert data["threats"] == []
+        assert self.path_ids(again) == [new]
+
+    def test_a_baseline_without_attack_paths_does_not_hide_them(self, baseline: Path) -> None:
+        # The format written before attack paths were recorded has no attack_paths key.
+        document = json.loads(baseline.read_text(encoding="utf-8"))
+        del document["attack_paths"]
+        baseline.write_text(json.dumps(document), encoding="utf-8")
+        again = invoke("scan", WEBAPP_EXAMPLE, "--baseline", baseline)
+        assert again.exit_code == 1
+        data = report_of(again)
+        assert data["threats"] == []
+        assert len(data["attack_paths"]) == 3
+
+    def test_an_ignore_entry_with_a_path_id_removes_that_path(self, tmp_path: Path) -> None:
+        plan = tmp_path / "plan"
+        plan.mkdir()
+        shutil.copy(WEBAPP_EXAMPLE / "tfplan.json", plan / "tfplan.json")
+        ids = self.path_ids(invoke("scan", plan, "--fail-on", "none"))
+        (plan / ".threatcodeignore").write_text(
+            f'{ids[0]} exp:2099-12-31 reason="accepted for this test"\n', encoding="utf-8"
+        )
+        result = invoke("scan", plan, "--fail-on", "none")
+        assert self.path_ids(result) == ids[1:]
+        assert report_of(result)["coverage"]["suppressed"] == 1
+        assert "suppressed 0 findings and 1 attack path" in result.stderr
+        assert "matched no finding or attack path" not in result.stderr
+
+    def test_ignoring_every_path_and_baselining_the_findings_reaches_green(
+        self, tmp_path: Path, baseline: Path
+    ) -> None:
+        document = json.loads(baseline.read_text(encoding="utf-8"))
+        ids = [p["id"] for p in document["attack_paths"]]
+        document["attack_paths"] = []
+        baseline.write_text(json.dumps(document), encoding="utf-8")
+        plan = tmp_path / "plan"
+        plan.mkdir()
+        shutil.copy(WEBAPP_EXAMPLE / "tfplan.json", plan / "tfplan.json")
+        lines = [f'{i} exp:2099-12-31 reason="accepted for this test"' for i in ids]
+        (plan / ".threatcodeignore").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        result = invoke("scan", plan, "--baseline", baseline)
+        assert result.exit_code == 0
+        assert report_of(result)["attack_paths"] == []
+        assert report_of(result)["coverage"]["suppressed"] == 3
+
+    def test_an_ignore_entry_that_names_no_path_still_warns(self, tmp_path: Path) -> None:
+        plan = tmp_path / "plan"
+        plan.mkdir()
+        shutil.copy(WEBAPP_EXAMPLE / "tfplan.json", plan / "tfplan.json")
+        (plan / ".threatcodeignore").write_text(
+            'ffffffffffff exp:2099-12-31 reason="a path that is gone"\n', encoding="utf-8"
+        )
+        result = invoke("scan", plan, "--fail-on", "none")
+        assert len(self.path_ids(result)) == 3
+        assert "ffffffffffff matched no finding or attack path" in result.stderr
+
+
+def sarif_with_results(source: Path, uri: str, lines: list[int], target: Path) -> Path:
+    """A copy of a SARIF fixture whose first result is repeated at ``lines`` of file ``uri``."""
+    document = json.loads(source.read_text(encoding="utf-8"))
+    run = document["runs"][0]
+    first = run["results"][0]
+    results = []
+    for line in lines:
+        result = json.loads(json.dumps(first))
+        physical = result["locations"][0]["physicalLocation"]
+        physical["artifactLocation"]["uri"] = uri
+        physical["region"] = {"startLine": line, "endLine": line}
+        results.append(result)
+    run["results"] = results
+    target.write_text(json.dumps(document), encoding="utf-8")
+    return target
+
+
+class TestIngestedFindingsAreReconciledWithNativeOnes:
+    """A scanner finding at the file and line of ThreatCode's own finding is reported once."""
+
+    @staticmethod
+    def scan(tree: Path, sarif: Path) -> dict[str, Any]:
+        result = invoke("scan", tree, "--ingest", sarif, "--fail-on", "none")
+        assert result.exit_code == 0, result.stderr
+        return report_of(result)
+
+    def test_a_scanner_secret_on_the_line_of_a_native_secret_is_dropped(
+        self, tmp_path: Path
+    ) -> None:
+        sarif = sarif_with_results(
+            GITLEAKS_SARIF, "terraform/main.tf", [7, 2], tmp_path / "g.sarif"
+        )
+        data = self.scan(SECRETS_TREE, sarif)
+        scanner = [t for t in data["threats"] if t["source"] == "scanner"]
+        assert [t["location_start_line"] for t in scanner] == [2]
+        (native,) = [
+            t
+            for t in data["threats"]
+            if t["source"] == "secret"
+            and (t["location_file"], t["location_start_line"]) == ("terraform/main.tf", 7)
+        ]
+        assert native["metadata"]["corroborated_by"] == ["gitleaks"]
+
+    def test_the_kept_scanner_finding_is_not_marked_as_corroborating_anything(
+        self, tmp_path: Path
+    ) -> None:
+        sarif = sarif_with_results(GITLEAKS_SARIF, "terraform/main.tf", [2], tmp_path / "g.sarif")
+        data = self.scan(SECRETS_TREE, sarif)
+        assert len([t for t in data["threats"] if t["source"] == "scanner"]) == 1
+        assert not any(
+            "corroborated_by" in t["metadata"] for t in data["threats"] if t["source"] == "secret"
+        )
+
+    def test_the_source_counts_the_duplicate_it_lost(self, tmp_path: Path) -> None:
+        sarif = sarif_with_results(
+            GITLEAKS_SARIF, "terraform/main.tf", [7, 2], tmp_path / "g.sarif"
+        )
+        (source,) = self.scan(SECRETS_TREE, sarif)["ingest"]
+        assert (source["findings"], source["attached"], source["duplicates"]) == (2, 2, 1)
+
+    def test_a_scanner_finding_in_another_file_is_never_a_duplicate(self, tmp_path: Path) -> None:
+        sarif = sarif_with_results(GITLEAKS_SARIF, "terraform/other.tf", [7], tmp_path / "g.sarif")
+        data = self.scan(SECRETS_TREE, sarif)
+        assert len([t for t in data["threats"] if t["source"] == "scanner"]) == 1
+        (source,) = data["ingest"]
+        assert source["duplicates"] == 0
+
+    def test_the_report_without_the_overlap_equals_the_report_without_the_ingest(
+        self, tmp_path: Path
+    ) -> None:
+        sarif = sarif_with_results(GITLEAKS_SARIF, "terraform/main.tf", [7], tmp_path / "g.sarif")
+        with_ingest = self.scan(SECRETS_TREE, sarif)
+        plain = report_of(invoke("scan", SECRETS_TREE, "--fail-on", "none"))
+        natives = [t for t in with_ingest["threats"] if t["source"] != "scanner"]
+        assert [t["id"] for t in natives] == [t["id"] for t in plain["threats"]]
+        assert with_ingest["total_threats"] == plain["total_threats"]
+
+    def test_a_dropped_duplicate_leaves_no_dangling_reference_on_an_attack_path(
+        self, tmp_path: Path
+    ) -> None:
+        tree = tmp_path / "hybrid"
+        tree.mkdir()
+        shutil.copy(HYBRID_TF, tree / "main.tf")
+        lines = (tree / "main.tf").read_text(encoding="utf-8").splitlines()
+        start = 1 + lines.index('resource "aws_s3_bucket" "vpn_logs" {')
+        sarif = sarif_with_results(CHECKOV_SARIF, "main.tf", [start], tmp_path / "c.sarif")
+        data = self.scan(tree, sarif)
+        assert not any(t["source"] == "scanner" for t in data["threats"])
+        assert data["attack_paths"]
+        known = {t["id"] for t in data["threats"]}
+        enablers = [i for p in data["attack_paths"] for h in p["hops"] for i in h["enabled_by"]]
+        assert enablers
+        assert set(enablers) <= known
+        (source,) = data["ingest"]
+        assert source["duplicates"] == 1
+
+
+class TestLlmIsOptIn:
+    @pytest.fixture
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+        from threatcode.engine.llm.client import BaseLLMClient
+
+        class Quiet(BaseLLMClient):
+            def analyze(self, prompt: str) -> str:
+                return '{"threats": []}'
+
+        calls: list[Any] = []
+
+        def build(settings: Any) -> BaseLLMClient:
+            calls.append(settings)
+            return Quiet()
+
+        monkeypatch.setattr("threatcode.engine.llm.factory.build_client", build)
+        return calls
+
+    def test_no_client_without_a_request_even_with_an_api_key(
+        self, built: list[Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+        result = invoke("scan", SIMPLE_TF)
+        assert built == []
+        assert "LLM" not in result.stderr
+        assert "API key" not in result.stderr
+
+    def test_the_flag_builds_a_client_and_says_where_the_graph_goes(
+        self, built: list[Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+        result = invoke("scan", SIMPLE_TF, "--llm")
+        assert len(built) == 1
+        assert "LLM enrichment enabled: sending a redacted graph to anthropic/" in result.stderr
+
+    def test_dry_run_implies_the_llm_path(self, built: list[Any]) -> None:
+        result = invoke("scan", SIMPLE_TF, "--dry-run")
+        assert len(built) == 1 and built[0].dry_run
+        assert "Dry run: the LLM request is built and nothing is sent" in result.stderr
+
+    def test_dry_run_with_no_llm_is_a_usage_error(self, built: list[Any]) -> None:
+        result = invoke("scan", SIMPLE_TF, "--dry-run", "--no-llm")
+        assert result.exit_code == 2
+        assert "cannot be combined with --no-llm" in result.stderr
+        assert built == []
+
+    def test_no_llm_wins_over_an_enabled_config(self, built: list[Any], tmp_path: Path) -> None:
+        config = write(tmp_path, "c.yml", "llm:\n  enabled: true\n")
+        invoke("scan", SIMPLE_TF, "-c", config, "--no-llm")
+        assert built == []
+        invoke("scan", SIMPLE_TF, "-c", config)
+        assert len(built) == 1
+
+    def test_the_environment_variable_enables_it(
+        self, built: list[Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("THREATCODE_LLM", "1")
+        invoke("scan", SIMPLE_TF)
+        assert len(built) == 1
+
+    def test_the_missing_key_warning_appears_only_when_the_llm_was_requested(self) -> None:
+        quiet = invoke("scan", SIMPLE_TF)
+        assert "No Anthropic API key" not in quiet.stderr
+        asked = invoke("scan", SIMPLE_TF, "--llm")
+        assert "No Anthropic API key" in asked.stderr
+        assert "Continuing with rules only" in asked.stderr
+        assert asked.exit_code == 1  # the rules still ran
+
+    def test_a_failed_llm_run_is_visible_and_changes_nothing_else(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from threatcode.engine.llm.client import BaseLLMClient
+
+        class Failing(BaseLLMClient):
+            def analyze(self, prompt: str) -> str:
+                raise LLMError("the server is down")
+
+        monkeypatch.setattr("threatcode.engine.llm.factory.build_client", lambda s: Failing())
+        result = invoke("scan", SIMPLE_TF, "--llm")
+        assert result.exit_code == 1
+        assert (
+            "LLM analysis failed (the server is down); rule results are unaffected" in result.stderr
+        )
+        assert report_of(result)["llm"]["status"] == "failed"
+        assert len(report_of(result)["threats"]) == 6
 
 
 class TestScanLLMConfig:
     """scan with the ollama/local providers and the allow_local_network opt-in."""
 
-    def _scan(self, tmp_path: Path, config_yaml: str) -> tuple[int, str]:
-        config_file = tmp_path / "threatcode.yml"
-        config_file.write_text(config_yaml)
-        result = CliRunner().invoke(cli, ["scan", str(K8S_FIXTURE), "-c", str(config_file)])
-        return result.exit_code, result.output
+    def _scan(self, tmp_path: Path, config_yaml: str, *flags: str) -> Result:
+        config_file = write(tmp_path, "threatcode.yml", config_yaml)
+        return invoke("scan", K8S_FIXTURE, "-c", config_file, "--llm", *flags)
 
     def test_ollama_on_localhost_without_opt_in_is_a_clean_error(self, tmp_path: Path) -> None:
-        exit_code, output = self._scan(
+        result = self._scan(
             tmp_path,
             "llm:\n  provider: ollama\n  base_url: http://localhost:11434\n  model: llama3.2\n",
         )
-        assert exit_code == 1
-        assert "Error: invalid LLM configuration: Unsafe URL scheme 'http'" in output
-        assert "llm.allow_local_network: true" in output
-        assert "Traceback" not in output
+        assert result.exit_code == 2
+        assert "Error: Unsafe URL scheme 'http'" in result.stderr
+        assert "llm.allow_local_network: true" in result.stderr
+        assert "Traceback" not in result.output
 
     def test_opt_in_rejected_for_openai_provider(self, tmp_path: Path) -> None:
-        exit_code, output = self._scan(
+        result = self._scan(
             tmp_path,
             "llm:\n  provider: openai\n  base_url: http://localhost:11434\n"
             "  allow_local_network: true\n",
         )
-        assert exit_code == 1
-        assert "llm: allow_local_network requires provider 'ollama' or 'local'" in output
-        assert "Traceback" not in output
+        assert result.exit_code == 2
+        assert "llm: allow_local_network requires provider 'ollama' or 'local'" in result.stderr
 
     def test_missing_base_url_is_a_clean_error(self, tmp_path: Path) -> None:
-        exit_code, output = self._scan(
-            tmp_path, "llm:\n  provider: ollama\n  allow_local_network: true\n"
-        )
-        assert exit_code == 1
-        assert "provider 'ollama' requires llm.base_url" in output
-
-    def test_missing_config_file_is_a_clean_error(self, tmp_path: Path) -> None:
-        result = CliRunner().invoke(
-            cli, ["scan", str(K8S_FIXTURE), "-c", str(tmp_path / "missing.yml")]
-        )
-        assert result.exit_code == 1
-        assert "Error: Config file not found" in result.output
-        assert "Traceback" not in result.output
+        result = self._scan(tmp_path, "llm:\n  provider: ollama\n  allow_local_network: true\n")
+        assert result.exit_code == 2
+        assert "provider 'ollama' requires llm.base_url" in result.stderr
 
     def test_metadata_endpoint_still_blocked_with_opt_in(self, tmp_path: Path) -> None:
-        exit_code, output = self._scan(
+        result = self._scan(
             tmp_path,
             "llm:\n  provider: local\n  base_url: http://169.254.169.254\n"
             "  allow_local_network: true\n",
         )
-        assert exit_code == 1
-        assert "link-local" in output
+        assert result.exit_code == 2
+        assert "link-local" in result.stderr
 
     def test_ollama_with_opt_in_reaches_local_server(
         self, tmp_path: Path, fake_llm_server: FakeLLMServer
@@ -236,1062 +1043,1043 @@ class TestScanLLMConfig:
                         "description": "Returned by the fake local model server.",
                         "stride_category": "elevation_of_privilege",
                         "severity": "high",
-                        "resource_address": "Deployment/insecure-app",
+                        "resource_address": "kubernetes_deployment.default.insecure-app",
                     }
                 ]
             }
         )
-        exit_code, output = self._scan(
+        result = self._scan(
             tmp_path,
             f"llm:\n  provider: ollama\n  base_url: {fake_llm_server.base_url}\n"
             "  model: llama3.2\n  allow_local_network: true\n",
+            "-f",
+            "json",
         )
-        assert exit_code == 1  # the insecure fixture has rule findings
+        assert result.exit_code == 1  # the insecure fixture has rule findings
         assert len(fake_llm_server.requests) == 1
         assert fake_llm_server.requests[0]["body"]["model"] == "llama3.2"
-        assert "Local model marker threat" in output
-        assert "LLM analysis failed" not in output
+        report = report_of(result)
+        advisory = [t for t in report["threats"] if t["source"] == "llm"]
+        assert [(t["title"], t["resource_address"]) for t in advisory] == [
+            ("Local model marker threat", "kubernetes_deployment.default.insecure-app")
+        ]
+        # The reply was attributed to a node, not parked in the unattributed list
+        assert report["llm"]["unattributed_count"] == 0
+        assert report["llm"]["status"] == "ran"
+        assert "LLM analysis failed" not in result.stderr
+        assert "sending a redacted graph to ollama/llama3.2" in result.stderr
+
+    def test_the_server_is_not_contacted_without_the_flag(
+        self, tmp_path: Path, fake_llm_server: FakeLLMServer
+    ) -> None:
+        config = write(
+            tmp_path,
+            "c.yml",
+            f"llm:\n  provider: ollama\n  base_url: {fake_llm_server.base_url}\n"
+            "  allow_local_network: true\n",
+        )
+        result = invoke("scan", K8S_FIXTURE, "-c", config)
+        assert result.exit_code == 1
+        assert fake_llm_server.requests == []
 
     def test_unreachable_local_server_falls_back_to_rules(self, tmp_path: Path) -> None:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        exit_code, output = self._scan(
+        result = self._scan(
             tmp_path,
             f"llm:\n  provider: ollama\n  base_url: http://127.0.0.1:{port}\n"
             "  allow_local_network: true\n",
         )
-        assert exit_code == 1  # rule findings still reported
-        assert '"threats"' in output
-        assert "Traceback" not in output
+        assert result.exit_code == 1  # rule findings still reported
+        assert report_of(result)["threats"]
+        assert "Traceback" not in result.output
+        assert "LLM analysis failed" in result.stderr
 
 
 class TestDiffCommand:
-    def test_diff_json_output(self, tmp_path: Path) -> None:
-        import json
+    def _reports(
+        self, tmp_path: Path, before: list[dict[str, Any]], after: list[dict[str, Any]]
+    ) -> tuple[Path, Path]:
+        def report(threats: list[dict[str, Any]]) -> str:
+            return json.dumps({"schema_version": "2", "version": "1", "threats": threats})
 
-        threat1 = {
-            "id": "t1",
-            "title": "Threat 1",
-            "severity": "high",
-            "resource_address": "a.b",
-        }
-        report = {"input_file": "test.json", "threats": [threat1]}
-        baseline = tmp_path / "baseline.json"
-        current = tmp_path / "current.json"
-        baseline.write_text(json.dumps(report))
-        threat2 = {
-            "id": "t2",
-            "title": "New Threat",
-            "severity": "medium",
-            "resource_address": "c.d",
-        }
-        report["threats"].append(threat2)
-        current.write_text(json.dumps(report))
+        return write(tmp_path, "b.json", report(before)), write(tmp_path, "c.json", report(after))
 
-        runner = CliRunner()
-        result = runner.invoke(cli, ["diff", str(baseline), str(current), "--format", "json"])
+    @staticmethod
+    def threat(threat_id: str, severity: str = "high", title: str = "T") -> dict[str, Any]:
+        return {"id": threat_id, "title": title, "severity": severity, "resource_address": "a.b"}
+
+    def test_json_output(self, tmp_path: Path) -> None:
+        base, cur = self._reports(
+            tmp_path, [self.threat("t1")], [self.threat("t1"), self.threat("t2")]
+        )
+        result = invoke("diff", base, cur, "-f", "json")
         assert result.exit_code == 0
-        assert '"added"' in result.output
+        data = json.loads(result.stdout)
+        assert [t["id"] for t in data["added"]] == ["t2"]
+        assert data["unchanged_count"] == 1
 
-    def test_diff_markdown_output(self, tmp_path: Path) -> None:
-        import json
-
-        report = {"threats": []}
-        baseline = tmp_path / "baseline.json"
-        current = tmp_path / "current.json"
-        baseline.write_text(json.dumps(report))
-        current.write_text(json.dumps(report))
-
-        runner = CliRunner()
-        result = runner.invoke(cli, ["diff", str(baseline), str(current), "--format", "markdown"])
+    def test_markdown_output(self, tmp_path: Path) -> None:
+        base, cur = self._reports(tmp_path, [], [])
+        result = invoke("diff", base, cur, "-f", "markdown")
         assert result.exit_code == 0
-        assert "Threat Model Diff" in result.output
+        assert "Threat Model Diff" in result.stdout
+
+    def test_text_output_and_the_terminal_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        base, cur = self._reports(tmp_path, [], [self.threat("t1", "critical", "Fresh")])
+        assert invoke("diff", base, cur).stdout.lstrip().startswith("{")
+        monkeypatch.setattr("threatcode.cli._stdout_is_tty", lambda: True)
+        text = invoke("diff", base, cur).stdout
+        assert text.startswith("Baseline 0 threats, current 1 threat")
+        assert "+ critical" in text
+
+    def test_output_file_and_summary_on_stderr(self, tmp_path: Path) -> None:
+        base, cur = self._reports(
+            tmp_path,
+            [self.threat("gone")],
+            [self.threat("n1", "critical"), self.threat("n2", "high")],
+        )
+        out = tmp_path / "d" / "diff.json"
+        result = invoke("diff", base, cur, "-o", out)
+        assert result.stdout == ""
+        assert f"Diff written to {out}" in result.stderr
+        assert "2 new threats (1 critical, 1 high), 1 resolved, 0 changed." in result.stderr
+        assert json.loads(out.read_text())["added"]
+
+    def test_a_directory_output_is_exit_two(self, tmp_path: Path) -> None:
+        base, cur = self._reports(tmp_path, [], [])
+        result = invoke("diff", base, cur, "-o", tmp_path)
+        assert result.exit_code == 2
+        assert "it is a directory" in result.stderr
+
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            ('{"runs": [], "version": "2.1.0"}', "is a SARIF file"),
+            ('{"foo": 1}', "not a ThreatCode scan report"),
+            ("[1]", "expected a JSON object"),
+            ("not json", "is not valid JSON"),
+        ],
+    )
+    def test_wrong_inputs_are_exit_two_with_a_specific_message(
+        self, tmp_path: Path, content: str, message: str
+    ) -> None:
+        base, cur = self._reports(tmp_path, [], [])
+        wrong = write(tmp_path, "wrong.json", content)
+        for args in ((wrong, cur), (base, wrong)):
+            result = invoke("diff", *args)
+            assert result.exit_code == 2
+            assert message in result.stderr
+            assert "Traceback" not in result.output
+            assert result.stdout == ""
+
+    def test_a_directory_argument_is_a_usage_error(self, tmp_path: Path) -> None:
+        base, _ = self._reports(tmp_path, [], [])
+        result = invoke("diff", base, tmp_path)
+        assert result.exit_code == 2
+        assert "is a directory" in result.stderr
+
+    def test_fail_on_new_gates_on_added_and_worsened_threats(self, tmp_path: Path) -> None:
+        base, cur = self._reports(
+            tmp_path,
+            [self.threat("worse", "low")],
+            [self.threat("worse", "high"), self.threat("fresh", "medium")],
+        )
+        assert invoke("diff", base, cur).exit_code == 0
+        assert invoke("diff", base, cur, "--fail-on-new", "high").exit_code == 1
+        assert invoke("diff", base, cur, "--fail-on-new", "critical").exit_code == 0
+        gated = invoke("diff", base, cur, "--fail-on-new", "medium")
+        assert gated.exit_code == 1
+        assert "2 threats added or worsened at or above medium, exiting 1" in gated.stderr
+
+    def test_resolved_threats_never_fail_the_gate(self, tmp_path: Path) -> None:
+        base, cur = self._reports(tmp_path, [self.threat("old", "critical")], [])
+        result = invoke("diff", base, cur, "--fail-on-new", "info", "-f", "json")
+        assert result.exit_code == 0
+        data = json.loads(result.stdout)
+        assert [t["id"] for t in data["removed"]] == ["old"]
+        assert data["added"] == []
+
+    def test_a_real_scan_report_diffs_clean_against_itself(self, tmp_path: Path) -> None:
+        out = tmp_path / "scan.json"
+        invoke("scan", SIMPLE_TF, "-o", out)
+        result = invoke("diff", out, out, "--fail-on-new", "info", "-f", "text")
+        assert result.exit_code == 0
+        assert "No changes detected." in result.stdout
+
+    def test_diff_works_between_two_real_scans(self, tmp_path: Path) -> None:
+        write(tmp_path / "v1", "main.tf", exposed("one"))
+        write(tmp_path / "v2", "main.tf", exposed("one") + exposed("two"))
+        invoke("scan", tmp_path / "v1", "-o", tmp_path / "v1.json")
+        invoke("scan", tmp_path / "v2", "-o", tmp_path / "v2.json")
+        result = invoke("diff", tmp_path / "v1.json", tmp_path / "v2.json", "--fail-on-new", "high")
+        assert result.exit_code == 1
+        added = json.loads(result.stdout)["added"]
+        assert {t["resource_address"] for t in added} == {"aws_lambda_function_url.two"}
+
+
+class TestHelpAndDiscoverability:
+    def test_the_group_help_has_examples_exit_codes_and_environment(self) -> None:
+        out = invoke("--help").stdout
+        assert "Examples:" in out
+        assert "Exit codes:" in out
+        assert "Environment:" in out
+        for variable in (
+            "THREATCODE_FAIL_ON",
+            "THREATCODE_MIN_SEVERITY",
+            "THREATCODE_FORMAT",
+            "THREATCODE_LLM",
+            "ANTHROPIC_API_KEY",
+            "SOURCE_DATE_EPOCH",
+            "NO_COLOR",
+            "THREATCODE_DEBUG",
+        ):
+            assert variable in out
+
+    def test_the_scan_help_lists_every_option(self) -> None:
+        out = invoke("scan", "--help").stdout
+        for option in (
+            "--format",
+            "--output",
+            "--min-severity",
+            "--fail-on",
+            "--strict",
+            "--config",
+            "--rules",
+            "--ignore-file",
+            "--no-ignore",
+            "--baseline",
+            "--write-baseline",
+            "--ingest",
+            "--llm",
+            "--no-llm",
+            "--dry-run",
+            "--dry-run-output",
+            "--no-timestamp",
+            "--stdin-name",
+        ):
+            assert option in out, option
+        assert "Exit codes:" in out and "Examples:" in out and "Environment:" in out
+
+    def test_the_diff_help(self) -> None:
+        out = invoke("diff", "--help").stdout
+        assert "--fail-on-new [critical|high|medium|low|info|none]" in out
+        assert "--output" in out
+        assert "Exit codes:" in out
+
+    def test_the_group_options(self) -> None:
+        out = invoke("--help").stdout
+        for option in ("--verbose", "--quiet", "--debug", "--no-color", "--version"):
+            assert option in out
+
+    def test_both_commands_have_a_short_help_that_is_not_truncated(self) -> None:
+        out = invoke("--help").stdout
+        assert "Build a threat model from files, directories or stdin." in out
+        assert "Compare two JSON reports." in out
+
+    def test_short_help_flag(self) -> None:
+        result = invoke("-h")
+        assert result.exit_code == 0
+        assert "Usage:" in result.stdout
+
+
+class TestErrorHandling:
+    @pytest.fixture
+    def exploding(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def boom(request: Any) -> Any:
+            raise RuntimeError("something nobody planned for")
+
+        monkeypatch.setattr("threatcode.pipeline.run_scan", boom)
+
+    def test_an_unexpected_error_is_one_line_with_exit_two(self, exploding: None) -> None:
+        result = invoke("scan", SIMPLE_TF)
+        assert result.exit_code == 2
+        lines = result.stderr.strip().splitlines()
+        assert len(lines) == 1
+        assert lines[0].startswith("Error: unexpected RuntimeError: something nobody planned for")
+        assert "--debug" in lines[0]
+        assert "Traceback" not in result.output
+
+    def test_debug_shows_the_traceback_and_still_exits_two(self, exploding: None) -> None:
+        result = invoke("--debug", "scan", SIMPLE_TF)
+        assert result.exit_code == 2
+        assert "Traceback (most recent call last)" in result.stderr
+        assert "RuntimeError: something nobody planned for" in result.stderr
+        assert result.stderr.startswith("Error: unexpected RuntimeError")
+
+    def test_the_debug_variable_shows_the_traceback_and_still_exits_two(
+        self, exploding: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("THREATCODE_DEBUG", "1")
+        result = invoke("scan", SIMPLE_TF)
+        assert result.exit_code == 2
+        assert "Traceback (most recent call last)" in result.stderr
+
+    def test_the_traceback_is_absent_without_debug(self, exploding: None) -> None:
+        assert "Traceback" not in invoke("scan", SIMPLE_TF).stderr
+
+    def test_threatcode_errors_print_the_bare_message(self, tmp_path: Path) -> None:
+        result = invoke("scan", SHAPES / "terraform_state.json")
+        assert "ParseError" not in result.output
+        assert "terraform_state.json: This is Terraform state, not a plan" in result.stderr
+        assert "terraform plan -out tfplan && terraform show -json tfplan" in result.stderr
+
+    def test_logging_is_configured_once_per_invocation(self) -> None:
+        import logging
+
+        before = list(logging.getLogger("threatcode").handlers)
+        invoke("-v", "scan", SIMPLE_TF)
+        invoke("-vv", "scan", SIMPLE_TF)
+        assert list(logging.getLogger("threatcode").handlers) == before
+
+    def test_verbose_logs_reach_stderr(self) -> None:
+        result = invoke("-vv", "scan", SIMPLE_TF)
+        assert "DEBUG: " in result.stderr or "INFO: " in result.stderr
+
+    def test_quiet_hides_the_summary_line_and_the_default_shows_it(self) -> None:
+        assert (
+            "Scanned 3 resources in 1 unit, found 6 findings." in invoke("scan", SIMPLE_TF).stderr
+        )
+        assert "Scanned" not in invoke("-q", "scan", SIMPLE_TF).stderr
+
+    def test_the_summary_pluralizes(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", bucket("one"))
+        everything = report_of(invoke("scan", tmp_path, "--fail-on", "none"))["threats"]
+        rules = sorted({t["rule_id"] for t in everything})
+        assert len(rules) == 3
+        write(tmp_path, ".threatcodeignore", "\n".join(rules[:2]) + "\n")
+        one = invoke("scan", tmp_path, "--fail-on", "none").stderr
+        assert "found 1 finding (2 findings suppressed)." in one
+        write(tmp_path, ".threatcodeignore", "\n".join(rules) + "\n")
+        none = invoke("scan", tmp_path, "--fail-on", "none").stderr
+        assert "found 0 findings (3 findings suppressed)." in none
+        assert "found 3 findings." in invoke("scan", tmp_path, "--no-ignore").stderr
+
+
+class TestDeterminism:
+    def test_two_runs_with_source_date_epoch_are_byte_identical(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
+        first = invoke("scan", INSECURE_PLAN).stdout
+        second = invoke("scan", INSECURE_PLAN).stdout
+        assert first == second
+        assert '"timestamp": "2023-11-14T22:13:20+00:00"' in first
+
+    def test_no_timestamp_makes_two_runs_identical_without_a_clock(self) -> None:
+        first = invoke("scan", INSECURE_PLAN, "--no-timestamp").stdout
+        second = invoke("scan", INSECURE_PLAN, "--no-timestamp").stdout
+        assert first == second
+        assert "timestamp" not in first
+
+    def test_without_either_the_timestamp_is_present(self) -> None:
+        assert "timestamp" in report_of(invoke("scan", SIMPLE_TF))
+
+    def test_the_markdown_and_text_formats_are_deterministic_too(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
+        for fmt in ("markdown", "text", "sarif", "bitbucket", "navigator", "diagram"):
+            assert (
+                invoke("scan", INSECURE_PLAN, "-f", fmt).stdout
+                == invoke("scan", INSECURE_PLAN, "-f", fmt).stdout
+            ), fmt
+
+    def test_a_bad_epoch_is_exit_two(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "later")
+        result = invoke("scan", SIMPLE_TF)
+        assert result.exit_code == 2
+        assert "SOURCE_DATE_EPOCH must be an integer" in result.stderr
 
 
 class TestVersionOption:
     def test_version_flag(self) -> None:
-        runner = CliRunner()
-        result = runner.invoke(cli, ["--version"])
+        result = invoke("--version")
         assert result.exit_code == 0
-        assert "threatcode" in result.output
+        assert "threatcode" in result.stdout
+
+    def test_version_flag_prints_the_package_version(self) -> None:
+        assert invoke("--version").stdout.strip().endswith(__version__)
+
+    def test_python_dash_m_works(self) -> None:
+        done = subprocess.run(
+            [sys.executable, "-m", "threatcode", "--version"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
+            check=False,
+        )
+        assert done.returncode == 0
+        assert __version__ in done.stdout
+
+    def test_the_cli_starts_without_importing_the_heavy_stack(self) -> None:
+        code = (
+            "import sys\n"
+            "import threatcode.cli\n"
+            "heavy = [m for m in ('pydantic', 'networkx', 'yaml', 'hcl2', 'anthropic') "
+            "if m in sys.modules]\n"
+            "assert not heavy, heavy\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
 
 
-# -- The exit code of scan, and what it prints about agents and gaps ---------------------------
+class TestSlimmedSurface:
+    """The scanning layer is gone: the CLI has scan and diff and nothing else."""
 
-SIMPLE_PLAN = FIXTURES_DIR / "terraform" / "simple_s3.plan.json"
+    def test_only_scan_and_diff_are_commands(self) -> None:
+        visible = sorted(name for name, command in cli.commands.items() if not command.hidden)
+        assert visible == ["diff", "scan"]
 
-# Recognized as CloudFormation; the one resource has properties that cannot be read
-UNREADABLE_PROPERTIES = (
-    'AWSTemplateFormatVersion: "2010-09-09"\n'
-    "Resources:\n"
-    "  Queue:\n"
-    "    Type: AWS::SQS::Queue\n"
-    "    Properties:\n"
-    "      - QueueName: jobs\n"
-)
-
-EXPLANATION = "The scan is incomplete, so the exit code is 3."
-
-
-RESOURCE_REASONS = {
-    NotEvaluableReason.PROPERTIES_UNREADABLE,
-    NotEvaluableReason.RESOLUTION_TRUNCATED,
-    NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
-    NotEvaluableReason.NORMALIZATION_FAILED,
-}
-
-
-def _gap(reason: NotEvaluableReason) -> NotEvaluable:
-    kind = NotEvaluableKind.RESOURCE if reason in RESOURCE_REASONS else NotEvaluableKind.ROLE
-    return NotEvaluable("Thing", kind, reason, "why")
-
-
-def _run_scan(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
-    """Run ``threatcode scan`` in-process and return (exit code, stdout, stderr)."""
-    code = 0
-    try:
-        cli.main(args=["scan", *args], prog_name="threatcode", standalone_mode=False)
-    except SystemExit as exit_:
-        code = exit_.code if isinstance(exit_.code, int) else 1
-    captured = capsys.readouterr()
-    return code, captured.out, captured.err
-
-
-@pytest.fixture
-def engine_returns(monkeypatch: pytest.MonkeyPatch) -> Callable[[ThreatReport], None]:
-    """Make the engine return a report built by hand, whatever file is scanned."""
-    from threatcode.engine.hybrid import HybridEngine
-
-    def install(report: ThreatReport) -> None:
-        def analyze(self: HybridEngine, graph: object, input_file: str = "") -> ThreatReport:
-            return report
-
-        monkeypatch.setattr(HybridEngine, "analyze", analyze)
-
-    return install
-
-
-class TestScanExitCodeFunction:
-    """0: nothing found. 1: findings. 3: something the input holds was not evaluated."""
+    @pytest.mark.parametrize("command", REMOVED_COMMANDS)
+    def test_removed_command_points_to_the_migration_page(self, command: str) -> None:
+        result = invoke(command, K8S_FIXTURE)
+        assert result.exit_code == 2
+        assert f"'threatcode {command}' was removed in 1.0" in result.stderr
+        assert "docs/migrating.md" in result.stderr
+        assert "No such command" not in result.stderr
 
     @pytest.mark.parametrize(
-        ("reasons", "has_findings", "allow_unanalyzed", "expected"),
-        [
-            ([], False, False, 0),
-            ([], True, False, 1),
-            ([NotEvaluableReason.PROPERTIES_UNREADABLE], False, False, 3),
-            ([NotEvaluableReason.PROPERTIES_UNREADABLE], True, False, 3),
-            ([NotEvaluableReason.PROPERTIES_UNREADABLE], False, True, 0),
-            ([NotEvaluableReason.PROPERTIES_UNREADABLE], True, True, 1),
-            ([NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED], False, False, 0),
-            ([NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED], True, False, 1),
-            (
-                [
-                    NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED,
-                    NotEvaluableReason.EVALUATION_LIMIT,
-                ],
-                True,
-                False,
-                3,
-            ),
-        ],
-        ids=[
-            "clean",
-            "findings",
-            "gap",
-            "gap_and_findings",
-            "allowed_gap",
-            "allowed_gap_and_findings",
-            "outside_the_input",
-            "outside_the_input_and_findings",
-            "both_classes",
-        ],
+        "option", ["--scanners=misconfig", "--ignore-unfixed", "--severity=high"]
     )
-    def test_table(
-        self,
-        reasons: list[NotEvaluableReason],
-        has_findings: bool,
-        allow_unanalyzed: bool,
-        expected: int,
-    ) -> None:
-        report = ThreatReport(not_evaluable=[_gap(reason) for reason in reasons])
-        code = _scan_exit_code(report, has_findings=has_findings, allow_unanalyzed=allow_unanalyzed)
-        assert code == expected
+    def test_removed_scan_options_are_not_found(self, option: str) -> None:
+        result = invoke("scan", K8S_FIXTURE, option)
+        assert result.exit_code == 2
+        assert "No such option" in result.stderr
 
-    @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
-    def test_only_input_that_was_not_analyzed_ends_the_scan(
-        self, reason: NotEvaluableReason
-    ) -> None:
-        """The class of the reason decides (``NotEvaluableReason.reason_class``)."""
-        report = ThreatReport(not_evaluable=[_gap(reason)])
-        code = _scan_exit_code(report, has_findings=False, allow_unanalyzed=False)
-        expected = reason.reason_class is NotEvaluableClass.INPUT_NOT_ANALYZED
-        assert code == (EXIT_INCOMPLETE_SCAN if expected else 0)
+    def test_help_lists_scan_and_diff_only(self) -> None:
+        out = invoke("--help").stdout
+        assert "scan" in out and "diff" in out
+        for command in REMOVED_COMMANDS:
+            assert f"\n  {command} " not in out
 
-    def test_a_reason_nobody_classified_ends_the_scan(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """An unexplained gap must not read as a complete scan."""
-        from threatcode.models import report as report_model
-
-        reason = NotEvaluableReason.POLICY_OPAQUE
-        unlisted = {
-            key: kind for key, kind in report_model._REASON_CLASSES.items() if key is not reason
-        }
-        monkeypatch.setattr(report_model, "_REASON_CLASSES", unlisted)
-        report = ThreatReport(not_evaluable=[_gap(reason)])
-        code = _scan_exit_code(report, has_findings=False, allow_unanalyzed=False)
-        assert code == EXIT_INCOMPLETE_SCAN
-
-    def test_the_threats_do_not_decide(self) -> None:
-        """A report whose info findings were filtered away is as incomplete as before."""
-        report = agent_reports.agent_report(resource_gap=True)
-        report.threats = report.filter_by_severity(Severity.CRITICAL)
-        assert report.threats == []
-        assert _scan_exit_code(report, has_findings=False, allow_unanalyzed=False) == 3
+    def test_group_help_does_not_describe_the_removed_scanners(self) -> None:
+        out = invoke("--help").stdout
+        for word in ("SBOM", "vulnerabilit", "license"):
+            assert word not in out
 
 
-class TestScanExitCode:
-    """The same table through the command, on a template with an unreadable resource."""
+class TestScanInputs:
+    def test_short_form_cloudformation_scans(self) -> None:
+        result = invoke("scan", SHAPES / "cfn_short_form.yml", "--fail-on", "none")
+        assert result.exit_code == 0
+        assert report_of(result)["threats"]
 
-    @pytest.fixture
-    def template(self, tmp_path: Path) -> str:
-        path = tmp_path / "stack.yml"
-        path.write_text(UNREADABLE_PROPERTIES, encoding="utf-8")
-        return str(path)
+    def test_terraform_directory_scans_as_one_module(self) -> None:
+        result = invoke("scan", SHAPES / "tf_module", "--fail-on", "none")
+        assert result.exit_code == 0
+        assert report_of(result)["scanned_resources"] == 3
 
-    @pytest.mark.parametrize(
-        ("flags", "expected"),
-        [
-            ([], 3),
-            (["--min-severity", "low"], 3),
-            (["--min-severity", "critical"], 3),
-            (["--allow-unanalyzed"], 1),
-            # The rules are evaluated on the queue as on one that sets nothing: what
-            # they find is at least low, and nothing of it is critical
-            (["--allow-unanalyzed", "--min-severity", "low"], 1),
-            (["--allow-unanalyzed", "--min-severity", "critical"], 0),
-            (["--scanners", "misconfig,secret"], 3),
-            (["--scanners", "misconfig,secret", "--min-severity", "low"], 3),
-            (["--scanners", "misconfig,secret", "--min-severity", "critical"], 3),
-            (["--scanners", "misconfig,secret", "--allow-unanalyzed"], 1),
-            (
-                ["--scanners", "misconfig,secret", "--allow-unanalyzed", "--min-severity", "low"],
-                1,
-            ),
-            (
-                [
-                    "--scanners",
-                    "misconfig,secret",
-                    "--allow-unanalyzed",
-                    "--min-severity",
-                    "critical",
-                ],
-                0,
-            ),
-        ],
-        ids=[
-            "gap",
-            "gap_filtered_low",
-            "gap_filtered",
-            "allowed",
-            "allowed_filtered_low",
-            "allowed_filtered",
-            "multi_scanner",
-            "multi_scanner_filtered_low",
-            "multi_scanner_filtered",
-            "multi_scanner_allowed",
-            "multi_scanner_allowed_filtered_low",
-            "multi_scanner_allowed_filtered",
-        ],
-    )
-    def test_exit_code(
-        self, capsys: pytest.CaptureFixture[str], template: str, flags: list[str], expected: int
-    ) -> None:
-        code, stdout, stderr = _run_scan(capsys, template, "--no-llm", *flags)
+    def test_tofu_and_json_syntax_files_scan(self) -> None:
+        for name in ("main.tofu", "cdk.tf.json"):
+            result = invoke("scan", SHAPES / name, "--fail-on", "none")
+            assert result.exit_code == 0, result.stderr
+            assert report_of(result)["threats"]
 
-        assert code == expected
-        # With or without the flag and the filter, the resource is named in both places
-        assert "1 resource could not be evaluated: Queue (properties_unreadable)" in stderr
-        report = json.loads(stdout)
-        listed = report.get("misconfig", report)["not_evaluable"]
-        assert listed == [
-            {
-                "address": "Queue",
-                "kind": "resource",
-                "reason": "properties_unreadable",
-                "reason_class": "input_not_analyzed",
-                "detail": "Properties is not a mapping",
-            }
-        ]
-        # Only an exit code of 3 is explained
-        assert (EXPLANATION in stderr) == (expected == 3)
-
-    @pytest.mark.parametrize(
-        "output_format", ["sarif", "markdown", "bitbucket", "matrix", "diagram"]
-    )
-    def test_every_format_exits_with_the_same_code(
-        self, capsys: pytest.CaptureFixture[str], template: str, output_format: str
-    ) -> None:
-        code, _stdout, stderr = _run_scan(
-            capsys, template, "--no-llm", "--format", output_format, "--min-severity", "high"
+    def test_a_directory_with_several_formats_is_one_graph(self) -> None:
+        result = invoke("scan", FIXTURES_DIR / "kubernetes", "--fail-on", "none")
+        data = report_of(result)
+        assert data["coverage"]["units_parsed"] == len(
+            list((FIXTURES_DIR / "kubernetes").iterdir())
         )
-        assert code == EXIT_INCOMPLETE_SCAN
-        assert EXPLANATION in stderr
+        assert data["scanned_resources"] == 48
 
-    def test_a_scan_that_evaluated_everything_is_unchanged(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        code, stdout, stderr = _run_scan(capsys, str(SIMPLE_PLAN), "--no-llm")
-        assert code == 1
-        assert "not_evaluable" not in json.loads(stdout)
-        assert "could not be evaluated" not in stderr and EXPLANATION not in stderr
-
-    def test_a_gap_outside_the_input_is_reported_and_does_not_end_the_scan(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        engine_returns: Callable[[ThreatReport], None],
-    ) -> None:
-        """A managed policy that is not vendored: an info finding, never exit code 3."""
-        engine_returns(agent_reports.agent_report())
-
-        code, stdout, stderr = _run_scan(capsys, str(SIMPLE_PLAN), "--no-llm")
-        assert code == 1
-        assert json.loads(stdout)["not_evaluable"] == [agent_reports.ROLE_GAP.to_dict()]
-        assert "could not be evaluated" not in stderr and EXPLANATION not in stderr
-
-    def test_a_gap_outside_the_input_leaves_a_filtered_scan_clean(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        engine_returns: Callable[[ThreatReport], None],
-    ) -> None:
-        engine_returns(agent_reports.agent_report())
-        code, _stdout, stderr = _run_scan(
-            capsys, str(SIMPLE_PLAN), "--no-llm", "--min-severity", "critical"
-        )
-        assert code == 0 and EXPLANATION not in stderr
-
-    def test_a_role_that_was_not_analyzed_ends_the_scan(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        engine_returns: Callable[[ThreatReport], None],
-    ) -> None:
-        report = agent_reports.agent_report()
-        limit = replace(agent_reports.ROLE_GAP, reason=NotEvaluableReason.EVALUATION_LIMIT)
-        failed = replace(limit, reason=NotEvaluableReason.ANALYSIS_ERROR)
-        report.not_evaluable = [agent_reports.ROLE_GAP, limit, failed, agent_reports.RESOURCE_GAP]
-        engine_returns(report)
-
-        code, _stdout, stderr = _run_scan(capsys, str(SIMPLE_PLAN), "--no-llm")
-        assert code == EXIT_INCOMPLETE_SCAN
-        # One name per role or resource, with every reason that ends the scan and no other
-        assert (
-            "1 role and 1 resource could not be evaluated: "
-            "InterpreterRole (evaluation_limit, analysis_error), Queue (properties_unreadable)\n"
-        ) in stderr
-        assert "managed_policy_not_vendored" not in stderr
-
-    def test_help_documents_the_exit_codes_and_the_flag(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with pytest.raises(SystemExit):
-            cli.main(args=["scan", "--help"], prog_name="threatcode")
-        text = " ".join(capsys.readouterr().out.split())
-        assert "Exit codes:" in text
-        assert "0 nothing was found" in text
-        assert "1 findings, or an error before the scan could run" in text
-        assert "2 usage error, such as an unknown option" in text
-        assert (
-            "3 the scan is incomplete: a resource or a role that the input holds could not "
-            "be evaluated, with or without findings" in text
-        )
-        assert "--allow-unanalyzed" in text
-        assert (
-            "Do not exit with code 3 when a resource or a role in the input could not be "
-            "evaluated" in text
+    def test_several_paths_are_accepted(self) -> None:
+        result = invoke("scan", SIMPLE_TF, K8S_FIXTURE, "--fail-on", "none")
+        data = report_of(result)
+        assert data["coverage"]["units_parsed"] == 2
+        assert data["input_file"] == (
+            "tests/fixtures/kubernetes/insecure_deployment.yml, "
+            "tests/fixtures/terraform/simple_exposed.tf"
         )
 
-    def test_usage_error_is_exit_code_2(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as excinfo:
-            cli.main(args=["scan", str(SIMPLE_PLAN), "--no-such-option"], prog_name="threatcode")
-        assert excinfo.value.code == 2 != EXIT_INCOMPLETE_SCAN
-
-
-class TestNotEvaluatedLine:
-    def test_nothing_to_name(self) -> None:
-        assert _not_evaluated_line([]) is None
-
-    def test_long_list_is_cut_short(self) -> None:
-        named = [(f"Queue{i:02}", "resource", "properties_unreadable") for i in range(14)]
-        line = _not_evaluated_line(named)
-        assert line is not None
-        assert line.startswith("14 resources could not be evaluated: Queue00 (")
-        assert line.endswith("Queue09 (properties_unreadable) and 4 more")
-
-    def test_a_name_cannot_break_the_line(self) -> None:
-        line = _not_evaluated_line(
-            [("Queue\nScanned 0 resources, found 0 threats.\x1b[2J", "resource", "x")]
-        )
-        assert line == (
-            "1 resource could not be evaluated: Queue?Scanned 0 resources, found 0 threats.?[2J (x)"
-        )
-
-
-class TestAgentSummaryLine:
-    """One stderr line about the agents: how many, their attack paths, what is unknown."""
-
-    def test_report_without_agents_has_no_line(self) -> None:
-        assert _agent_summary_line(ThreatReport(scanned_resources=3)) is None
-
-    def test_counts_agents_paths_and_roles(self) -> None:
-        line = _agent_summary_line(agent_reports.agent_report())
-        assert line == "2 agents, 2 attack paths (1 definite), 1 role not evaluable"
-
-    def test_the_example_of_the_plan(self) -> None:
-        """3 agents, 10 attack paths of which 6 are definite, 1 role that is not evaluable."""
-        report = agent_reports.agent_report()
-        report.threats = []
-        for index in range(10):
-            path = (
-                agent_reports.direct_path(target=f"Memory{index}")
-                if index < 6
-                else agent_reports.escalation_path()
-            )
-            report.add(agent_reports.path_threat(path))
-        report.add(agent_reports.unscoped_threat())
-        report.agent_blast_radius = [
-            replace(report.agent_blast_radius[0], agent=name) for name in ("A", "B", "C")
-        ]
-        assert _agent_summary_line(report) == (
-            "3 agents, 10 attack paths (6 definite), 1 role not evaluable"
-        )
-
-    def test_singular_and_zero(self) -> None:
-        report = agent_reports.agent_report()
-        report.agent_blast_radius = report.agent_blast_radius[:1]
-        report.threats = report.threats[:1]
-        report.not_evaluable = []
-        assert _agent_summary_line(report) == (
-            "1 agent, 1 attack path (1 definite), 0 roles not evaluable"
-        )
-        report.threats = []
-        assert _agent_summary_line(report) == "1 agent, 0 attack paths, 0 roles not evaluable"
-
-    def test_a_role_with_several_gaps_counts_once(self) -> None:
-        report = agent_reports.agent_report()
-        other = replace(agent_reports.ROLE_GAP, reason=NotEvaluableReason.POLICY_OPAQUE)
-        report.not_evaluable = [agent_reports.ROLE_GAP, other, agent_reports.RESOURCE_GAP]
-        line = _agent_summary_line(report)
-        assert line is not None and line.endswith(", 1 role not evaluable")
-
-    def test_scan_prints_the_line_after_its_summary(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        engine_returns: Callable[[ThreatReport], None],
-    ) -> None:
-        engine_returns(agent_reports.agent_report())
-        _code, _stdout, stderr = _run_scan(capsys, str(SIMPLE_PLAN), "--no-llm")
-        assert stderr.splitlines()[-2:] == [
-            "Scanned 9 resources, found 4 threats.",
-            "2 agents, 2 attack paths (1 definite), 1 role not evaluable",
-        ]
-
-    def test_a_severity_filter_does_not_change_the_counts_and_is_named(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        engine_returns: Callable[[ThreatReport], None],
-    ) -> None:
-        """The line says what the analysis found, and how much of it the filter left out.
-
-        Without the second part it would contradict the count of threats above it.
-        """
-        engine_returns(agent_reports.agent_report())
-        _code, _stdout, stderr = _run_scan(
-            capsys, str(SIMPLE_PLAN), "--no-llm", "--min-severity", "critical"
-        )
-        assert stderr.splitlines()[-2:] == [
-            "Scanned 9 resources, found 0 threats.",
-            "2 agents, 2 attack paths (1 definite), 1 role not evaluable; "
-            "2 of the attack paths are left out of the output by a filter",
-        ]
-
-    def test_multi_scanner_output_names_the_scanner(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        engine_returns: Callable[[ThreatReport], None],
-    ) -> None:
-        engine_returns(agent_reports.agent_report())
-        _code, _stdout, stderr = _run_scan(
-            capsys, str(SIMPLE_PLAN), "--no-llm", "--scanners", "misconfig,secret"
-        )
-        assert "[misconfig] 2 agents, 2 attack paths (1 definite), 1 role not evaluable\n" in stderr
-
-    def test_no_line_for_an_input_without_agents(self, capsys: pytest.CaptureFixture[str]) -> None:
-        _code, _stdout, stderr = _run_scan(capsys, str(SIMPLE_PLAN), "--no-llm")
-        assert "agent" not in stderr and "attack path" not in stderr
-
-
-# -- Text that is not Unicode ------------------------------------------------------------------
-#
-# A JSON or YAML escape can write a lone surrogate, which no UTF-8 file can hold and on
-# which Python fails the first time the text is encoded: the engine hashed the name of
-# the resource and crashed with "Error during analysis". The loaders now refuse such
-# input (threatcode.parsers.loading.to_plain_tree), so it is an input error in every
-# format, and a file that fs cannot analyze.
-
-_SURROGATE_INPUTS = {
-    "cloudformation_json_name": (
-        "stack.json",
-        '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": '
-        '{"Bad\\ud800Name": {"Type": "AWS::S3::Bucket", "Properties": {}}}}',
-    ),
-    "cloudformation_json_value": (
-        "stack.json",
-        '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": '
-        '{"Logs": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "a\\udfffb"}}}}',
-    ),
-    "cloudformation_yaml_name": (
-        "stack.yml",
-        'AWSTemplateFormatVersion: "2010-09-09"\nResources:\n  "Q\\ud800":\n'
-        "    Type: AWS::SQS::Queue\n    Properties: {}\n",
-    ),
-    "cloudformation_yaml_value": (
-        "stack.yml",
-        'AWSTemplateFormatVersion: "2010-09-09"\nResources:\n  Q:\n'
-        '    Type: AWS::SQS::Queue\n    Properties:\n      QueueName: "a\\ud800"\n',
-    ),
-    "terraform_plan_address": (
-        "main.plan.json",
-        '{"format_version": "1.2", "terraform_version": "1.9.0", "planned_values": '
-        '{"root_module": {"resources": [{"address": "aws_s3_bucket.b\\ud800", "mode": '
-        '"managed", "type": "aws_s3_bucket", "name": "b\\ud800", "provider_name": '
-        '"registry.terraform.io/hashicorp/aws", "values": {"bucket": "x"}}]}}}',
-    ),
-}
-
-
-def _scan_formats() -> list[str]:
-    """Every output format of ``scan``, read from its option."""
-    for param in cli.commands["scan"].params:  # type: ignore[attr-defined]
-        if param.name == "output_format":
-            assert isinstance(param.type, click.Choice)
-            return [str(choice) for choice in param.type.choices]
-    raise AssertionError("scan has no --format option")
-
-
-class TestLoneSurrogates:
-    @pytest.mark.parametrize("output_format", _scan_formats())
-    @pytest.mark.parametrize("case", sorted(_SURROGATE_INPUTS))
-    def test_scan_refuses_the_input_in_every_format(
-        self, tmp_path: Path, case: str, output_format: str
-    ) -> None:
-        name, text = _SURROGATE_INPUTS[case]
-        path = tmp_path / name
-        path.write_text(text, encoding="ascii")
-        out = tmp_path / "report.out"
-
-        result = CliRunner().invoke(
-            cli, ["scan", str(path), "--no-llm", "-f", output_format, "-o", str(out)]
-        )
-
-        assert isinstance(result.exception, SystemExit), result.exception
-        assert result.exit_code == 1
-        assert "Error parsing input file" in result.stderr
-        assert "not valid Unicode" in result.stderr
-        assert "Error during analysis" not in result.stderr
-        assert not out.exists()
-
-    @pytest.mark.parametrize("case", sorted(_SURROGATE_INPUTS))
-    def test_fs_lists_the_file_as_not_analyzed(self, tmp_path: Path, case: str) -> None:
-        name, text = _SURROGATE_INPUTS[case]
-        tree = tmp_path / "tree"
-        tree.mkdir()
-        (tree / name).write_text(text, encoding="ascii")
-
-        result = CliRunner().invoke(cli, ["fs", str(tree), "-s", "misconfig", "--no-llm"])
-
-        assert result.exit_code == EXIT_INCOMPLETE_SCAN, result.output
-        failed = json.loads(result.stdout)["misconfig"]["failed_files"]
-        assert [Path(entry["source_file"]).name for entry in failed] == [name]
-        assert "not valid Unicode" in failed[0]["error"]
-
-
-def test_the_mcp_parser_refuses_a_lone_surrogate_given_as_text() -> None:
-    """``MCPConfigParser.parse`` called with text takes the same plain-tree copy."""
-    from threatcode.exceptions import ParseError
-    from threatcode.parsers.mcp_config import MCPConfigParser
-
-    text = '{"mcpServers": {"s\\ud800": {"command": "npx", "args": ["-y", "pkg"]}}}'
-    with pytest.raises(ParseError, match="not valid Unicode"):
-        MCPConfigParser().parse(text, source_path="")
-    parsed = MCPConfigParser().parse('{"mcpServers": {"s": {"command": "npx"}}}')
-    assert [resource.address for resource in parsed.resources] == ["mcp_server.s"]
-
-
-def test_the_help_has_no_em_dash() -> None:
-    result = CliRunner().invoke(cli, ["--help"])
-    assert "\u2014" not in result.output
-    assert result.output.splitlines()[2].strip().startswith("ThreatCode - STRIDE")
-
-
-LAB = Path(__file__).resolve().parents[1] / "lab" / "agentcore"
-LAB_BOUNDARY = LAB / "iam" / "lab-permissions-boundary.json"
-LAB_BOUNDARY_KEY = f"tc_aclab_permissions_boundary={LAB_BOUNDARY}"
-
-
-class TestManagedPolicyOption:
-    """``--managed-policy KEY=FILE``: see ``threatcode.iam.supplied``."""
-
-    def scan(self, *args: str) -> click.testing.Result:
-        template = str(LAB / "cloudformation" / "vulnerable.yml")
-        return CliRunner().invoke(cli, ["scan", template, "--no-llm", *args])
-
-    def test_without_it_the_lab_roles_are_not_evaluated_in_full(self) -> None:
-        # A policy the input only names never makes the scan incomplete: it is reported
-        done = self.scan()
-        assert done.exit_code == 1
-        assert "3 roles not evaluable" in done.output and '"boundary_opaque"' in done.output
-
-    def test_with_it_every_role_is_evaluated_and_the_file_is_named(self) -> None:
-        done = self.scan("--managed-policy", LAB_BOUNDARY_KEY)
-        assert done.exit_code == 1, done.output
-        assert "0 roles not evaluable" in done.output
-        report = json.loads(done.stdout[: done.stdout.rindex("}") + 1])
-        cited = [
-            entry["boundary"]
-            for threat in report["threats"]
-            if threat.get("path")
-            for hop in threat["path"]["hops"]
-            for entry in hop["evidence"]
-            if "boundary" in entry
-        ]
-        assert cited and {entry["supplied_from"] for entry in cited} == {str(LAB_BOUNDARY)}
-
-    @pytest.mark.parametrize(
-        ("value", "message"),
-        [
-            pytest.param(
-                "other_policy=" + str(LAB_BOUNDARY),
-                "no role of the input names",
-                id="matches nothing",
-            ),
-            pytest.param(
-                "arn:aws:iam::aws:policy/ReadOnlyAccess=" + str(LAB_BOUNDARY),
-                "never overridden",
-                id="AWS managed",
-            ),
-            pytest.param(
-                "tc_aclab_permissions_boundary=missing.json", "cannot be read", id="no file"
-            ),
-            pytest.param("tc_aclab_permissions_boundary", "KEY=FILE", id="no file named"),
-        ],
-    )
-    def test_a_mistake_is_a_usage_error(self, value: str, message: str) -> None:
-        done = self.scan("--managed-policy", value)
-        assert done.exit_code == 2
-        assert message in done.output
-
-    def test_it_applies_to_the_misconfig_scanner_only(self) -> None:
-        done = self.scan("--scanners", "secret", "--managed-policy", LAB_BOUNDARY_KEY)
-        assert done.exit_code == 2
-        assert "misconfig scanner only" in done.output
-
-
-class TestOutputPath:
-    """An output path that cannot be written ends in one line and exit code 2, never a traceback.
-
-    Every report leaves through ``cli._emit_output``, so each command that takes ``-o``
-    is run against each way a path can be unwritable.
-    """
-
-    DIRECTORY_MESSAGE = "Error: output path is a directory, not a file."
-
-    @staticmethod
-    def _inputs(tmp_path: Path) -> tuple[Path, Path]:
-        """A Terraform file, and a directory that holds it and a requirements file."""
-        tree = tmp_path / "tree"
-        tree.mkdir()
-        (tree / "main.tf").write_text('resource "aws_s3_bucket" "b" { bucket = "b" }\n')
-        (tree / "requirements.txt").write_text("requests==2.0.0\n")
-        return tree / "main.tf", tree
-
-    @staticmethod
-    def _fake_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
-        """Replace the vulnerability database, the clone and the registry with stubs."""
-        from threatcode.engine.vulns.db import VulnDB
-        from threatcode.engine.vulns.scanner import VulnerabilityScanner
-        from threatcode.image import layer, registry
-        from threatcode.image import scanner as image_scanner
-        from threatcode.scanner import repo
-
-        monkeypatch.setattr(VulnDB, "exists", lambda self: True)
-        monkeypatch.setattr(VulnerabilityScanner, "scan_dependencies", lambda *a, **k: [])
-        monkeypatch.setattr(
-            repo,
-            "scan_repository",
-            lambda *a, **k: {"files_scanned": 0, "lockfiles_found": 0, "iac_files_found": 0},
-        )
-
-        class Client:
-            def __init__(self, *args: object, **kwargs: object) -> None:
-                pass
-
-            def __enter__(self) -> Client:
-                return self
-
-            def __exit__(self, *args: object) -> None:
-                return None
-
-            def pull_manifest(self, ref: object) -> tuple[dict[str, object], str]:
-                return {"layers": []}, ""
-
-            def pull_config(self, ref: object, manifest: object) -> dict[str, object]:
-                return {}
-
-        class Extracted:
-            def cleanup(self) -> None:
-                return None
-
-        def scan_extracted(self: object, image_ref: str, extracted: object) -> object:
-            return image_scanner.ImageScanResult(image_ref, None, [], [], [], [], [], [])
-
-        monkeypatch.setattr(registry, "RegistryClient", Client)
-        monkeypatch.setattr(layer.LayerExtractor, "extract_from_blobs", lambda *a, **k: Extracted())
-        monkeypatch.setattr(image_scanner.ImageScanner, "__init__", lambda self, **k: None)
-        monkeypatch.setattr(image_scanner.ImageScanner, "scan_extracted", scan_extracted)
-
-    @classmethod
-    def _command_lines(cls, tmp_path: Path) -> dict[str, list[str]]:
-        """The arguments, before ``-o``, that make each command reach ``_emit_output`` offline."""
-        tf_file, tree = cls._inputs(tmp_path)
-        return {
-            "scan": ["scan", str(tf_file), "--no-llm"],
-            "secret": ["secret", str(tree)],
-            "vuln": ["vuln", str(tree / "requirements.txt")],
-            "sbom": ["sbom", str(tree / "requirements.txt")],
-            "license": ["license", str(tree / "requirements.txt")],
-            "fs": ["fs", str(tree), "-s", "secret", "--no-llm"],
-            "repo": ["repo", "https://example.invalid/r.git", "-s", "secret"],
-            "image": ["image", "example.invalid/img:1"],
-        }
-
-    @staticmethod
-    def _commands_with_output() -> set[str]:
-        """The names of the commands of ``cli`` that have a ``--output`` option."""
-        found: set[str] = set()
-        todo: list[tuple[str, click.Command]] = list(cli.commands.items())
-        while todo:
-            name, command = todo.pop()
-            if isinstance(command, click.Group):
-                todo.extend((f"{name} {sub}", c) for sub, c in command.commands.items())
-            elif any("-o" in param.opts for param in command.params):
-                found.add(name)
-        return found
-
-    def test_every_command_with_an_output_option_is_covered(self, tmp_path: Path) -> None:
-        assert set(self._command_lines(tmp_path)) == self._commands_with_output()
-
-    @staticmethod
-    def _unwritable(tmp_path: Path) -> dict[str, Path]:
-        """Each way a path can be unwritable, as the path to give to ``-o``."""
-        a_file = tmp_path / "a_file"
-        a_file.write_text("x")
-        read_only = tmp_path / "read_only"
-        read_only.mkdir()
-        read_only.chmod(0o500)
-        a_directory = tmp_path / "a_directory"
-        a_directory.mkdir()
-        return {
-            "parent_is_a_file": a_file / "out.json",
-            "parent_cannot_be_created": read_only / "missing" / "out.json",
-            "no_permission": read_only / "out.json",
-            "directory": a_directory,
-            "name_too_long": tmp_path / ("n" * 300),
-        }
-
-    @pytest.mark.skipif(
-        hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write anywhere"
-    )
-    @pytest.mark.parametrize(
-        "command", ["scan", "secret", "vuln", "sbom", "license", "fs", "repo", "image"]
-    )
-    @pytest.mark.parametrize(
-        "way",
-        [
-            "parent_is_a_file",
-            "parent_cannot_be_created",
-            "no_permission",
-            "directory",
-            "name_too_long",
-        ],
-    )
-    def test_ends_in_one_line_and_exit_code_2(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, way: str
-    ) -> None:
-        self._fake_the_network(monkeypatch)
-        args = self._command_lines(tmp_path)[command]
-        target = self._unwritable(tmp_path)[way]
-        try:
-            result = CliRunner().invoke(cli, [*args, "-o", str(target)])
-        finally:
-            (tmp_path / "read_only").chmod(0o700)
-
-        assert isinstance(result.exception, SystemExit), repr(result.exception)
-        assert result.exit_code == 2, result.stderr
-        assert "Traceback" not in result.stderr
-        errors = [line for line in result.stderr.splitlines() if line.startswith("Error")]
-        assert len(errors) == 1, result.stderr
-        if way == "directory":
-            assert errors == [self.DIRECTORY_MESSAGE]
-        else:
-            assert errors[0].startswith(f"Error: cannot write the output file {target}: ")
-        assert not result.stdout.startswith("Output written")
-
-    def test_the_message_of_a_directory_is_the_one_line_the_user_reads(
+    def test_state_json_is_rejected_with_the_corrective_command(self) -> None:
+        result = invoke("scan", SHAPES / "terraform_state.json")
+        assert result.exit_code == 2
+        assert "This is Terraform state, not a plan" in result.stderr
+        assert "terraform plan -out tfplan && terraform show -json tfplan" in result.stderr
+        assert "Scanned" not in result.stderr
+        assert "found 0 findings" not in result.stderr
+
+    def test_destroy_only_plan_is_rejected(self) -> None:
+        result = invoke("scan", SHAPES / "terraform_destroy.plan.json")
+        assert result.exit_code == 2
+        assert "destroys every resource" in result.stderr
+
+    def test_empty_file_is_reported_as_empty(self, tmp_path: Path) -> None:
+        result = invoke("scan", write(tmp_path, "empty.yaml", ""))
+        assert result.exit_code == 2
+        assert "file is empty" in result.stderr
+        assert "Traceback" not in result.output
+
+    def test_binary_file_is_reported_as_not_text(self, tmp_path: Path) -> None:
+        blob = tmp_path / "blob.json"
+        blob.write_bytes(b"\x89PNG\r\n\x1a\n\x00")
+        result = invoke("scan", blob)
+        assert result.exit_code == 2
+        assert "not valid UTF-8 text" in result.stderr
+        assert "UnicodeDecodeError" not in result.output
+
+    def test_a_directory_without_infrastructure_names_the_problem(self, tmp_path: Path) -> None:
+        result = invoke("scan", tmp_path)
+        assert result.exit_code == 2
+        assert "no supported infrastructure files found" in result.stderr
+        assert "IsADirectoryError" not in result.output
+
+    def test_unsupported_input_lists_what_is_supported(self, tmp_path: Path) -> None:
+        result = invoke("scan", write(tmp_path, "notes.xml", "<root/>"))
+        assert result.exit_code == 2
+        assert "Cannot detect format for notes.xml" in result.stderr
+        assert "Supported inputs:" in result.stderr
+
+    def test_not_infrastructure_files_in_a_tree_are_counted_not_failed(
         self, tmp_path: Path
     ) -> None:
-        tf_file, _ = self._inputs(tmp_path)
+        write(tmp_path, "main.tf", bucket("one"))
+        write(tmp_path, "tsconfig.json", "{}")
+        data = report_of(invoke("scan", tmp_path, "--fail-on", "none"))
+        assert data["coverage"]["not_iac"] == {"count": 1, "paths": ["tsconfig.json"]}
+        assert data["coverage"]["errors"] == []
 
-        result = CliRunner().invoke(cli, ["scan", str(tf_file), "--no-llm", "-o", str(tmp_path)])
+    def test_symlinks_in_a_tree_are_skipped_and_counted(self, tmp_path: Path) -> None:
+        outside = write(tmp_path / "outside", "leak.tf", bucket("leaked_outside"))
+        root = tmp_path / "scan"
+        write(root, "main.tf", bucket("inside"))
+        (root / "link.tf").symlink_to(outside)
+        result = invoke("scan", root, "--fail-on", "none")
+        assert "leaked_outside" not in result.stdout
+        assert report_of(result)["coverage"]["symlinks_skipped"] == 1
 
+    def test_graph_limits_can_be_set_on_the_command_line(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", bucket("a") + bucket("b") + bucket("c"))
+        result = invoke("scan", tmp_path, "--max-nodes", "2")
         assert result.exit_code == 2
-        assert self.DIRECTORY_MESSAGE in result.stderr.splitlines()
-        assert "Traceback" not in result.stderr
+        assert "2 node limit" in result.stderr
 
-    def test_a_path_that_can_be_written_is_unchanged(self, tmp_path: Path) -> None:
-        tf_file, _ = self._inputs(tmp_path)
-        out = tmp_path / "new" / "parents" / "report.json"
 
-        result = CliRunner().invoke(cli, ["scan", str(tf_file), "--no-llm", "-o", str(out)])
+class TestCoreInstall:
+    """The anthropic SDK belongs to the llm extra; a rules-only run never needs it."""
 
-        assert result.exit_code in (0, 1), result.stderr
-        assert json.loads(out.read_text())["scanned_resources"] == 1
-        assert "Output written to report.json" in result.stdout
-
-    def test_a_path_with_a_line_break_stays_on_one_line(self, tmp_path: Path) -> None:
-        tf_file, _ = self._inputs(tmp_path)
-        a_file = tmp_path / "a_file"
-        a_file.write_text("x")
-
-        result = CliRunner().invoke(
-            cli, ["scan", str(tf_file), "--no-llm", "-o", f"{a_file}/a\nError: forged"]
+    def test_rules_only_scan_does_not_import_anthropic(self) -> None:
+        code = (
+            "import sys\n"
+            "import threatcode\n"
+            "import threatcode.cli\n"
+            f"threatcode.scan({str(K8S_FIXTURE)!r})\n"
+            "assert 'anthropic' not in sys.modules, 'anthropic was imported'\n"
+            "print('ok')\n"
         )
-
-        assert result.exit_code == 2
-        assert [ln for ln in result.stderr.splitlines() if ln.startswith("Error")] == [
-            result.stderr.splitlines()[0]
-        ]
-
-
-class TestMinSeverityInEveryFormat:
-    """``--min-severity`` says in JSON, SARIF and Bitbucket that it left findings out."""
-
-    TEMPLATE = FIXTURES_DIR / "agentcore" / "passrole_privesc" / "template.json"
-
-    def _scan(self, output_format: str, *extra: str) -> dict[str, object]:
-        result = CliRunner().invoke(
-            cli, ["scan", str(self.TEMPLATE), "--no-llm", "-f", output_format, *extra]
+        env = {**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")}
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, env=env, check=False
         )
-        assert result.exit_code in (0, 1), result.stderr
-        document: dict[str, object] = json.loads(result.stdout)
-        return document
+        assert result.returncode == 0, result.stderr
+        assert "ok" in result.stdout
 
-    def _text(self, output_format: str, *extra: str) -> str:
-        result = CliRunner().invoke(
-            cli, ["scan", str(self.TEMPLATE), "--no-llm", "-f", output_format, *extra]
-        )
-        assert result.exit_code in (0, 1), result.stderr
-        return result.stdout
+    def _block_anthropic(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        real_import = builtins.__import__
 
-    def test_json_names_the_filter_and_the_row_of_the_finding_it_left_out(self) -> None:
-        document = self._scan("json", "--min-severity", "critical")
+        def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == "anthropic" or name.startswith("anthropic."):
+                raise ImportError("No module named 'anthropic'")
+            return real_import(name, *args, **kwargs)
 
-        assert document["filter"] == {"min_severity": "critical", "left_out": 8}
-        assert document["threats"] == []
-        flagged = [
-            row
-            for agent in document["agent_blast_radius"]  # type: ignore[attr-defined]
-            for row in agent["reach"]
-            if row.get("left_out_by_filter")
-        ]
-        assert [row["threat_id"] for row in flagged] == ["3d83f19db110"]
+        monkeypatch.setattr(builtins, "__import__", fake_import)
 
-    def test_json_says_the_filter_when_the_cited_finding_is_still_shown(self) -> None:
-        # The path is conditional, and of medium severity (stream ACCESS-9)
-        document = self._scan("json", "--min-severity", "medium")
+    def test_missing_sdk_error_names_the_extra(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from threatcode.engine.llm.client import AnthropicLLMClient
 
-        assert document["filter"] == {"min_severity": "medium", "left_out": 2}
-        assert "left_out_by_filter" not in json.dumps(document)
+        self._block_anthropic(monkeypatch)
+        with pytest.raises(LLMError, match=r"pip install 'threatcode\[llm\]'"):
+            AnthropicLLMClient(api_key="test")
 
-    def test_sarif_carries_the_filter_in_the_run(self) -> None:
-        document = self._scan("sarif", "--min-severity", "high")
-
-        assert document["runs"][0]["properties"] == {  # type: ignore[index]
-            "min_severity": "high",
-            "left_out": 6,
-        }
-
-    def test_bitbucket_says_how_many_findings_are_not_shown(self) -> None:
-        document = self._scan("bitbucket", "--min-severity", "high")
-
-        assert document["report"]["details"].endswith(  # type: ignore[index]
-            " 6 findings below high are not shown."
-        )
-        assert document["report"]["result"] == "FAILED"  # type: ignore[index]
-
-    @pytest.mark.parametrize("output_format", ["json", "sarif", "bitbucket"])
-    def test_a_scan_without_a_filter_says_nothing_about_one(self, output_format: str) -> None:
-        text = self._text(output_format)
-
-        assert "min_severity" not in text
-        assert "not shown" not in text
-        assert "left_out" not in text
-
-    def test_a_filter_that_leaves_nothing_out_is_the_scan_without_one(self) -> None:
-        # The fixture holds no finding below info, so a filter at info removes none
-        def untimed(text: str) -> str:
-            return re.sub(r'"timestamp": "[^"]*"', '"timestamp": ""', text)
-
-        for output_format in ("json", "sarif", "bitbucket"):
-            assert untimed(self._text(output_format, "--min-severity", "info")) == untimed(
-                self._text(output_format)
-            )
-
-    def test_the_misconfig_section_of_a_combined_scan_says_it_too(self) -> None:
-        document = self._scan("json", "-s", "misconfig,secret", "--min-severity", "critical")
-
-        assert document["misconfig"]["filter"] == {  # type: ignore[index]
-            "min_severity": "critical",
-            "left_out": 8,
-        }
-
-
-class TestEveryOutputSaysWhatTheFilterLeftOut:
-    """Every output of ``scan``, and the JSON of ``fs`` and ``repo``, with three filters.
-
-    A filter that removes findings is said in each; a filter that removes nothing, and
-    no filter, leave every output exactly as it is without the option.
-    """
-
-    CRITICAL_ONLY = "critical"
-    SCAN_FORMATS = ("json", "sarif", "markdown", "bitbucket", "matrix", "diagram")
-
-    @staticmethod
-    def _clean_tree(tmp_path: Path) -> Path:
-        tree = tmp_path / "clean"
-        tree.mkdir()
-        (tree / "main.tf").write_text('resource "aws_route53_zone" "z" {\n  name = "x.test"\n}\n')
-        return tree
-
-    @staticmethod
-    def _untimed(text: str) -> str:
-        return re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(\+00:00)?", "TIMESTAMP", text)
-
-    def _scan(self, source: Path, output_format: str, *extra: str) -> str:
-        result = CliRunner().invoke(
-            cli, ["scan", str(source), "--no-llm", "-f", output_format, *extra]
-        )
-        assert result.exit_code in (0, 1), result.stderr
-        return self._untimed(result.stdout)
-
-    def _fs(self, source: Path, *extra: str) -> str:
-        result = CliRunner().invoke(cli, ["fs", str(source), "-s", "misconfig", "--no-llm", *extra])
-        assert result.exit_code in (0, 1), result.stderr
-        return result.stdout
-
-    def _repo(self, monkeypatch: pytest.MonkeyPatch, source: Path, *extra: str) -> str:
-        from threatcode.scanner import repo
-        from threatcode.scanner.fs import scan_filesystem
-
-        def fake(url: str, **kwargs: object) -> dict[str, object]:
-            return scan_filesystem(
-                Path(url),
-                scanners=kwargs["scanners"],  # type: ignore[arg-type]
-                min_severity=str(kwargs["min_severity"]),
-                no_llm=True,
-            )
-
-        monkeypatch.setattr(repo, "scan_repository", fake)
-        result = CliRunner().invoke(cli, ["repo", str(source), "-s", "misconfig", *extra])
-        assert result.exit_code in (0, 1), result.stderr
-        return result.stdout
-
-    def _notes(self, output_format: str, text: str) -> list[str]:
-        """What the output says about the filter, as a list of the words it uses."""
-        found: list[str] = []
-        for key in ("min_severity", "left_out_by_filter", "not shown", "severity filter left out"):
-            if key in text:
-                found.append(key)
-        if '"filter"' in text:
-            found.append("filter")
-        return found
-
-    @pytest.mark.parametrize("output_format", SCAN_FORMATS)
-    def test_scan_says_it_when_findings_were_left_out(self, output_format: str) -> None:
-        template = TestMinSeverityInEveryFormat.TEMPLATE
-
-        text = self._scan(template, output_format, "--min-severity", self.CRITICAL_ONLY)
-
-        assert self._notes(output_format, text), output_format
-        if output_format in ("matrix", "bitbucket", "diagram"):
-            assert "8 findings below critical are not shown." in text
-        if output_format == "diagram":
-            from xml.etree import ElementTree
-
-            ElementTree.fromstring(text)
-
-    @pytest.mark.parametrize("output_format", SCAN_FORMATS)
-    def test_scan_says_nothing_without_a_filter(self, output_format: str) -> None:
-        template = TestMinSeverityInEveryFormat.TEMPLATE
-
-        assert self._notes(output_format, self._scan(template, output_format)) == []
-
-    @pytest.mark.parametrize("output_format", SCAN_FORMATS)
-    def test_scan_is_unchanged_by_a_filter_that_removed_nothing(
-        self, tmp_path: Path, output_format: str
-    ) -> None:
-        source = self._clean_tree(tmp_path) / "main.tf"
-
-        filtered = self._scan(source, output_format, "--min-severity", self.CRITICAL_ONLY)
-
-        assert filtered == self._scan(source, output_format)
-        assert self._notes(output_format, filtered) == []
-
-    def test_fs_and_repo_say_it_in_the_misconfig_section(
+    def test_cli_reports_the_missing_sdk_without_a_traceback(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        tree = TestMinSeverityInEveryFormat.TEMPLATE.parent
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        self._block_anthropic(monkeypatch)
+        result = invoke("scan", K8S_FIXTURE, "--llm")
+        assert result.exit_code == 2
+        assert "pip install 'threatcode[llm]'" in result.stderr
+        assert "Traceback" not in result.output
 
-        for text in (
-            self._fs(tree, "--severity", self.CRITICAL_ONLY),
-            self._repo(monkeypatch, tree, "--severity", self.CRITICAL_ONLY),
-        ):
-            section = json.loads(text)["misconfig"]
-            assert section["filter"]["min_severity"] == "critical"
-            assert section["filter"]["left_out"] > 0
-            flagged = [
-                row
-                for agent in section["agent_blast_radius"]
-                for row in agent["reach"]
-                if row.get("left_out_by_filter")
-            ]
-            assert flagged
-            shown = {finding["id"] for finding in section["findings"]}
-            for agent in section["agent_blast_radius"]:
-                for row in agent["reach"]:
-                    gone = bool(row["threat_id"]) and row["threat_id"] not in shown
-                    assert row.get("left_out_by_filter") is (True if gone else None)
+    def test_the_sdk_is_not_even_looked_for_without_the_flag(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        self._block_anthropic(monkeypatch)
+        result = invoke("scan", K8S_FIXTURE)
+        assert result.exit_code == 1
+        assert "pip install" not in result.stderr
 
-    def test_fs_and_repo_are_unchanged_without_a_filter_that_removed_something(
+
+class TestPackagingMetadata:
+    @staticmethod
+    def _pyproject() -> dict[str, Any]:
+        if sys.version_info >= (3, 11):
+            import tomllib
+        else:
+            import tomli as tomllib
+        with (REPO_ROOT / "pyproject.toml").open("rb") as handle:
+            return tomllib.load(handle)
+
+    def test_version_is_single_sourced(self) -> None:
+        data = self._pyproject()
+        assert "version" not in data["project"]
+        assert data["project"]["dynamic"] == ["version"]
+        assert data["tool"]["setuptools"]["dynamic"]["version"] == {
+            "attr": "threatcode.__version__"
+        }
+
+    def test_installed_metadata_matches_the_module_version(self) -> None:
+        from importlib import metadata
+
+        try:
+            installed = metadata.version("threatcode")
+        except metadata.PackageNotFoundError:
+            pytest.skip("threatcode is not installed as a distribution")
+        assert installed == __version__
+
+    def test_core_dependencies_exclude_the_removed_scanning_stack(self) -> None:
+        names = {
+            dep.split(";")[0].split(">")[0].split("<")[0].split("=")[0].strip().lower()
+            for dep in self._pyproject()["project"]["dependencies"]
+        }
+        assert {"click", "pydantic", "python-hcl2", "pyyaml", "networkx"} <= names
+        assert not names & {"anthropic", "httpx", "packaging"}
+
+    def test_llm_extra_is_the_only_runtime_path_to_anthropic(self) -> None:
+        extras = self._pyproject()["project"]["optional-dependencies"]
+        assert any(dep.startswith("anthropic") for dep in extras["llm"])
+        assert any(dep.startswith("anthropic") for dep in extras["all"])
+        assert any(dep.startswith("anthropic") for dep in extras["dev"])
+        for name in ("jsonschema", "hypothesis", "build"):
+            assert any(dep.startswith(name) for dep in extras["dev"])
+
+    def test_py_typed_is_shipped(self) -> None:
+        data = self._pyproject()
+        assert "py.typed" in data["tool"]["setuptools"]["package-data"]["threatcode"]
+        assert (REPO_ROOT / "src" / "threatcode" / "py.typed").is_file()
+
+    def test_the_new_subpackages_are_found_by_setuptools(self) -> None:
+        for package in ("ingest", "engine/secrets", "engine/llm", "formatters"):
+            assert (REPO_ROOT / "src" / "threatcode" / package / "__init__.py").is_file()
+
+
+class TestHostileNamesNeverReachTheTerminal:
+    """A server key or file name with an escape sequence is shown as text on both streams."""
+
+    EVIL = "evil\x1b[2J\x1b[Hpwned\x1b]0;TITLE\x07"
+    UNSAFE = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+    # A name for a file: Windows refuses the C0 controls (and <>:"|?*) in one, but accepts DEL
+    # and the C1 controls, among them 0x9b, the single-character form of the escape sequence
+    # introducer that some terminals obey
+    FILE_NAMES = (
+        pytest.param(
+            EVIL,
+            id="escape-sequences",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="Windows cannot name a file with a C0 control"
+            ),
+        ),
+        pytest.param("evil\x7f\x9b2J\x9d0;TITLE\x85pwned", id="delete-and-c1-controls"),
+    )
+
+    def _tree(self, root: Path, file_name: str | None = None) -> Path:
+        config = {
+            "mcpServers": {
+                self.EVIL: {"command": "npx", "args": ["-y", "some-server"]},
+                "fs": {
+                    "command": "npx",
+                    "args": ["-y", "@modelcontextprotocol/server-filesystem", "/"],
+                },
+            }
+        }
+        write(root, ".mcp.json", json.dumps(config))
+        write(root, f"main{file_name if file_name is not None else self.EVIL}.tf", bucket("b"))
+        write(root, "modules/main.tf", 'module "net" {\n  source = "./modules/net"\n}\n')
+        return root
+
+    @pytest.mark.parametrize("file_name", FILE_NAMES)
+    def test_the_text_report_and_stderr_carry_no_raw_control_character(
+        self, tmp_path: Path, file_name: str
+    ) -> None:
+        tree = self._tree(tmp_path / "tree", file_name)
+        result = invoke("scan", tree, "-f", "text", "--fail-on", "none", "--strict")
+        assert result.exit_code == 2
+        for stream in (result.stdout, result.stderr):
+            assert not self.UNSAFE.search(stream.replace("\n", " ").replace("\t", " "))
+        assert "\\x07" in result.stdout
+
+    @pytest.mark.parametrize("file_name", FILE_NAMES)
+    def test_an_error_message_that_quotes_the_input_is_inert(
+        self, tmp_path: Path, file_name: str
+    ) -> None:
+        write(tmp_path, f"bad{file_name}.tf", BAD_TF)
+        result = invoke("scan", tmp_path)
+        assert result.exit_code == 2
+        assert not self.UNSAFE.search(result.stderr.replace("\n", " "))
+        assert not self.UNSAFE.search(result.stdout.replace("\n", " "))
+
+    def test_a_path_named_on_the_command_line_is_inert_in_the_error(self, tmp_path: Path) -> None:
+        result = invoke("scan", tmp_path / f"no{self.EVIL}such")
+        assert result.exit_code == 2
+        assert not self.UNSAFE.search(result.output.replace("\n", " "))
+
+
+class TestTheHeaderNamesWhatWasScanned:
+    """`ThreatCode scan of .` told a reader nothing; every format names the path as typed."""
+
+    @pytest.fixture
+    def tree(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        write(tmp_path, "infra/main.tf", bucket("one"))
+        write(tmp_path, "app/deploy.tf", bucket("two"))
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    def header(self, result: Result) -> str:
+        return result.stdout.splitlines()[0]
+
+    def test_a_directory_is_named_as_it_was_typed(self, tree: Path) -> None:
+        result = invoke("scan", "infra", "-f", "text", "--fail-on", "none")
+        assert self.header(result).startswith("ThreatCode scan of infra: ")
+
+    def test_a_directory_with_a_dot_slash_and_a_trailing_slash_is_tidied(self, tree: Path) -> None:
+        result = invoke("scan", "./infra/", "-f", "text", "--fail-on", "none")
+        assert self.header(result).startswith("ThreatCode scan of infra: ")
+
+    def test_an_absolute_path_inside_the_current_directory_is_made_relative(
+        self, tree: Path
+    ) -> None:
+        result = invoke("scan", tree / "infra", "-f", "text", "--fail-on", "none")
+        assert self.header(result).startswith("ThreatCode scan of infra: ")
+
+    def test_the_current_directory_is_named_never_dot(self, tree: Path) -> None:
+        result = invoke("scan", ".", "-f", "text", "--fail-on", "none")
+        assert self.header(result).startswith(f"ThreatCode scan of {tree.name}: ")
+
+    def test_a_file_keeps_the_directory_it_sits_in(self, tree: Path) -> None:
+        result = invoke("scan", "infra/main.tf", "-f", "text", "--fail-on", "none")
+        assert self.header(result).startswith("ThreatCode scan of infra/main.tf: ")
+
+    def test_two_inputs_are_both_named_and_more_are_counted(self, tree: Path) -> None:
+        two = invoke("scan", "infra", "app", "-f", "text", "--fail-on", "none")
+        assert self.header(two).startswith("ThreatCode scan of app and infra: ")
+        write(tree, "extra/main.tf", bucket("three"))
+        three = invoke("scan", "infra", "app", "extra", "-f", "text", "--fail-on", "none")
+        assert self.header(three).startswith("ThreatCode scan of app and 2 more: ")
+
+    def test_standard_input_is_named_by_its_name(self, tree: Path) -> None:
+        result = invoke(
+            "scan", "-", "--stdin-name", "main.tf", "-f", "text", "--fail-on", "none",
+            input=bucket("piped"),
+        )  # fmt: skip
+        assert self.header(result).startswith("ThreatCode scan of main.tf: ")
+
+    def test_every_format_carries_the_same_name(self, tree: Path) -> None:
+        def run(fmt: str) -> str:
+            return invoke("scan", "infra", "-f", fmt, "--fail-on", "none").stdout
+
+        assert report_of(invoke("scan", "infra", "--fail-on", "none"))["input_file"] == "infra"
+        assert "- **Input:** `infra`" in run("markdown")
+        assert "ThreatCode threat model of infra</title>" in run("diagram")
+        description = json.loads(run("navigator"))["description"]
+        assert description.startswith("Auto-generated from ThreatCode scan of infra. ")
+        assert ".." not in description
+
+    def test_the_navigator_description_has_no_double_period_for_a_dotted_name(
+        self, tree: Path
+    ) -> None:
+        write(tree, "v1.2/main.tf", bucket("dotted"))
+        description = json.loads(
+            invoke("scan", "v1.2", "-f", "navigator", "--fail-on", "none").stdout
+        )["description"]
+        assert "scan of v1.2. " in description and ".." not in description
+
+    def test_an_empty_directory_is_named_in_its_error(self, tree: Path) -> None:
+        (tree / "empty").mkdir()
+        result = invoke("scan", "empty", "-f", "text")
+        assert "empty: no supported infrastructure files found" in result.stderr
+        assert ": .:" not in result.stderr
+
+
+class TestWhatGoesToStderrIsNotRepeated:
+    """The text report lists every error and gap, so stderr keeps one line for each kind."""
+
+    @pytest.fixture
+    def gappy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import threatcode.parsers as parsers
+        from threatcode.diagnostics import Diagnostic
+
+        real = parsers.detect_and_parse
+
+        def patched(path: str | Path) -> Any:
+            parsed = real(path)
+            for _ in range(2):
+                parsed.diagnostics.append(
+                    Diagnostic(
+                        "warning",
+                        "hcl.module_call_skipped",
+                        "module call 'vpc' was not analysed",
+                        file=str(path),
+                        line=7,
+                    )
+                )
+            return parsed
+
+        monkeypatch.setattr(parsers, "detect_and_parse", patched)
+
+    def lines(self, text: str) -> list[str]:
+        return [line for line in text.splitlines() if line.strip()]
+
+    def test_with_the_text_report_on_stdout_a_gap_is_one_line_on_stderr(self, gappy: None) -> None:
+        result = invoke("scan", SIMPLE_TF, "-f", "text", "--fail-on", "none")
+        assert "Gaps (1):" in result.stdout
+        assert self.lines(result.stderr) == [
+            "Warning: part of the input was not analysed: 1 gap (hcl.module_call_skipped x1); "
+            "the report lists them"
+        ]
+
+    def test_that_line_survives_quiet(self, gappy: None) -> None:
+        result = invoke("-q", "scan", SIMPLE_TF, "-f", "text", "--fail-on", "none")
+        assert "part of the input was not analysed" in result.stderr
+
+    def test_any_other_format_has_the_list_on_stderr_once(self, gappy: None) -> None:
+        result = invoke("scan", SIMPLE_TF, "--fail-on", "none")
+        gap_lines = [
+            line for line in result.stderr.splitlines() if "hcl.module_call_skipped" in line
+        ]
+        assert len(gap_lines) == 1
+        assert "Coverage gaps (1): part of the input was not analysed" in result.stderr
+
+    def test_a_gap_reported_twice_is_counted_and_written_once(self, gappy: None) -> None:
+        data = report_of(invoke("scan", SIMPLE_TF, "--fail-on", "none"))
+        assert len(data["coverage"]["gaps"]) == 1
+
+    def test_the_final_scanned_line_is_dropped_when_the_header_already_says_it(self) -> None:
+        text = invoke("scan", SIMPLE_TF, "-f", "text", "--fail-on", "none")
+        assert "Scanned" not in text.stderr and ": 3 resources, 6 findings" in text.stdout
+        assert "Scanned 3 resources" in invoke("scan", SIMPLE_TF, "--fail-on", "none").stderr
+
+    def test_a_text_report_written_to_a_file_still_gets_the_scanned_line(
+        self, tmp_path: Path
+    ) -> None:
+        out = tmp_path / "report.txt"
+        result = invoke("scan", SIMPLE_TF, "-f", "text", "-o", out, "--fail-on", "none")
+        assert "Scanned 3 resources in 1 unit, found 6 findings." in result.stderr
+
+    def test_one_input_error_is_the_last_line_and_names_the_file(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", BAD_TF)
+        result = invoke("scan", tmp_path, "-f", "text")
+        assert result.exit_code == 2
+        assert "Errors (1):\n    Invalid HCL in main.tf, line 2" in result.stdout
+        (line,) = self.lines(result.stderr)
+        assert line.startswith(
+            "Error: scan incomplete (1 input error), exiting 2: Invalid HCL in main.tf, line 2"
+        )
+
+    def test_several_input_errors_are_listed_and_the_last_line_still_explains_the_exit(
+        self, tmp_path: Path
+    ) -> None:
+        for name in ("a", "b", "c"):
+            write(tmp_path, f"{name}/main.tf", BAD_TF)
+        result = invoke("scan", tmp_path, "-f", "json")
+        assert result.exit_code == 2
+        lines = self.lines(result.stderr)
+        assert sum(line.startswith("Error: ") for line in lines) == 4
+        assert lines[-1].startswith("Error: scan incomplete (3 input errors), exiting 2: a/main.tf")
+
+    def test_an_error_is_never_attributed_to_the_dot_directory(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", BAD_TF)
+        result = invoke("scan", tmp_path, "-f", "text")
+        assert "Errors (1):\n    Invalid HCL in main.tf" in result.stdout
+        assert "    .:" not in result.stdout and "Error: .:" not in result.stderr
+
+    def test_a_failed_scan_never_prints_a_clean_verdict(self, tmp_path: Path) -> None:
+        write(tmp_path, "main.tf", BAD_TF)
+        text = invoke("scan", tmp_path, "-f", "text").stdout
+        assert "Verdict: no result (1 input error; nothing was analysed)" in text
+        assert "no findings" not in text
+
+    def test_a_scan_that_read_only_part_of_its_input_says_incomplete(self, tmp_path: Path) -> None:
+        write(tmp_path, "good/main.tf", bucket("fine"))
+        write(tmp_path, "bad/main.tf", BAD_TF)
+        text = invoke("scan", tmp_path, "-f", "text").stdout
+        assert "Verdict: incomplete (1 input error); in the rest:" in text
+
+    def test_the_traceback_free_error_of_an_empty_directory_names_the_directory(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        clean = self._clean_tree(tmp_path)
-        tree = TestMinSeverityInEveryFormat.TEMPLATE.parent
-
-        assert self._fs(clean, "--severity", "critical") == self._fs(clean)
-        assert self._repo(monkeypatch, clean, "--severity", "critical") == self._repo(
-            monkeypatch, clean
+        (tmp_path / "nothing").mkdir()
+        monkeypatch.chdir(tmp_path)
+        result = invoke("scan", "nothing", "-f", "text")
+        assert result.exit_code == 2
+        assert "Verdict: no result" in result.stdout
+        assert "Error: scan incomplete (1 input error), exiting 2: nothing: no supported" in (
+            result.stderr
         )
-        for text in (self._fs(tree), self._repo(monkeypatch, tree)):
-            assert self._notes("json", text) == []
+
+
+class TestTheExitCodeIsExplained:
+    def test_exit_one_says_what_the_gate_counted(self) -> None:
+        result = invoke("scan", WEBAPP_EXAMPLE, "-f", "text")
+        assert result.exit_code == 1
+        assert result.stderr.strip().splitlines()[-1] == (
+            "Gate failed: 5 findings and 3 attack paths at or above high (--fail-on high), "
+            "exiting 1"
+        )
+
+    def test_the_line_names_the_threshold_that_was_set(self) -> None:
+        result = invoke("scan", WEBAPP_EXAMPLE, "--fail-on", "critical")
+        assert result.stderr.strip().splitlines()[-1] == (
+            "Gate failed: 1 attack path at or above critical (--fail-on critical), exiting 1"
+        )
+
+    def test_quiet_does_not_hide_why_the_scan_failed(self) -> None:
+        result = invoke("-q", "scan", WEBAPP_EXAMPLE)
+        assert "Gate failed: " in result.stderr
+
+    def test_a_clean_exit_has_no_gate_line(self) -> None:
+        result = invoke("scan", WEBAPP_EXAMPLE, "--fail-on", "none")
+        assert result.exit_code == 0 and "Gate failed" not in result.stderr
+
+    def test_min_severity_does_not_change_what_the_gate_counted(self) -> None:
+        result = invoke("scan", WEBAPP_EXAMPLE, "--min-severity", "critical", "-f", "text")
+        assert result.exit_code == 1
+        assert "Gate failed: 5 findings and 3 attack paths at or above high" in result.stderr
+
+
+class TestWhatMinSeverityHides:
+    def counts(self) -> tuple[int, int]:
+        data = report_of(invoke("scan", WEBAPP_EXAMPLE, "--fail-on", "none"))
+        return len(data["threats"]), len(data["attack_paths"])
+
+    def test_the_text_report_says_how_many_it_hid_and_why(self) -> None:
+        findings, paths = self.counts()
+        result = invoke("scan", WEBAPP_EXAMPLE, "--min-severity", "critical", "-f", "text")
+        header = result.stdout.splitlines()[0]
+        assert header.startswith("ThreatCode scan of ")
+        assert header.endswith(f": 28 resources, 0 of {findings} findings shown")
+        shown = len(re.findall(r"^P\d+ ", result.stdout, re.MULTILINE))
+        assert (
+            f"  Hidden: {findings} findings and {paths - shown} attack paths below critical "
+            "(--min-severity)"
+        ) in result.stdout
+
+    def test_the_summary_line_says_it_too(self) -> None:
+        findings, paths = self.counts()
+        result = invoke("scan", WEBAPP_EXAMPLE, "--min-severity", "high", "--fail-on", "none")
+        data = report_of(result)
+        shown = len(data["threats"])
+        assert f"found {shown} of {findings} findings" in result.stderr
+        assert "below high hidden by --min-severity" in result.stderr
+        assert data["coverage"]["hidden"]["findings"] == findings - shown
+
+    def test_the_path_that_enabled_a_hidden_finding_says_so(self) -> None:
+        result = invoke("scan", WEBAPP_EXAMPLE, "--min-severity", "critical", "-f", "text")
+        assert "+1 not shown" in result.stdout
+
+
+class TestWhatABaselineSetAside:
+    def test_a_scan_the_baseline_accepted_says_no_new_findings_and_what_it_hid(
+        self, tmp_path: Path
+    ) -> None:
+        baseline = tmp_path / "baseline.json"
+        first = report_of(invoke("scan", WEBAPP_EXAMPLE, "--write-baseline", baseline))
+        findings, paths = len(first["threats"]), len(first["attack_paths"])
+        again = invoke("scan", WEBAPP_EXAMPLE, "--baseline", baseline, "-f", "text")
+        assert again.exit_code == 0
+        assert (
+            f"Verdict: no new findings ({findings} findings and {paths} attack paths baselined)"
+        ) in again.stdout
+        assert f"Set aside: {findings} findings and {paths} attack paths baselined" in again.stdout
+
+    def test_the_summary_counts_findings_and_paths_separately(self, tmp_path: Path) -> None:
+        baseline = tmp_path / "baseline.json"
+        first = report_of(invoke("scan", WEBAPP_EXAMPLE, "--write-baseline", baseline))
+        again = invoke("scan", WEBAPP_EXAMPLE, "--baseline", baseline)
+        assert (
+            f"found 0 findings ({len(first['threats'])} findings and "
+            f"{len(first['attack_paths'])} attack paths baselined)."
+        ) in again.stderr
+
+
+class TestIncludeGraph:
+    def test_the_graph_is_added_to_the_json_report_on_request(self) -> None:
+        plain = report_of(invoke("scan", SIMPLE_TF, "--fail-on", "none"))
+        assert "graph" not in plain
+        with_graph = report_of(invoke("scan", SIMPLE_TF, "--include-graph", "--fail-on", "none"))
+        assert set(with_graph["graph"]) == {"nodes", "edges"}
+        assert with_graph["threats"] == plain["threats"]
+
+
+class TestStderrOnATerminal:
+    @pytest.fixture
+    def terminal(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import threatcode.cli as cli_module
+
+        monkeypatch.setattr(cli_module, "_stderr_is_tty", lambda: True)
+        monkeypatch.setenv("COLUMNS", "60")
+
+    def test_a_long_message_wraps_with_a_hanging_indent(self, terminal: None) -> None:
+        from threatcode.cli import _wrap_for_terminal
+
+        lines = _wrap_for_terminal("Error: " + "word " * 30, 7).splitlines()
+        assert len(lines) > 2 and all(len(line) <= 60 for line in lines)
+        assert lines[0].startswith("Error: word") and lines[1].startswith(" " * 7 + "word")
+
+    def test_leading_spaces_of_a_line_are_kept(self, terminal: None) -> None:
+        from threatcode.cli import _wrap_for_terminal
+
+        lines = _wrap_for_terminal("  [code] " + "x " * 40, 4).splitlines()
+        assert lines[0].startswith("  [code] x") and lines[1].startswith(" " * 6 + "x")
+
+    def test_each_line_of_a_message_is_wrapped_on_its_own(self, terminal: None) -> None:
+        from threatcode.cli import _wrap_for_terminal
+
+        lines = _wrap_for_terminal("short\n" + "word " * 30, 2).splitlines()
+        assert lines[0] == "short" and len(lines) > 3
+
+    def test_the_width_is_the_width_of_the_terminal_stderr_is_on(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threatcode.cli as cli_module
+
+        monkeypatch.delenv("COLUMNS", raising=False)
+        monkeypatch.setattr(
+            cli_module.os, "get_terminal_size", lambda fd: os.terminal_size((123, 40))
+        )
+        assert cli_module._stderr_width() == 123
+        monkeypatch.setenv("COLUMNS", "77")
+        assert cli_module._stderr_width() == 77
+        monkeypatch.setenv("COLUMNS", "5")
+        assert cli_module._stderr_width() == 40
+
+    def test_without_a_terminal_the_width_is_the_default(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threatcode.cli as cli_module
+
+        monkeypatch.delenv("COLUMNS", raising=False)
+
+        def refuse(fd: int) -> os.terminal_size:
+            raise OSError("not a terminal")
+
+        monkeypatch.setattr(cli_module.os, "get_terminal_size", refuse)
+        assert cli_module._stderr_width() == 100
+
+    def test_into_a_pipe_a_message_stays_on_one_line(self, tmp_path: Path) -> None:
+        # A CI step that quotes the last line of stderr must get the whole message
+        write(tmp_path, "main.tf", BAD_TF)
+        result = invoke("scan", tmp_path)
+        assert result.stderr.count("\n") == 1
+        assert result.stderr.startswith("Error: scan incomplete (1 input error), exiting 2: ")

@@ -1,517 +1,541 @@
-"""Markdown output formatter for PR comments.
+"""Markdown report, written to be posted as a pull request comment.
 
-What the report says agrees with what it shows. A report that lists what was not
-evaluated says so at the top, and one that is incomplete never says "No threats
-detected." The findings the agent blast radius cites are in the report as the engine
-returned it; a row whose finding a severity filter left out says so, and is not
-"reported above".
+The report reads in the order a reviewer needs it:
+
+1. a title, a hidden marker line (so a CI step can find its own comment and edit it in place) and
+   a one-line verdict;
+2. the severity table;
+3. the attack paths, each as ordered hops, with a Mermaid flowchart of the hops;
+4. a table of the top risks across all categories;
+5. the findings, one section per STRIDE category with the category that holds the worst finding
+   first, and findings that share a root cause on one resource collapsed into one entry;
+6. what the scan could not analyse, and the state of the LLM phase.
+
+An attack path says what each hop does in words (``sends traffic on HTTPS 443``, ``assumes the
+role``), lists the findings that enable it once (a finding that enabled the hop before is not
+repeated) and, when it starts with hops an earlier path already lists, says so instead of
+repeating them.
+
+GitHub rejects a comment over 65,536 characters, so the report is capped at ``MAX_CHARS`` (60,000).
+When findings do not fit, the most severe are kept and a footer says how many were left out.
+The report has no timestamp when the scan was run without one, so two runs over the same input
+produce the same comment and an update in place shows no change.
+
+Everything that comes from the scanned input goes through ``md_inline`` or ``md_code``, so a
+hostile resource name or model output cannot start a heading, a list, a table row or an
+@-mention.
+A URL in running text becomes a code span rather than carrying an invisible character, so it can
+be copied as it is and never turns into a link.
+Severities are plain text labels such as ``[HIGH]``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from typing import Any, Final
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from threatcode.formatters._utils import escape_md as _escape_md
-from threatcode.formatters._utils import escape_md_block, md_code_span
-from threatcode.formatters.coverage import gap_sentence, is_kind_entry, kind_word
-from threatcode.formatters.severity_filter import SeverityFilter
-from threatcode.models.report import (
-    AgentBlastRadius,
-    NotEvaluable,
-    OwnNamedByKind,
-    OwnNamedWith,
-    Reach,
-    ThreatReport,
+from threatcode.engine.mitre import TECHNIQUE_DB
+from threatcode.formatters._utils import (
+    STRIDE_ORDER,
+    md_code,
+    md_inline,
+    plural,
+    severity_counts,
+    severity_label,
+    stride_label,
+    technique_url,
+    threat_source,
+    verdict_line,
 )
-from threatcode.models.threat import (
-    AttackPath,
-    GrantEvidence,
-    PathAssumption,
-    PathHop,
-    ReachCertainty,
-    Threat,
-    ThreatSource,
+from threatcode.formatters.diagram_labels import (
+    Enabler,
+    edge_phrase,
+    hop_enablers,
+    humanize_tokens,
+    ordered_attack_paths,
+    shared_prefix_length,
 )
+from threatcode.formatters.mermaid import attack_path_flowchart
+from threatcode.models.attack_path import AttackPath
+from threatcode.models.report import ThreatReport, threat_severity
+from threatcode.models.threat import Severity, Threat, ThreatSource
 
-# The keys of Threat.metadata that carry the data of a finding about a role as a whole
-# (threatcode.agentcore.access: METADATA_AGENTS, METADATA_EVIDENCE, METADATA_REASONS).
-# The formatters read the output model only, so the names are repeated here; a test
-# holds them equal.
-_METADATA_AGENTS = "agents"
-_METADATA_EVIDENCE = "evidence"
-_METADATA_REASONS = "reasons"
+if TYPE_CHECKING:
+    from threatcode.ir.graph import InfraGraph
+
+__all__ = ["MARKER", "MAX_CHARS", "format_markdown"]
+
+MARKER = "<!-- threatcode-report -->"
+# GitHub's limit for a comment is 65,536 characters; the rest is headroom.
+MAX_CHARS = 60_000
+TOP_RISKS = 10
+MAX_PATHS = 10
+MAX_PATH_DIAGRAMS = 5
+MAX_LISTED = 10
+_TITLE_LIMIT = 200
+_DESCRIPTION_LIMIT = 1500
+_MITIGATION_LIMIT = 800
+_SUB_BULLET_LIMIT = 300
+# A severity reason can name the whole route from the internet; cutting it leaves an open bracket
+_REASON_LIMIT = 600
+_RESERVE = 200
+# Fewer leading hops than this are not worth collapsing into a reference to an earlier path
+_MIN_SHARED_HOPS = 2
 
 
-def format_markdown(report: ThreatReport, *, severity_filter: SeverityFilter | None = None) -> str:
-    """Format threat report as Markdown suitable for PR comments.
+# Where each finding sits: threat id -> (file, start line); "" when nothing knows.
+_Places = dict[str, tuple[str, int | None]]
 
-    ``severity_filter`` is the filter ``report.threats`` went through, if any: a report
-    that it emptied says so instead of "No threats detected."
+
+def _prose(text: str, *, limit: int | None = None) -> str:
+    """Untrusted running text as inline Markdown.
+
+    The engine's edge type tokens (``network_flow``) read as words, and ``md_inline`` puts each
+    web address, handle and issue number in a code span, which copies exactly.
     """
-    lines: list[str] = []
-
-    lines.append("# ThreatCode Threat Model Report")
-    lines.append("")
-    lines.append(f"**Scanned resources:** {report.scanned_resources}")
-    lines.append(f"**Total threats:** {len(report.threats)}")
-    lines.append(f"**Timestamp:** {report.timestamp}")
-    if report.not_evaluable:
-        lines.append(
-            f'**Not evaluated:** {_escape_md(gap_sentence(report))} See "Not evaluated" below.'
-        )
-    lines.append("")
-
-    # Summary table
-    if report.summary:
-        lines.append("## Summary")
-        lines.append("")
-        lines.append("| Severity | Count |")
-        lines.append("|----------|-------|")
-        for sev in ["critical", "high", "medium", "low", "info"]:
-            count = report.summary.get(sev, 0)
-            if count > 0:
-                icon = _severity_icon(sev)
-                lines.append(f"| {icon} {sev.capitalize()} | {count} |")
-        lines.append("")
-
-    # Group threats by STRIDE category
-    by_stride: dict[str, list[Threat]] = {}
-    for t in report.threats:
-        by_stride.setdefault(t.stride_category, []).append(t)
-
-    for category, threats in sorted(by_stride.items()):
-        lines.append(f"## {category.replace('_', ' ').title()}")
-        lines.append("")
-
-        for t in sorted(threats, key=lambda x: -x.severity.rank):
-            icon = _severity_icon(t.severity.value)
-            lines.append(f"### {icon} {_escape_md(t.title)}")
-            lines.append("")
-            lines.append(
-                f"**Severity:** {t.severity.value.capitalize()} | "
-                f"**Resource:** {md_code_span(t.resource_address)} | "
-                f"**Source:** {t.source.value}"
-            )
-            if t.mitre_techniques:
-                technique_links = ", ".join(t.mitre_techniques)
-                lines.append(f"**MITRE ATT&CK:** {technique_links}")
-            lines.append("")
-            # The description is a block of its own, so it may keep its line breaks.
-            # The title and the mitigation sit inside a heading and a quote, which a
-            # line break would end, so theirs become spaces.
-            lines.append(escape_md_block(t.description))
-            lines.append("")
-            if t.source is ThreatSource.PATH:
-                lines.extend(_path_evidence(t))
-            if t.mitigation:
-                lines.append(f"> **Mitigation:** {_escape_md(t.mitigation.strip())}")
-                lines.append("")
-
-    shown = {threat.id for threat in report.threats}
-    left_out = any(
-        reach.threat_id and reach.threat_id not in shown
-        for agent in report.agent_blast_radius
-        for reach in agent.reach
-    )
-    if not report.threats:
-        lines.append(
-            _no_threats_line(
-                incomplete=report.incomplete, left_out=left_out, severity_filter=severity_filter
-            )
-        )
-        lines.append("")
-
-    if report.agent_blast_radius:
-        lines.extend(_blast_radius_section(report.agent_blast_radius, shown, left_out=left_out))
-    if report.not_evaluable:
-        lines.extend(_not_evaluated_section(report.not_evaluable))
-
-    return "\n".join(lines)
+    return md_inline(humanize_tokens(text), limit=limit)
 
 
-# -- Findings of the access analysis -----------------------------------------------------------
-#
-# Every value below comes from the scanned input (an address, a policy label, a resource
-# pattern) or from text written about it, so each goes through one of the helpers of
-# _utils: a code span for what is quoted exactly, escape_md for prose. A table cell gets
-# the code span made for a table, where a pipe needs a backslash.
+@dataclass
+class _Entry:
+    """One finding, or the findings of one resource that share a root cause."""
+
+    threats: list[Threat]
+    grouped: bool = False
+    places: _Places = field(default_factory=dict)
+
+    @property
+    def first(self) -> Threat:
+        return self.threats[0]
+
+    @property
+    def severity(self) -> Severity:
+        return max(threat_severity(t) for t in self.threats)
+
+    @property
+    def sort_key(self) -> tuple[int, str, str, str]:
+        first = self.first
+        return (-self.severity.rank, first.resource_address, first.title, first.id)
 
 
-def _code(value: object, *, in_table: bool = False) -> str:
-    """``value`` as inline code; a dash when there is nothing to show."""
-    return md_code_span(str(value), in_table=in_table) or "-"
-
-
-def _row(cells: Iterable[str]) -> str:
-    return "| " + " | ".join(cells) + " |"
-
-
-def _table(header: tuple[str, ...], rows: Iterable[Iterable[str]]) -> list[str]:
-    """A table and the empty line after it. The cells are already escaped."""
-    return [_row(header), _row("---" for _ in header), *(_row(row) for row in rows), ""]
-
-
-def _path_evidence(threat: Threat) -> list[str]:
-    """What a finding of the access analysis rests on, below its description.
-
-    For a path: the hops, and what the path assumes when it is conditional. For a
-    finding about a role as a whole: the agents that act with the role and its grants,
-    or the gaps that kept the role from being evaluated.
-    """
-    lines: list[str] = []
-    if threat.path is not None:
-        lines.extend(_attack_path(threat.id, threat.path))
-    agents = _strings(threat.metadata.get(_METADATA_AGENTS))
-    if agents:
-        lines.append(f"**Agents that act with this role:** {', '.join(map(_code, agents))}")
-        lines.append("")
-    grants = _mappings(threat.metadata.get(_METADATA_EVIDENCE))
-    if grants:
-        lines.extend(
-            _table(
-                ("Action", "Resource", "Role", "Policy", "Statement"),
-                (_grant_cells(grant) for grant in grants),
-            )
-        )
-    gaps = _mappings(threat.metadata.get(_METADATA_REASONS))
-    if gaps:
-        lines.extend(
-            _table(
-                ("Not evaluated", "Reason", "Detail"),
-                (
-                    (
-                        _code(gap.get("address", ""), in_table=True),
-                        _escape_md(_words(gap.get("reason", ""))),
-                        _escape_md(str(gap.get("detail", ""))),
-                    )
-                    for gap in gaps
-                ),
-            )
-        )
-    return lines
-
-
-def _attack_path(threat_id: str, path: AttackPath) -> list[str]:
-    hops = len(path.hops)
-    chain = " -> ".join(
-        _code(stop) for stop in (path.entry, *(hop.destination for hop in path.hops))
-    )
-    lines = [
-        f"**Attack path** {_code(threat_id)} ({path.certainty.value}, "
-        f"{hops} hop{'' if hops == 1 else 's'}): {chain}",
-        "",
-    ]
-    lines.extend(
-        _table(
-            ("Hop", "From", "To", "Kind", "Capability", "Certainty", "Allowed by"),
-            (
-                (
-                    str(number),
-                    _code(hop.source, in_table=True),
-                    _code(hop.destination, in_table=True),
-                    _escape_md(hop.kind.value),
-                    _code(hop.capability, in_table=True),
-                    hop.certainty.value,
-                    _allowed_by(hop),
-                )
-                for number, hop in enumerate(path.hops, start=1)
-            ),
-        )
-    )
-    lines.extend(_set_aside(path))
-    assumptions = _assumptions(path)
-    if assumptions:
-        lines.append("The path holds when all of this is true:")
-        lines.append("")
-        for assumption in assumptions:
-            lines.append(f"- {_escape_md(assumption.text)} ({_code(assumption.subject)})")
-        lines.append("")
-    return lines
-
-
-def _set_aside(path: AttackPath) -> list[str]:
-    """The Deny statements a hop passes because they take nothing away, one line each.
-
-    The text is the one ``DenySetAside`` carries, the one the JSON report shows. A path
-    with no such statement gets no line, so its report does not change.
-    """
-    lines = [
-        f"- Hop {number}: statement {entry.statement_index}"
-        f"{f' {_code(entry.sid)}' if entry.sid else ''} of {_code(entry.policy)} "
-        f"was set aside. {_escape_md(entry.text)}"
-        for number, hop in enumerate(path.hops, start=1)
-        for entry in hop.set_aside
-    ]
-    return [*lines, ""] if lines else []
-
-
-def _assumptions(path: AttackPath) -> list[PathAssumption]:
-    """What a conditional path rests on, each assumption once, in the order of the hops."""
-    found: dict[PathAssumption, None] = {}
-    for hop in path.hops:
-        for assumption in hop.assumptions:
-            found.setdefault(assumption)
-        for grant in hop.evidence:
-            for assumption in grant.assumptions:
-                found.setdefault(assumption)
-    return list(found)
-
-
-def _allowed_by(hop: PathHop) -> str:
-    """What a hop rests on, in a table cell: its grants, or that it needs none."""
-    if hop.open_access is not None:
-        return f"No grant is needed: {_escape_md(hop.open_access.text)}"
-    return "; ".join(_grant_sentence(grant) for grant in hop.evidence)
-
-
-def _grant_sentence(grant: GrantEvidence) -> str:
-    """One grant in a table cell: the action, what it is allowed on, and by which statement."""
-    on = f" on {_code(grant.resource, in_table=True)}" if grant.resource else ""
-    sid = f" {_code(grant.sid, in_table=True)}" if grant.sid else ""
-    return (
-        f"{_code(grant.action, in_table=True)}{on}, statement {grant.statement_index}{sid} of "
-        f"{_code(grant.policy, in_table=True)}"
-    )
-
-
-def _grant_cells(grant: dict[str, Any]) -> tuple[str, ...]:
-    """The cells of one grant of a role-level finding (``GrantEvidence.to_dict()``)."""
-    statement = _escape_md(str(grant.get("statement_index", "")))
-    if grant.get("sid"):
-        statement += f" {_code(grant['sid'], in_table=True)}"
-    return (
-        _code(grant.get("action", ""), in_table=True),
-        _code(grant.get("resource", ""), in_table=True),
-        _code(grant.get("role", ""), in_table=True),
-        _code(grant.get("policy", ""), in_table=True),
-        statement,
-    )
-
-
-def _strings(value: object) -> list[str]:
-    """``value`` when it is a list of text, as the metadata of a finding should hold."""
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str)]
-
-
-def _mappings(value: object) -> list[dict[str, Any]]:
-    """``value`` when it is a list of mappings, as the metadata of a finding should hold."""
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
-def _words(value: object) -> str:
-    """An enum value as words: ``managed_policy_not_vendored`` reads better with spaces."""
-    return str(value).replace("_", " ")
-
-
-def _no_threats_line(
-    *, incomplete: bool, left_out: bool, severity_filter: SeverityFilter | None
+def format_markdown(
+    report: ThreatReport,
+    graph: InfraGraph | None = None,
+    *,
+    max_chars: int = MAX_CHARS,
+    top_risks: int = TOP_RISKS,
 ) -> str:
-    """What a report without threats says in their place: never "clean" when it is not."""
-    filtered = severity_filter is not None and severity_filter.left_out > 0
-    if not incomplete and not left_out and not filtered:
-        return "No threats detected."
-    if severity_filter is not None and filtered:
-        count = severity_filter.left_out
-        parts = [
-            f"No threats at or above {severity_filter.minimum.value} severity are shown. "
-            f"The severity filter left out {count} finding{'' if count == 1 else 's'} "
-            "below it."
-        ]
-    else:
-        parts = ["No threats are shown."]
-    if left_out:
-        parts.append("A filter left out the findings the agent blast radius below cites.")
-    if incomplete:
-        parts.append(
-            'The scan is incomplete: what is listed under "Not evaluated" was not analyzed.'
+    """Format a report as Markdown for a pull request comment, at most ``max_chars`` long."""
+    places: _Places = {}
+    for threat in report.threats:
+        file, line, _end = threat_source(threat, graph)
+        places[threat.id] = (file, line)
+    entries = _entries(report.threats, places)
+    head = _head(report, entries, top_risks)
+    tail = _coverage(report)
+    budget = max_chars - len(head) - len(tail) - _RESERVE
+    chosen, omitted = _select(entries, budget)
+    body = _sections(chosen)
+    footer = ""
+    if omitted:
+        footer = (
+            f"_{plural(omitted, 'more threat')} omitted to keep this report under "
+            f"{max_chars:,} characters; see the full report artifact._\n"
         )
-    return " ".join(parts)
+    out = head + body + tail + footer
+    if len(out) > max_chars:
+        out = _hard_cap(head + tail, max_chars)
+    return out
 
 
-def _blast_radius_section(
-    agents: list[AgentBlastRadius], shown: set[str], *, left_out: bool
-) -> list[str]:
-    """The blast radius of each agent. ``shown`` are the ids of the threats of the report."""
-    where = (
-        "A row with a finding is reported above as an attack path, unless it is marked as "
-        "left out by a filter; every other row is inventory."
-        if left_out
-        else "A row with a finding is reported above as an attack path; every other row is "
-        "inventory."
-    )
-    lines = [
-        "## Agent blast radius",
-        "",
-        "What each agent can reach if it is prompt-injected, or called by anyone when it is "
-        f"a gateway without inbound auth. {where}",
-        "",
-    ]
-    for agent in agents:
-        lines.append(f"### {_code(agent.agent)} ({_escape_md(agent.kind.value)})")
-        lines.append("")
-        if agent.roles:
-            lines.append(f"**Roles:** {', '.join(map(_code, agent.roles))}")
-            lines.append("")
-        if agent.reach:
-            lines.extend(
-                _table(
-                    ("Capability", "Target", "Certainty", "Role", "Hops", "Finding"),
-                    (_reach_cells(reach, shown) for reach in agent.reach),
-                )
-            )
+# ── grouping and selection ────────────────────────────────────────────
+
+
+def _entries(threats: Sequence[Threat], places: _Places) -> list[_Entry]:
+    """Findings as entries, most severe first; a shared root cause on one resource is one entry."""
+    groups: dict[tuple[str, str], list[Threat]] = {}
+    singles: list[Threat] = []
+    for threat in threats:
+        if threat.root_cause:
+            groups.setdefault((threat.resource_address, threat.root_cause), []).append(threat)
         else:
-            lines.append("Nothing this agent can reach is listed.")
-            lines.append("")
-        if agent.truncated:
-            lines.append(
-                "**The listing is cut short.** A cap on depth or on the number of entries was "
-                "reached, so this agent reaches more than the table shows."
-            )
-            lines.append("")
-        if agent.aggregated:
-            lines.extend(
-                _table(
-                    ("Role", "Capability", "Further targets", "Surest"),
-                    (
-                        (
-                            _code(entry.role, in_table=True),
-                            _code(entry.capability, in_table=True),
-                            str(entry.targets),
-                            entry.certainty.value,
-                        )
-                        for entry in agent.aggregated
-                    ),
-                )
-            )
-        lines.extend(_grants_set_aside(agent))
-        if agent.not_evaluable:
-            lines.append(
-                "**Not evaluated in full.** What is listed for this agent is a lower bound."
-            )
-            lines.append("")
-            lines.extend(_not_evaluated_table(agent.not_evaluable))
+            singles.append(threat)
+    entries = [_Entry([t], places=places) for t in singles]
+    for members in groups.values():
+        ordered = sorted(members, key=lambda t: (-threat_severity(t).rank, t.title, t.id))
+        entries.append(_Entry(ordered, grouped=len(ordered) > 1, places=places))
+    entries.sort(key=lambda e: e.sort_key)
+    return entries
+
+
+def _select(entries: list[_Entry], budget: int) -> tuple[list[_Entry], int]:
+    """The leading entries (most severe first) that fit ``budget``, and the threats left over."""
+    chosen: list[_Entry] = []
+    used = 0
+    opened: set[str] = set()
+    for index, entry in enumerate(entries):
+        category = entry.first.stride_category
+        cost = sum(len(line) + 1 for line in _entry_lines(entry))
+        if category not in opened:
+            cost += len(_section_heading(category)) + 2
+        if used + cost > budget:
+            return chosen, sum(len(e.threats) for e in entries[index:])
+        used += cost
+        opened.add(category)
+        chosen.append(entry)
+    return chosen, 0
+
+
+def _hard_cap(rest: str, max_chars: int) -> str:
+    """Last resort when the fixed parts alone are too long: cut at a line and close any fence."""
+    note = f"\n_Report cut at {max_chars:,} characters; see the full report artifact._\n"
+    cut = rest[: max(max_chars - len(note) - 8, 0)]
+    cut = cut[: cut.rfind("\n")] if "\n" in cut else cut
+    if cut.count("```") % 2:
+        cut += "\n```"
+    return cut + note
+
+
+# ── head ──────────────────────────────────────────────────────────────
+
+
+def _head(report: ThreatReport, entries: list[_Entry], top_risks: int) -> str:
+    lines: list[str] = ["# ThreatCode Threat Model Report", MARKER, ""]
+    lines.append(f"- **Verdict:** {verdict_line(report)}")
+    if report.input_file:
+        lines.append(f"- **Input:** {md_code(report.input_file)}")
+    lines.append(f"- **Scanned resources:** {report.scanned_resources}")
+    total = f"{len(report.threats)}"
+    if entries and len(entries) < len(report.threats):
+        total += f" ({plural(len(entries), 'entry', 'entries')} after grouping by root cause)"
+    lines.append(f"- **Total threats:** {total}")
+    if report.timestamp:
+        lines.append(f"- **Timestamp:** {md_inline(report.timestamp)}")
+    lines.append("")
+
+    counts = severity_counts(report.threats)
+    if counts:
+        lines += ["## Summary", "", "| Severity | Count |", "|----------|-------|"]
+        lines += [f"| {severity_label(name)} | {count} |" for name, count in counts.items()]
+        lines.append("")
+
+    lines += _attack_path_section(report)
+    if not report.threats:
+        lines += ["No threats detected.", ""]
+    elif entries:
+        lines += _top_risks(entries[:top_risks])
+    return "\n".join(lines) + "\n"
+
+
+def _attack_path_section(report: ThreatReport) -> list[str]:
+    paths = ordered_attack_paths(report.attack_paths)
+    if not paths:
+        return []
+    by_id = {t.id: t for t in report.threats}
+    lines = ["## Attack paths", ""]
+    lines.append(
+        f"{plural(len(paths), 'path')} from an exposed entry point to a sensitive target, "
+        "most severe first."
+    )
+    lines.append("")
+    shown = paths[:MAX_PATHS]
+    for number, path in enumerate(shown, start=1):
+        lines += _path_lines(number, path, by_id, shown[: number - 1])
+    if len(paths) > len(shown):
+        lines += [f"_{len(paths) - len(shown)} more attack paths are in the JSON report._", ""]
+    diagram = attack_path_flowchart(shown, limit=MAX_PATH_DIAGRAMS)
+    if diagram:
+        lines += [
+            "_The diagram draws the hops of these paths only. "
+            "`threatcode scan -f mermaid` draws the whole graph._",
+            "",
+            "```mermaid",
+            diagram.rstrip("\n"),
+            "```",
+            "",
+        ]
     return lines
 
 
-def _grants_set_aside(agent: AgentBlastRadius) -> list[str]:
-    """The grants of the agent's roles that only a service can use, one line each.
-
-    They are no reach and no finding (``AgentBlastRadius.set_aside``). A block with
-    none gets no line, so its report does not change.
-    """
-    if not agent.set_aside:
-        return []
+def _path_lines(
+    number: int, path: AttackPath, by_id: dict[str, Threat], earlier: Sequence[AttackPath] = ()
+) -> list[str]:
+    hops = path.hops
     lines = [
-        "**Not counted.** These statements allow a call only when the named service makes "
-        "it. A call the agent makes directly gets nothing from them; a service the agent "
-        "can drive may use them on the agent's behalf, and the scanner lists them and does "
-        "not follow that route. Each names actions that count for the capabilities shown:",
+        f"### {number}. {severity_label(path.severity)} {md_code(path.entry)} to "
+        f"{md_code(path.target)} ({plural(max(len(hops) - 1, 0), 'hop')})",
         "",
     ]
-    for entry in agent.set_aside:
-        sid = f" {_code(entry.sid)}" if entry.sid else ""
+    if path.rationale:
+        lines += [_prose(path.rationale, limit=_DESCRIPTION_LIMIT), ""]
+    shared, source = shared_prefix_length(path, earlier)
+    if shared < _MIN_SHARED_HOPS:
+        shared = 0
+    if shared:
+        named = ", ".join(md_code(hop.node_id) for hop in hops[:shared])
+        span = "Hop 1" if shared == 1 else f"Hops 1 to {shared}"
+        lines += [f"{span} are the same as in path {source + 1}: {named}.", ""]
+    enablers = hop_enablers(path, by_id)
+    for index, hop in enumerate(hops, start=1):
+        if index <= shared:
+            continue
+        zone = f" ({md_inline(hop.zone)} zone)" if hop.zone else ""
+        line = f"{index}. {md_code(hop.node_id)}{zone}"
+        if hop.edge_type_to_next:
+            target_type = hops[index].resource_type if index < len(hops) else ""
+            phrase = edge_phrase(hop.edge_type_to_next, via=hop.via, target_type=target_type)
+            line += f", then {_prose(phrase)}"
+        if hop.techniques:
+            line += f"; ATT&CK {_technique_links(hop.techniques)}"
+        lines.append(line)
+        lines += [_enabler_line(enabler) for enabler in enablers[index - 1]]
+    lines.append("")
+    return lines
+
+
+def _enabler_line(enabler: Enabler) -> str:
+    if not enabler.known or enabler.severity is None:
+        return f"   - enabled by finding {md_code(enabler.threat_id)}"
+    return (
+        f"   - enabled by {severity_label(enabler.severity)} "
+        f"{_prose(enabler.title, limit=_TITLE_LIMIT)} ({md_code(enabler.label)})"
+    )
+
+
+def _top_risks(entries: list[_Entry]) -> list[str]:
+    lines = [
+        f"## Top risks ({len(entries)})",
+        "",
+        "| # | Severity | Finding | Resource | ATT&CK |",
+        "|---|----------|---------|----------|--------|",
+    ]
+    for number, entry in enumerate(entries, start=1):
+        first = entry.first
+        techniques = _technique_links(_techniques(entry))
         lines.append(
-            f"- Role {_code(entry.role)}, statement {entry.statement_index}{sid} of "
-            f"{_code(entry.policy)}: only through {_code(entry.service)}; it names actions "
-            f"that count for {', '.join(map(_code, entry.capabilities))}."
+            f"| {number} | {severity_label(entry.severity)} | {_entry_title(entry)} | "
+            f"{md_code(first.resource_address, table=True)} | {techniques} |"
         )
     lines.append("")
     return lines
 
 
-def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
-    if reach.threat_id:
-        finding = _code(reach.threat_id, in_table=True)
-        if reach.threat_id not in shown:
-            finding += " (left out by a filter)"
-    elif reach.own:
-        finding = "own resource" + _own_named_by(reach)
-    elif reach.certainty is ReachCertainty.UNKNOWN:
-        finding = "unknown reach"
-    else:
-        finding = "-"
-    if reach.own_undetermined:
-        finding += f"; {_escape_md(reach.own_undetermined)}"
-    return (
-        _code(reach.capability, in_table=True),
-        _code(reach.target, in_table=True),
-        reach.certainty.value,
-        _code(reach.role, in_table=True),
-        str(reach.hops),
-        finding,
-    )
+# ── findings ──────────────────────────────────────────────────────────
 
 
-def _own_named_by(reach: Reach) -> str:
-    """Why an own target is the agent's own, where only a literal value makes it so:
-    empty for a target the agent refers to (``Reach.own_named_by``)."""
-    reasons = [
-        f"environment variable {_code(named.name, in_table=True)}{_HOLDS[named.holds]}"
-        if named.by is OwnNamedByKind.ENVIRONMENT_VARIABLE
-        else "the container URI"
-        for named in reach.own_named_by
+def _section_heading(category: str) -> str:
+    return f"## {stride_label(category)}"
+
+
+def _sections(entries: list[_Entry]) -> str:
+    by_category: dict[str, list[_Entry]] = {}
+    for entry in entries:
+        by_category.setdefault(entry.first.stride_category, []).append(entry)
+    lines: list[str] = []
+    for category in _category_order(by_category):
+        lines += [_section_heading(category), ""]
+        for entry in by_category[category]:
+            lines += _entry_lines(entry)
+    return "\n".join(lines) + "\n" if lines else ""
+
+
+def _category_order(by_category: dict[str, list[_Entry]]) -> list[str]:
+    """STRIDE categories with the worst finding first, then in the order STRIDE names them.
+
+    A reader of a pull request comment looks for what to fix first, and the only critical finding
+    of a scan should not be in the last section.
+    """
+
+    def key(category: str) -> tuple[int, int, str]:
+        worst = max(entry.severity.rank for entry in by_category[category])
+        place = STRIDE_ORDER.index(category) if category in STRIDE_ORDER else len(STRIDE_ORDER)
+        return (-worst, place, category)
+
+    return sorted(by_category, key=key)
+
+
+def _entry_title(entry: _Entry) -> str:
+    if entry.grouped:
+        cause = entry.first.root_cause.replace("_", " ").replace("-", " ").strip()
+        return (
+            f"{md_inline(cause[:1].upper() + cause[1:], limit=80)} ({len(entry.threats)} findings)"
+        )
+    return _prose(entry.first.title, limit=_TITLE_LIMIT)
+
+
+def _entry_heading(entry: _Entry) -> str:
+    """The heading of a finding: its severity and title, and the resource unless the title names it.
+
+    A boundary crossing is titled with both of its resources, so repeating one of them at the end
+    only makes the heading longer; the facts line under it names the resource anyway.
+    """
+    first = entry.first
+    heading = f"### {severity_label(entry.severity)} {_entry_title(entry)}"
+    if not entry.grouped and first.resource_address and first.resource_address in first.title:
+        return heading
+    return f"{heading} - {md_code(first.resource_address)}"
+
+
+def _entry_lines(entry: _Entry) -> list[str]:
+    first = entry.first
+    lines = [_entry_heading(entry), ""]
+    if entry.grouped:
+        facts = (
+            f"**Severity:** {entry.severity.value.capitalize()} | "
+            f"**Resource:** {md_code(first.resource_address)} | "
+            f"**Findings:** {len(entry.threats)} sharing one root cause"
+        )
+        lines += [facts + _location_part(first, entry.places), ""]
+        for threat in entry.threats:
+            lines.append(_sub_bullet(threat))
+        lines.append("")
+        return lines
+
+    lines += [_facts_line(first, entry.places), ""]
+    techniques = _techniques(entry)
+    if techniques:
+        lines += [f"**MITRE ATT&CK:** {_technique_links(techniques)}", ""]
+    if first.description.strip():
+        lines += [_prose(first.description, limit=_DESCRIPTION_LIMIT), ""]
+    if first.mitigation.strip():
+        mitigation = _prose(first.mitigation, limit=_MITIGATION_LIMIT)
+        lines += [f"> **Mitigation:** {mitigation}", ""]
+    return lines
+
+
+def _severity_text(threat: Threat) -> str:
+    """``Medium (base low, raised one level because the data store is tagged ...)``.
+
+    The engine words a reason as ``raised one level: <why>``; written out after the base severity
+    that is a second colon in one line, so it becomes a clause with ``because``.
+    """
+    effective = threat_severity(threat)
+    text = effective.value.capitalize()
+    if effective == threat.severity:
+        return text
+    reasons = [_because(part) for part in threat.severity_reason.split("; ") if part.strip()]
+    reason = f", {_prose('; '.join(reasons), limit=_REASON_LIMIT)}" if reasons else ""
+    return f"{text} (base {threat.severity.value}{reason})"
+
+
+def _because(reason: str) -> str:
+    """``raised one level: marked intentional: tag x`` as ``raised one level because ...``."""
+    change, _, why = reason.partition(": ")
+    if not why:
+        return change
+    head, _, rest = why.partition(": ")
+    return f"{change} because {head}" + (f" ({rest})" if rest else "")
+
+
+def _facts_line(threat: Threat, places: _Places) -> str:
+    severity = _severity_text(threat)
+    source = threat.source.value
+    if threat.source is ThreatSource.LLM:
+        source += " (advisory)"
+    parts = [
+        f"**Severity:** {severity}",
+        f"**Resource:** {md_code(threat.resource_address)}",
+        f"**Source:** {md_inline(source)}",
     ]
-    return f", named by {' and '.join(reasons)}" if reasons else ""
+    if threat.rule_id:
+        parts.append(f"**Rule:** {md_code(threat.rule_id)}")
+    return " | ".join(parts) + _location_part(threat, places)
 
 
-# What a variable that names a target by more than its name holds (``OwnNamedBy.holds``);
-# a variable that holds the target's name is said as before
-_HOLDS: Final[Mapping[OwnNamedWith, str]] = {
-    OwnNamedWith.NAME: "",
-    OwnNamedWith.ID: ", which holds its id",
-    OwnNamedWith.ARN: ", which holds its ARN",
-}
+def _location_part(threat: Threat, places: _Places) -> str:
+    file, line = places.get(threat.id, (threat.location_file, threat.location_start_line))
+    if not file:
+        return ""
+    where = f"{file}:{line}" if line else file
+    return f" | **Location:** {md_code(where)}"
 
 
-def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:
-    """The section of what was not evaluated; one that lists a kind of resource
-    (``coverage.is_kind_entry``) says so, and every other is as it always was."""
-    named = (
-        "These resources, roles and kinds of resource were"
-        if any(is_kind_entry(entry) for entry in entries)
-        else "These resources and roles were"
+def _sub_bullet(threat: Threat) -> str:
+    label = f" ({md_code(threat.rule_id)})" if threat.rule_id else ""
+    title = _prose(threat.title, limit=_TITLE_LIMIT)
+    text = f"- {severity_label(threat_severity(threat))} {title}{label}"
+    if threat.mitigation.strip():
+        text += f": {_prose(threat.mitigation, limit=_SUB_BULLET_LIMIT)}"
+    return text
+
+
+def _techniques(entry: _Entry) -> list[str]:
+    seen: dict[str, None] = {}
+    for threat in entry.threats:
+        for technique in threat.mitre_techniques:
+            seen.setdefault(technique, None)
+    return list(seen)
+
+
+def _technique_links(technique_ids: Sequence[str]) -> str:
+    """ATT&CK ids as links to attack.mitre.org; an id the data does not know stays plain text."""
+    links: list[str] = []
+    for technique in technique_ids:
+        url = technique_url(technique)
+        if url and technique in TECHNIQUE_DB:
+            links.append(f"[{technique}]({url})")
+        else:
+            links.append(md_inline(technique, limit=40))
+    return ", ".join(links)
+
+
+# ── coverage ──────────────────────────────────────────────────────────
+
+
+def _coverage(report: ThreatReport) -> str:
+    cov = report.coverage
+    lines = ["## Coverage", ""]
+    head = (
+        f"{plural(cov.files_discovered, 'file')} discovered, {plural(cov.units_parsed, 'unit')} "
+        f"parsed"
     )
-    return [
-        "## Not evaluated",
-        "",
-        f"{named} not evaluated, in whole or in part. The absence of "
-        "a finding on them says nothing about what they allow.",
-        "",
-        *_not_evaluated_table(entries),
-    ]
+    if cov.not_iac_count:
+        head += f", {cov.not_iac_count} not infrastructure"
+    lines.append(f"- {head}")
+    if cov.suppressed or cov.baselined:
+        lines.append(f"- Set aside: {cov.suppressed} suppressed, {cov.baselined} baselined")
+    if cov.errors:
+        lines.append(f"- **Input errors ({len(cov.errors)}):**")
+        for err in cov.errors[:MAX_LISTED]:
+            where = md_code(err.get("file", "")) + ": " if err.get("file") else ""
+            lines.append(f"  - {where}{_prose(err.get('message', ''), limit=300)}")
+        _more(lines, len(cov.errors))
+    if cov.gaps:
+        lines.append(f"- **Coverage gaps ({len(cov.gaps)}):** part of the input was not analysed")
+        for gap in cov.gaps[:MAX_LISTED]:
+            where = md_code(str(gap["file"])) + ": " if gap.get("file") else ""
+            code = md_code(str(gap.get("code", "")))
+            lines.append(f"  - {code} {where}{_prose(str(gap.get('message', '')), limit=300)}")
+        _more(lines, len(cov.gaps))
+    if cov.rule_errors:
+        lines.append(f"- Rule errors: {plural(cov.rule_errors, 'rule evaluation')} failed")
+    if not (cov.errors or cov.gaps or cov.rule_errors):
+        lines.append("- No input errors or coverage gaps were recorded.")
+    lines += _llm_lines(report)
+    lines.append("")
+    return "\n".join(lines) + "\n"
 
 
-def _not_evaluated_table(entries: Iterable[NotEvaluable]) -> list[str]:
-    listed = list(entries)
-    first = (
-        "Resource, role or kind"
-        if any(is_kind_entry(entry) for entry in listed)
-        else "Resource or role"
-    )
-    return _table(
-        (first, "Kind", "Reason", "Detail"),
-        (
-            (
-                _code(entry.address, in_table=True),
-                kind_word(entry),
-                _words(entry.reason.value),
-                _escape_md(entry.detail),
-            )
-            for entry in listed
-        ),
-    )
+def _more(lines: list[str], total: int) -> None:
+    if total > MAX_LISTED:
+        lines.append(f"  - ... and {total - MAX_LISTED} more (see coverage in the JSON report)")
 
 
-def _severity_icon(severity: str) -> str:
-    return {
-        "critical": ":red_circle:",
-        "high": ":orange_circle:",
-        "medium": ":yellow_circle:",
-        "low": ":blue_circle:",
-        "info": ":white_circle:",
-    }.get(severity, "")
+def _llm_lines(report: ThreatReport) -> list[str]:
+    llm = report.llm
+    if not llm:
+        return []
+    status = str(llm.get("status", ""))
+    where = "/".join(str(llm[k]) for k in ("provider", "model") if llm.get(k))
+    where = f" ({md_inline(where)})" if where else ""
+    if status == "ran":
+        count = int(llm.get("threat_count", 0) or 0)
+        return [
+            f"- LLM analysis ran{where}: {plural(count, 'advisory finding')}. "
+            "LLM findings never fail the gate."
+        ]
+    if status == "failed":
+        error = _prose(str(llm.get("error", "")), limit=300)
+        return [f"- **LLM analysis failed**{where}: {error}. Only rule-based findings are shown."]
+    return []

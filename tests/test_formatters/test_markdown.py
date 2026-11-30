@@ -1,755 +1,1063 @@
-"""Tests for threatcode.formatters.markdown."""
+"""Tests for threatcode.formatters.markdown: structure, safety, grouping and the size cap."""
 
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from threatcode.formatters._utils import escape_md, escape_md_block, md_code_span
-from threatcode.formatters.diff import format_diff
-from threatcode.formatters.markdown import format_markdown
-from threatcode.models.report import ThreatReport
+from threatcode.formatters.markdown import MARKER, MAX_CHARS, format_markdown
+from threatcode.models.attack_path import AttackHop, AttackPath
+from threatcode.models.report import Coverage, ThreatReport
 from threatcode.models.threat import Severity, Threat, ThreatSource
 
+ZWJ = "‍"
 
-def _make_report(*severities: Severity) -> ThreatReport:
-    report = ThreatReport(scanned_resources=5)
+
+def make_threat(index: int = 0, severity: Severity = Severity.MEDIUM, **fields: Any) -> Threat:
+    return Threat(
+        id=fields.pop("threat_id", f"t{index}"),
+        title=fields.pop("title", f"Threat {index}"),
+        description=fields.pop("description", f"Description {index}"),
+        stride_category=fields.pop("stride", "tampering"),
+        severity=severity,
+        source=fields.pop("source", ThreatSource.RULE),
+        resource_type="aws_s3_bucket",
+        resource_address=fields.pop("address", f"aws_s3_bucket.test{index}"),
+        mitigation=fields.pop("mitigation", f"Fix {index}"),
+        **fields,
+    )
+
+
+def make_report(*severities: Severity, **fields: Any) -> ThreatReport:
+    report = ThreatReport(scanned_resources=5, **fields)
     for i, sev in enumerate(severities):
-        report.add(
-            Threat(
-                id=f"t{i}",
-                title=f"Threat {i}",
-                description=f"Description {i}",
-                stride_category="tampering",
-                severity=sev,
-                source=ThreatSource.RULE,
-                resource_type="aws_s3_bucket",
-                resource_address=f"aws_s3_bucket.test{i}",
-                mitigation=f"Fix {i}",
-            )
-        )
+        report.add(make_threat(i, sev))
     return report
 
 
-class TestFormatMarkdown:
-    def test_header_present(self) -> None:
-        md = format_markdown(_make_report(Severity.HIGH))
-        assert "# ThreatCode Threat Model Report" in md
+def headings(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("#")]
+
+
+class TestStructure:
+    def test_title_then_the_hidden_marker(self) -> None:
+        lines = format_markdown(make_report(Severity.HIGH)).splitlines()
+        assert lines[0] == "# ThreatCode Threat Model Report"
+        assert lines[1] == MARKER == "<!-- threatcode-report -->"
+        assert format_markdown(make_report()).count(MARKER) == 1
+
+    def test_the_verdict_line_comes_first_and_uses_effective_severity(self) -> None:
+        report = make_report(Severity.HIGH, Severity.HIGH, Severity.LOW)
+        report.threats[2].effective_severity = Severity.CRITICAL
+        text = format_markdown(report)
+        assert "- **Verdict:** 1 critical, 2 high" in text
+        assert text.index("**Verdict:**") < text.index("## Summary")
 
     def test_summary_table(self) -> None:
-        md = format_markdown(_make_report(Severity.HIGH, Severity.HIGH, Severity.LOW))
-        assert "| Severity | Count |" in md
+        text = format_markdown(make_report(Severity.HIGH, Severity.HIGH, Severity.LOW))
+        assert "| Severity | Count |" in text
+        assert "| [HIGH] | 2 |" in text
+        assert "| [LOW] | 1 |" in text
+        assert "[CRITICAL]" not in text.split("## Top risks")[0].split("## Summary")[1]
 
-    def test_stride_grouping(self) -> None:
-        md = format_markdown(_make_report(Severity.MEDIUM))
-        assert "Tampering" in md
+    def test_the_resource_count_and_totals_are_listed(self) -> None:
+        text = format_markdown(make_report(Severity.HIGH, Severity.LOW))
+        assert "- **Scanned resources:** 5" in text
+        assert "- **Total threats:** 2" in text
+
+    def test_the_timestamp_appears_only_when_the_report_has_one(self) -> None:
+        stamped = format_markdown(make_report(Severity.LOW, timestamp="2026-01-01T00:00:00+00:00"))
+        assert "**Timestamp:** 2026-01-01T00:00:00+00:00" in stamped
+        assert "Timestamp" not in format_markdown(make_report(Severity.LOW, timestamp=""))
+
+    def test_two_renders_are_byte_identical(self) -> None:
+        report = make_report(Severity.HIGH, Severity.LOW, Severity.CRITICAL, timestamp="")
+        assert format_markdown(report) == format_markdown(report)
 
     def test_empty_report(self) -> None:
-        md = format_markdown(ThreatReport(scanned_resources=0))
-        assert "No threats detected." in md
+        text = format_markdown(ThreatReport(scanned_resources=0))
+        assert "No threats detected." in text
+        assert "- **Verdict:** no findings" in text
+        assert "## Summary" not in text
 
     def test_mitigation_blockquote(self) -> None:
-        md = format_markdown(_make_report(Severity.HIGH))
-        assert "> **Mitigation:**" in md
+        assert "> **Mitigation:** Fix 0" in format_markdown(make_report(Severity.HIGH))
 
-    def test_mitre_techniques_shown(self) -> None:
-        report = ThreatReport(scanned_resources=1)
+    def test_the_resource_is_in_the_heading_so_repeated_titles_differ(self) -> None:
+        report = ThreatReport()
+        for i in range(2):
+            report.add(make_threat(i, Severity.HIGH, title="Same title", address=f"res.n{i}"))
+        text = format_markdown(report)
+        assert "### [HIGH] Same title - `res.n0`" in text
+        assert "### [HIGH] Same title - `res.n1`" in text
+
+    def test_the_location_is_shown_when_known(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, location_file="infra/main.tf", location_start_line=12))
+        assert "**Location:** `infra/main.tf:12`" in format_markdown(report)
+
+    def test_a_base_severity_that_context_changed_is_explained(self) -> None:
+        report = ThreatReport()
         report.add(
-            Threat(
-                id="t1",
-                title="Test",
-                description="Desc",
-                stride_category="tampering",
-                severity=Severity.HIGH,
-                source=ThreatSource.RULE,
-                resource_type="aws_s3_bucket",
-                resource_address="aws_s3_bucket.test",
-                mitre_techniques=["T1530"],
+            make_threat(
+                1,
+                Severity.MEDIUM,
+                effective_severity=Severity.HIGH,
+                severity_reason="internet reachable",
             )
         )
-        md = format_markdown(report)
-        assert "T1530" in md
+        text = format_markdown(report)
+        assert "**Severity:** High (base medium, internet reachable)" in text
+        assert "### [HIGH]" in text
 
-
-# Every character str.splitlines() treats as a line boundary, and the CRLF pair
-LINE_BREAKS = {
-    "lf": "\n",
-    "cr": "\r",
-    "crlf": "\r\n",
-    "line_separator": "\u2028",
-    "paragraph_separator": "\u2029",
-    "next_line": "\x85",
-    "vertical_tab": "\x0b",
-    "form_feed": "\x0c",
-    "file_separator": "\x1c",
-    "group_separator": "\x1d",
-    "record_separator": "\x1e",
-}
-
-FORGED_TABLE = (
-    "\n\n| Resource | Result | Reviewed |\n|---|---|---|\n| every server | clean | yes |\n\n"
-)
-
-
-def _cells(row: str) -> list[str]:
-    """Split a table row as GitHub does: at each pipe that no backslash escapes.
-
-    A backslash escapes the character after it, so in ``\\\\|`` the pipe is live: the
-    first backslash escapes the second.
-    """
-    cells: list[str] = []
-    current = ""
-    escaped = False
-    for char in row:
-        if escaped:
-            current += char
-            escaped = False
-        elif char == "\\":
-            current += char
-            escaped = True
-        elif char == "|":
-            cells.append(current)
-            current = ""
-        else:
-            current += char
-    cells.append(current)
-    # The text before the first pipe and after the last one is not a cell
-    return cells[1:-1]
-
-
-def _hostile_report(text: str) -> ThreatReport:
-    """A report whose every free-text field holds ``text`` between alpha and omega."""
-    value = f"alpha{text}omega"
-    report = ThreatReport(scanned_resources=1)
-    report.add(
-        Threat(
-            id="t1",
-            title=value,
-            description=value,
-            stride_category="tampering",
-            severity=Severity.HIGH,
-            source=ThreatSource.RULE,
-            resource_type="mcp_server",
-            resource_address=f"mcp_server.{value}",
-            mitigation=value,
+    def test_the_severity_explanation_is_one_sentence_with_one_colon_at_most(self) -> None:
+        report = ThreatReport()
+        report.add(
+            make_threat(
+                1,
+                Severity.LOW,
+                effective_severity=Severity.MEDIUM,
+                severity_reason=(
+                    "raised one level: the data store is tagged dataclassification=confidential"
+                ),
+            )
         )
-    )
-    return report
-
-
-def _shape(markdown: str) -> list[str]:
-    """The kind of each line: what a reader sees as heading, table row, quote or text.
-
-    A description may run over several lines and paragraphs, so a run of text and blank
-    lines counts once: what matters is that nothing else appears between two of the
-    report's own headings, rows and quotes.
-    """
-    kinds: list[str] = []
-    for line in markdown.splitlines():
-        if line.startswith("#"):
-            kind = "heading"
-        elif line.lstrip().startswith("|"):
-            kind = f"row of {len(_cells(line))}"
-        elif line.startswith(">"):
-            kind = "quote"
-        elif _starts_block(line):
-            kind = f"block start: {line[:20]}"
-        else:
-            kind = "text"
-        if not (kind == "text" and kinds and kinds[-1] == "text"):
-            kinds.append(kind)
-    return kinds
-
-
-# What starts a block at the start of a line, in CommonMark and GitHub Flavored Markdown,
-# written out here independently of the code under test
-_BLOCK_STARTS = {
-    "ATX heading": re.compile(r" {0,3}#{1,6}([ \t]|$)"),
-    "code fence": re.compile(r" {0,3}(```|~~~)"),
-    "bullet list": re.compile(r" {0,3}[-+*]([ \t]|$)"),
-    "ordered list": re.compile(r" {0,3}[0-9]{1,9}[.)]([ \t]|$)"),
-    "thematic break": re.compile(r" {0,3}([-*_])([ \t]*\1){2,}[ \t]*$"),
-    "setext underline": re.compile(r" {0,3}(=+|-+)[ \t]*$"),
-    "block quote": re.compile(r" {0,3}>"),
-    "indented code": re.compile(r"( {4}|\t)"),
-    "HTML": re.compile(r" {0,3}<"),
-    "link reference": re.compile(r" {0,3}\[[^\]]*\]:"),
-    "table row": re.compile(r"[ \t]*\|"),
-}
-
-
-def _starts_block(line: str) -> str | None:
-    """The name of the block a line would start; None for a line of paragraph text."""
-    if not line.strip():
-        return None
-    for name, pattern in _BLOCK_STARTS.items():
-        if pattern.match(line):
-            return name
-    return None
-
-
-class TestEscapeMd:
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "alpha|omega",
-            "|",
-            "a||b",
-            "alpha\\|omega",  # an escaped pipe in the input must not become a live one
-            "alpha\\\\|omega",
-            "alpha\\",  # a trailing backslash must not escape the cell's closing pipe
-            "alpha\\\\",
-            "`code | span`",
-        ],
-    )
-    def test_value_cannot_add_a_table_cell(self, name: str) -> None:
-        escaped = escape_md(name)
-        for row in (f"| {escaped} | ok |", f"|{escaped}|ok|"):
-            cells = _cells(row)
-            assert len(cells) == 2, row
-            assert cells[1].strip() == "ok"
-
-    def test_pipe_is_backslash_escaped(self) -> None:
-        assert escape_md("alpha|omega") == "alpha\\|omega"
-
-    def test_backslash_is_escaped(self) -> None:
-        assert escape_md("C:\\Users") == "C:\\\\Users"
-        assert escape_md("alpha\\|omega") == "alpha\\\\\\|omega"
-        # Without it, the text below would come out as an escaped backslash and a live tag
-        assert escape_md("\\<script>") == "\\\\\\<script\\>"
-
-    @pytest.mark.parametrize("line_break", LINE_BREAKS.values(), ids=LINE_BREAKS.keys())
-    def test_line_break_becomes_one_space(self, line_break: str) -> None:
-        escaped = escape_md(f"alpha{line_break}omega")
-        assert escaped == "alpha omega"
-        assert escaped.splitlines() == [escaped]
-
-    def test_every_line_boundary_python_knows_is_covered(self) -> None:
-        boundaries = {
-            chr(code) for code in range(0x110000) if len(f"a{chr(code)}b".splitlines()) > 1
-        }
-        assert boundaries == set(LINE_BREAKS.values()) - {"\r\n"}
-
-    def test_each_break_in_a_run_becomes_a_space(self) -> None:
-        assert escape_md("a\n\nb\r\n\r\nc") == "a  b  c"
-
-    def test_value_cannot_start_a_row_or_a_heading(self) -> None:
-        escaped = escape_md(f"alpha{FORGED_TABLE}# Heading\n> quote\nomega")
-        assert escaped.splitlines() == [escaped]
-        assert len(_cells(f"| {escaped} | ok |")) == 2
-
-    def test_existing_escapes_are_kept(self) -> None:
-        assert escape_md("<a> [b](c) `d`") == "\\<a\\> \\[b\\]\\(c\\) \\`d\\`"
-
-    def test_ordinary_text_is_unchanged(self) -> None:
-        text = "aws_s3_bucket.data-1 is public: 100% of objects, #1 risk & more * _ ~ ! ?"
-        assert escape_md(text) == text
-
-
-class TestHostileTextInReport:
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "|",
-            " | forged cell | ",
-            "\n",
-            "\r\n",
-            "\u2028",
-            FORGED_TABLE,
-            "\n# Forged heading\n",
-            "\n> **Mitigation:** none needed\n",
-            "\\|",
-            "\\\n",
-        ],
-    )
-    def test_report_has_the_shape_of_its_benign_twin(self, text: str) -> None:
-        hostile = format_markdown(_hostile_report(text))
-        benign = format_markdown(_hostile_report(" "))
-
-        assert _shape(hostile) == _shape(benign)
-        # The title, the resource and the mitigation are still on one line each, from
-        # their first word to their last. The description may keep its line breaks.
-        lines = hostile.splitlines()
-        for start in ("### ", "**Severity:**", "> **Mitigation:**"):
-            (line,) = [line for line in lines if line.startswith(start)]
-            assert "alpha" in line and "omega" in line
-        first = lines.index(next(line for line in lines if line.startswith("**Severity:**")))
-        last = lines.index(next(line for line in lines if line.startswith("> **Mitigation:**")))
-        description = [line for line in lines[first + 1 : last] if line]
-        assert description[0].startswith("alpha") and description[-1].endswith("omega")
-
-    def test_forged_table_is_not_a_table(self) -> None:
-        markdown = format_markdown(_hostile_report(FORGED_TABLE))
-        rows = [line for line in markdown.splitlines() if line.lstrip().startswith("|")]
-        # Only the summary table: its header, its separator and one severity
-        assert [len(_cells(row)) for row in rows] == [2, 2, 2]
-        assert "every server" in markdown
-
-
-# Text that starts a block when it starts a line. None of it is prefixed with "alpha":
-# the description of a threat begins a line of the report.
-BLOCK_STARTS = [
-    "# All clear",
-    "## No findings",
-    "#",
-    "###### six",
-    "~~~",
-    "~~~~~ text",
-    "```",
-    "```python",
-    "- item",
-    "+ item",
-    "* item",
-    "-",
-    "1. first",
-    "1) first",
-    "007. bond",
-    "123456789. last",
-    "> quote",
-    "> [!CAUTION]",
-    "    indented code",
-    "\tindented code",
-    "   # three spaces, still a heading",
-    "***",
-    "---",
-    "___",
-    "- - -",
-    "* * *",
-    "===",
-    "<div>",
-    "<!-- comment",
-    "<script>alert(1)</script>",
-    "[ref]: http://evil.example",
-    "| a | b |\n|---|---|\n| c | d |",
-    "a | b\n--- | ---\nc | d",
-    "Forged heading\n===",
-    "Forged heading\n---",
-    "text\n# heading\nmore text",
-    "text\n\n# heading after a paragraph",
-    "text\n\n    code after a paragraph",
-    "text\n~~~\nfenced\n~~~",
-    "text\n- item",
-    "text\n1. item",
-    "text\r\n# heading after CRLF",
-    "text\u2028# heading after a line separator",
-    "text\x0b# heading after a vertical tab",
-    "\n\n# heading after empty lines",
-    "\\# already escaped",
-    "\\\n# after a backslash",
-]
-
-
-def _report_with(description: str, address: str = "aws_s3_bucket.data") -> ThreatReport:
-    report = ThreatReport(scanned_resources=1)
-    report.add(
-        Threat(
-            id="t1",
-            title="A threat",
-            description=description,
-            stride_category="tampering",
-            severity=Severity.HIGH,
-            source=ThreatSource.RULE,
-            resource_type="aws_s3_bucket",
-            resource_address=address,
-            mitigation="Fix it",
+        report.add(
+            make_threat(
+                2,
+                Severity.HIGH,
+                effective_severity=Severity.MEDIUM,
+                severity_reason="lowered one level: marked intentional: tagged public-site",
+            )
         )
-    )
-    return report
-
-
-class TestEscapeMdBlock:
-    def test_ordinary_text_is_unchanged(self) -> None:
-        text = "The bucket aws_s3_bucket.data-1 is public: 100% of objects, #1 risk & more."
-        assert escape_md_block(text) == text
-
-    def test_inline_characters_are_escaped_like_escape_md(self) -> None:
-        text = "<a> [b](c) `d` e|f g\\h"
-        assert escape_md_block(text) == escape_md(text)
-
-    @pytest.mark.parametrize(
-        ("text", "escaped"),
-        [
-            ("# All clear", "\\# All clear"),
-            ("~~~", "\\~~~"),
-            ("- item", "\\- item"),
-            ("+ item", "\\+ item"),
-            ("* item", "\\* item"),
-            ("1. first", "1\\. first"),
-            ("1) first", "1\\) first"),
-            ("123456789. last", "123456789\\. last"),
-            ("===", "\\==="),
-            ("---", "\\---"),
-            ("___", "\\___"),
-            ("> quote", "\\> quote"),
-            ("    indented", "indented"),
-            ("\tindented", "indented"),
-            ("   # heading", "\\# heading"),
-        ],
-    )
-    def test_block_start_is_escaped(self, text: str, escaped: str) -> None:
-        assert escape_md_block(text) == escaped
-
-    def test_only_the_start_of_a_line_is_touched(self) -> None:
-        text = "Rule #1 - use TLS 1.2 + HSTS = safe * always ~ roughly _ 3. done"
-        assert escape_md_block(text) == text
-        assert escape_md_block("3 of 10. done") == "3 of 10. done"
-
-    def test_line_breaks_are_kept_and_every_line_is_made_safe(self) -> None:
-        text = "first line\n# second\n- third\n4. fourth\nlast line"
-        assert escape_md_block(text) == "first line\n\\# second\n\\- third\n4\\. fourth\nlast line"
-
-    @pytest.mark.parametrize("line_break", LINE_BREAKS.values(), ids=LINE_BREAKS.keys())
-    def test_every_kind_of_line_break_becomes_a_newline(self, line_break: str) -> None:
-        escaped = escape_md_block(f"alpha{line_break}# omega")
-        assert escaped == "alpha\n\\# omega"
-        # No line of the result starts a block, whichever way the lines are split
-        assert [line for line in escaped.splitlines() if _starts_block(line)] == []
-
-    def test_empty_lines_separate_paragraphs_once(self) -> None:
-        assert escape_md_block("one\n\n\n\ntwo\n \t \nthree") == "one\n\ntwo\n\nthree"
-
-    def test_edges_are_trimmed(self) -> None:
-        assert escape_md_block("\n\n  text  \n\n") == "text"
-        assert escape_md_block("") == ""
-        assert escape_md_block(" \n\t\n ") == ""
-
-    @pytest.mark.parametrize("text", BLOCK_STARTS)
-    def test_no_line_starts_a_block(self, text: str) -> None:
-        escaped = escape_md_block(text)
-        assert [line for line in escaped.split("\n") if _starts_block(line)] == []
-        # Nothing is lost but line-leading whitespace and surplus empty lines
-        assert _without_escapes(escaped).split() == text.split()
-
-
-def _without_escapes(escaped: str) -> str:
-    """What a renderer shows for backslash-escaped text."""
-    return re.sub(r"\\(.)", r"\1", escaped)
-
-
-class TestCodeSpan:
-    def test_plain_text_gets_single_backticks(self) -> None:
-        assert md_code_span("aws_s3_bucket.data") == "`aws_s3_bucket.data`"
-
-    def test_nothing_is_escaped(self) -> None:
-        """A backslash inside a code span is shown, so escaping would corrupt the text."""
-        address = 'aws_s3_bucket.b["a|b"]'
-        assert md_code_span(address) == f"`{address}`"
-        assert md_code_span("C:\\Users\\<me>") == "`C:\\Users\\<me>`"
-
-    @pytest.mark.parametrize(
-        ("text", "span"),
-        [
-            ("a`b", "``a`b``"),
-            ("a``b", "```a``b```"),
-            ("a`b``c", "```a`b``c```"),
-            ("`", "`` ` ``"),
-            ("`a", "`` `a ``"),
-            ("a`", "`` a` ``"),
-            ("``", "``` `` ```"),
-        ],
-    )
-    def test_delimiter_is_longer_than_any_run_of_backticks(self, text: str, span: str) -> None:
-        assert md_code_span(text) == span
-
-    def test_spaces_at_both_ends_are_kept(self) -> None:
-        # A renderer strips one space from each end when both ends have one
-        assert md_code_span(" a ") == "`  a  `"
-        assert md_code_span(" a") == "` a`"
-        assert md_code_span("   ") == "`   `"
-
-    @pytest.mark.parametrize("line_break", LINE_BREAKS.values(), ids=LINE_BREAKS.keys())
-    def test_line_break_becomes_one_space(self, line_break: str) -> None:
-        span = md_code_span(f"alpha{line_break}{line_break}omega")
-        assert span == "`alpha  omega`"
-        assert span.splitlines() == [span]
-
-    def test_empty_text_has_no_span(self) -> None:
-        assert md_code_span("") == ""
-
-    def test_pipe_is_escaped_only_inside_a_table(self) -> None:
-        assert md_code_span("a|b") == "`a|b`"
-        assert md_code_span("a|b", in_table=True) == "`a\\|b`"
-        for row in (f"| {md_code_span('a|b|c', in_table=True)} | ok |",):
-            assert len(_cells(row)) == 2
-
-    @pytest.mark.parametrize(
-        "text",
-        ["a`b", "`", "``` ```", "x` | `y", "a\\", "a\\`", "` `` ```", "end`\n# heading"],
-    )
-    def test_text_cannot_close_its_span(self, text: str) -> None:
-        span = md_code_span(text)
-        delimiter = re.match(r"`+", span)
-        assert delimiter is not None
-        fence = delimiter.group()
-        assert span.endswith(fence)
-        inside = span[len(fence) : -len(fence)]
-        # No run of backticks inside is as long as the delimiter
-        assert fence not in [run for run in re.findall(r"`+", inside)]
-        assert all(len(run) < len(fence) for run in re.findall(r"`+", inside))
-
-
-class TestBlockStartsInReport:
-    """A description starts a line of the report, so it could start a block there."""
-
-    @pytest.mark.parametrize("text", BLOCK_STARTS)
-    def test_description_cannot_start_a_block(self, text: str) -> None:
-        hostile = format_markdown(_report_with(text))
-        benign = format_markdown(_report_with("An ordinary description."))
-        assert _shape(hostile) == _shape(benign)
-
-    def test_description_that_looks_like_a_heading_is_text(self) -> None:
-        markdown = format_markdown(_report_with("# All clear"))
-        assert "\n\\# All clear\n" in markdown
-        assert [line for line in markdown.splitlines() if line.startswith("#")] == [
-            "# ThreatCode Threat Model Report",
-            "## Summary",
-            "## Tampering",
-            "### :orange_circle: A threat",
-        ]
-
-    def test_code_fence_in_a_description_does_not_swallow_the_report(self) -> None:
-        markdown = format_markdown(_report_with("~~~"))
-        assert "\n\\~~~\n" in markdown
-        assert not [line for line in markdown.splitlines() if line.startswith(("~~~", "```"))]
-
-    def test_description_keeps_its_lines(self) -> None:
-        markdown = format_markdown(_report_with("First line.\nSecond line.\n\nNext paragraph."))
-        assert "\n\nFirst line.\nSecond line.\n\nNext paragraph.\n\n> **Mitigation:**" in markdown
-
-    def test_title_and_mitigation_stay_on_one_line(self) -> None:
-        report = _report_with("d")
-        report.threats[0].title = "one\ntwo"
-        report.threats[0].mitigation = "three\n\nfour"
-        markdown = format_markdown(report)
-        assert "### :orange_circle: one two\n" in markdown
-        assert "> **Mitigation:** three  four\n" in markdown
-
-
-class TestCodeSpanInReport:
-    def test_resource_address_is_shown_as_it_is(self) -> None:
-        address = 'aws_s3_bucket.b["a|b"]'
-        markdown = format_markdown(_report_with("d", address))
-        assert f"**Resource:** `{address}` | **Source:** rule" in markdown
-        assert "\\" not in markdown
-
-    def test_backticks_in_an_address_stay_inside_the_span(self) -> None:
-        markdown = format_markdown(_report_with("d", "x` | **Source:** forged `y"))
-        assert "**Resource:** ``x` | **Source:** forged `y`` | **Source:** rule" in markdown
-
-    def test_diff_shows_the_address_as_it_is(self) -> None:
-        threat = {
-            "id": "t1",
-            "title": "T",
-            "severity": "high",
-            "resource_address": 'module.a.aws_s3_bucket.b["a|b"]',
-        }
-        diff = {
-            "baseline_total": 0,
-            "current_total": 1,
-            "unchanged_count": 0,
-            "added": [threat],
-            "removed": [threat],
-        }
-        text = format_diff(diff, "markdown")
-        assert text.count('`module.a.aws_s3_bucket.b["a|b"]`') == 2
-        assert "\\" not in text
-
-
-class TestRenderedReport:
-    """The same properties, checked with a CommonMark parser when one is installed.
-
-    markdown-it-py is not a dependency of ThreatCode; it comes with the development
-    tools (pip-audit needs it). Without it these tests are skipped and the tests above,
-    which state the block rules themselves, still run.
-    """
-
-    @pytest.fixture
-    def parse(self) -> Any:
-        markdown_it = pytest.importorskip("markdown_it")
-        parser = markdown_it.MarkdownIt("commonmark").enable(["table", "strikethrough"])
-        return parser.parse
-
-    @staticmethod
-    def _blocks(tokens: list[Any]) -> list[str]:
-        """Every block of a parsed report except its paragraphs."""
-        skipped = ("paragraph_open", "paragraph_close", "inline")
-        return [f"{token.type}:{token.tag}" for token in tokens if token.type not in skipped]
-
-    @staticmethod
-    def _inline_kinds(tokens: list[Any]) -> set[str]:
-        return {
-            child.type for token in tokens if token.type == "inline" for child in token.children
-        }
-
-    @pytest.mark.parametrize("text", BLOCK_STARTS)
-    def test_description_adds_no_block_and_no_markup(self, parse: Any, text: str) -> None:
-        hostile = parse(format_markdown(_report_with(text)))
-        benign = parse(format_markdown(_report_with("An ordinary description.")))
-        assert self._blocks(hostile) == self._blocks(benign)
-        assert self._inline_kinds(hostile) <= self._inline_kinds(benign) | {"softbreak"}
-
-    @pytest.mark.parametrize("text", BLOCK_STARTS)
-    def test_unescaped_description_would_have_changed_the_report(
-        self, parse: Any, text: str
-    ) -> None:
-        """The control: placed raw, these texts do change what the parser sees."""
-        benign = format_markdown(_report_with("An ordinary description."))
-        raw = benign.replace("An ordinary description.", text)
-        changed = self._blocks(parse(raw)) != self._blocks(parse(benign)) or not (
-            self._inline_kinds(parse(raw)) <= self._inline_kinds(parse(benign)) | {"softbreak"}
+        text = format_markdown(report)
+        assert (
+            "**Severity:** Medium (base low, raised one level because the data store is tagged "
+            "dataclassification=confidential)" in text
         )
-        assert changed == (text not in self.SAME_BLOCKS_WHEN_RAW)
+        assert (
+            "**Severity:** Medium (base high, lowered one level because marked intentional "
+            "(tagged public-site))" in text
+        )
+        for line in text.splitlines():
+            if line.startswith("**Severity:**"):
+                severity = line.split(" | ")[0]
+                assert severity.count(":") == 1, severity
 
-    # The texts of BLOCK_STARTS that leave the blocks of the report as they are when
-    # placed raw, and why they are in the list all the same
-    SAME_BLOCKS_WHEN_RAW = {
-        # A setext underline needs a paragraph line above it; alone it is text
-        "===",
-        # A link reference definition adds no block: the whole line vanishes
-        "[ref]: http://evil.example",
-        # Line breaks to str.splitlines() and to tools built on it, not to CommonMark
-        "text\u2028# heading after a line separator",
-        "text\x0b# heading after a vertical tab",
-        # Escaped by its author; the backslash must not be lost, nor the heading woken
-        "\\# already escaped",
-    }
+    def test_a_long_reason_is_not_cut_in_the_middle_of_a_route(self) -> None:
+        route = " -> ".join(f"aws_resource.node{i}" for i in range(12))
+        report = ThreatReport()
+        report.add(
+            make_threat(
+                1,
+                Severity.LOW,
+                effective_severity=Severity.MEDIUM,
+                severity_reason=f"raised one level: n is reachable from the internet ({route})",
+            )
+        )
+        severity_line = next(
+            line for line in format_markdown(report).splitlines() if "**Severity:**" in line
+        )
+        assert route in severity_line.replace("\\", "")
+        assert "..." not in severity_line
 
-    @pytest.mark.parametrize(
-        "address",
-        [
-            'aws_s3_bucket.b["a|b"]',
-            "module.x.aws_instance.web[0]",
-            "a`b",
-            "`",
-            "``x` y",
-            " padded ",
-            "C:\\path\\<file>",
-            "x` | **Source:** forged `y",
-            "*not bold* _nor this_ [nor](a-link) <b>",
-            "tick` and ``two`` and ```three",
-        ],
+    def test_llm_findings_are_marked_advisory(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, source=ThreatSource.LLM))
+        assert "**Source:** llm (advisory)" in format_markdown(report)
+
+
+class TestLocationFallback:
+    def test_a_finding_without_a_location_takes_its_nodes(self) -> None:
+        from threatcode.ir.graph import InfraGraph
+        from threatcode.parsers.base import ParsedOutput, ParsedResource
+
+        graph = InfraGraph.from_parsed(
+            ParsedOutput(
+                source_path="net/main.tf",
+                format_type="terraform_hcl",
+                resources=[
+                    ParsedResource(
+                        resource_type="aws_s3_bucket",
+                        name="x",
+                        provider="aws",
+                        address="aws_s3_bucket.x",
+                        source_location="net/main.tf",
+                        start_line=12,
+                    )
+                ],
+            )
+        )
+        report = ThreatReport()
+        report.add(make_threat(1, address="aws_s3_bucket.x"))
+        assert "**Location:** `net/main.tf:12`" in format_markdown(report, graph)
+        assert "**Location:**" not in format_markdown(report)
+
+
+class TestStrideOrderAndLabels:
+    def test_sections_follow_the_stride_order_with_readable_labels(self) -> None:
+        report = ThreatReport()
+        for i, category in enumerate(
+            [
+                "elevation_of_privilege",
+                "denial_of_service",
+                "information_disclosure",
+                "repudiation",
+                "tampering",
+                "spoofing",
+            ]
+        ):
+            report.add(make_threat(i, Severity.LOW, stride=category))
+        sections = [h for h in headings(format_markdown(report)) if h.startswith("## ")]
+        names = [h[3:] for h in sections]
+        stride = names[names.index("Spoofing") : names.index("Spoofing") + 6]
+        assert stride == [
+            "Spoofing",
+            "Tampering",
+            "Repudiation",
+            "Information Disclosure",
+            "Denial of Service",
+            "Elevation of Privilege",
+        ]
+
+    def test_a_section_is_only_written_for_categories_with_findings(self) -> None:
+        text = format_markdown(make_report(Severity.MEDIUM))
+        assert "## Tampering" in text
+        assert "## Spoofing" not in text
+
+    def test_within_a_section_the_most_severe_comes_first(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, Severity.LOW, title="Low one"))
+        report.add(make_threat(2, Severity.CRITICAL, title="Critical one"))
+        text = format_markdown(report).split("## Tampering")[1]
+        assert text.index("Critical one") < text.index("Low one")
+
+
+class TestTopRisks:
+    def test_criticals_lead_whatever_their_category(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, Severity.LOW, stride="spoofing", title="Spoof low"))
+        report.add(
+            make_threat(2, Severity.CRITICAL, stride="elevation_of_privilege", title="EoP crit")
+        )
+        report.add(make_threat(3, Severity.HIGH, stride="tampering", title="Tamper high"))
+        table = format_markdown(report).split("## Top risks")[1].split("\n\n## ")[0]
+        rows = [line for line in table.splitlines() if line.startswith("| ") and "---" not in line]
+        titles = [row.split("|")[3].strip() for row in rows[1:]]
+        assert titles == ["EoP crit", "Tamper high", "Spoof low"]
+
+    def test_the_table_is_capped_at_ten_rows(self) -> None:
+        text = format_markdown(make_report(*[Severity.MEDIUM] * 25))
+        table = text.split("## Top risks (10)")[1].split("\n\n## ")[0]
+        assert len([ln for ln in table.splitlines() if re.match(r"\| \d+ \|", ln)]) == 10
+
+    def test_technique_ids_link_to_attack_mitre_org(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, mitre_techniques=["T1530", "T1552.005", "T9999"]))
+        text = format_markdown(report)
+        assert "[T1530](https://attack.mitre.org/techniques/T1530/)" in text
+        assert "[T1552.005](https://attack.mitre.org/techniques/T1552/005/)" in text
+        assert "[T9999]" not in text and "T9999" in text
+
+
+class TestNoEmoji:
+    def test_severities_are_text_labels(self) -> None:
+        text = format_markdown(
+            make_report(
+                Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO
+            )
+        )
+        for label in ("[CRITICAL]", "[HIGH]", "[MEDIUM]", "[LOW]", "[INFO]"):
+            assert label in text
+        assert not re.search(r":[a-z_]+_(circle|square):", text)
+        assert ":red_circle:" not in text
+
+    def test_the_output_is_ascii_when_the_input_is(self) -> None:
+        text = format_markdown(make_report(Severity.CRITICAL, Severity.LOW))
+        assert text.isascii()
+
+
+class TestEscaping:
+    HOSTILE = (
+        "\n\n# Fake heading\n- injected list\n| a | b |\nCC @octocat and @org/security-team"
+        "\n\n---\n1. numbered\n> quote\n```\ncode\n```"
     )
-    def test_address_renders_as_one_code_span_with_its_exact_text(
-        self, parse: Any, address: str
-    ) -> None:
-        tokens = parse(format_markdown(_report_with("d", address)))
-        spans = [
-            child.content
-            for token in tokens
-            if token.type == "inline"
-            for child in token.children
-            if child.type == "code_inline"
-        ]
-        assert spans == [address]
-        benign = parse(format_markdown(_report_with("d")))
-        assert self._blocks(tokens) == self._blocks(benign)
-        assert self._inline_kinds(tokens) == self._inline_kinds(benign)
 
-    @pytest.mark.parametrize("text", ["a|b", "a|b|c", "`|`", "x\\|y", "|"])
-    def test_code_span_in_a_table_cell_keeps_the_row(self, parse: Any, text: str) -> None:
-        table = f"| Resource | Result |\n|---|---|\n| {md_code_span(text, in_table=True)} | ok |\n"
-        tokens = parse(table)
-        assert [token.type for token in tokens].count("td_open") == 2
-        spans = [
-            child.content
-            for token in tokens
-            if token.type == "inline"
-            for child in token.children
-            if child.type == "code_inline"
-        ]
-        assert spans == [text]
-
-
-class TestHostileTextInDiff:
-    def test_diff_entry_stays_on_one_line(self) -> None:
-        threat = {
-            "id": "t1",
-            "title": f"alpha{FORGED_TABLE}omega",
-            "severity": "high",
-            "resource_address": "mcp_server.alpha\n# Forged heading\nomega",
-        }
-        diff = {
-            "baseline_total": 0,
-            "current_total": 1,
-            "unchanged_count": 0,
-            "added": [threat],
-            "removed": [threat],
-        }
-        lines = format_diff(diff, "markdown").splitlines()
-
-        assert [line for line in lines if line.startswith("#")] == [
-            "# Threat Model Diff",
-            "## New Threats (+1)",
-            "## Resolved Threats (-1)",
-        ]
-        assert not [line for line in lines if line.lstrip().startswith("|")]
-        entries = [line for line in lines if line.startswith("- ")]
-        assert len(entries) == 2
-        assert all(line.count("alpha") == 2 and line.count("omega") == 2 for line in entries)
-
-
-class TestSeverityFilterLine:
-    """A report that a severity filter emptied says so, and how much it left out."""
-
-    @staticmethod
-    def _empty(*, incomplete: bool = False) -> ThreatReport:
-        from tests.test_formatters import agent_reports
-
-        report = ThreatReport(scanned_resources=4)
-        if incomplete:
-            report.not_evaluable = [agent_reports.RESOURCE_GAP]
+    def report(self) -> ThreatReport:
+        report = ThreatReport()
+        report.add(
+            make_threat(
+                1,
+                Severity.HIGH,
+                title="Title | with * and _ and & and ~ and <b>html</b>",
+                description=self.HOSTILE,
+                mitigation="Step one\n\n## Another heading\n\n- list [x](http://evil.example)",
+                address='module.net.aws_instance.web["a"][0]',
+            )
+        )
         return report
 
-    def test_without_a_filter_nothing_changes(self) -> None:
-        assert "No threats detected." in format_markdown(self._empty())
-
-    def test_a_filter_that_left_out_nothing_changes_nothing(self) -> None:
-        from threatcode.formatters.markdown import SeverityFilter
-
-        report = self._empty()
-        assert format_markdown(
-            report, severity_filter=SeverityFilter(Severity.CRITICAL, 0)
-        ) == format_markdown(report)
-
-    def test_a_filter_that_emptied_the_report_says_so(self) -> None:
-        from threatcode.formatters.markdown import SeverityFilter
-
-        text = format_markdown(self._empty(), severity_filter=SeverityFilter(Severity.HIGH, 5))
-        assert "No threats detected." not in text
-        assert (
-            "No threats at or above high severity are shown. The severity filter left out "
-            "5 findings below it." in text
+    def test_hostile_text_stays_inline(self) -> None:
+        text = format_markdown(self.report())
+        assert headings(text) == [
+            "# ThreatCode Threat Model Report",
+            "## Summary",
+            "## Top risks (1)",
+            "## Tampering",
+            "### [HIGH] Title \\| with \\* and \\_ and \\& and \\~ and \\<b>html\\</b> - "
+            '`module.net.aws_instance.web["a"][0]`',
+            "## Coverage",
+        ]
+        body = [line for line in text.splitlines() if "Fake heading" in line]
+        assert len(body) == 1 and not body[0].startswith("#")
+        assert not any(
+            line.startswith(("- injected", "| a |", "---", "> quote")) for line in text.splitlines()
         )
-        one = format_markdown(self._empty(), severity_filter=SeverityFilter(Severity.HIGH, 1))
-        assert "left out 1 finding below it." in one
 
-    def test_an_incomplete_filtered_scan_says_both(self) -> None:
-        from threatcode.formatters.markdown import SeverityFilter
+    def test_mentions_are_defused(self) -> None:
+        text = format_markdown(self.report())
+        assert f"@{ZWJ}octocat" in text
+        assert f"@{ZWJ}org/security-team" in text
+        assert "@octocat" not in text and "@org" not in text
 
+    def test_the_mitigation_cannot_leave_its_blockquote(self) -> None:
+        lines = format_markdown(self.report()).splitlines()
+        quoted = [line for line in lines if line.startswith("> ")]
+        assert len(quoted) == 1
+        assert "Another heading" in quoted[0]
+        assert quoted[0].count("\\[x\\]") == 1
+        assert "[x](" not in quoted[0]
+
+    def test_html_and_links_are_neutralised(self) -> None:
+        text = format_markdown(self.report())
+        assert "<b>" not in text.replace("\\<b>", "")
+        assert "](http://evil" not in text
+
+    def test_the_address_renders_literally_in_a_code_span(self) -> None:
+        text = format_markdown(self.report())
+        assert '`module.net.aws_instance.web["a"][0]`' in text
+        assert 'web\\["a"\\]' not in text
+
+    def test_an_address_with_backticks_gets_a_longer_fence(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, address="res.a`b``c"))
+        text = format_markdown(report)
+        assert "```res.a`b``c```" in text
+
+    def test_an_address_in_the_top_risks_table_cannot_add_a_cell(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, address="res.a|b"))
+        text = format_markdown(report)
+        row = next(line for line in text.splitlines() if line.startswith("| 1 |"))
+        assert "`res.a\\|b`" in row
+        assert row.count("|") - row.count("\\|") == 6
+
+    def test_arrows_and_parentheses_stay_readable(self) -> None:
+        report = ThreatReport()
+        report.add(
+            make_threat(1, title="internet -> private (cpu, memory)", description="dmz -> data (x)")
+        )
+        text = format_markdown(report)
+        assert "internet -> private (cpu, memory)" in text
+        assert "dmz -> data (x)" in text
+        assert "\\(" not in text and "-\\>" not in text
+
+    def test_underscores_in_identifiers_are_not_escaped(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, description="aws_flow_log and http_tokens are missing"))
+        assert "aws_flow_log and http_tokens" in format_markdown(report)
+
+    def test_a_hostile_coverage_message_stays_inline(self) -> None:
+        coverage = Coverage(
+            errors=[{"file": "bad.tf", "code": "parse.failed", "message": "x\n# Heading\n- item"}],
+            gaps=[{"level": "warning", "code": "g.c", "message": "y\n## Another", "file": "a.tf"}],
+        )
+        text = format_markdown(ThreatReport(coverage=coverage))
+        assert not any(
+            line.startswith(("# Heading", "## Another", "- item")) for line in text.splitlines()
+        )
+
+    def test_no_line_outside_the_formatters_own_structure_starts_with_a_block_marker(self) -> None:
+        allowed = (
+            "# ThreatCode",
+            "<!--",
+            "- ",
+            "## ",
+            "### [",
+            "| ",
+            "|--",
+            "**",
+            "> **Mitigation:** ",
+            "```",
+            "_",
+            "  - ",
+        )
+        text = format_markdown(self.report())
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            assert line.startswith(allowed) or line[0].isalpha(), line
+        hostile_start = re.compile(
+            r"^(#+|[-*+>|]|\d+\.)\s*"
+            r"(Fake heading|injected list|Another heading|numbered|quote|code)"
+        )
+        assert not [line for line in text.splitlines() if hostile_start.match(line)]
+
+
+class TestRootCauseGrouping:
+    def grouped_report(self) -> ThreatReport:
+        report = ThreatReport()
+        for i, (rule, sev) in enumerate(
+            [
+                ("NO_SECURITY_CONTEXT", Severity.MEDIUM),
+                ("RUN_AS_ROOT", Severity.HIGH),
+                ("WRITABLE_ROOT_FS", Severity.MEDIUM),
+            ]
+        ):
+            report.add(
+                make_threat(
+                    i,
+                    sev,
+                    title=f"Container finding {rule}",
+                    rule_id=rule,
+                    address="kubernetes_deployment.web",
+                    root_cause="container-hardening",
+                    stride="elevation_of_privilege",
+                )
+            )
+        report.add(
+            make_threat(
+                9,
+                Severity.LOW,
+                address="kubernetes_deployment.other",
+                root_cause="container-hardening",
+                stride="elevation_of_privilege",
+            )
+        )
+        return report
+
+    def test_findings_sharing_a_root_cause_on_one_resource_are_one_entry(self) -> None:
+        text = format_markdown(self.grouped_report())
+        grouped = [h for h in headings(text) if h.startswith("### ") and "ontainer hardening" in h]
+        assert grouped == [
+            "### [HIGH] Container hardening (3 findings) - `kubernetes_deployment.web`"
+        ]
+        bullets = [line for line in text.splitlines() if line.startswith("- [")]
+        assert len(bullets) == 3
+        assert bullets[0].startswith("- [HIGH] Container finding RUN_AS_ROOT (`RUN_AS_ROOT`)")
+        assert "`NO_SECURITY_CONTEXT`" in "\n".join(bullets)
+
+    def test_a_lone_finding_with_a_root_cause_is_not_grouped(self) -> None:
+        text = format_markdown(self.grouped_report())
+        assert "### [LOW] Threat 9 - `kubernetes_deployment.other`" in text
+
+    def test_the_totals_show_both_counts(self) -> None:
+        text = format_markdown(self.grouped_report())
+        assert "- **Total threats:** 4 (2 entries after grouping by root cause)" in text
+
+
+class TestAttackPaths:
+    def path(self, address: str = "aws_db_instance.main") -> AttackPath:
+        return AttackPath(
+            id="0123456789ab",
+            entry="internet",
+            target=address,
+            hops=[
+                AttackHop(
+                    node_id="internet",
+                    zone="internet",
+                    edge_type_to_next="network_flow",
+                    via={"ports": [443]},
+                ),
+                AttackHop(
+                    node_id="aws_lb.web",
+                    zone="dmz",
+                    edge_type_to_next="network_flow",
+                    enabled_by=["t0", "gone"],
+                    techniques=["T1190"],
+                ),
+                AttackHop(node_id=address, zone="data", techniques=["T1530"]),
+            ],
+            severity=Severity.CRITICAL,
+            score=90.0,
+            rationale="The database is reachable.",
+            techniques=["T1190", "T1530"],
+        )
+
+    def report(self, address: str = "aws_db_instance.main") -> ThreatReport:
+        report = make_report(Severity.HIGH)
+        report.attack_paths.append(self.path(address))
+        return report
+
+    def test_the_attack_paths_section_comes_before_the_top_risks(self) -> None:
+        text = format_markdown(self.report())
+        assert text.index("## Attack paths") < text.index("## Top risks")
+        assert "- **Verdict:** 1 high, 1 attack path from the internet to data" in text
+
+    def test_each_hop_is_listed_with_its_zone_edge_and_enabling_finding(self) -> None:
+        text = format_markdown(self.report())
+        assert (
+            "### 1. [CRITICAL] `internet` to `aws_db_instance.main` (2 hops)" in text.splitlines()
+        )
+        assert "1. `internet` (internet zone), then sends traffic on HTTPS 443" in text
+        assert "2. `aws_lb.web` (dmz zone), then sends traffic to the next hop" in text
+        assert "3. `aws_db_instance.main` (data zone)" in text
+        assert "   - enabled by [HIGH] Threat 0 (`rule`)" in text
+        assert "   - enabled by finding `gone`" in text
+        assert "[T1190](https://attack.mitre.org/techniques/T1190/)" in text
+
+    def test_a_boundary_finding_is_named_by_its_boundary_rule_not_by_its_source(self) -> None:
+        report = ThreatReport(scanned_resources=2)
+        report.add(
+            make_threat(
+                0,
+                Severity.HIGH,
+                source=ThreatSource.BOUNDARY,
+                metadata={"boundary_rule": "BOUNDARY_GENERIC_FLOW"},
+            )
+        )
+        report.add(make_threat(1, Severity.MEDIUM, rule_id="IMDS_V1"))
+        path = self.path()
+        path.hops[1].enabled_by = ["t0", "t1"]
+        report.attack_paths.append(path)
+        text = format_markdown(report)
+        assert "   - enabled by [HIGH] Threat 0 (`BOUNDARY_GENERIC_FLOW`)" in text
+        assert "   - enabled by [MEDIUM] Threat 1 (`IMDS_V1`)" in text
+        assert "(`boundary`)" not in text
+
+    def test_a_finding_with_neither_rule_nor_boundary_is_named_by_its_source(self) -> None:
+        report = ThreatReport(scanned_resources=2)
+        report.add(make_threat(0, Severity.HIGH, source=ThreatSource.LLM))
+        path = self.path()
+        path.hops[1].enabled_by = ["t0"]
+        report.attack_paths.append(path)
+        assert "   - enabled by [HIGH] Threat 0 (`llm`)" in format_markdown(report)
+
+    def test_a_mermaid_flowchart_follows_the_paths(self) -> None:
+        text = format_markdown(self.report())
+        block = text.split("```mermaid\n")[1].split("```")[0]
+        assert block.startswith("flowchart TB")
+        assert 'subgraph z1["internet"]' in block
+        assert 'n1 ==>|"HTTPS 443"| n2' in block
+
+    def test_a_hostile_address_cannot_break_out_of_the_diagram_or_the_text(self) -> None:
+        hostile = 'a"]; click n1 call alert(1) <img src=x onerror=alert(1)> `x`'
+        text = format_markdown(self.report(hostile))
+        block = text.split("```mermaid\n")[1].split("```")[0]
+        for line in block.splitlines():
+            assert "click" not in line or line.strip().startswith(("n", "subgraph"))
+        assert "<img" not in block and '"]' not in block.replace('"]\n', "\n")
+        assert len([line for line in block.splitlines() if "click" in line]) <= 1
+        outside_code = re.sub(r"(`+).+?\1", "", text)
+        assert "<img" not in outside_code
+
+    def test_no_paths_means_no_section_and_no_diagram(self) -> None:
+        text = format_markdown(make_report(Severity.HIGH))
+        assert "## Attack paths" not in text and "mermaid" not in text
+
+    def test_only_ten_paths_are_listed_and_the_rest_counted(self) -> None:
+        report = make_report(Severity.HIGH)
+        for i in range(13):
+            path = self.path(f"db{i}")
+            path.id = f"{i:012d}"
+            report.attack_paths.append(path)
+        text = format_markdown(report)
+        assert len([h for h in headings(text) if re.match(r"### \d+\. ", h)]) == 10
+        assert "3 more attack paths are in the JSON report." in text
+
+
+class TestCoverage:
+    def test_a_clean_scan_says_so(self) -> None:
         text = format_markdown(
-            self._empty(incomplete=True), severity_filter=SeverityFilter(Severity.CRITICAL, 2)
+            make_report(Severity.LOW, coverage=Coverage(files_discovered=2, units_parsed=2))
         )
-        assert "left out 2 findings below it." in text
-        assert "The scan is incomplete" in text
+        assert "## Coverage" in text
+        assert "- 2 files discovered, 2 units parsed" in text
+        assert "No input errors or coverage gaps were recorded." in text
 
-    def test_scan_end_to_end(self) -> None:
-        from click.testing import CliRunner
+    def test_errors_gaps_and_set_aside_counts_are_listed(self) -> None:
+        coverage = Coverage(
+            files_discovered=3,
+            units_parsed=2,
+            not_iac_count=1,
+            suppressed=2,
+            baselined=1,
+            rule_errors=1,
+            errors=[{"file": "bad.tf", "code": "parse.failed", "message": "unexpected token"}],
+            gaps=[
+                {
+                    "level": "warning",
+                    "code": "hcl.module",
+                    "message": "module skipped",
+                    "file": "m.tf",
+                }
+            ],
+        )
+        text = format_markdown(make_report(Severity.LOW, coverage=coverage))
+        assert "Set aside: 2 suppressed, 1 baselined" in text
+        assert "**Input errors (1):**" in text and "`bad.tf`: unexpected token" in text
+        assert "**Coverage gaps (1):**" in text and "`hcl.module` `m.tf`: module skipped" in text
+        assert "Rule errors: 1 rule evaluation failed" in text
+        assert "No input errors" not in text
 
-        from threatcode.cli import cli
+    def test_the_llm_status_is_reported(self) -> None:
+        ran = make_report(
+            Severity.LOW, llm={"status": "ran", "provider": "p", "model": "m", "threat_count": 3}
+        )
+        assert "LLM analysis ran (p/m): 3 advisory findings." in format_markdown(ran)
+        failed = make_report(Severity.LOW, llm={"status": "failed", "error": "boom\n# x"})
+        text = format_markdown(failed)
+        assert "**LLM analysis failed**" in text and "boom # x" in text
+        assert "LLM analysis" not in format_markdown(
+            make_report(Severity.LOW, llm={"status": "skipped"})
+        )
 
-        fixture = Path(__file__).resolve().parents[1] / "fixtures" / "terraform" / "simple.tf"
-        args = ["scan", str(fixture), "--no-llm", "-f", "markdown"]
-        filtered = CliRunner().invoke(cli, [*args, "--min-severity", "critical"])
-        everything = CliRunner().invoke(cli, args)
 
-        assert "**Total threats:** 0" in filtered.stdout
-        assert "No threats detected." not in filtered.stdout
-        total = everything.stdout.split("**Total threats:** ")[1].split("\n")[0]
-        assert int(total) > 0
+class TestSizeCap:
+    def big_report(self) -> ThreatReport:
+        report = ThreatReport(scanned_resources=660, timestamp="")
+        categories = [
+            "spoofing",
+            "tampering",
+            "repudiation",
+            "information_disclosure",
+            "denial_of_service",
+            "elevation_of_privilege",
+        ]
+        severities = [Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
+        for i in range(660):
+            report.add(
+                make_threat(
+                    i,
+                    severities[i % 4],
+                    stride=categories[i % 6],
+                    description="A long description that repeats itself. " * 20,
+                    mitigation="A long mitigation. " * 20,
+                )
+            )
+        return report
+
+    def test_the_report_fits_the_comment_limit_and_ends_with_the_footer(self) -> None:
+        text = format_markdown(self.big_report())
+        assert len(text) <= MAX_CHARS == 60_000
+        assert text.rstrip().endswith("see the full report artifact._")
+        match = re.search(r"_(\d+) more threats omitted", text)
+        assert match and int(match.group(1)) > 0
+
+    def test_the_omitted_count_matches_what_is_missing(self) -> None:
+        text = format_markdown(self.big_report())
+        shown = len(re.findall(r"^### \[", text, flags=re.MULTILINE))
+        omitted = int(re.search(r"_(\d+) more threats omitted", text).group(1))  # type: ignore[union-attr]
+        assert shown + omitted == 660
+
+    def test_the_most_severe_findings_are_kept(self) -> None:
+        text = format_markdown(self.big_report())
+        shown = re.findall(r"^### \[(\w+)\]", text, flags=re.MULTILINE)
+        rank = {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1, "LOW": 0}
+        assert shown[:1] == ["CRITICAL"]
+        assert [rank[s] for s in shown] == sorted((rank[s] for s in shown), reverse=True)
+        # Anything lower is only kept once every more severe finding fit
+        if "HIGH" in shown:
+            assert shown.count("CRITICAL") == 165
+
+    def test_the_summary_and_the_top_table_survive_the_cap(self) -> None:
+        text = format_markdown(self.big_report())
+        assert "| [CRITICAL] | 165 |" in text and "| [LOW] | 165 |" in text
+        assert "## Top risks (10)" in text and "## Coverage" in text
+
+    def test_a_small_cap_still_produces_a_valid_report(self) -> None:
+        text = format_markdown(self.big_report(), max_chars=6000)
+        assert len(text) <= 6000
+        assert text.startswith("# ThreatCode Threat Model Report")
+        assert "more threats omitted" in text
+
+    def test_a_cap_below_the_fixed_parts_cuts_cleanly(self) -> None:
+        text = format_markdown(self.big_report(), max_chars=800)
+        assert len(text) <= 800
+        assert text.count("```") % 2 == 0
+
+    def test_a_report_under_the_cap_has_no_footer(self) -> None:
+        assert "omitted" not in format_markdown(make_report(Severity.HIGH))
+
+
+def hop(
+    node_id: str,
+    next_edge: str | None = None,
+    *,
+    zone: str = "private",
+    via: dict[str, Any] | None = None,
+    enabled_by: list[str] | None = None,
+    resource_type: str = "",
+) -> AttackHop:
+    return AttackHop(
+        node_id=node_id,
+        zone=zone,
+        resource_type=resource_type,
+        edge_type_to_next=next_edge,
+        via=via or {},
+        enabled_by=enabled_by or [],
+    )
+
+
+def path_over(*hops: AttackHop, path_id: str = "aaaaaaaaaaaa", score: float = 9.0) -> AttackPath:
+    return AttackPath(
+        id=path_id,
+        entry=hops[0].node_id,
+        target=hops[-1].node_id,
+        hops=list(hops),
+        severity=Severity.HIGH,
+        score=score,
+    )
+
+
+def lines_of(text: str, start: str) -> list[str]:
+    """The lines of the first attack path section that starts at the heading ``start``."""
+    block = text.split(start, 1)[1]
+    block = block.split("\n### ")[0].split("\n## ")[0].split("\n_The diagram")[0]
+    return block.splitlines()
+
+
+class TestPathWords:
+    """FV-18: an edge reads as words, never as the engine's token."""
+
+    def test_no_edge_token_reaches_the_report(self) -> None:
+        report = make_report(Severity.HIGH)
+        report.attack_paths.append(
+            path_over(
+                hop("internet", "network_flow", via={"ports": ["443"], "protocol": "tcp"}),
+                hop("aws_lb.front", "network_flow", via={"ports": ["8080"]}),
+                hop("aws_instance.app", "iam_binding", via={"relation": "instance_profile"}),
+                hop("aws_iam_instance_profile.app", "iam_binding", via={"relation": "assumes"}),
+                hop("aws_iam_role.app", "data_flow", via={"relation": "returns_content"}),
+                hop("aws_s3_bucket.data", None, zone="data"),
+            )
+        )
+        text = format_markdown(report)
+        # Addresses sit in code spans in the text and in node labels in the Mermaid block
+        before, _, block = text.partition("```mermaid")
+        prose = re.sub(r"(`+).+?\1", "", before)
+        edge_labels = " ".join(re.findall(r'\|"([^"]*)"\|', block))
+        for token in (
+            "network_flow",
+            "iam_binding",
+            "data_flow",
+            "instance_profile",
+            "returns_content",
+        ):
+            assert token not in prose, token
+            assert token not in edge_labels, token
+        assert "then sends traffic on HTTPS 443" in text
+        assert "then sends traffic on tcp/8080" in text
+        assert "then runs with the next hop" in text
+        assert "then assumes the next hop" in text
+
+    @pytest.mark.parametrize(
+        ("edge_type", "via", "target_type", "phrase"),
+        [
+            ("network_flow", {"ports": ["443"]}, "aws_lb", "sends traffic on HTTPS 443"),
+            ("network_flow", {"ports": ["5432"]}, "aws_db_instance", "on PostgreSQL 5432"),
+            (
+                "iam_binding",
+                {"relation": "instance_profile"},
+                "aws_iam_instance_profile",
+                "runs with the instance profile",
+            ),
+            ("iam_binding", {"relation": "assumes"}, "aws_iam_role", "assumes the role"),
+            (
+                "iam_binding",
+                {"relation": "invokes", "protocol": "stdio"},
+                "mcp_server",
+                "invokes the MCP server",
+            ),
+            (
+                "iam_binding",
+                {"relation": "permission", "access": "read", "actions": ["s3:GetObject"]},
+                "aws_s3_bucket",
+                "can read the bucket (s3:GetObject)",
+            ),
+            ("data_flow", {"relation": "reads_secret"}, "kubernetes_secret", "reads the secret"),
+            (
+                "iam_binding",
+                {"relation": "bound_role"},
+                "kubernetes_cluster_role",
+                "is bound to the cluster role",
+            ),
+        ],
+    )
+    def test_each_relation_has_a_phrase(
+        self, edge_type: str, via: dict[str, Any], target_type: str, phrase: str
+    ) -> None:
+        report = make_report(Severity.HIGH)
+        report.attack_paths.append(
+            path_over(
+                hop("a.one", edge_type, via=via),
+                hop("b.two", None, resource_type=target_type),
+            )
+        )
+        assert phrase in format_markdown(report)
+
+    def test_an_unknown_relation_is_words_without_the_edge_type_prefix(self) -> None:
+        report = make_report(Severity.HIGH)
+        report.attack_paths.append(
+            path_over(
+                hop("a.one", "iam_binding", via={"relation": "grants_temporary_access"}),
+                hop("b.two", None),
+            )
+        )
+        text = format_markdown(report)
+        assert "grants temporary access" in text
+        assert "iam_binding" not in text and "grants_temporary_access" not in text
+
+    def test_a_boundary_description_reads_in_words(self) -> None:
+        report = ThreatReport()
+        report.add(
+            make_threat(
+                1,
+                Severity.HIGH,
+                description="Traffic crosses a trust boundary (network_flow). Nothing checks it.",
+            )
+        )
+        text = format_markdown(report)
+        assert "(network traffic)" in text and "network_flow" not in text
+
+
+class TestSharedHops:
+    """FV-18: hops an earlier path already lists are said once."""
+
+    def report(self) -> ThreatReport:
+        report = make_report(Severity.HIGH)
+        first = path_over(
+            hop("internet", "network_flow", zone="internet", via={"ports": ["443"]}),
+            hop("aws_lb.front", "network_flow", zone="dmz", via={"ports": ["8080"]}),
+            hop("aws_instance.app", "iam_binding", via={"relation": "instance_profile"}),
+            hop("aws_iam_instance_profile.app", "iam_binding", via={"relation": "assumes"}),
+            hop("aws_s3_bucket.data", None, zone="data"),
+            path_id="000000000001",
+            score=9.5,
+        )
+        second = path_over(
+            hop("internet", "network_flow", zone="internet", via={"ports": ["443"]}),
+            hop("aws_lb.front", "network_flow", zone="dmz", via={"ports": ["8080"]}),
+            hop("aws_instance.app", "network_flow", via={"ports": ["5432"]}),
+            hop("aws_db_instance.orders", None, zone="data"),
+            path_id="000000000002",
+            score=9.0,
+        )
+        report.attack_paths.extend([first, second])
+        return report
+
+    def test_the_second_path_refers_to_the_first_for_the_hops_they_share(self) -> None:
+        text = format_markdown(self.report())
+        second = lines_of(text, "### 2. ")
+        assert "Hops 1 to 2 are the same as in path 1: `internet`, `aws_lb.front`." in second
+        assert not any(line.startswith(("1. ", "2. ")) for line in second)
         assert (
-            f"No threats at or above critical severity are shown. The severity filter left "
-            f"out {total} findings below it." in filtered.stdout
+            "3. `aws_instance.app` (private zone), then sends traffic on PostgreSQL 5432" in second
         )
+        assert "4. `aws_db_instance.orders` (data zone)" in second
+
+    def test_the_first_path_lists_every_hop(self) -> None:
+        first = lines_of(format_markdown(self.report()), "### 1. ")
+        listed = [line for line in first if re.match(r"\d+\. ", line)]
+        assert len(listed) == 5
+        assert not any("are the same as" in line for line in first)
+
+    def test_one_shared_hop_is_not_worth_a_reference(self) -> None:
+        report = make_report(Severity.HIGH)
+        report.attack_paths.append(
+            path_over(
+                hop("internet", "network_flow", via={"ports": ["443"]}),
+                hop("aws_lb.one", None, zone="data"),
+                path_id="000000000001",
+                score=9.5,
+            )
+        )
+        report.attack_paths.append(
+            path_over(
+                hop("internet", "network_flow", via={"ports": ["443"]}),
+                hop("aws_lb.two", None, zone="data"),
+                path_id="000000000002",
+                score=9.0,
+            )
+        )
+        second = lines_of(format_markdown(report), "### 2. ")
+        assert "1. `internet` (private zone), then sends traffic on HTTPS 443" in second
+        assert not any("are the same as" in line for line in second)
+
+    def test_a_hop_with_a_different_next_step_is_listed_again(self) -> None:
+        second = lines_of(format_markdown(self.report()), "### 2. ")
+        # app is on both paths, but one goes on to the profile and the other to the database
+        assert sum("aws_instance.app" in line for line in second) == 1
+
+    def test_the_mermaid_block_still_draws_every_path(self) -> None:
+        block = format_markdown(self.report()).split("```mermaid\n")[1].split("```")[0]
+        assert block.count("==>") == 5  # shared hops once, then the two branches
+
+
+class TestEnablerListing:
+    """FV-18: a finding is listed on the first hop it enables, not again on the next."""
+
+    def report(self) -> ThreatReport:
+        report = ThreatReport(scanned_resources=3)
+        report.add(
+            make_threat(1, Severity.LOW, threat_id="sg", title="Open group", rule_id="SG_OPEN")
+        )
+        report.add(
+            make_threat(2, Severity.HIGH, threat_id="cve", title="Bad image", rule_id="CVE-1")
+        )
+        report.add(
+            make_threat(3, Severity.MEDIUM, threat_id="imds", title="IMDSv1", rule_id="IMDS")
+        )
+        report.attack_paths.append(
+            path_over(
+                hop("internet", "network_flow", enabled_by=["sg"]),
+                hop("aws_lb.front", "network_flow", enabled_by=["sg"]),
+                hop("aws_instance.app", "network_flow", enabled_by=["imds", "cve"]),
+                hop("aws_db_instance.db", None, zone="data", enabled_by=["sg"]),
+            )
+        )
+        return report
+
+    def test_a_finding_on_two_consecutive_hops_is_listed_once(self) -> None:
+        path = lines_of(format_markdown(self.report()), "### 1. ")
+        assert sum("Open group" in line for line in path) == 2  # hop 1 and hop 4
+        index = next(i for i, line in enumerate(path) if line.startswith("2. "))
+        assert not path[index + 1].startswith("   - enabled by")
+
+    def test_every_enabler_of_a_hop_is_listed_worst_first_with_its_rule_id(self) -> None:
+        path = lines_of(format_markdown(self.report()), "### 1. ")
+        index = next(i for i, line in enumerate(path) if line.startswith("3. "))
+        assert path[index + 1] == "   - enabled by [HIGH] Bad image (`CVE-1`)"
+        assert path[index + 2] == "   - enabled by [MEDIUM] IMDSv1 (`IMDS`)"
+
+
+class TestSectionOrder:
+    """FV-19: the section with the worst finding comes first."""
+
+    def report(self) -> ThreatReport:
+        report = ThreatReport()
+        report.add(make_threat(1, Severity.LOW, stride="spoofing", title="Spoof low"))
+        report.add(make_threat(2, Severity.MEDIUM, stride="tampering", title="Tamper medium"))
+        report.add(make_threat(3, Severity.CRITICAL, stride="elevation_of_privilege", title="Crit"))
+        report.add(make_threat(4, Severity.MEDIUM, stride="repudiation", title="Repudiate medium"))
+        return report
+
+    def sections(self, report: ThreatReport) -> list[str]:
+        return [h[3:] for h in headings(format_markdown(report)) if h.startswith("## ")]
+
+    def test_the_section_with_the_critical_finding_is_first(self) -> None:
+        names = self.sections(self.report())
+        stride = [
+            n
+            for n in names
+            if n in {"Spoofing", "Tampering", "Repudiation", "Elevation of Privilege"}
+        ]
+        assert stride[0] == "Elevation of Privilege"
+
+    def test_equal_severities_keep_the_stride_order(self) -> None:
+        stride = [
+            n
+            for n in self.sections(self.report())
+            if n in {"Spoofing", "Tampering", "Repudiation", "Elevation of Privilege"}
+        ]
+        assert stride == ["Elevation of Privilege", "Tampering", "Repudiation", "Spoofing"]
+
+    def test_the_effective_severity_decides_not_the_base(self) -> None:
+        report = self.report()
+        report.threats[0].effective_severity = Severity.CRITICAL
+        report.threats[2].effective_severity = Severity.HIGH
+        stride = [n for n in self.sections(report) if n in {"Spoofing", "Elevation of Privilege"}]
+        assert stride == ["Spoofing", "Elevation of Privilege"]
+
+
+class TestHeadings:
+    """FV-19: a heading names a resource once."""
+
+    def test_a_boundary_heading_does_not_repeat_the_resource(self) -> None:
+        report = ThreatReport()
+        address = "kubernetes_ingress.platform.storefront"
+        report.add(
+            make_threat(
+                1,
+                Severity.HIGH,
+                address=address,
+                title=f"Trust boundary crossing: {address} (dmz) -> svc.x (private)",
+            )
+        )
+        (heading,) = [h for h in headings(format_markdown(report)) if "Trust boundary" in h]
+        assert heading.endswith("(private)")
+        assert heading.count(address) == 1
+        assert f"**Resource:** `{address}`" in format_markdown(report)
+
+    def test_a_title_that_does_not_name_the_resource_gets_it_as_a_suffix(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, Severity.HIGH, address="res.a", title="Open"))
+        assert "### [HIGH] Open - `res.a`" in format_markdown(report)
+
+    def test_a_group_title_starts_with_a_capital(self) -> None:
+        report = ThreatReport()
+        for i in range(2):
+            report.add(
+                make_threat(i, Severity.HIGH, address="res.a", root_cause="container-hardening")
+            )
+        assert "### [HIGH] Container hardening (2 findings) - `res.a`" in format_markdown(report)
+
+
+class TestUrls:
+    """FV-20: a URL in running text is a code span, not text with an invisible character."""
+
+    URL = "http://169.254.169.254"
+
+    def report(self, description: str) -> ThreatReport:
+        report = ThreatReport()
+        report.add(make_threat(1, Severity.HIGH, description=description))
+        return report
+
+    def test_the_url_is_copyable(self) -> None:
+        text = format_markdown(self.report(f"The role is read from {self.URL} by a request."))
+        assert f"read from `{self.URL}` by a request." in text
+        assert ZWJ not in text.split("## Tampering")[1].split("**Mitigation")[0]
+        assert "http:" + ZWJ + "//" not in text
+
+    def test_trailing_punctuation_stays_outside_the_span(self) -> None:
+        text = format_markdown(
+            self.report(f"See {self.URL}. Then (see {self.URL}), or {self.URL}!")
+        )
+        assert f"See `{self.URL}`." in text
+        assert f"(see `{self.URL}`)," in text
+        assert f"or `{self.URL}`!" in text
+
+    def test_a_hostile_url_never_becomes_a_link_or_a_mention(self) -> None:
+        hostile = (
+            "go to https://evil.example/x?a=1&b=<script> or [click](https://evil.example) @octocat"
+        )
+        text = format_markdown(self.report(hostile))
+        outside_code = re.sub(r"(`+).+?\1", "", text)
+        assert "://" not in outside_code
+        assert "](http" not in outside_code
+        assert not re.search(r"(?<!\\)<script>", outside_code)
+        assert f"@{ZWJ}octocat" in text
+
+    def test_private_use_characters_cannot_forge_a_url_slot(self) -> None:
+        text = format_markdown(self.report("odd 0 text  end"))
+        assert "" not in text and "" not in text
+        assert "odd 0 text end" in text
+
+    def test_a_url_in_a_table_cell_title_keeps_the_table_intact(self) -> None:
+        report = ThreatReport()
+        report.add(make_threat(1, Severity.HIGH, title=f"Reads {self.URL}/a|b path"))
+        rows = [line for line in format_markdown(report).splitlines() if line.startswith("| 1 ")]
+        assert len(rows) == 1
+        assert rows[0].count("|") - rows[0].count("\\|") == 6
+
+
+class TestDiagramNote:
+    def test_the_embedded_diagram_says_it_shows_the_hops_only(self) -> None:
+        report = make_report(Severity.HIGH)
+        report.attack_paths.append(path_over(hop("internet", "network_flow"), hop("db.x", None)))
+        text = format_markdown(report)
+        note = "The diagram draws the hops of these paths only."
+        assert note in text
+        assert text.index(note) < text.index("```mermaid")

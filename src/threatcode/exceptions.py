@@ -1,42 +1,24 @@
 """ThreatCode exceptions."""
 
-from __future__ import annotations
-
 
 class ThreatCodeError(Exception):
     """Base exception for all ThreatCode errors."""
 
 
 class ParseError(ThreatCodeError):
-    """Raised when IaC input cannot be parsed."""
+    """Raised when IaC input cannot be parsed.
+
+    ``file`` names the file inside a unit that holds several (a Terraform module is a directory of
+    ``.tf`` files), as a name relative to the unit, when the parser knows it.
+    """
+
+    def __init__(self, message: str = "", *, file: str = "") -> None:
+        super().__init__(message)
+        self.file = file
 
 
 class UnsupportedFormatError(ParseError):
     """Raised when the input format is not recognized."""
-
-
-class MalformedInputError(UnsupportedFormatError):
-    """Raised when YAML or JSON input cannot be loaded.
-
-    The text has a syntax error or uses a YAML tag that is not accepted, so no detector
-    ever saw its content and its format is unknown. It is a subclass of
-    ``UnsupportedFormatError`` because that is what such input raised before this class
-    existed.
-
-    Attributes:
-        looks_like: The name of the parser whose input the raw text appears to be, or
-            None when the text shows no sign of a supported format. ``detect_and_parse``
-            sets it. ``threatcode fs`` reports an unloadable file as failed when it is
-            set, and passes the file over when it is not.
-    """
-
-    def __init__(self, message: str, *, looks_like: str | None = None) -> None:
-        super().__init__(message)
-        self.looks_like = looks_like
-
-
-class NoResourcesError(ParseError):
-    """Raised when a recognized input holds no resources, so there is nothing to analyze."""
 
 
 class RuleLoadError(ThreatCodeError):
@@ -49,3 +31,10 @@ class ConfigError(ThreatCodeError):
 
 class LLMError(ThreatCodeError):
     """Raised when LLM communication fails."""
+
+
+class UsageError(ThreatCodeError):
+    """Raised when the command line or a named input file is unusable.
+
+    The CLI reports it as ``Error: <message>`` and exits 2, like any other usage error.
+    """

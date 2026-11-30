@@ -6,38 +6,29 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from threatcode.ir.attributes import ResolvedAttributes
-from threatcode.ir.policy_documents import RecoveredDocument
-from threatcode.ir.values import AttributePath, Certainty, Gap, MapValue, Read
+from threatcode._paths import posix_separators
+from threatcode.diagnostics import Diagnostic
 
 # Where a resource's properties come from; see ParsedResource.evidence
 Evidence = Literal["config", "design"]
 
+# "managed" resources are created by the input; "data" resources are looked up
+# (a Terraform data source) and give context rather than being deployed
+Mode = Literal["managed", "data"]
+
 
 @dataclass
-class ParsedResource(ResolvedAttributes):
+class ParsedResource:
     resource_type: str
     address: str
     name: str
     provider: str
     properties: dict[str, Any] = field(default_factory=dict)
-    # The resources this one is bound to. For a Terraform plan these are the instances
-    # its expressions refer to with definite or conditional certainty, and what
-    # depends_on names. Unknown reach (AnyInstance) is in ``references`` and is not a
-    # dependency: the graph turns every dependency into an edge, and the engine reports
-    # on edges.
     dependencies: list[str] = field(default_factory=list)
-    # How sure each dependency is, by address; a dependency that is not listed is
-    # definite. A dependency is conditional when every reference behind it is: an
-    # instance that is paired by its for_each key or count index, or one of the
-    # instances of a block that is read as a whole. The graph hands this on to the edge.
-    dependency_certainty: dict[str, Certainty] = field(default_factory=dict)
-    # Whether the resource exists once the input is deployed. Conditional for a
-    # CloudFormation resource with a ``Condition``: the stack creates it only when the
-    # condition holds, and ``condition`` is the name of that condition.
-    existence: Certainty = Certainty.DEFINITE
-    condition: str = ""
     module: str = ""
+    # The file the resource comes from, written with forward slashes on every platform.
+    # A legacy trailing ":N" is accepted and read as the start line by the graph builder;
+    # parsers should set start_line
     source_location: str = ""
     # A TrustZone value declared by the input (a design's trust zone); None infers it
     trust_zone: str | None = None
@@ -48,24 +39,21 @@ class ParsedResource(ResolvedAttributes):
     # missing property is a fact; "design" when they come from a diagram or
     # threat model, where a missing property is unknown
     evidence: Evidence = "config"
-    # What each attribute reads: the path of the attribute inside ``properties`` mapped
-    # to its reads (nodes, unknown reach, and what could not be followed; see
-    # threatcode.ir.values). Filled by the parsers of dialects that have references
-    # (CloudFormation, Terraform plans). The Terraform meta-arguments count and for_each
-    # are recorded under the paths ("count",) and ("for_each",).
-    references: dict[AttributePath, tuple[Read, ...]] = field(default_factory=dict)
-    # ``properties`` with every reference followed; see threatcode.ir.values. None when
-    # the parser resolves nothing, in which case every property that is set is known. A
-    # mapping with no entries that is open is a resource that is unknown as a whole; see
-    # ``unresolved``.
-    resolved: MapValue | None = None
-    # Policy documents rebuilt for attributes whose value is unknown, by attribute path.
-    # Read them through ``policy_document``, which says that they are assumed.
-    recovered_policies: dict[AttributePath, RecoveredDocument] = field(default_factory=dict)
-    # True when the resolution budget ran out before this resource was resolved in full:
-    # what was not resolved is unknown with the reason "budget", and its references and
-    # dependencies may be incomplete. A consumer reports such a resource as not evaluable.
-    truncated: bool = False
+    # Attribute path -> the raw reference strings the format expresses there.
+    # Paths use "." for nesting and "[]" for every list level, for example
+    # "vpc_id" or "ingress[].security_groups". The graph resolves them to edges
+    references: dict[str, list[str]] = field(default_factory=dict)
+    # 1-based, inclusive; None when the format cannot say
+    start_line: int | None = None
+    end_line: int | None = None
+    mode: Mode = "managed"
+    # Bookkeeping about how the resource was expressed (count, for_each,
+    # depends_on, provider alias, lifecycle). Never visible to rules
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Windows paths come from pathlib with backslashes; no report or address carries them
+        self.source_location = posix_separators(self.source_location)
 
 
 @dataclass
@@ -75,19 +63,26 @@ class ParsedEdge:
     source: str
     target: str
     edge_type: str = "data_flow"  # an EdgeType value
+    # Parser-supplied attributes (protocol, ports, authenticated, ...). The graph
+    # keeps them apart from the fields it computes, so they cannot forge a crossing
     metadata: dict[str, Any] = field(default_factory=dict)
+    # True when the input states the edge; a parser that infers an edge sets False,
+    # and such an edge to an unknown node is skipped instead of being an error
+    declared: bool = True
 
 
 @dataclass
 class ParsedOutput:
     resources: list[ParsedResource] = field(default_factory=list)
+    # The input the resources were read from, written with forward slashes on every platform
     source_path: str = ""
     format_type: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
     edges: list[ParsedEdge] = field(default_factory=list)
-    # What the input holds that is not in the result, or only as unknown, with a typed
-    # reason each; ``metadata["resolution_gaps"]`` holds their sentences
-    gaps: list[Gap] = field(default_factory=list)
+    diagnostics: list[Diagnostic] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.source_path = posix_separators(self.source_path)
 
 
 class BaseParser(ABC):

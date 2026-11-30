@@ -1,87 +1,152 @@
 """Safe declarative condition evaluator for rule matching.
 
-Supports structured dict operators — no eval() ever.
-Security: recursion depth is capped to prevent stack overflow from malicious rules.
+Conditions are plain data (dicts and lists), never code: there is no ``eval()`` anywhere.
 
-A value that was not collected decides nothing. A node that holds a value unknown for
-the reason ``UnknownReason.NOT_COLLECTED`` (an attribute a read of a deployed account
-did not return, one the collector never reads, or any attribute a snapshot does not
-hold at all) is matched in three values: a
-condition is undecided when the part of the value it reads is unknown for that reason;
-the combinators combine in the usual three-valued logic (``not`` of undecided is
-undecided, ``all_of`` is false when a part is false and else undecided when a part is,
-``any_of`` true when a part is true and else undecided when a part is, ``none_of`` the
-``not`` of ``any_of``); and a rule matches only when its condition is true. Every other
-node, and so every value unknown for any other reason, is matched as it always was, on
-its raw properties, in which an unknown attribute is not set (the "known after apply"
-defect of a Terraform plan, the repository's issue #5, is left as it is). Every node of a
-snapshot is matched in three values: its resolved properties are open, so that an
-attribute the converter does not write at all reads as not collected, for a builtin
-rule and a custom one alike, and one it wrote as null reads as not set
-(``parsers.agentcore_snapshot.open_every_map``, ``MapValue.unset``).
+Every check yields one of three values, :class:`Tri`: TRUE, FALSE or UNKNOWN.
+UNKNOWN means the scan cannot tell, because the value is an :class:`~threatcode.values.Unknown`
+(known only after apply, an unresolved reference) or because the property is missing on a
+node that comes from a design, where a missing property is a question, not a fact.
+Logical operators follow Kleene's three-valued logic, so UNKNOWN is never turned into a
+finding by a negation.
+A rule fires only when its condition is TRUE.
 
-A derived fact is no value of the input. A key under ``_tc`` (``RESERVED_KEY``) names a
-fact the normalizer or the role pass worked out, kept in the raw properties with its own
-value, which is ``unknown`` where the input does not decide it; a condition on it is
-decided by that value alone and never by what the resolved properties hold or do not
-hold (``_resolved_at``, the one place the three-valued matcher reads them), so that the
-open properties of a snapshot leave no condition on a fact undecided.
+The pseudo-property ``_exposure`` reads the node's exposure instead of one of its properties:
+``internet``, ``internal``, or UNKNOWN when the graph could not decide it.
+A rule can say ``_exposure: internet`` to apply to a resource the internet reaches.
 
-What an operator reads (``_PRESENCE``): ``exists`` and ``not_exists`` read whether the
-value is set, so a list or a mapping that is there exists, whatever one of its members
-is, and they are undecided only where the value itself, or an option of it, was not
-collected; ``property_path`` reads the key's value as a whole and whether the path it
-names is set; every other operator, and a direct equality, reads the whole value, so
-a part of it not collected leaves it undecided. A key that names a member reads that
-member alone: a comparison on one member of a block looks at that member, whatever
-the others are. Each operator of a check is decided on its own, and the check is their
-conjunction.
+Security: nesting is capped at ``MAX_CONDITION_DEPTH`` and path resolution is bounded, so a
+hostile rule cannot exhaust the stack.
+Beyond the cap evaluation yields UNKNOWN, which stays UNKNOWN through ``not``.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import logging
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Final
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any
 
-from threatcode.agentcore.model import RESERVED_KEY
-from threatcode.engine.rules.loader import Rule
-from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone, not_collected_in
-from threatcode.ir.values import (
-    Choice,
-    ListValue,
-    MapValue,
-    Scalar,
-    Unknown,
-    UnknownReason,
-    Value,
-)
+from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
+from threatcode.values import Unknown, is_unknown
+from threatcode.vocab import is_world_source
+
+if TYPE_CHECKING:
+    from threatcode.engine.rules.loader import Rule
 
 logger = logging.getLogger(__name__)
 
-# Max nesting depth for logical operators (all_of, any_of, none_of, not)
+# Max nesting depth for logical operators and quantifiers (all_of, any_of, none_of, not,
+# any_item, all_items, none_items); rules nested deeper are rejected at load time
 MAX_CONDITION_DEPTH = 10
 
+# The pseudo-property that reads a node's exposure
+EXPOSURE_PROPERTY = "_exposure"
 
-def evaluate_condition(condition: dict[str, Any], node: InfraNode, _depth: int = 0) -> bool:
-    """Evaluate a rule condition against an infrastructure node.
+# Max segments in a property path; longer paths are rejected at load time
+MAX_PATH_SEGMENTS = 16
 
-    True only when the condition holds; on a node that holds a value not collected,
-    a condition that such a value leaves undecided is not true (see the module).
-    """
-    if node.holds_not_collected:
-        return _truth(condition, node, _depth) is _Truth.TRUE
-    if _depth > MAX_CONDITION_DEPTH:
-        return False  # Fail closed on excessively nested conditions
+LOGICAL_OPERATORS: frozenset[str] = frozenset({"all_of", "any_of", "none_of", "not"})
+QUANTIFIER_OPERATORS: frozenset[str] = frozenset({"any_item", "all_items", "none_items"})
+# Operators that take a property's value: {"<path>": {"<operator>": <argument>}}
+PROPERTY_OPERATORS: frozenset[str] = frozenset(
+    {
+        "exists",
+        "not_exists",
+        "equals",
+        "not_equals",
+        "equals_ci",
+        "contains",
+        "not_contains",
+        "matches_any",
+        "greater_than",
+        "less_than",
+        "is_true",
+        "is_empty",
+        "is_world_cidr",
+    }
+    | QUANTIFIER_OPERATORS
+)
+# Keys that stand for a check on the whole property mapping instead of one property
+ELEMENT_PREDICATES: frozenset[str] = frozenset({"port_overlaps"})
+# The single source of truth the rule loader validates operator names against
+VALID_OPERATORS: frozenset[str] = LOGICAL_OPERATORS | PROPERTY_OPERATORS | ELEMENT_PREDICATES
 
-    op = _detect_operator(condition)
-    if op:
-        return bool(_OPERATORS[op](condition[op], node, _depth + 1))
-    return _evaluate_property_conditions(condition, node)
+
+# ---------------------------------------------------------------------------
+# Three-valued logic
+# ---------------------------------------------------------------------------
 
 
-def evaluate_rule(condition: dict[str, Any], properties: dict[str, Any]) -> bool:
+class Tri(Enum):
+    """TRUE, FALSE or UNKNOWN. Compare with ``is``; a Tri has no truth value."""
+
+    TRUE = "true"
+    FALSE = "false"
+    UNKNOWN = "unknown"
+
+    def __bool__(self) -> bool:
+        raise TypeError("Tri has no truth value; compare with Tri.TRUE explicitly")
+
+    @classmethod
+    def of(cls, value: bool) -> Tri:
+        return cls.TRUE if value else cls.FALSE
+
+
+def tri_not(value: Tri) -> Tri:
+    if value is Tri.TRUE:
+        return Tri.FALSE
+    if value is Tri.FALSE:
+        return Tri.TRUE
+    return Tri.UNKNOWN
+
+
+def tri_and(values: Iterable[Tri]) -> Tri:
+    """FALSE if any is FALSE, else UNKNOWN if any is UNKNOWN, else TRUE (empty is TRUE)."""
+    result = Tri.TRUE
+    for value in values:
+        if value is Tri.FALSE:
+            return Tri.FALSE
+        if value is Tri.UNKNOWN:
+            result = Tri.UNKNOWN
+    return result
+
+
+def tri_or(values: Iterable[Tri]) -> Tri:
+    """TRUE if any is TRUE, else UNKNOWN if any is UNKNOWN, else FALSE (empty is FALSE)."""
+    result = Tri.FALSE
+    for value in values:
+        if value is Tri.TRUE:
+            return Tri.TRUE
+        if value is Tri.UNKNOWN:
+            result = Tri.UNKNOWN
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Public entry points
+# ---------------------------------------------------------------------------
+
+
+def evaluate_condition_tri(condition: Mapping[str, Any], node: InfraNode, _depth: int = 0) -> Tri:
+    """Evaluate a rule condition against a node, keeping UNKNOWN apart from FALSE."""
+    scope = _Scope(
+        node.properties,
+        getattr(node, "evidence", "config") == "design",
+        getattr(node, "exposure", None),
+    )
+    return _eval(condition, scope, _depth)
+
+
+def evaluate_condition(condition: Mapping[str, Any], node: InfraNode, _depth: int = 0) -> bool:
+    """True only when the condition is TRUE for the node; UNKNOWN is not a hit."""
+    return evaluate_condition_tri(condition, node, _depth) is Tri.TRUE
+
+
+def evaluate_rule(condition: Mapping[str, Any], properties: Mapping[str, Any]) -> bool:
     """Evaluate a rule condition against a flat properties dict.
 
     Convenience wrapper that creates a minimal InfraNode for the matcher.
@@ -93,423 +158,705 @@ def evaluate_rule(condition: dict[str, Any], properties: dict[str, Any]) -> bool
         name="__eval__",
         category=NodeCategory.UNKNOWN,
         trust_zone=TrustZone.PRIVATE,
-        properties=properties,
+        properties=dict(properties),
     )
     return evaluate_condition(condition, node)
 
 
-def could_not_be_read(node: InfraNode) -> Unknown | None:
-    """Why the properties of a node could not be read; None when they could.
-
-    That is a node whose input held properties of the wrong shape (``Properties: [..]``).
-    It has no properties to match on: rules are evaluated on it as on a node that sets
-    nothing, as they always were, and the engine reports beside their findings that
-    the node could not be evaluated (``HybridEngine``).
-    """
-    unresolved = node.unresolved
-    if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:
-        return unresolved
-    return None
+def match_state(rule: Rule, node: InfraNode) -> Tri:
+    """Whether a rule applies to a node: TRUE, FALSE, or UNKNOWN when it cannot be told."""
+    # Data sources describe existing infrastructure, not something this scan creates
+    if getattr(node, "mode", "managed") == "data":
+        return Tri.FALSE
+    if not resource_type_matches(rule.resource_types, node.resource_type):
+        return Tri.FALSE
+    return evaluate_condition_tri(rule.condition, node)
 
 
 def matches_rule(rule: Rule, node: InfraNode) -> bool:
-    """Check if a rule matches a given node.
-
-    A node whose properties could not be read is matched on no properties, like a node
-    that sets nothing; see ``could_not_be_read``. A node whose existence is not known
-    (``InfraNode.existence_known``, a document of a snapshot that was not collected)
-    matches no rule.
-    """
-    # Check resource type match (prefix matching)
-    if not node.resource_type.startswith(rule.resource_type):
-        return False
-    # A node whose existence is not known raises nothing of its own
-    if not node.existence_known:
-        return False
-    return evaluate_condition(rule.condition, node)
+    """Check if a rule matches a given node (exact type or glob, then a TRUE condition)."""
+    return match_state(rule, node) is Tri.TRUE
 
 
-def _detect_operator(condition: dict[str, Any]) -> str | None:
-    """Detect top-level logical operator."""
-    found: list[str] = [op for op in ("all_of", "any_of", "none_of", "not") if op in condition]
-    if len(found) > 1:
-        logger.warning("Condition has multiple operator keys %s — using first", found)
-    return found[0] if found else None
-
-
-def _evaluate_property_conditions(condition: dict[str, Any], node: InfraNode) -> bool:
-    """Evaluate a flat dict of property conditions (implicit AND)."""
-    for key, check in condition.items():
-        if not _evaluate_single(key, check, node):
-            return False
-    return True
-
-
-def _evaluate_single(key: str, check: Any, node: InfraNode) -> bool:
-    """Evaluate a single property condition."""
-    props = node.properties
-    value = _resolve_path(props, key)
-
-    if isinstance(check, dict):
-        return _evaluate_check_operators(check, value, props, key)
-
-    # Direct equality
-    return bool(value == check)
-
-
-def _evaluate_check_operators(
-    check: dict[str, Any], value: Any, props: dict[str, Any], key: str
-) -> bool:
-    """Evaluate operator-based checks on a property value."""
-    for op, expected in check.items():
-        if op == "not_exists":
-            result = value is None
-            if not (result if expected else not result):
-                return False
-        elif op == "exists":
-            result = value is not None
-            if not (result if expected else not result):
-                return False
-        elif op == "equals":
-            if value != expected:
-                return False
-        elif op == "not_equals":
-            if value == expected:
-                return False
-        elif op == "contains":
-            if not isinstance(value, str | list | dict):
-                return False
-            if expected not in value:
-                return False
-        elif op == "not_contains":
-            if isinstance(value, str | list | dict) and expected in value:
-                return False
-        elif op == "matches_any":
-            if not isinstance(expected, list):
-                return False
-            if value not in expected:
-                return False
-        elif op == "greater_than":
-            if not isinstance(value, int | float) or value <= expected:
-                return False
-        elif op == "less_than":
-            if not isinstance(value, int | float) or value >= expected:
-                return False
-        elif op == "is_true":
-            if bool(value) != expected:
-                return False
-        elif op == "is_empty":
-            result = value is None or value == "" or value == [] or value == {}
-            if not (result if expected else not result):
-                return False
-        elif op == "property_path":
-            # Check a nested path
-            nested_value = _resolve_path(props, expected)
-            if nested_value is None:
-                return False
-        else:
-            # Unknown operator — fail closed
-            return False
-    return True
-
-
-def _resolve_path(data: dict[str, Any], path: str) -> Any:
-    """Resolve a dot-separated path in nested data."""
-    current: Any = data
-    for part in path.split("."):
-        if isinstance(current, dict):
-            current = current.get(part)
-        elif isinstance(current, list):
-            try:
-                current = current[int(part)]
-            except (ValueError, IndexError):
-                return None
-        else:
-            return None
-    return current
-
-
-# -- Three values, for a node that holds a value not collected ----------------------------
-
-
-class _Truth(Enum):
-    """What a condition is on a node: true, false, or undecided by a value not collected."""
-
-    TRUE = "true"
-    FALSE = "false"
-    UNDECIDED = "undecided"
-
-
-def _of(decided: bool) -> _Truth:
-    return _Truth.TRUE if decided else _Truth.FALSE
-
-
-def _negated(truth: _Truth) -> _Truth:
-    if truth is _Truth.UNDECIDED:
-        return _Truth.UNDECIDED
-    return _Truth.FALSE if truth is _Truth.TRUE else _Truth.TRUE
-
-
-def _conjunction(truths: list[_Truth]) -> _Truth:
-    """False when one is false; else undecided when one is; else true (none is true)."""
-    if _Truth.FALSE in truths:
-        return _Truth.FALSE
-    return _Truth.UNDECIDED if _Truth.UNDECIDED in truths else _Truth.TRUE
-
-
-def _disjunction(truths: list[_Truth]) -> _Truth:
-    """True when one is true; else undecided when one is; else false (none is false)."""
-    if _Truth.TRUE in truths:
-        return _Truth.TRUE
-    return _Truth.UNDECIDED if _Truth.UNDECIDED in truths else _Truth.FALSE
-
-
-def _is_derived_fact(key: object) -> bool:
-    """Whether a key of a condition names a derived fact: ``_tc`` or a path below it."""
-    return isinstance(key, str) and key.split(".", 1)[0] == RESERVED_KEY
-
-
-def _resolved_at(node: InfraNode, key: object) -> Value | None:
-    """The resolved value a condition reads at ``key``; None for a key that is no
-    attribute path and for a derived fact (``_is_derived_fact``), which is decided by its
-    own value in the raw properties. The one place the three-valued matcher reads the
-    resolved properties, so that no fact is ever undecided because of what they hold, or
-    do not hold."""
-    if not isinstance(key, str) or _is_derived_fact(key):
-        return None
-    return node.attribute(key)
-
-
-def _not_collected_at(node: InfraNode, key: object) -> bool:
-    """Whether the value a condition reads at ``key`` was not collected, as a whole or
-    in a part of it."""
-    return not_collected_in(_resolved_at(node, key))
-
-
-# The operators that read whether a value is set, and nothing of the value
-_PRESENCE: Final = frozenset({"exists", "not_exists"})
-
-
-def _presence_not_collected(node: InfraNode, key: object) -> bool:
-    """Whether it is not known that the value at ``key`` is set, or that it is not,
-    because it was not collected: a leaf with a part not collected, or a choice of
-    which an option is one. A list or a mapping is there, whatever its members are,
-    and a value that is not set is not there.
-
-    The operator is then decided on the raw properties, which hold every list and
-    mapping the resolved values do; where they do not hold one that the resolved values
-    say is there, the raw answer would be wrong, and it is not known either. A leaf
-    unknown for another reason is read as before, as not set (issue #5)."""
-    resolved = _resolved_at(node, key)
-    if not isinstance(key, str) or resolved is None:
-        return False
-    if isinstance(resolved, (ListValue, MapValue)) and _resolve_path(node.properties, key) is None:
-        return True
-    pending: list[Value | None] = [resolved]
-    while pending:
-        current = pending.pop()
-        if isinstance(current, Choice):
-            pending.extend(current.options)
-        elif isinstance(current, Scalar) and not_collected_in(current):
+def resource_type_matches(resource_types: Iterable[str], resource_type: str) -> bool:
+    """Exact type membership; an entry ending in '*' matches by prefix."""
+    for entry in resource_types:
+        if entry.endswith("*"):
+            if resource_type.startswith(entry[:-1]):
+                return True
+        elif entry == resource_type:
             return True
     return False
 
 
-def _operator_undecided(node: InfraNode, key: str, op: str, expected: object) -> bool:
-    """Whether the part of the value that one operator of a check reads was not collected
-    (the module says which part each reads)."""
-    if op in _PRESENCE:
-        return _presence_not_collected(node, key)
-    if op == "property_path":
-        return _not_collected_at(node, key) or _presence_not_collected(node, expected)
-    return _not_collected_at(node, key)
+# ---------------------------------------------------------------------------
+# Property paths
+# ---------------------------------------------------------------------------
 
 
-def _truth(condition: dict[str, Any], node: InfraNode, depth: int) -> _Truth:
-    """``evaluate_condition`` in three values; the same limits, the same operators."""
-    if depth > MAX_CONDITION_DEPTH:
-        return _Truth.FALSE  # Fail closed on excessively nested conditions
-    op = _detect_operator(condition)
-    if op:
-        return _THREE_VALUED[op](condition[op], node, depth + 1)
-    return _property_truth(condition, node)
+class PathError(ValueError):
+    """A property path is malformed."""
 
 
-def _property_truth(condition: dict[str, Any], node: InfraNode) -> _Truth:
-    """A flat dict of property conditions (implicit AND). Each operator of a check is
-    undecided when the part of the value it reads was not collected, and is otherwise
-    decided as ``_evaluate_check_operators`` decides it; a direct equality, and a check
-    with no operator, read the value as a whole."""
-    truths: list[_Truth] = []
-    for key, check in condition.items():
-        if isinstance(check, dict) and check and isinstance(key, str):
-            value = _resolve_path(node.properties, key)
-            truths.extend(
-                _Truth.UNDECIDED
-                if _operator_undecided(node, key, op, expected)
-                else _of(_evaluate_check_operators({op: expected}, value, node.properties, key))
-                for op, expected in check.items()
-            )
-        elif _not_collected_at(node, key):
-            truths.append(_Truth.UNDECIDED)
-        else:
-            truths.append(_of(_evaluate_single(key, check, node)))
-    return _conjunction(truths)
+@dataclass(frozen=True)
+class _Atom:
+    """One step of a property path."""
+
+    text: str
+    # Written with brackets and quotes or an escape: never a wildcard or an index, and
+    # never joined with its neighbours into a longer dotted key
+    exact: bool = False
+
+    @property
+    def wildcard(self) -> bool:
+        return not self.exact and self.text == "*"
+
+    @property
+    def index(self) -> int | None:
+        if not self.exact and re.fullmatch(r"[0-9]+", self.text):
+            return int(self.text)
+        return None
 
 
-def _truth_all_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> _Truth:
-    if not isinstance(conditions, list):
-        return _Truth.FALSE
-    return _conjunction([_truth(c, node, depth) for c in conditions])
+@lru_cache(maxsize=4096)
+def parse_path(path: str) -> tuple[_Atom, ...]:  # noqa: C901 - one-pass scanner, a branch per character class
+    """Split a property path into steps.
 
-
-def _truth_any_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> _Truth:
-    if not isinstance(conditions, list):
-        return _Truth.FALSE
-    return _disjunction([_truth(c, node, depth) for c in conditions])
-
-
-def _truth_none_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> _Truth:
-    if not isinstance(conditions, list):
-        return _Truth.FALSE
-    return _negated(_disjunction([_truth(c, node, depth) for c in conditions]))
-
-
-def _truth_not(condition: dict[str, Any], node: InfraNode, depth: int) -> _Truth:
-    if not isinstance(condition, dict):
-        return _Truth.FALSE
-    return _negated(_truth(condition, node, depth))
-
-
-_THREE_VALUED: dict[str, Callable[..., _Truth]] = {
-    "all_of": _truth_all_of,
-    "any_of": _truth_any_of,
-    "none_of": _truth_none_of,
-    "not": _truth_not,
-}
-
-
-# -- What a condition can be where some values are never collected ---------------------------
-
-# The operators of a check that ``_evaluate_check_operators`` knows; any other is false
-_CHECK_OPERATORS: Final = frozenset(
-    {
-        "not_exists",
-        "exists",
-        "equals",
-        "not_equals",
-        "contains",
-        "not_contains",
-        "matches_any",
-        "greater_than",
-        "less_than",
-        "is_true",
-        "is_empty",
-        "property_path",
-    }
-)
-
-
-def can_hold_without(condition: dict[str, Any], never: Callable[[str], bool]) -> bool:
-    """Whether a rule's condition can be true on a node on which every value at a path that
-    ``never`` takes is not collected as a whole, whatever every other value is.
-
-    Read as ``_truth`` reads a condition, by the same operators, limits and shapes, with
-    each check that reads such a value undecided and every other check either true or
-    false (``_possible``). A rule whose condition cannot be true there fires on no
-    snapshot that holds none of those values: every way it can fire needs one of them.
-    The answer only ever errs towards true, where one check could be true and another
-    false that no value makes both: such a rule is said to fire on what was collected.
+    ``a.b`` is two steps, ``a['b.c']`` and ``a.b\\.c`` are steps whose second key contains a
+    dot, ``a.0`` and ``a[0]`` index a list, and ``a.*`` and ``a[*]`` fan out over a list or a
+    mapping.
     """
-    return _possible(condition, never, 0)[0]
+    if not isinstance(path, str) or not path:
+        raise PathError("path must be a non-empty string")
+    atoms: list[_Atom] = []
+    buf: list[str] = []
+    exact = False
+    after_bracket = False
+    i, n = 0, len(path)
 
+    def flush() -> None:
+        nonlocal exact
+        if not buf:
+            raise PathError(f"empty segment in path {path!r}")
+        atoms.append(_Atom("".join(buf), exact))
+        buf.clear()
+        exact = False
 
-def _possible(
-    condition: dict[str, Any], never: Callable[[str], bool], depth: int
-) -> tuple[bool, bool]:
-    """Whether ``condition`` can be true and whether it can be false (``can_hold_without``)."""
-    if depth > MAX_CONDITION_DEPTH:
-        return False, True
-    op = _detect_operator(condition)
-    if op is None:
-        return _property_possible(condition, never)
-    part = condition[op]
-    if op == "not":
-        if not isinstance(part, dict):
-            return False, True
-        true, false = _possible(part, never, depth + 1)
-        return false, true
-    if not isinstance(part, list):
-        return False, True
-    parts = [_possible(item, never, depth + 1) for item in part]
-    if op == "all_of":
-        return all(true for true, _ in parts), any(false for _, false in parts)
-    either = any(true for true, _ in parts), all(false for _, false in parts)
-    return either if op == "any_of" else (either[1], either[0])
-
-
-def _property_possible(
-    condition: dict[str, Any], never: Callable[[str], bool]
-) -> tuple[bool, bool]:
-    """``_possible`` of a flat dict of property conditions: their conjunction, each operator
-    of a check undecided where the value it reads is never collected
-    (``_operator_undecided``: a path at or below one such value), false for an operator
-    the matcher does not know, and else either."""
-    parts: list[tuple[bool, bool]] = []
-    for key, check in condition.items():
-        read = [key] if isinstance(key, str) else []
-        if isinstance(check, dict) and check and isinstance(key, str):
-            for op, expected in check.items():
-                paths = [*read, expected] if op == "property_path" else read
-                if any(_never_collected(path, never) for path in paths):
-                    parts.append((False, False))
-                elif op not in _CHECK_OPERATORS or (
-                    op == "matches_any" and not isinstance(expected, list)
-                ):
-                    parts.append((False, True))
-                else:
-                    parts.append((True, True))
-        elif any(_never_collected(path, never) for path in read):
-            parts.append((False, False))
+    while i < n:
+        char = path[i]
+        if char == "\\":
+            if after_bracket:
+                raise PathError(f"expected '.' or '[' after ']' in path {path!r}")
+            if i + 1 >= n or path[i + 1] not in ".[]\\":
+                raise PathError(f"unsupported escape in path {path!r}")
+            buf.append(path[i + 1])
+            exact = True
+            i += 2
+        elif char == ".":
+            if buf:
+                flush()
+            elif not after_bracket:
+                raise PathError(f"empty segment in path {path!r}")
+            after_bracket = False
+            i += 1
+            if i >= n:
+                raise PathError(f"path {path!r} ends with '.'")
+        elif char == "[":
+            if buf:
+                flush()
+            elif not after_bracket and i != 0:
+                raise PathError(f"unexpected '[' in path {path!r}")
+            i = _parse_bracket(path, i, atoms)
+            after_bracket = True
         else:
-            parts.append((True, True))
-    return all(true for true, _ in parts), any(false for _, false in parts)
+            if after_bracket:
+                raise PathError(f"expected '.' or '[' after ']' in path {path!r}")
+            buf.append(char)
+            i += 1
+    if buf:
+        flush()
+    if not atoms:
+        raise PathError(f"empty path {path!r}")
+    if len(atoms) > MAX_PATH_SEGMENTS:
+        raise PathError(f"path {path!r} has more than {MAX_PATH_SEGMENTS} segments")
+    return tuple(atoms)
 
 
-def _never_collected(path: object, never: Callable[[str], bool]) -> bool:
-    """Whether ``never`` takes a path a check reads; never for a derived fact, which is
-    decided by its own value as ``_resolved_at`` says."""
-    return isinstance(path, str) and not _is_derived_fact(path) and never(path)
+def _parse_bracket(path: str, start: int, atoms: list[_Atom]) -> int:
+    """Parse ``[...]`` starting at ``start``; append its atom and return the next index."""
+    n = len(path)
+    j = start + 1
+    if j < n and path[j] in "'\"":
+        quote = path[j]
+        end = path.find(quote, j + 1)
+        if end == -1 or end + 1 >= n or path[end + 1] != "]":
+            raise PathError(f"unterminated quoted key in path {path!r}")
+        key = path[j + 1 : end]
+        if not key:
+            raise PathError(f"empty quoted key in path {path!r}")
+        atoms.append(_Atom(key, exact=True))
+        return end + 2
+    end = path.find("]", j)
+    if end == -1:
+        raise PathError(f"unterminated '[' in path {path!r}")
+    content = path[j:end].strip()
+    if content != "*" and not re.fullmatch(r"[0-9]+", content):
+        raise PathError(f"bracket in path {path!r} must hold an index, '*' or a quoted key")
+    atoms.append(_Atom(content))
+    return end + 1
 
 
-# Logical operators (depth-limited)
-def _op_all_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> bool:
-    if not isinstance(conditions, list):
+class PathKind(Enum):
+    VALUE = "value"  # one value
+    MANY = "many"  # several values from a fan-out; ``value`` is the list of them
+    MISSING = "missing"  # nothing at the path
+    UNKNOWN = "unknown"  # an Unknown at or above the path; ``value`` is that Unknown
+
+
+@dataclass(frozen=True)
+class Resolved:
+    kind: PathKind
+    value: Any = None
+
+
+_MISSING = Resolved(PathKind.MISSING)
+
+
+def resolve_path(data: Any, path: str) -> Resolved:
+    """Find the value a property path points at.
+
+    At each mapping the longest remaining dotted key that exists literally wins, so
+    ``labels.pod-security.kubernetes.io/enforce`` finds that one label.
+    An integer step indexes a list.
+    Any other step on a list descends into a one-element list of mappings (how Terraform
+    stores a nested block), fans out over a longer list, and finds nothing in an empty one.
+    ``*`` fans out over list elements or mapping values.
+    None counts as nothing.
+    An Unknown at or above the path makes the result UNKNOWN.
+    """
+    if not isinstance(path, str):
+        return _MISSING
+    try:
+        atoms = parse_path(path)
+    except PathError:
+        return _MISSING  # the loader rejects malformed paths; this is the runtime backstop
+    return _resolve(data, atoms, 0, {})
+
+
+def _resolve(
+    current: Any, atoms: tuple[_Atom, ...], i: int, memo: dict[tuple[int, int], Resolved]
+) -> Resolved:
+    if is_unknown(current):
+        return Resolved(PathKind.UNKNOWN, current)
+    if i == len(atoms):
+        return _MISSING if current is None else Resolved(PathKind.VALUE, current)
+    if isinstance(current, Mapping):
+        key = (id(current), i)
+        found = memo.get(key)
+        if found is None:
+            found = memo[key] = _resolve_mapping(current, atoms, i, memo)
+        return found
+    if isinstance(current, list | tuple):
+        key = (id(current), i)
+        found = memo.get(key)
+        if found is None:
+            found = memo[key] = _resolve_list(current, atoms, i, memo)
+        return found
+    return _MISSING
+
+
+def _resolve_mapping(
+    mapping: Mapping[str, Any],
+    atoms: tuple[_Atom, ...],
+    i: int,
+    memo: dict[tuple[int, int], Resolved],
+) -> Resolved:
+    atom = atoms[i]
+    if atom.wildcard:
+        return _fan_out(list(mapping.values()), atoms, i + 1, memo)
+    # Atoms that may be joined into one dotted key: plain ones, not bracketed or wildcards
+    run = 0
+    while i + run < len(atoms) and not atoms[i + run].exact and not atoms[i + run].wildcard:
+        run += 1
+    for length in range(max(run, 1), 0, -1):
+        key = ".".join(a.text for a in atoms[i : i + length])
+        if key in mapping:
+            sub = _resolve(mapping[key], atoms, i + length, memo)
+            if sub.kind is not PathKind.MISSING:
+                return sub
+    return _MISSING
+
+
+def _resolve_list(
+    items: list[Any] | tuple[Any, ...],
+    atoms: tuple[_Atom, ...],
+    i: int,
+    memo: dict[tuple[int, int], Resolved],
+) -> Resolved:
+    atom = atoms[i]
+    if atom.wildcard:
+        return _fan_out(items, atoms, i + 1, memo)
+    index = atom.index
+    if index is not None:
+        if index >= len(items):
+            return _MISSING
+        return _resolve(items[index], atoms, i + 1, memo)
+    if not items:
+        return _MISSING
+    if len(items) == 1:
+        return _resolve(items[0], atoms, i, memo)
+    return _fan_out(items, atoms, i, memo)
+
+
+def _fan_out(
+    items: Iterable[Any],
+    atoms: tuple[_Atom, ...],
+    i: int,
+    memo: dict[tuple[int, int], Resolved],
+) -> Resolved:
+    leaves: list[Any] = []
+    for item in items:
+        sub = _resolve(item, atoms, i, memo)
+        if sub.kind is PathKind.VALUE or sub.kind is PathKind.UNKNOWN:
+            leaves.append(sub.value)
+        elif sub.kind is PathKind.MANY:
+            leaves.extend(sub.value)
+    return Resolved(PathKind.MANY, leaves) if leaves else _MISSING
+
+
+def _leaves(resolved: Resolved) -> list[Any]:
+    if resolved.kind is PathKind.VALUE:
+        return [resolved.value]
+    if resolved.kind is PathKind.MANY:
+        return list(resolved.value)
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Evaluation
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Scope:
+    """What a condition is evaluated against: properties, and whether they are a design's."""
+
+    props: Mapping[str, Any]
+    design: bool
+    # The exposure of the node (``internet``, ``internal``, ``unknown``); None for a list element
+    exposure: str | None = None
+
+
+_Handler = Callable[[Any, Resolved, _Scope, int], Tri]
+_warned_operators: set[str] = set()
+
+
+def _eval(condition: Any, scope: _Scope, depth: int) -> Tri:
+    if depth > MAX_CONDITION_DEPTH:
+        logger.warning("Condition nested deeper than %d levels; treating as unknown", depth)
+        return Tri.UNKNOWN
+    if not isinstance(condition, Mapping) or not condition:
+        return Tri.UNKNOWN
+    logical = [op for op in LOGICAL_OPERATORS if op in condition]
+    if logical:
+        if len(logical) > 1 or len(condition) > 1:
+            logger.warning("Condition mixes a logical operator with other keys; unknown")
+            return Tri.UNKNOWN
+        return _eval_logical(logical[0], condition[logical[0]], scope, depth)
+    return tri_and(_eval_property(key, check, scope, depth) for key, check in condition.items())
+
+
+def _eval_logical(op: str, argument: Any, scope: _Scope, depth: int) -> Tri:
+    if op == "not":
+        if not isinstance(argument, Mapping):
+            return Tri.UNKNOWN
+        return tri_not(_eval(argument, scope, depth + 1))
+    if not isinstance(argument, list | tuple) or not argument:
+        return Tri.UNKNOWN
+    results = (_eval(c, scope, depth + 1) for c in argument)
+    if op == "all_of":
+        return tri_and(results)
+    if op == "any_of":
+        return tri_or(results)
+    return tri_not(tri_or(results))  # none_of
+
+
+def _eval_property(key: Any, check: Any, scope: _Scope, depth: int) -> Tri:
+    if not isinstance(key, str):
+        return Tri.UNKNOWN
+    if key in ELEMENT_PREDICATES:
+        return _port_overlaps(check, scope)
+    resolved = _exposure_of(scope) if key == EXPOSURE_PROPERTY else resolve_path(scope.props, key)
+    if isinstance(check, Mapping):
+        if not check:
+            return Tri.UNKNOWN
+        return tri_and(_apply(op, arg, resolved, scope, depth) for op, arg in check.items())
+    return _apply("equals", check, resolved, scope, depth)
+
+
+def _exposure_of(scope: _Scope) -> Resolved:
+    """The value of the ``_exposure`` pseudo-property."""
+    if scope.exposure is None:
+        return _MISSING
+    if scope.exposure == "unknown":
+        return Resolved(PathKind.UNKNOWN, Unknown())
+    return Resolved(PathKind.VALUE, scope.exposure)
+
+
+def _apply(op: Any, argument: Any, resolved: Resolved, scope: _Scope, depth: int) -> Tri:
+    handler = _HANDLERS.get(op) if isinstance(op, str) else None
+    if handler is None:
+        if str(op) not in _warned_operators:
+            _warned_operators.add(str(op))
+            logger.warning("Unknown operator %r in rule condition; treating as unknown", op)
+        return Tri.UNKNOWN
+    if resolved.kind is PathKind.UNKNOWN:
+        return Tri.UNKNOWN
+    if resolved.kind is PathKind.MISSING and scope.design:
+        return Tri.UNKNOWN
+    return handler(argument, resolved, scope, depth)
+
+
+# --- value helpers ---------------------------------------------------------
+
+
+def _is_absent(value: Any) -> bool:
+    """None, '', [] and {} are absent; False and 0 are present."""
+    return value is None or (isinstance(value, str | list | tuple | Mapping) and len(value) == 0)
+
+
+def _contains_unknown(value: Any, depth: int = 0) -> bool:
+    if is_unknown(value):
+        return True
+    if depth >= 8:
         return False
-    return all(evaluate_condition(c, node, depth) for c in conditions)
+    if isinstance(value, Mapping):
+        return any(_contains_unknown(v, depth + 1) for v in value.values())
+    if isinstance(value, list | tuple):
+        return any(_contains_unknown(v, depth + 1) for v in value)
+    return False
 
 
-def _op_any_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> bool:
-    if not isinstance(conditions, list):
+def _eq(a: Any, b: Any) -> bool:
+    """Equality where True is not 1 and an Unknown equals nothing."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if is_unknown(a) or is_unknown(b):
         return False
-    return any(evaluate_condition(c, node, depth) for c in conditions)
+    if isinstance(a, list | tuple) and isinstance(b, list | tuple):
+        return len(a) == len(b) and all(_eq(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, Mapping) and isinstance(b, Mapping):
+        return a.keys() == b.keys() and all(_eq(a[k], b[k]) for k in a)
+    return bool(a == b)
 
 
-def _op_none_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> bool:
-    if not isinstance(conditions, list):
+_NUMBER_RE = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)")
+
+
+def _to_number(value: Any) -> int | float | None:
+    """A number, or a numeric string such as CloudFormation writes; never a boolean."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return value
+    if isinstance(value, str) and _NUMBER_RE.fullmatch(value.strip()):
+        text = value.strip()
+        return float(text) if "." in text else int(text)
+    return None
+
+
+_TRUE_WORDS = frozenset({"true", "1", "yes"})
+
+
+def _is_truthy(value: Any) -> bool:
+    return value is True or (isinstance(value, str) and value.strip().lower() in _TRUE_WORDS)
+
+
+def _is_world(value: Any) -> bool:
+    if not isinstance(value, str):
         return False
-    return not any(evaluate_condition(c, node, depth) for c in conditions)
-
-
-def _op_not(condition: dict[str, Any], node: InfraNode, depth: int) -> bool:
-    if not isinstance(condition, dict):
+    if is_world_source(value):
+        return True
+    try:
+        return ipaddress.ip_network(value.strip(), strict=False).prefixlen == 0
+    except ValueError:
         return False
-    return not evaluate_condition(condition, node, depth)
 
 
-_OPERATORS: dict[str, Callable[..., bool]] = {
-    "all_of": _op_all_of,
-    "any_of": _op_any_of,
-    "none_of": _op_none_of,
-    "not": _op_not,
+# --- per-leaf predicates ---------------------------------------------------
+
+
+def _p_exists(leaf: Any, _expected: Any) -> Tri:
+    return Tri.of(not _is_absent(leaf))
+
+
+def _p_equals(leaf: Any, expected: Any) -> Tri:
+    return Tri.of(_eq(leaf, expected))
+
+
+def _p_equals_ci(leaf: Any, expected: Any) -> Tri:
+    if not isinstance(expected, str):
+        return Tri.FALSE
+    if isinstance(leaf, bool):
+        return Tri.of(str(leaf).lower() == expected.casefold())
+    if isinstance(leaf, str):
+        return Tri.of(leaf.casefold() == expected.casefold())
+    return Tri.FALSE
+
+
+def _p_contains(leaf: Any, expected: Any) -> Tri:
+    if isinstance(leaf, str):
+        return Tri.of(isinstance(expected, str) and expected in leaf)
+    if isinstance(leaf, list | tuple):
+        return tri_or(Tri.UNKNOWN if is_unknown(el) else Tri.of(_eq(el, expected)) for el in leaf)
+    if isinstance(leaf, Mapping):
+        return Tri.of(any(_eq(k, expected) for k in leaf))
+    return Tri.FALSE
+
+
+def _p_matches_any(leaf: Any, expected: Any) -> Tri:
+    if not isinstance(expected, list | tuple):
+        return Tri.UNKNOWN
+    return Tri.of(any(_eq(leaf, e) for e in expected))
+
+
+def _p_greater_than(leaf: Any, expected: Any) -> Tri:
+    number, bound = _to_number(leaf), _to_number(expected)
+    if number is None or bound is None:
+        return Tri.FALSE
+    return Tri.of(number > bound)
+
+
+def _p_less_than(leaf: Any, expected: Any) -> Tri:
+    number, bound = _to_number(leaf), _to_number(expected)
+    if number is None or bound is None:
+        return Tri.FALSE
+    return Tri.of(number < bound)
+
+
+def _p_is_true(leaf: Any, _expected: Any) -> Tri:
+    return Tri.of(_is_truthy(leaf))
+
+
+def _p_is_world_cidr(leaf: Any, _expected: Any) -> Tri:
+    if isinstance(leaf, list | tuple):
+        return tri_or(Tri.UNKNOWN if is_unknown(el) else Tri.of(_is_world(el)) for el in leaf)
+    return Tri.of(_is_world(leaf))
+
+
+def _any_leaf(predicate: Callable[[Any, Any], Tri], expected: Any, resolved: Resolved) -> Tri:
+    """TRUE if the predicate holds for any value; UNKNOWN if none does and one is unknown."""
+    outcome = Tri.FALSE
+    for leaf in _leaves(resolved):
+        result = Tri.UNKNOWN if is_unknown(leaf) else predicate(leaf, expected)
+        if result is Tri.FALSE and _contains_unknown(leaf):
+            result = Tri.UNKNOWN
+        if result is Tri.TRUE:
+            return Tri.TRUE
+        if result is Tri.UNKNOWN:
+            outcome = Tri.UNKNOWN
+    return outcome
+
+
+def _value_handler(predicate: Callable[[Any, Any], Tri], *, negate: bool = False) -> _Handler:
+    """Handler for an operator whose argument is a value to compare with."""
+
+    def handler(expected: Any, resolved: Resolved, _scope: _Scope, _depth: int) -> Tri:
+        result = _any_leaf(predicate, expected, resolved)
+        return tri_not(result) if negate else result
+
+    return handler
+
+
+def _flag_handler(predicate: Callable[[Any, Any], Tri], *, invert: bool = False) -> _Handler:
+    """Handler for an operator whose argument is true or false (``invert`` flips the flag)."""
+
+    def handler(expected: Any, resolved: Resolved, _scope: _Scope, _depth: int) -> Tri:
+        if not isinstance(expected, bool):
+            return Tri.UNKNOWN
+        result = _any_leaf(predicate, None, resolved)
+        return result if (expected != invert) else tri_not(result)
+
+    return handler
+
+
+# --- quantifiers -----------------------------------------------------------
+
+
+def _elements(resolved: Resolved) -> list[Any]:
+    elements: list[Any] = []
+    for leaf in _leaves(resolved):
+        if isinstance(leaf, list | tuple):
+            elements.extend(leaf)
+        else:
+            elements.append(leaf)
+    return elements
+
+
+def _eval_element(condition: Any, element: Any, scope: _Scope, depth: int) -> Tri:
+    """Evaluate a condition against one list element as if it were a node of its own."""
+    if is_unknown(element):
+        return Tri.UNKNOWN
+    props = element if isinstance(element, Mapping) else {"_value": element}
+    return _eval(condition, _Scope(props, scope.design), depth + 1)
+
+
+def _quantifier(kind: str) -> _Handler:
+    def handler(expected: Any, resolved: Resolved, scope: _Scope, depth: int) -> Tri:
+        if not isinstance(expected, Mapping):
+            return Tri.UNKNOWN
+        results = (_eval_element(expected, el, scope, depth) for el in _elements(resolved))
+        if kind == "all_items":
+            return tri_and(results)
+        any_result = tri_or(results)
+        return any_result if kind == "any_item" else tri_not(any_result)
+
+    return handler
+
+
+# --- ports -----------------------------------------------------------------
+
+_ALL_PORTS = (0, 65535)
+_ALL_PROTOCOLS = frozenset({"-1", "all", "*"})
+_PORTLESS_PROTOCOLS = frozenset({"icmp", "icmpv6", "icmp6", "1", "58"})
+
+
+def _port_number(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and re.fullmatch(r"\s*[0-9]+\s*", value):
+        number = int(value)
+    else:
+        return None
+    return number if 0 <= number <= 65535 else None
+
+
+def _port_range(value: Any) -> tuple[int, int]:
+    """One port, a 'lo-hi' range or '*' as an inclusive range; ValueError if it is none."""
+    if isinstance(value, str):
+        text = value.strip()
+        if text in ("*", "any", "all"):
+            return _ALL_PORTS
+        low, dash, high = text.partition("-")
+        if dash:
+            lo, hi = _port_number(low), _port_number(high)
+            if lo is not None and hi is not None:
+                return (min(lo, hi), max(lo, hi))
+            raise ValueError(f"invalid port range {value!r}")
+    number = _port_number(value)
+    if number is None:
+        raise ValueError(f"invalid port {value!r}")
+    return (number, number)
+
+
+def parse_port_ranges(wanted: Any) -> tuple[tuple[int, int], ...]:
+    """Ranges for a list of ports, 'lo-hi' strings and '*'; ValueError on anything else."""
+    items = wanted if isinstance(wanted, list | tuple | set | frozenset) else [wanted]
+    return tuple(_port_range(item) for item in items)
+
+
+def _all_protocols(protocol: Any) -> bool:
+    return protocol is not None and str(protocol).strip().lower() in _ALL_PROTOCOLS
+
+
+def _portless(protocol: Any) -> bool:
+    return protocol is not None and str(protocol).strip().lower() in _PORTLESS_PROTOCOLS
+
+
+def _spec_ranges(first: Any, last: Any) -> list[tuple[int, int]]:
+    """Port ranges named by a port, a 'lo-hi' string, '*', a list of those, or a from/to pair."""
+    if last is not None:
+        lo, hi = _port_number(first), _port_number(last)
+        if lo is not None and hi is not None:
+            return [(min(lo, hi), max(lo, hi))]
+        return []
+    ranges: list[tuple[int, int]] = []
+    for item in first if isinstance(first, list | tuple) else [first]:
+        try:
+            ranges.append(_port_range(item))
+        except ValueError:
+            continue
+    return ranges
+
+
+def _overlaps(ranges: Iterable[tuple[int, int]], wanted: Iterable[tuple[int, int]]) -> bool:
+    wanted_list = list(wanted)
+    return any(lo <= b and a <= hi for lo, hi in ranges for a, b in wanted_list)
+
+
+def ports_overlap(from_port: Any, to_port: Any, protocol: Any, wanted: Any) -> bool:
+    """Whether a rule's ports overlap any of the wanted ports.
+
+    ``wanted`` is a list of ints, 'lo-hi' strings and '*'.
+    The protocol ``-1``, ``all`` or ``*`` means every port; ICMP has no ports.
+    Otherwise ``from_port`` and ``to_port`` are an inclusive range, or ``to_port`` is None
+    and ``from_port`` is a port, a 'lo-hi' string, '*' or a list of those (Azure style).
+    A value that is not a port overlaps nothing.
+    """
+    wanted_ranges = parse_port_ranges(wanted)
+    if _all_protocols(protocol):
+        return bool(wanted_ranges)
+    if _portless(protocol):
+        return False
+    return _overlaps(_spec_ranges(from_port, to_port), wanted_ranges)
+
+
+_PORT_KEYS = ("port", "port_range", "destination_port_range", "destination_port_ranges")
+
+
+def _port_overlaps(expected: Any, scope: _Scope) -> Tri:
+    """The ``port_overlaps`` predicate: do this element's ports overlap the wanted ones."""
+    try:
+        wanted = parse_port_ranges(expected)
+    except ValueError:
+        return Tri.UNKNOWN
+    if not wanted:
+        return Tri.UNKNOWN
+    props = scope.props
+    protocol = props.get("protocol", props.get("ip_protocol"))
+    candidates: list[Any] = [props[k] for k in _PORT_KEYS if props.get(k) is not None]
+    from_to = [props.get("from_port"), props.get("to_port")]
+    if is_unknown(protocol) or any(is_unknown(c) or _contains_unknown(c) for c in candidates):
+        return Tri.UNKNOWN
+    if candidates:
+        # Azure and GCP style: the ranges are authoritative; protocol "*" means any protocol
+        # there, not any port
+        return Tri.of(_overlaps([r for c in candidates for r in _spec_ranges(c, None)], wanted))
+    if _all_protocols(protocol):
+        return Tri.TRUE
+    if any(is_unknown(v) for v in from_to):
+        return Tri.UNKNOWN
+    if from_to[0] is None and from_to[1] is None:
+        return Tri.UNKNOWN if scope.design else Tri.FALSE
+    if _portless(protocol):
+        return Tri.FALSE
+    first, last = from_to
+    if last is None:
+        last = first
+    if first is None:
+        first = last
+    return Tri.of(_overlaps(_spec_ranges(first, last), wanted))
+
+
+# --- operator table --------------------------------------------------------
+
+_HANDLERS: dict[str, _Handler] = {
+    "exists": _flag_handler(_p_exists),
+    "not_exists": _flag_handler(_p_exists, invert=True),
+    "is_empty": _flag_handler(_p_exists, invert=True),
+    "equals": _value_handler(_p_equals),
+    "not_equals": _value_handler(_p_equals, negate=True),
+    "equals_ci": _value_handler(_p_equals_ci),
+    "contains": _value_handler(_p_contains),
+    "not_contains": _value_handler(_p_contains, negate=True),
+    "matches_any": _value_handler(_p_matches_any),
+    "greater_than": _value_handler(_p_greater_than),
+    "less_than": _value_handler(_p_less_than),
+    "is_true": _flag_handler(_p_is_true),
+    "is_world_cidr": _flag_handler(_p_is_world_cidr),
+    "any_item": _quantifier("any_item"),
+    "all_items": _quantifier("all_items"),
+    "none_items": _quantifier("none_items"),
 }

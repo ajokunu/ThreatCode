@@ -1,61 +1,66 @@
-"""Test that the rule count agrees with the rule files, and that each AgentCore rule is counted."""
+"""Builtin rule files load and every rule belongs to exactly one group.
+
+Totals are not asserted. A floor such as "at least 220 rules" passes while 200 rules sit
+dead and fails when a package deliberately deletes a rule that never could fire. What
+matters is that each file loads, each id is defined once, and the loader returns exactly
+the rules the files hold. The totals are printed (``pytest -s``) and generated for the docs.
+"""
 
 from __future__ import annotations
 
 from collections import Counter
-from importlib import resources
 from pathlib import Path
 
+import threatcode.engine.rules as rules_pkg
 from threatcode.engine.rules.loader import load_all_rules, load_rules_from_file
 
-# The number of rules that ship in each directory of engine/rules/builtin. A rule file that
-# gains or loses a rule fails the test of its directory, so that a rule is added together
-# with its test and its documentation.
-BUILTIN_RULES_BY_PROVIDER = {
-    "aws": 116,
-    "azure": 45,
-    "docker": 20,
-    "gcp": 35,
-    "kubernetes": 31,
-    "mcp": 7,
-}
-
-# The rules of builtin/aws/bedrock_agentcore.yml, which docs/agentcore.md lists in a table.
-AGENTCORE_RULES = 26
+BUILTIN_DIR = Path(rules_pkg.__file__).parent / "builtin"
 
 
-def _builtin_dir() -> Path:
-    return Path(str(resources.files("threatcode.engine.rules").joinpath("builtin")))
+def _files() -> list[Path]:
+    return sorted(BUILTIN_DIR.rglob("*.yml"))
 
 
-class TestRuleCount:
-    def test_total_matches_the_rule_files(self) -> None:
-        rules = load_all_rules()
-        expected = sum(BUILTIN_RULES_BY_PROVIDER.values())
-        assert len(rules) == expected, (
-            f"Expected {expected} rules, got {len(rules)}. "
-            "Update BUILTIN_RULES_BY_PROVIDER, the rule count in README.md, docs/index.md, "
-            "docs/cicd.md and docs/architecture.md, and add a test for the new rule."
-        )
+def _group(path: Path) -> str:
+    relative = path.relative_to(BUILTIN_DIR)
+    return "__".join([*relative.parent.parts, relative.stem])
 
-    def test_each_provider_directory_matches(self) -> None:
-        found: Counter[str] = Counter()
-        for path in sorted(_builtin_dir().glob("*/*.yml")):
-            found[path.parent.name] += len(load_rules_from_file(path))
-        assert dict(found) == BUILTIN_RULES_BY_PROVIDER
 
-    def test_agentcore_rule_file_count(self) -> None:
-        path = _builtin_dir() / "aws" / "bedrock_agentcore.yml"
-        rules = load_rules_from_file(path)
-        assert len(rules) == AGENTCORE_RULES, (
-            f"bedrock_agentcore.yml holds {len(rules)} rules and the test expects "
-            f"{AGENTCORE_RULES}. A rule added there needs a fixture that fires it, an entry "
-            "in the table of docs/agentcore.md and a changed count here."
-        )
-        assert all(rule.id.startswith("AGENTCORE_") for rule in rules)
+class TestRuleFiles:
+    def test_builtin_directory_has_rule_files(self) -> None:
+        assert _files(), f"no rule files found under {BUILTIN_DIR}"
+
+    def test_every_rule_file_loads_and_holds_rules(self) -> None:
+        for path in _files():
+            rules = load_rules_from_file(path)
+            assert rules, f"{path.relative_to(BUILTIN_DIR)} loads but defines no rules"
+
+    def test_every_rule_belongs_to_exactly_one_group(self) -> None:
+        owners: dict[str, list[str]] = {}
+        for path in _files():
+            for rule in load_rules_from_file(path):
+                owners.setdefault(rule.id, []).append(_group(path))
+        shared = {rule_id: groups for rule_id, groups in owners.items() if len(groups) != 1}
+        assert not shared, f"rule ids defined in more than one place: {shared}"
 
     def test_no_duplicate_rule_ids(self) -> None:
-        rules = load_all_rules()
-        ids = [r.id for r in rules]
-        dupes = [rid for rid in ids if ids.count(rid) > 1]
-        assert len(dupes) == 0, f"Duplicate rule IDs found: {set(dupes)}"
+        ids = [r.id for r in load_all_rules()]
+        dupes = sorted(rule_id for rule_id, n in Counter(ids).items() if n > 1)
+        assert not dupes, f"Duplicate rule IDs found: {dupes}"
+
+    def test_the_loader_returns_exactly_the_rules_in_the_files(self) -> None:
+        from_files = sorted(r.id for path in _files() for r in load_rules_from_file(path))
+        assert sorted(r.id for r in load_all_rules()) == from_files
+
+    def test_group_names_are_provider_and_file_stem(self) -> None:
+        groups = {_group(path) for path in _files()}
+        assert "aws__s3" in groups
+        assert "mcp__servers" in groups
+        assert all("__" in group for group in groups)
+
+
+def test_print_rule_totals(capsys: object) -> None:
+    """Totals are generated, never asserted; run with ``-s`` to see them."""
+    per_group = {_group(p): len(load_rules_from_file(p)) for p in _files()}
+    print(f"{len(per_group)} groups, {sum(per_group.values())} rules")
+    assert per_group
