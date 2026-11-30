@@ -153,7 +153,7 @@ class StepBudget:
 
 def arn_wildcard_crosses_colon(
     not_resource: bool,
-    segment: int | None,
+    segment: int | None,  # noqa: ARG001 - what open point 1 turns on; see Args
     colon_follows: bool | None,
     *,
     deny: bool = False,
@@ -795,7 +795,7 @@ def _is_known(segments: _Segments) -> bool:
 
 def _same_text(left: _Segments, right: _Segments) -> bool:
     """True when two values of equal length are the same text and the same named references."""
-    for one, two in zip(left, right):
+    for one, two in zip(left, right, strict=True):
         if isinstance(one, Known) or isinstance(two, Known):
             if one != two:
                 return False
@@ -1084,10 +1084,13 @@ def _matches(
     stands = _plain_refs(pattern, text)
     proof = _compile(pattern, strict, front, back, stands, budget)
     exact = _is_known(pattern) and plain[4]
-    if len(proof) == 1 and proof[0][0] == _RUN:
+    if (
+        len(proof) == 1
+        and proof[0][0] == _RUN
+        and (proof[0][2] or (exact and ":" not in plain[0][front : len(plain[0]) - back]))
+    ):
         # One star between text that fits: no need to look at each character
-        if proof[0][2] or (exact and ":" not in plain[0][front : len(plain[0]) - back]):
-            return Tri.YES
+        return Tri.YES
     literal = _compile(text, _LITERAL, front, back, stands, budget)
     if _search(proof, literal, _proof_moves, budget):
         return Tri.YES

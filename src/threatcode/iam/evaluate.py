@@ -1384,6 +1384,32 @@ def _decide(
     if blockers:
         return [], blockers
 
+    found = _identity_grants(world, identity, base)
+    denied: list[StatementRef] = []
+    # The Allow statement of the boundary that lets every grant of this answer through
+    passed_by: StatementRef | None = None
+    if boundary is not None:
+        found, denied, passed_by = _within_boundary(world, boundary, applies, found, limits)
+    found = _with_resource_policy(world, attached, gated, base, caller, found)
+
+    if limits:
+        capping = tuple(limits)
+        # Every grant is held against every limit
+        world.steps.charge(len(found) * len(capping))
+        found = _each(found, lambda grant: _capped(grant, capping))
+    if passed_by is not None:
+        opener = passed_by
+        found = _each(found, lambda grant: replace(grant, boundary=opener))
+    return found, denied
+
+
+# How a statement matches the request of ``_decide``: by action and resource, with
+# the resource patterns that matched when the second argument asks for them
+_Base: TypeAlias = Callable[[Statement, bool], tuple[Tri, tuple[PolicyValue, ...]]]
+
+
+def _identity_grants(world: _World, identity: Sequence[PolicyDocument], base: _Base) -> _Found:
+    """The grants of the identity policies for the request of ``base``."""
     found: _Found = []
     for position, document in enumerate(identity):
         for ref, statement in _allow_statements(world, PolicySlot.IDENTITY, document):
@@ -1392,23 +1418,46 @@ def _decide(
             if certainty is not None:
                 grant = _grant(world, ref, statement, certainty, matched=which)
                 found.append((_key(ref, position), grant))
+    return found
 
+
+def _within_boundary(
+    world: _World,
+    boundary: PolicyDocument,
+    applies: _Applies,
+    found: _Found,
+    limits: list[StatementRef],
+) -> tuple[_Found, list[StatementRef], StatementRef | None]:
+    """The identity grants the permissions boundary lets through.
+
+    Returns the grants, the boundary when it denied them, and its Allow statement
+    that lets every grant through. A boundary that is not known to allow the request
+    is put first in ``limits``.
+    """
     denied: list[StatementRef] = []
-    # The Allow statement of the boundary that lets every grant of this answer through
-    passed_by: StatementRef | None = None
-    if boundary is not None:
-        allowed, passed_by = _boundary_allows(world, boundary, applies)
-        if allowed is not Tri.YES:
-            # A boundary that is not known to allow the request caps every grant, a
-            # resource-policy grant included: one made to the role ARN or to the
-            # account is limited by it, one made to the session is not, and which
-            # of them a request uses is not known here (module docstring, rule 4)
-            limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
-        if allowed is Tri.NO:
-            if found:
-                denied.append(_whole(PolicySlot.BOUNDARY, boundary))
-            found = []
+    allowed, passed_by = _boundary_allows(world, boundary, applies)
+    if allowed is not Tri.YES:
+        # A boundary that is not known to allow the request caps every grant, a
+        # resource-policy grant included: one made to the role ARN or to the
+        # account is limited by it, one made to the session is not, and which
+        # of them a request uses is not known here (module docstring, rule 4)
+        limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
+    if allowed is Tri.NO:
+        if found:
+            denied.append(_whole(PolicySlot.BOUNDARY, boundary))
+        found = []
+    return found, denied, passed_by
 
+
+def _with_resource_policy(
+    world: _World,
+    attached: PolicyDocument | None,
+    gated: bool,
+    base: _Base,
+    caller: Caller | None,
+    found: _Found,
+) -> _Found:
+    """The identity grants ``found`` joined with those of the resource policy."""
     named: _Found = []
     by_account: _Found = []
     delegations: list[Certainty] = []
@@ -1454,28 +1503,42 @@ def _decide(
                 *_each(found, lambda g: replace(g, certainty=_weakest(g.certainty, through))),
                 *named,
             ]
-
-    if limits:
-        capping = tuple(limits)
-        # Every grant is held against every limit
-        world.steps.charge(len(found) * len(capping))
-        found = _each(found, lambda grant: _capped(grant, capping))
-    if passed_by is not None:
-        opener = passed_by
-        found = _each(found, lambda grant: replace(grant, boundary=opener))
-    return found, denied
+    return found
 
 
 def _grants(world: _World, given: _Documents) -> _Found:
     """The identity grants for the action of ``world``, each over its whole scope."""
     identity, boundary = given.identity, given.boundary
     gated = _gated_by_resource_policy(world.action)
+    deniers = _deniers(world, identity, boundary)
+    openers = _openers(world, boundary)
+    found: _Found = []
+    for position, document in enumerate(identity):
+        for ref, statement in _allow_statements(world, PolicySlot.IDENTITY, document):
+            grant = _scope_grant(world, ref, statement, boundary, gated, deniers, openers)
+            if grant is not None:
+                found.append((_key(ref, position), grant))
+    return found
 
-    # What may deny, in the order the policies give it: each Deny statement whose
-    # Action element can apply, with how surely it does, and each policy that
-    # could not be read. Working this out once keeps the cost of a grant to the
-    # statements that can touch it, whatever else the policies hold.
-    deniers: list[tuple[StatementRef, Statement | None, Tri]] = []
+
+# A Deny statement that may apply to the action of ``_grants``, with how surely it
+# does, or a policy that could not be read (no statement, ``MAYBE``)
+_Denier: TypeAlias = tuple[StatementRef, Statement | None, Tri]
+# An Allow statement of the boundary that can apply, with its reference when it
+# applies for certain
+_Opener: TypeAlias = tuple[Statement, StatementRef | None]
+
+
+def _deniers(
+    world: _World, identity: Sequence[PolicyDocument], boundary: PolicyDocument | None
+) -> list[_Denier]:
+    """What may deny the action of ``world``, in the order the policies give it.
+
+    Each Deny statement whose Action element can apply, with how surely it does, and
+    each policy that could not be read. Working this out once keeps the cost of a
+    grant to the statements that can touch it, whatever else the policies hold.
+    """
+    deniers: list[_Denier] = []
     for slot, document in _slotted(identity, boundary, None):
         held = world.statements(document)
         if isinstance(document, OpaquePolicy):
@@ -1488,60 +1551,75 @@ def _grants(world: _World, given: _Documents) -> _Found:
                 if acted is not Tri.NO:
                     ref = StatementRef(slot, document.source, index, statement.sid)
                     deniers.append((ref, statement, acted))
-    # The boundary's Allow statements that can apply, each with whether it applies
-    # for certain, whatever the request context; None when it cannot be read
-    openers: list[tuple[Statement, StatementRef | None]] | None = None
-    if boundary is not None and not isinstance(boundary, OpaquePolicy):
-        openers = []
-        for index, statement in enumerate(world.statements(boundary)):
-            if statement.effect is Effect.ALLOW:
-                acted = world.acts(statement)
-                if acted is not Tri.NO:
-                    certain = None
-                    if _allow_certainty(acted, statement) is Certainty.DEFINITE:
-                        certain = StatementRef(
-                            PolicySlot.BOUNDARY, boundary.source, index, statement.sid
-                        )
-                    openers.append((statement, certain))
+    return deniers
 
-    found: _Found = []
-    for position, document in enumerate(identity):
-        for ref, statement in _allow_statements(world, PolicySlot.IDENTITY, document):
-            certainty = _allow_certainty(world.acts(statement), statement)
-            if certainty is None:
-                continue
-            if statement.not_resource and world.scope(statement).everything:
-                # Every resource but every resource is none: the statement allows
-                # nothing (recorded: not-resource-s3-allow-03 is denied on every ARN)
-                continue
-            reach, doubt = _reach(world, statement)
-            if reach is Tri.NO:
-                continue
-            if reach is Tri.MAYBE:
-                certainty = _weakest(certainty, Certainty.UNKNOWN)
-            bound: StatementRef | None = None
-            through: StatementRef | None = None
-            if boundary is not None:
-                allowed, through = _boundary_covers(world, openers, statement)
-                if allowed is Tri.NO:
-                    continue
-                if allowed is Tri.MAYBE:
-                    bound = _whole(PolicySlot.BOUNDARY, boundary)
-            limits = _scope_limits(world, statement, deniers)
-            if limits is None:
-                continue
-            if bound is not None:
-                limits.insert(0, bound)
-            if gated:
-                limits.append(_RESOURCE_POLICY_NOT_GIVEN)
-            world.steps.charge(len(limits))
-            grant = _grant(world, ref, statement, certainty)
-            if through is not None:
-                grant = replace(grant, boundary=through)
-            if doubt:
-                grant = replace(grant, scope_doubt=doubt)
-            found.append((_key(ref, position), _capped(grant, tuple(limits)) if limits else grant))
-    return found
+
+def _openers(world: _World, boundary: PolicyDocument | None) -> list[_Opener] | None:
+    """The boundary's Allow statements that can apply to the action of ``world``.
+
+    Each comes with its reference when it applies for certain, whatever the request
+    context. None when there is no boundary or it cannot be read.
+    """
+    if boundary is None or isinstance(boundary, OpaquePolicy):
+        return None
+    openers: list[_Opener] = []
+    for index, statement in enumerate(world.statements(boundary)):
+        if statement.effect is Effect.ALLOW:
+            acted = world.acts(statement)
+            if acted is not Tri.NO:
+                certain = None
+                if _allow_certainty(acted, statement) is Certainty.DEFINITE:
+                    certain = StatementRef(
+                        PolicySlot.BOUNDARY, boundary.source, index, statement.sid
+                    )
+                openers.append((statement, certain))
+    return openers
+
+
+def _scope_grant(
+    world: _World,
+    ref: StatementRef,
+    statement: Statement,
+    boundary: PolicyDocument | None,
+    gated: bool,
+    deniers: Sequence[_Denier],
+    openers: Sequence[_Opener] | None,
+) -> Grant | None:
+    """The grant of one identity Allow statement over its whole scope, if any."""
+    certainty = _allow_certainty(world.acts(statement), statement)
+    if certainty is None:
+        return None
+    if statement.not_resource and world.scope(statement).everything:
+        # Every resource but every resource is none: the statement allows
+        # nothing (recorded: not-resource-s3-allow-03 is denied on every ARN)
+        return None
+    reach, doubt = _reach(world, statement)
+    if reach is Tri.NO:
+        return None
+    if reach is Tri.MAYBE:
+        certainty = _weakest(certainty, Certainty.UNKNOWN)
+    bound: StatementRef | None = None
+    through: StatementRef | None = None
+    if boundary is not None:
+        allowed, through = _boundary_covers(world, openers, statement)
+        if allowed is Tri.NO:
+            return None
+        if allowed is Tri.MAYBE:
+            bound = _whole(PolicySlot.BOUNDARY, boundary)
+    limits = _scope_limits(world, statement, deniers)
+    if limits is None:
+        return None
+    if bound is not None:
+        limits.insert(0, bound)
+    if gated:
+        limits.append(_RESOURCE_POLICY_NOT_GIVEN)
+    world.steps.charge(len(limits))
+    grant = _grant(world, ref, statement, certainty)
+    if through is not None:
+        grant = replace(grant, boundary=through)
+    if doubt:
+        grant = replace(grant, scope_doubt=doubt)
+    return _capped(grant, tuple(limits)) if limits else grant
 
 
 # The reference that stands for the partition of the deployment. It is
@@ -1752,7 +1830,7 @@ def _trust(
     """The statements of a trust policy that trust ``caller``, or what denies it."""
     who = world.caller(caller)
 
-    def applies(slot: PolicySlot, statement: Statement) -> Tri:
+    def applies(slot: PolicySlot, statement: Statement) -> Tri:  # noqa: ARG001 - as _denials calls it
         acted = world.acts(statement)
         if acted is Tri.NO:
             return Tri.NO
@@ -2245,7 +2323,7 @@ def _resource_match(
         return (negate(matched) if excluding else matched), ()
     best = Tri.NO
     which: list[PolicyValue] = []
-    for written, pattern in zip(statement.resources or (), read.resources):
+    for written, pattern in zip(statement.resources or (), read.resources, strict=True):
         matched = matches(pattern)
         if matched > best:
             best, which = matched, [written]

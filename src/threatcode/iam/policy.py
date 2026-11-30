@@ -42,7 +42,7 @@ import datetime
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TypeAlias
+from typing import Literal, TypeAlias
 
 from threatcode.exceptions import ParseError, ThreatCodeError
 from threatcode.parsers.loading import load_json_text
@@ -475,62 +475,93 @@ def _restricting(value: PolicyValue, pattern: bool) -> bool | None:
     if not pattern:
         typed = any(isinstance(part, Unresolved) and not part.literal for part in value.segments)
         return None if typed else True
-    # Colons passed so far, and whether that count is exact: a reference may
-    # hold colons that nobody counted, and then no later place is known
-    colons, exact = 0, True
-    # Whether the account field holds text: True, False, or None when it lies
-    # inside a reference
-    filled: bool | None = False
-    # Whether a wildcard stands before the account field
-    crossed = False
+    scan = _AccountScan()
     for part in value.segments:
         if isinstance(part, Unresolved):
             if not part.literal:
                 # May be a wildcard, and may hold any number of colons
                 return None
-            if part.colons is None:
-                exact = False
-            elif part.colons == 0:
-                if colons == _ARN_COLONS - 1:
-                    filled = True
-            else:
-                before, colons = colons, colons + part.colons
-                if before < _ARN_COLONS <= colons and not (before == _ARN_COLONS - 1 and filled):
-                    # The reference spans the account field: an ARN of a service
-                    # that writes none into it reads the same from here
-                    filled = None
-                elif colons == _ARN_COLONS - 1:
-                    filled = None
+            scan.reference(part)
             continue
         for char in part.text:
-            if char == ":":
-                colons += 1
-            elif char not in "*?":
-                if colons == _ARN_COLONS - 1:
-                    filled = True
-            elif not exact:
-                return None
-            elif colons == _ARN_COLONS - 1:
-                # A wildcard in the account field itself
-                return False
-            elif colons < _ARN_COLONS:
-                crossed = True
-            elif crossed or filled is None:
-                return None
-            elif not filled:
-                # No account in the ARN and a wildcard in its resource part
-                return False
-            if colons >= _ARN_COLONS and exact and filled and not crossed:
-                # Every later wildcard comes after an account that is fixed
-                return True
-    if not crossed:
-        # One text
-        return True
-    if exact and colons < _ARN_COLONS - 1:
-        # A wildcard and no account field after it: any account fits
-        return False
-    # The account field holds no wildcard, but one stands before it
-    return None
+            answer = scan.character(char)
+            if answer is not _Scan.GO_ON:
+                return answer
+    return scan.end()
+
+
+class _Scan(Enum):
+    """What a character leaves open in ``_AccountScan``: the answer is not known yet."""
+
+    GO_ON = "go on"
+
+
+@dataclass
+class _AccountScan:
+    """How far ``_restricting`` has read a pattern value, part by part."""
+
+    # Colons passed so far, and whether that count is exact: a reference may
+    # hold colons that nobody counted, and then no later place is known
+    colons: int = 0
+    exact: bool = True
+    # Whether the account field holds text: True, False, or None when it lies
+    # inside a reference
+    filled: bool | None = False
+    # Whether a wildcard stands before the account field
+    crossed: bool = False
+
+    def reference(self, part: Unresolved) -> None:
+        """Take in a reference that holds no wildcard."""
+        if part.colons is None:
+            self.exact = False
+        elif part.colons == 0:
+            if self.colons == _ARN_COLONS - 1:
+                self.filled = True
+        else:
+            before, self.colons = self.colons, self.colons + part.colons
+            if before < _ARN_COLONS <= self.colons and not (
+                before == _ARN_COLONS - 1 and self.filled
+            ):
+                # The reference spans the account field: an ARN of a service
+                # that writes none into it reads the same from here
+                self.filled = None
+            elif self.colons == _ARN_COLONS - 1:
+                self.filled = None
+
+    def character(self, char: str) -> bool | None | Literal[_Scan.GO_ON]:
+        """Take in one character of known text; the answer once it is settled."""
+        if char == ":":
+            self.colons += 1
+        elif char not in "*?":
+            if self.colons == _ARN_COLONS - 1:
+                self.filled = True
+        elif not self.exact:
+            return None
+        elif self.colons == _ARN_COLONS - 1:
+            # A wildcard in the account field itself
+            return False
+        elif self.colons < _ARN_COLONS:
+            self.crossed = True
+        elif self.crossed or self.filled is None:
+            return None
+        elif not self.filled:
+            # No account in the ARN and a wildcard in its resource part
+            return False
+        if self.colons >= _ARN_COLONS and self.exact and self.filled and not self.crossed:
+            # Every later wildcard comes after an account that is fixed
+            return True
+        return _Scan.GO_ON
+
+    def end(self) -> bool | None:
+        """The answer when the whole value is read and none was settled before."""
+        if not self.crossed:
+            # One text
+            return True
+        if self.exact and self.colons < _ARN_COLONS - 1:
+            # A wildcard and no account field after it: any account fits
+            return False
+        # The account field holds no wildcard, but one stands before it
+        return None
 
 
 @dataclass(frozen=True)

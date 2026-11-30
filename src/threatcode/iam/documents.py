@@ -197,7 +197,7 @@ def _alternatives(
     if len(options) == 1 and not _holds_choice(options[0]):
         return ()
     found: list[PolicyDocument] = []
-    for option, text in zip(options, texts):
+    for option, text in zip(options, texts, strict=True):
         if option is None:
             # The attribute is not set in this case: no statement at all
             found.append(Policy((), union.version, label))
@@ -555,7 +555,7 @@ def _chosen(
     """
     options: list[Policy | None] = []
     recovered: dict[PathAssumption, None] = {}
-    for option, text in zip(choice.options, texts):
+    for option, text in zip(choice.options, texts, strict=True):
         if option is None:
             # The attribute is not set in this case: no policy at all
             options.append(None)

@@ -700,6 +700,11 @@ class TestResourcePolicyPrincipals:
             ),
             pytest.param({"AWS": [ACCOUNT, ROLE_ARN]}, DEFINITE, id="named and by account"),
             pytest.param(
+                {"AWS": [f"arn:aws:iam::{ACCOUNT}:role/Agent", ACCOUNT]},
+                DEFINITE,
+                id="by account where the name may not be the role's",
+            ),
+            pytest.param(
                 {"AWS": PolicyValue.of("arn:aws:iam::", ACCOUNT_REF, ":role/agent")},
                 UNKNOWN,
                 id="role ARN with an unresolved account",
@@ -2477,6 +2482,12 @@ class TestAnExclusionOfEveryResource:
         subject = role(not_resource("Allow", GET, excluded))
         assert grants(subject, GET) == ()
         assert not decide(subject, GET, OBJECT_A).may
+
+    def test_it_is_not_listed_for_an_action_the_reference_does_not_list(self) -> None:
+        # Where the vendored service reference does not say which resources the action
+        # takes, every resource but every resource is still none
+        action = "notaservice:DoSomething"
+        assert grants(role(not_resource("Allow", action, "*")), action) == ()
 
     def test_an_exclusion_that_may_be_everything_is_still_listed(self) -> None:
         # A value that is not known may be "*" and may not: the grant stays, with its
