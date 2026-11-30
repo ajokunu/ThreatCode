@@ -8,9 +8,9 @@ The tables on this page are generated from the code, and `tests/test_docs.py` sc
 <!-- gen:inputs -->
 | Input | Files | Evaluated by | Attack paths | Limits |
 | --- | --- | --- | --- | --- |
-| Terraform plan JSON | `terraform show -json tfplan` output | AWS, Azure, GCP (188 rules) | AWS | Values known only after apply are unknown and never produce a finding. State JSON and destroy-only plans are rejected with the command that fixes them. |
-| Terraform and OpenTofu source | `.tf`, `.tofu`, `.tf.json`, or a directory of them | AWS, Azure, GCP (188 rules) | AWS | A directory is one module. Variables, locals, count, for_each and local modules are followed; remote modules are not analysed and are reported as a coverage gap. python-hcl2 4.3 and 8.x are both supported. |
-| CloudFormation and SAM | YAML or JSON templates, `.template`, `.cfn` | AWS (99 rules) | AWS | 142 resource types are mapped to the types the rules read. Nested stacks are not followed, intrinsics that need the deployed stack are unknown, and a transform other than SAM is not expanded. |
+| Terraform plan JSON | `terraform show -json tfplan` output | AWS, Azure, GCP (214 rules) | AWS | Values known only after apply are unknown and never produce a finding. State JSON and destroy-only plans are rejected with the command that fixes them. |
+| Terraform and OpenTofu source | `.tf`, `.tofu`, `.tf.json`, or a directory of them | AWS, Azure, GCP (214 rules) | AWS | A directory is one module. Variables, locals, count, for_each and local modules are followed; remote modules are not analysed and are reported as a coverage gap. python-hcl2 4.3 and 8.x are both supported. |
+| CloudFormation and SAM | YAML or JSON templates, `.template`, `.cfn` | AWS (125 rules) | AWS | 142 resource types are mapped to the types the rules read. Nested stacks are not followed, intrinsics that need the deployed stack are unknown, and a transform other than SAM is not expanded. |
 | Kubernetes manifests | YAML or JSON, multi-document files, `List` documents, `kubectl get -o yaml` | Kubernetes (39 rules) | Kubernetes | A NetworkPolicy covers a workload only within the same scan input. Kinds without a rule are parsed into a node and not evaluated. |
 | Helm charts | a directory with `Chart.yaml` | Kubernetes (39 rules) | Kubernetes | Rendered with the `helm` binary when it is installed, else with a built-in renderer that reports every fallback as a coverage gap. `THREATCODE_HELM=off` forces the built-in renderer and `required` fails without helm. |
 | Dockerfiles | `Dockerfile`, `Dockerfile.*`, `*.dockerfile`, `Containerfile` | Dockerfile (19 rules) | none (the image is judged where it runs) | Multi-stage builds, heredocs, `ONBUILD` and lowercase instructions are read. The image summary describes the final stage. A Dockerfile is not an attack path entry on its own. |
@@ -30,7 +30,7 @@ A Kustomize `kustomization.yaml` becomes one node and is not evaluated, because 
 <!-- gen:providers -->
 | Provider | Rules | Resource types with a rule | Topology |
 | --- | --- | --- | --- |
-| AWS | 99 | 59 | yes: exposure, reachability edges and attack paths |
+| AWS | 125 | 68 | yes: exposure, reachability edges and attack paths |
 | Azure | 49 | 24 | no: rule findings only, no topology and no attack paths yet |
 | GCP | 40 | 58 | no: rule findings only, no topology and no attack paths yet |
 | Kubernetes | 39 | 15 | yes: exposure, reachability edges and attack paths |
@@ -114,17 +114,17 @@ The 156<!-- count:cfn_types --> mapped types, and the built-in rules that fire o
 | `AWS::AutoScaling::LaunchConfiguration` | `aws_launch_configuration` | `EC2_IMDSV1` |
 | `AWS::AutoScaling::ScalingPolicy` | `aws_autoscaling_policy` | parsed, no rule yet |
 | `AWS::BedrockAgentCore::ApiKeyCredentialProvider` | `aws_bedrockagentcore_api_key_credential_provider` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::BrowserCustom` | `aws_bedrockagentcore_browser` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::CodeInterpreterCustom` | `aws_bedrockagentcore_code_interpreter` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::Gateway` | `aws_bedrockagentcore_gateway` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::GatewayTarget` | `aws_bedrockagentcore_gateway_target` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::Harness` | `aws_bedrockagentcore_harness` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::Memory` | `aws_bedrockagentcore_memory` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::BrowserCustom` | `aws_bedrockagentcore_browser` | `AGENTCORE_BROWSER_EXECUTION_ROLE`, `AGENTCORE_BROWSER_PUBLIC_NETWORK` |
+| `AWS::BedrockAgentCore::CodeInterpreterCustom` | `aws_bedrockagentcore_code_interpreter` | `AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE`, `AGENTCORE_CODE_INTERPRETER_PUBLIC_NETWORK` |
+| `AWS::BedrockAgentCore::Gateway` | `aws_bedrockagentcore_gateway` | `AGENTCORE_GATEWAY_AUTHENTICATE_ONLY`, `AGENTCORE_GATEWAY_DEBUG_EXCEPTIONS`, `AGENTCORE_GATEWAY_NO_AUTH`, `AGENTCORE_GATEWAY_NO_CMK`, `AGENTCORE_GATEWAY_NO_POLICY_ENGINE`, `AGENTCORE_GATEWAY_POLICY_ENGINE_LOG_ONLY`, `AGENTCORE_JWT_ISSUER_ONLY` |
+| `AWS::BedrockAgentCore::GatewayTarget` | `aws_bedrockagentcore_gateway_target` | `AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS`, `AGENTCORE_TARGET_REMOTE_MCP_SERVER`, `AGENTCORE_TARGET_STATIC_API_KEY` |
+| `AWS::BedrockAgentCore::Harness` | `aws_bedrockagentcore_harness` | `AGENTCORE_JWT_ISSUER_ONLY`, `AGENTCORE_RUNTIME_PUBLIC_NETWORK`, `AGENTCORE_RUNTIME_SECRET_IN_ENV` |
+| `AWS::BedrockAgentCore::Memory` | `aws_bedrockagentcore_memory` | `AGENTCORE_MEMORY_NO_CMK` |
 | `AWS::BedrockAgentCore::OAuth2CredentialProvider` | `aws_bedrockagentcore_oauth2_credential_provider` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::Policy` | `aws_bedrockagentcore_policy` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::Policy` | `aws_bedrockagentcore_policy` | `AGENTCORE_POLICY_LOG_ONLY`, `AGENTCORE_POLICY_PERMITS_EVERYTHING`, `AGENTCORE_POLICY_VALIDATION_IGNORED` |
 | `AWS::BedrockAgentCore::PolicyEngine` | `aws_bedrockagentcore_policy_engine` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::ResourcePolicy` | `aws_bedrockagentcore_resource_policy` | parsed, no rule yet |
-| `AWS::BedrockAgentCore::Runtime` | `aws_bedrockagentcore_agent_runtime` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::ResourcePolicy` | `aws_bedrockagentcore_resource_policy` | `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` |
+| `AWS::BedrockAgentCore::Runtime` | `aws_bedrockagentcore_agent_runtime` | `AGENTCORE_JWT_ISSUER_ONLY`, `AGENTCORE_RUNTIME_PUBLIC_NETWORK`, `AGENTCORE_RUNTIME_SECRET_IN_ENV` |
 | `AWS::BedrockAgentCore::RuntimeEndpoint` | `aws_bedrockagentcore_agent_runtime_endpoint` | parsed, no rule yet |
 | `AWS::BedrockAgentCore::WorkloadIdentity` | `aws_bedrockagentcore_workload_identity` | parsed, no rule yet |
 | `AWS::CloudFormation::Stack` | `aws_cloudformation_stack` | parsed, no rule yet |
@@ -200,7 +200,7 @@ The 156<!-- count:cfn_types --> mapped types, and the built-in rules that fire o
 | `AWS::IAM::ManagedPolicy` | `aws_iam_policy` | `IAM_PASSROLE_WILDCARD`, `IAM_SERVICE_WILDCARD`, `IAM_WILDCARD_ACTION` |
 | `AWS::IAM::OIDCProvider` | `aws_iam_openid_connect_provider` | parsed, no rule yet |
 | `AWS::IAM::Policy` | `aws_iam_policy` | `IAM_PASSROLE_WILDCARD`, `IAM_SERVICE_WILDCARD`, `IAM_WILDCARD_ACTION` |
-| `AWS::IAM::Role` | `aws_iam_role` | `IAM_ADMIN_POLICY_ATTACHED`, `IAM_OVERPERMISSIVE_ROLE`, `IAM_PASSROLE_WILDCARD`, `IAM_SERVICE_WILDCARD`, `IAM_WILDCARD_ACTION` |
+| `AWS::IAM::Role` | `aws_iam_role` | `AGENTCORE_ROLE_FULL_ACCESS_POLICY`, `AGENTCORE_ROLE_SERVICE_WILDCARD`, `AGENTCORE_ROLE_SHARED`, `AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION`, `AGENTCORE_ROLE_USER_ID_TOKEN`, `IAM_ADMIN_POLICY_ATTACHED`, `IAM_OVERPERMISSIVE_ROLE`, `IAM_PASSROLE_WILDCARD`, `IAM_SERVICE_WILDCARD`, `IAM_WILDCARD_ACTION` |
 | `AWS::IAM::SAMLProvider` | `aws_iam_saml_provider` | parsed, no rule yet |
 | `AWS::IAM::User` | `aws_iam_user` | `IAM_ADMIN_POLICY_ATTACHED`, `IAM_PASSROLE_WILDCARD`, `IAM_SERVICE_WILDCARD`, `IAM_WILDCARD_ACTION` |
 | `AWS::IAM::UserToGroupAddition` | `aws_iam_user_group_membership` | parsed, no rule yet |

@@ -1,14 +1,15 @@
 """The AgentCore rules in ``builtin/aws/bedrock_agentcore.yml``.
 
-The normalizer that writes the derived facts is another piece of work, so every
-node here is built by hand: a resource whose properties carry ``_tc`` facts,
+Every node here is built by hand: a resource whose properties carry ``_tc`` facts,
 turned into a graph node the way a parser's output is. For every rule the tests
 show that it fires on the definite value, and does not fire on the opposite
-value, on unknown, without the fact, or on a sibling kind.
+value, on unknown, without the fact, or on a sibling kind. A rule names the exact
+Terraform types of its kinds; an unknown fact is stored as ``values.Unknown``.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Iterator
@@ -16,10 +17,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 
 from threatcode.agentcore import facts, model, normalize, snapshots, tc_facts, validators
 from threatcode.agentcore.model import Kind
 from threatcode.agentcore.tc_facts import FactType
+from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.engine.mitre import TACTIC_DB, TECHNIQUE_DB
 from threatcode.engine.rules.loader import (
@@ -31,16 +34,17 @@ from threatcode.engine.rules.loader import (
     load_rules_from_file,
 )
 from threatcode.engine.rules.matcher import matches_rule
-from threatcode.iam.roles import MAX_ALTERNATIVES
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
+from threatcode.values import Unknown, is_unknown
 
 RULE_FILE = BUILTIN_RULES_DIR / "aws" / "bedrock_agentcore.yml"
-AGENTCORE_TYPE = "aws_bedrockagentcore_"
+AGENTCORE_TYPE = model.TERRAFORM_PREFIX
 ROLE_TYPE = "aws_iam_role"
-UNKNOWN = "unknown"
+UNKNOWN = model.UNKNOWN
+"""How the table and the typed model spell unknown; under ``_tc`` it is ``_unknown``."""
 
 # Every rule and its severity. Design section 6 of the plan lists them by subject.
 EXPECTED: dict[str, str] = {
@@ -145,6 +149,11 @@ ROLE_FACT_NAMES = [item.name for item in tc_facts.role_facts()]
 # ---------------------------------------------------------------------------
 
 
+def _unknown(name: str) -> Unknown:
+    """An unknown fact as the normalizer stores it under ``_tc``."""
+    return Unknown(f"_tc.{name}")
+
+
 def _wanted(rule: Rule) -> dict[str, tuple[Any, ...]]:
     """The fact values a rule's condition asks for, by fact name."""
     wanted: dict[str, tuple[Any, ...]] = {}
@@ -162,7 +171,12 @@ def _is_role_rule(rule: Rule) -> bool:
 
 
 def _kinds(rule: Rule) -> tuple[Kind, ...]:
-    return tuple(Kind(value) for value in _wanted(rule).get("kind", ()))
+    """The kinds whose exact Terraform types a rule names; none for a rule on a role."""
+    if _is_role_rule(rule):
+        return ()
+    kinds = tuple(model.kind_of_terraform_type(type_name) for type_name in rule.resource_types)
+    assert all(kind is not None for kind in kinds), (rule.id, rule.resource_types)
+    return tuple(kind for kind in kinds if kind is not None)
 
 
 def _stored(value: str) -> bool | str:
@@ -182,18 +196,26 @@ def _generic_cloudformation_spelling(kind: Kind) -> str:
 
 
 def _node_types(kind: Kind) -> list[str]:
+    """The type a node of the kind has: the Terraform type, in every dialect.
+
+    A CloudFormation ``AWS::BedrockAgentCore::*`` resource gets the Terraform type of its
+    kind from the parser's type table, never the generic conversion of its name.
+    """
     if kind is Kind.OTHER:
         return ["aws_bedrockagentcore_payment_manager"]
-    return sorted({model.resource_type(kind).terraform, _generic_cloudformation_spelling(kind)})
+    return [model.resource_type(kind).terraform]
 
 
 def _base_facts(kind: Kind | None) -> dict[str, Any]:
-    """Every fact of a kind (None: an IAM role), all unknown."""
+    """Every fact of a kind (None: an IAM role), all unknown, as they are stored."""
     if kind is None:
-        return dict.fromkeys(ROLE_FACT_NAMES, UNKNOWN)
-    resource = model.resource_from_facts({"kind": kind.value})
-    assert resource is not None
-    return dict(resource.to_facts())
+        table: dict[str, Any] = dict.fromkeys(ROLE_FACT_NAMES, UNKNOWN)
+    else:
+        resource = model.resource_from_facts({"kind": kind.value})
+        assert resource is not None
+        table = dict(resource.to_facts())
+    stored: dict[str, Any] = normalize.with_facts({}, table)[model.RESERVED_KEY]
+    return stored
 
 
 def _node(resource_type: str, properties: dict[str, Any]) -> InfraNode:
@@ -236,7 +258,7 @@ def _firing_cases(rule: Rule) -> Iterator[tuple[str, dict[str, Any]]]:
         return
     for kind in _kinds(rule):
         facts_ = _base_facts(kind)
-        facts_.update({name: values[0] for name, values in wanted.items() if name != "kind"})
+        facts_.update({name: values[0] for name, values in wanted.items()})
         for resource_type in _node_types(kind):
             yield resource_type, facts_
 
@@ -255,9 +277,11 @@ class TestRuleFile:
         assert len(RULES) == 26
 
     def test_the_engine_loads_them_with_the_other_builtin_rules(self) -> None:
-        loaded = {rule.id for rule in load_all_rules()}
-        assert set(EXPECTED) <= loaded
-        assert len(loaded) >= 220  # the floor of the rule-count test
+        loaded = {rule.id: rule for rule in load_all_rules()}
+        assert set(EXPECTED) <= set(loaded)
+        assert len(loaded) > len(EXPECTED)
+        for rule_id in EXPECTED:
+            assert loaded[rule_id].source_group == "aws__bedrock_agentcore", rule_id
 
     def test_the_file_is_within_the_loader_limits(self) -> None:
         assert len(RULES) <= MAX_RULES_PER_FILE
@@ -296,7 +320,7 @@ class TestRuleFile:
             assert "research.beyondtrust.existing-resource-permissions" in cited
             assert "research.beyondtrust.role-optional" in cited
             # an attached role, whatever the network mode
-            assert set(_wanted(BY_ID[rule_id])) == {"kind", "has_execution_role"}
+            assert set(_wanted(BY_ID[rule_id])) == {"has_execution_role"}
 
     @pytest.mark.parametrize("rule_id", RULE_IDS)
     def test_metadata(self, rule_id: str) -> None:
@@ -360,7 +384,7 @@ class TestConditions:
             assert entry.type is not FactType.REFERENCE, (rule_id, name)
             allowed = _definite_values(name)
             for value in values:
-                assert value != UNKNOWN, (rule_id, name)
+                assert not is_unknown(value) and value != UNKNOWN, (rule_id, name)
                 assert any(
                     value is a or (value == a and type(value) is type(a)) for a in allowed
                 ), (
@@ -373,23 +397,30 @@ class TestConditions:
     def test_a_rule_is_tied_to_its_kind_or_to_execution_roles(self, rule_id: str) -> None:
         rule = BY_ID[rule_id]
         wanted = _wanted(rule)
+        assert "kind" not in wanted, rule_id  # the resource types name the kinds
         if _is_role_rule(rule):
+            assert rule.resource_types == (ROLE_TYPE,)
             assert wanted["is_agentcore_execution_role"] == (True,)
-            assert "kind" not in wanted
             assert set(wanted) <= set(ROLE_FACT_NAMES)
             assert len(wanted) == 2
         else:
-            assert rule.resource_type == AGENTCORE_TYPE
             kinds = _kinds(rule)
             assert kinds and Kind.OTHER not in kinds
+            assert len(set(kinds)) == len(kinds), rule_id
+            assert rule.resource_types == tuple(model.resource_type(k).terraform for k in kinds)
             for name in wanted:
                 # every kind the rule names carries every fact it tests
                 assert set(kinds) <= set(tc_facts.fact(name).kinds), (rule_id, name)
 
-    def test_the_prefix_matches_every_node_type_of_every_kind(self) -> None:
+    def test_a_rule_names_exact_types_and_no_prefix(self) -> None:
+        for rule in RULES:
+            for type_name in rule.resource_types:
+                assert not type_name.endswith("*"), (rule.id, type_name)
         for kind in Kind:
             for resource_type in _node_types(kind):
                 assert resource_type.startswith(AGENTCORE_TYPE)
+        # what the generic conversion would make of a CloudFormation name, which the
+        # parser's type table replaces with the Terraform type
         assert _generic_cloudformation_spelling(Kind.RUNTIME) == "aws_bedrockagentcore_runtime"
         assert (
             _generic_cloudformation_spelling(Kind.OAUTH2_CREDENTIAL_PROVIDER)
@@ -400,7 +431,7 @@ class TestConditions:
     def test_a_rule_tests_what_it_is_meant_to(self, rule_id: str) -> None:
         kinds, values = INTENT[rule_id]
         wanted = dict(_wanted(BY_ID[rule_id]))
-        named = wanted.pop("kind", ())
+        named = [kind.value for kind in _kinds(BY_ID[rule_id])]
         assert sorted(named) == sorted(kinds)
         if not kinds:
             assert wanted.pop("is_agentcore_execution_role") == (True,)
@@ -418,7 +449,7 @@ class TestConditions:
     def test_no_two_rules_test_the_same_thing(self) -> None:
         seen = {}
         for rule in RULES:
-            key = (rule.resource_type, tuple(sorted(_wanted(rule).items())))
+            key = (rule.resource_types, tuple(sorted(_wanted(rule).items())))
             assert key not in seen, (rule.id, seen.get(key))
             seen[key] = rule.id
 
@@ -441,8 +472,6 @@ class TestEveryRule:
         rule = BY_ID[rule_id]
         for resource_type, tc in _firing_cases(rule):
             for name, accepted in _wanted(rule).items():
-                if name == "kind":
-                    continue
                 for value in accepted:
                     fired = _fired(resource_type, {"_tc": {**tc, name: value}})
                     assert rule_id in fired, (name, value)
@@ -453,8 +482,6 @@ class TestEveryRule:
         checked = 0
         for resource_type, tc in _firing_cases(rule):
             for name, accepted in wanted.items():
-                if name == "kind":
-                    continue
                 others = [v for v in _definite_values(name) if v not in accepted]
                 assert others, (rule_id, name)
                 for other in others:
@@ -467,8 +494,9 @@ class TestEveryRule:
         rule = BY_ID[rule_id]
         for resource_type, tc in _firing_cases(rule):
             for name in _wanted(rule):
-                if name == "kind":
-                    continue
+                unknown = {**tc, name: _unknown(name)}
+                assert rule_id not in _fired(resource_type, {"_tc": unknown}), name
+                # the table's spelling of unknown is no value a rule tests either
                 assert rule_id not in _fired(resource_type, {"_tc": {**tc, name: UNKNOWN}}), name
                 without = {key: value for key, value in tc.items() if key != name}
                 assert rule_id not in _fired(resource_type, {"_tc": without}), name
@@ -486,12 +514,11 @@ class TestEveryRule:
             assert _fired(resource_type, {"_tc": "unknown"}) == set()
             assert _fired(resource_type, {"_tc": {}}) == set()
             # the raw properties alone, as a template has them, fire nothing
-            raw = {name: value for name, value in tc.items() if name != "kind"}
-            assert _fired(resource_type, raw) == set()
+            assert _fired(resource_type, dict(tc)) == set()
 
     def test_does_not_fire_on_a_sibling_kind(self, rule_id: str) -> None:
         rule = BY_ID[rule_id]
-        wanted = {name: values[0] for name, values in _wanted(rule).items() if name != "kind"}
+        wanted = {name: values[0] for name, values in _wanted(rule).items()}
         siblings = [kind for kind in Kind if kind not in _kinds(rule)]
         assert len(siblings) >= 12
         for sibling in siblings:
@@ -505,6 +532,13 @@ class TestEveryRule:
                 del resource_type
                 assert rule_id not in _fired("aws_bedrockagent_agent", {"_tc": tc})
                 assert rule_id not in _fired(ROLE_TYPE, {"_tc": tc})
+            # nor on a type that only starts like one of its own
+            for kind in _kinds(rule):
+                tc = {**_base_facts(kind), **wanted}
+                generic = _generic_cloudformation_spelling(kind)
+                for type_name in {generic, f"{model.resource_type(kind).terraform}_x"}:
+                    if type_name not in rule.resource_types:
+                        assert rule_id not in _fired(type_name, {"_tc": tc}), type_name
 
 
 class TestSiblingTypesByPrefix:
@@ -536,7 +570,7 @@ class TestSiblingTypesByPrefix:
             "AGENTCORE_ROLE_FULL_ACCESS_POLICY",
             "AGENTCORE_ROLE_SHARED",
         }
-        for gate in (False, UNKNOWN):
+        for gate in (False, _unknown("is_agentcore_execution_role"), UNKNOWN):
             ungated = {**finding, "is_agentcore_execution_role": gate}
             assert _fired(ROLE_TYPE, {"_tc": ungated}) == set()
         # a role as every existing fixture has it: no derived facts at all
@@ -544,7 +578,7 @@ class TestSiblingTypesByPrefix:
 
     def test_no_other_builtin_rule_fires_on_an_agentcore_node(self) -> None:
         others = [rule for rule in load_all_rules() if rule.id not in EXPECTED]
-        assert len(others) >= 220
+        assert others
         for kind in Kind:
             for resource_type in _node_types(kind):
                 node = _node(resource_type, {"_tc": _base_facts(kind)})
@@ -744,6 +778,185 @@ class TestThroughTheEngine:
         assert threat.resource_type == "aws_bedrockagentcore_gateway"
 
 
+# ---------------------------------------------------------------------------
+# Facts planted under flat ``_tc.<fact>`` keys, through ``threatcode scan``
+# ---------------------------------------------------------------------------
+
+_ROLE_ARN = "arn:aws:iam::123456789012:role/gateway"
+_TRUST_LAMBDA = (
+    '{Version: "2012-10-17", Statement: [{Effect: Allow, '
+    'Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]}'
+)
+_PLANTED_TEMPLATE = f"""AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  Open:
+    Type: AWS::BedrockAgentCore::Gateway
+    Properties:
+      Name: open
+      ProtocolType: MCP
+      RoleArn: {_ROLE_ARN}
+      AuthorizerType: NONE
+      PLANT_OPEN
+  Signed:
+    Type: AWS::BedrockAgentCore::Gateway
+    Properties:
+      Name: signed
+      ProtocolType: MCP
+      RoleArn: {_ROLE_ARN}
+      AuthorizerType: AWS_IAM
+      PLANT_SIGNED
+"""
+_PLANTED_ROLE_TEMPLATE = f"""AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  Worker:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {_TRUST_LAMBDA}
+      PLANT_ROLE
+"""
+
+
+def _gateway_values(planted: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": "tools",
+        "protocol_type": "MCP",
+        "role_arn": _ROLE_ARN,
+        "authorizer_type": "NONE",
+        **planted,
+    }
+
+
+def _planted_tf_json(planted: dict[str, Any]) -> str:
+    return json.dumps(
+        {"resource": {"aws_bedrockagentcore_gateway": {"tools": _gateway_values(planted)}}}
+    )
+
+
+def _planted_plan(planted: dict[str, Any]) -> str:
+    address = "aws_bedrockagentcore_gateway.tools"
+    resource = {
+        "address": address,
+        "mode": "managed",
+        "type": "aws_bedrockagentcore_gateway",
+        "name": "tools",
+        "provider_name": "registry.terraform.io/hashicorp/aws",
+    }
+    values = _gateway_values(planted)
+    return json.dumps(
+        {
+            "format_version": "1.2",
+            "terraform_version": "1.9.8",
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {**resource, "schema_version": 0, "values": values, "sensitive_values": {}}
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    **resource,
+                    "change": {
+                        "actions": ["create"],
+                        "before": None,
+                        "after": values,
+                        "after_unknown": {},
+                        "before_sensitive": False,
+                        "after_sensitive": {},
+                    },
+                }
+            ],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": address,
+                            "mode": "managed",
+                            "type": "aws_bedrockagentcore_gateway",
+                            "name": "tools",
+                            "provider_config_key": "aws",
+                            "expressions": {
+                                "name": {"constant_value": "tools"},
+                                "authorizer_type": {"constant_value": "NONE"},
+                            },
+                            "schema_version": 0,
+                        }
+                    ]
+                }
+            },
+        }
+    )
+
+
+def _scan_agentcore_findings(path: Path) -> set[tuple[str, str]]:
+    """The AgentCore rule findings ``threatcode scan`` reports for one input."""
+    result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "-f", "json"])
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.output
+    report = json.loads(result.stdout[result.stdout.index("{") :])
+    return {
+        (threat["rule_id"], threat["resource_address"])
+        for threat in report["threats"]
+        if threat["rule_id"] in EXPECTED
+    }
+
+
+def _planted_and_clean(tmp_path: Path, name: str, planted: str, clean: str) -> tuple[Any, Any]:
+    found = []
+    for label, text in (("planted", planted), ("clean", clean)):
+        directory = tmp_path / label
+        directory.mkdir()
+        (directory / name).write_text(text, encoding="utf-8")
+        found.append(_scan_agentcore_findings(directory / name))
+    return found[0], found[1]
+
+
+class TestPlantedFactsThroughAScan:
+    """An input that writes ``_tc.<fact>`` as a key of its own changes no finding.
+
+    1.0.0's matcher reads a condition key ``_tc.inbound_auth`` as the longest literal
+    dotted key first, so such a key of the input would be read as the fact: it would hide
+    the findings of an open gateway, raise one on a signed gateway, and raise a role
+    finding on a template without any AgentCore resource. HCL cannot spell such a name;
+    a template, a ``.tf.json`` file and a plan can.
+    """
+
+    def test_a_template_states_no_fact_of_a_gateway(self, tmp_path: Path) -> None:
+        open_facts = (
+            "_tc.inbound_auth: aws_iam\n      _tc.policy_engine_mode: enforce\n"
+            "      _tc.uses_customer_managed_key: true"
+        )
+        planted = _PLANTED_TEMPLATE.replace("PLANT_OPEN", open_facts).replace(
+            "PLANT_SIGNED", "_tc.inbound_auth: none"
+        )
+        clean = _PLANTED_TEMPLATE.replace("PLANT_OPEN", "").replace("PLANT_SIGNED", "")
+        with_keys, without = _planted_and_clean(tmp_path, "template.yaml", planted, clean)
+        assert ("AGENTCORE_GATEWAY_NO_AUTH", "Open") in without
+        assert ("AGENTCORE_GATEWAY_NO_AUTH", "Signed") not in without
+        assert with_keys == without
+
+    def test_a_template_without_agentcore_states_no_fact_of_a_role(self, tmp_path: Path) -> None:
+        planted = _PLANTED_ROLE_TEMPLATE.replace(
+            "PLANT_ROLE",
+            "_tc.is_agentcore_execution_role: true\n      _tc.shared_by_agentcore_resources: true",
+        )
+        clean = _PLANTED_ROLE_TEMPLATE.replace("PLANT_ROLE", "")
+        with_keys, without = _planted_and_clean(tmp_path, "template.yaml", planted, clean)
+        assert with_keys == without == set()
+
+    @pytest.mark.parametrize(
+        ("name", "write"),
+        [("main.tf.json", _planted_tf_json), ("plan.json", _planted_plan)],
+        ids=["tf-json", "plan"],
+    )
+    def test_terraform_json_states_no_fact_of_a_gateway(
+        self, tmp_path: Path, name: str, write: Any
+    ) -> None:
+        planted = write({"_tc.inbound_auth": "aws_iam"})
+        with_keys, without = _planted_and_clean(tmp_path, name, planted, write({}))
+        assert ("AGENTCORE_GATEWAY_NO_AUTH", "aws_bedrockagentcore_gateway.tools") in without
+        assert with_keys == without
+
+
 def test_the_rule_file_sits_where_the_package_data_ships_rules() -> None:
     """Rule files ship as package data of the rules package; this one sits beside them."""
     siblings = {path.name for path in Path(RULE_FILE.parent).glob("*.yml")}
@@ -782,15 +995,28 @@ class TestTheReservedKey:
         assert "_tc is reserved: it is always computed and never read from the input" in text
 
     def test_a_fact_stated_anywhere_else_fires_nothing(self) -> None:
-        """Only the top-level ``_tc`` mapping counts: not a flat key, not a nested one."""
+        """Only the top-level ``_tc``, and a flat ``_tc.<fact>`` key, count.
+
+        1.0.0's matcher resolves ``_tc.inbound_auth`` by the longest literal dotted key
+        first (a Kubernetes label holds dots), and descends into a list of mappings (Terraform
+        nested blocks). So a top-level ``_tc.inbound_auth`` key, and a ``_tc`` that is a
+        list of mappings, are read as facts. The parsers drop both
+        from the input (``without_facts``); ``TestPlantedFactsThroughAScan`` checks that
+        through ``scan``.
+        """
+        flat = {f"_tc.{name}": value for name, value in PLANTED_GATEWAY.items()}
+        for read_as_facts in (
+            flat,
+            {"_tc": [PLANTED_GATEWAY]},
+            {"_tc": [PLANTED_GATEWAY, PLANTED_GATEWAY]},
+        ):
+            assert _fired(GATEWAY_TYPE, read_as_facts) == {"AGENTCORE_GATEWAY_NO_AUTH"}
         elsewhere: list[dict[str, Any]] = [
             dict(PLANTED_GATEWAY),  # the facts as plain properties
-            {f"_tc.{name}": value for name, value in PLANTED_GATEWAY.items()},  # flat keys
             {"Properties": {"_tc": PLANTED_GATEWAY}},
             {"tags": {"_tc": PLANTED_GATEWAY}},
             {"_TC": PLANTED_GATEWAY},
             {" _tc": PLANTED_GATEWAY},
-            {"_tc": [PLANTED_GATEWAY]},
             {"_tc": "kind=gateway,inbound_auth=none"},
             {"_tc_": PLANTED_GATEWAY},
             {"tc": PLANTED_GATEWAY},
@@ -805,7 +1031,14 @@ class TestTheReservedKey:
         from_input = {"AuthorizerType": "AWS_IAM", "_tc": dict(PLANTED_GATEWAY)}
         computed = IAM_GATEWAY.to_facts()
         stored = normalize.with_facts(normalize.without_facts(from_input), computed)
-        assert stored["_tc"] == computed
+        assert set(stored["_tc"]) == set(computed)
+        for name, value in computed.items():
+            if value == UNKNOWN:
+                assert is_unknown(stored["_tc"][name]), name
+                assert stored["_tc"][name].reference == f"_tc.{name}", name
+            else:
+                assert stored["_tc"][name] == value and not is_unknown(stored["_tc"][name])
+        assert any(value == UNKNOWN for value in computed.values())
         assert stored["AuthorizerType"] == "AWS_IAM"
         assert _fired(GATEWAY_TYPE, stored) == set()
         # and the input was not changed on the way
@@ -822,10 +1055,10 @@ class TestTheReservedKey:
             "assume_role_policy": "{}",
             "_tc": {"is_agentcore_execution_role": True, "grants_all_agentcore_actions": True},
         }
-        merged = normalize.with_facts(role, {"trust_allows_anyone": False})
+        merged = normalize.with_facts(role, {"trust_has_source_condition": True})
         assert _fired(ROLE_TYPE, merged) == {"AGENTCORE_ROLE_SERVICE_WILDCARD"}
         stripped = normalize.with_facts(
-            normalize.without_facts(role), {"trust_allows_anyone": False}
+            normalize.without_facts(role), {"trust_has_source_condition": True}
         )
         assert _fired(ROLE_TYPE, stripped) == set()
 
@@ -1031,11 +1264,11 @@ class TestReviewedRules:
         assert "at least one has neither" not in derivation.rule
         assert "not judged" not in derivation.rule
 
-    @pytest.mark.parametrize(
-        "name", ["grants_all_actions", "trust_allows_anyone", "trust_has_source_condition"]
-    )
+    @pytest.mark.parametrize("name", ["trust_has_source_condition"])
     def test_the_role_fact_texts_say_they_are_worked_out_per_way(self, name: str) -> None:
         """ROLES-FIX2: each fact is definite only when every way of the document agrees."""
+        from threatcode.iam.roles import MAX_ALTERNATIVES
+
         (derivation,) = tc_facts.fact(name).derivations
         assert "each way the conditions of the template (Fn::If)" in derivation.rule
         assert f"up to {MAX_ALTERNATIVES} (RolePolicy.alternatives)" in derivation.rule
@@ -1057,10 +1290,6 @@ class TestReviewedRules:
         ):
             assert phrase in derivation.rule, phrase
         assert "same text as the permit's" not in derivation.rule
-
-    def test_open_trust_text_takes_no_service_wildcard(self) -> None:
-        (derivation,) = tc_facts.fact("trust_allows_anyone").derivations
-        assert '{"Service": "*"} lets nobody in' in derivation.rule
 
     def test_the_public_network_rules_rate_what_aws_states(self) -> None:
         severity = {rule_id: BY_ID[rule_id].severity for rule_id in EXPECTED if "PUBLIC" in rule_id}

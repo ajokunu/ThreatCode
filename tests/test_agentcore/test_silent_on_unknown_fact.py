@@ -24,6 +24,7 @@ from click.testing import CliRunner
 from threatcode.cli import cli
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers import detect_and_parse
+from threatcode.values import is_unknown
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "docs" / "agentcore.md"
@@ -87,10 +88,12 @@ def documented_arn() -> str:
     return str(arn)
 
 
-def scan(tmp_path: Path, template: str, name: str = "template.yaml") -> tuple[int, dict[str, Any]]:
+def scan(
+    tmp_path: Path, template: str, name: str = "template.yaml", *options: str
+) -> tuple[int, dict[str, Any]]:
     path = tmp_path / name
     path.write_text(template, encoding="utf-8")
-    result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "-f", "json"])
+    result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "-f", "json", *options])
     assert result.exception is None or isinstance(result.exception, SystemExit), result.output
     report: dict[str, Any] = json.loads(result.stdout[result.stdout.index("{") :])
     return result.exit_code, report
@@ -126,8 +129,9 @@ def test_the_facts_are_as_the_page_says(tmp_path: Path) -> None:
     graph = InfraGraph.from_parsed(detect_and_parse(path))
     facts = graph.nodes["Open"].properties["_tc"]
     assert facts["allows_any_principal"] is True
-    assert facts["attached_to"] == "unknown"
-    assert facts["attached_to_inbound_auth"] == "unknown"
+    for name in ("attached_to", "attached_to_inbound_auth"):
+        assert is_unknown(facts[name]), name
+        assert facts[name].reference == f"_tc.{name}"
     rule = next(
         entry
         for entry in yaml.safe_load(
@@ -171,7 +175,8 @@ def test_an_enum_fact_the_scan_cannot_determine_is_silent(
     tmp_path: Path, mode: str, fires: bool
 ) -> None:
     template = TEMPLATE.replace("NETWORK", f"{{NetworkMode: {mode}}}")
-    code, report = scan(tmp_path, template)
+    # The rule's severity is info, under the default threshold of --fail-on (high)
+    code, report = scan(tmp_path, template, "template.yaml", "--fail-on", "info")
     threats, gaps = said(report)
     assert gaps == []
     assert (("AGENTCORE_RUNTIME_PUBLIC_NETWORK", "Runtime") in threats) is fires

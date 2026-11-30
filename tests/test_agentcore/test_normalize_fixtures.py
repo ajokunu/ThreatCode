@@ -98,11 +98,11 @@ CONDITIONS_WITHOUT_FIXTURE = frozenset(
 
 
 def _rule_kinds(rule_id: str) -> frozenset[Kind]:
-    """The kinds of resource a rule names in its condition on ``_tc.kind``."""
+    """The kinds of resource a rule names by its exact Terraform types."""
     (rule,) = (rule for rule in rules() if rule.id == rule_id)
-    check = rule.condition[f"{TC_KEY}.{model.KIND_FACT}"]
-    ((operator, value),) = check.items()
-    return frozenset(Kind(item) for item in (value if operator == "matches_any" else [value]))
+    kinds = [model.kind_of_terraform_type(type_name) for type_name in rule.resource_types]
+    assert all(kind not in (None, Kind.OTHER) for kind in kinds), (rule_id, rule.resource_types)
+    return frozenset(kind for kind in kinds if kind is not None)
 
 
 # -- The plans ---------------------------------------------------------------------------

@@ -232,7 +232,7 @@ A path appears only when some finding enables it, so an architecture with nothin
 The Mermaid chart in the Markdown report draws the hops of the attack paths only, and `-f mermaid` draws every resource an attacker can act through.
 
 **Findings with context.**
-Each of the 256<!-- count:rules --> built-in rules declares a STRIDE category, ATT&CK techniques, a confidence and a mitigation, and keeps the base severity it assigns.
+Each of the 282<!-- count:rules --> built-in rules declares a STRIDE category, ATT&CK techniques, a confidence and a mitigation, and keeps the base severity it assigns.
 When context changes the severity, the engine adds an effective severity with the reason: one level up for a weakness the internet can reach or on a data store tagged confidential, one level down for exposure tagged as intentional.
 The gate, SARIF and the reports use the effective severity.
 
@@ -240,7 +240,7 @@ The gate, SARIF and the reports use the effective severity.
 Every traffic flow that crosses from one zone to another (internet, DMZ, private, data, management) is a boundary finding with its protocol, ports and whether the input says the flow is authenticated and encrypted.
 
 **ATT&CK.**
-Rules and the engine reference 36<!-- count:techniques --> techniques in 12<!-- count:tactics --> tactics of ATT&CK v19.2<!-- count:attack_version -->, and `-f navigator` writes a layer for the ATT&CK Navigator.
+Rules and the engine reference 40<!-- count:techniques --> techniques in 12<!-- count:tactics --> tactics of ATT&CK v19.2<!-- count:attack_version -->, and `-f navigator` writes a layer for the ATT&CK Navigator.
 
 ## Use it next to the scanners you run
 

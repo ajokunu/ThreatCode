@@ -4,7 +4,7 @@ ThreatCode uses declarative YAML rules to detect security issues.
 Rules are evaluated against every node in the infrastructure graph using a safe condition evaluator, and no `eval()` is ever used.
 A rule file is checked completely when it is loaded, so a typo is a loud error that names the file, the rule and the key path instead of a rule that quietly never fires.
 
-The 256<!-- count:rules --> built-in rules are listed in the [rule catalog](rules.md).
+The 282<!-- count:rules --> built-in rules are listed in the [rule catalog](rules.md).
 Your own rules go in a file you pass with `--rules`, next to them.
 Every example on this page that is a complete rule file is loaded by the test suite, so it works as written.
 

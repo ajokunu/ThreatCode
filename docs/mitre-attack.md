@@ -88,8 +88,8 @@ There is no fixed STRIDE-to-tactic table, and nothing fills in a tactic for a fi
 ## Coverage
 
 <!-- gen:techniques -->
-Built-in rules map to 34 techniques in 12 tactics.
-Counting the techniques the engine assigns to attack paths, boundary crossings and secret findings, ThreatCode references 36 techniques in 12 tactics of ATT&CK v19.2.
+Built-in rules map to 38 techniques in 12 tactics.
+Counting the techniques the engine assigns to attack paths, boundary crossings and secret findings, ThreatCode references 40 techniques in 12 tactics of ATT&CK v19.2.
 
 | Technique | Name | Tactics | Used by |
 | --- | --- | --- | --- |
@@ -100,32 +100,36 @@ Counting the techniques the engine assigns to attack paths, boundary crossings a
 | [T1040](https://attack.mitre.org/techniques/T1040/) | Network Sniffing | TA0006, TA0007 | 4 rules; boundary crossings |
 | [T1046](https://attack.mitre.org/techniques/T1046/) | Network Service Discovery | TA0007 | `GKE_NO_NETWORK_POLICY`, `K8S_NO_NETWORK_POLICY` |
 | [T1048](https://attack.mitre.org/techniques/T1048/) | Exfiltration Over Alternative Protocol | TA0010 | `K8S_DEFAULT_ALLOW_EGRESS` |
-| [T1059](https://attack.mitre.org/techniques/T1059/) | Command and Scripting Interpreter | TA0002 | `MCP_SHELL_EXEC` |
+| [T1059](https://attack.mitre.org/techniques/T1059/) | Command and Scripting Interpreter | TA0002 | `AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE`, `MCP_SHELL_EXEC` |
 | [T1078](https://attack.mitre.org/techniques/T1078/) | Valid Accounts | TA0001, TA0003, TA0004, TA0005 | 12 rules; boundary crossings |
 | [T1078.001](https://attack.mitre.org/techniques/T1078/001/) | Valid Accounts: Default Accounts | TA0001, TA0003, TA0004, TA0005 | `K8S_DEFAULT_SERVICE_ACCOUNT` |
-| [T1078.004](https://attack.mitre.org/techniques/T1078/004/) | Valid Accounts: Cloud Accounts | TA0001, TA0003, TA0004, TA0005 | 17 rules; attack paths |
+| [T1078.004](https://attack.mitre.org/techniques/T1078/004/) | Valid Accounts: Cloud Accounts | TA0001, TA0003, TA0004, TA0005 | 24 rules; attack paths |
 | [T1098.006](https://attack.mitre.org/techniques/T1098/006/) | Account Manipulation: Additional Container Cluster Roles | TA0003, TA0004 | `K8S_RBAC_ESCALATION_VERBS` |
 | [T1105](https://attack.mitre.org/techniques/T1105/) | Ingress Tool Transfer | TA0011 | `ECS_NO_READONLY_FS`, `K8S_WRITABLE_ROOT_FS` |
 | [T1110](https://attack.mitre.org/techniques/T1110/) | Brute Force | TA0006 | `AZURE_VM_PASSWORD_AUTH` |
 | [T1133](https://attack.mitre.org/techniques/T1133/) | External Remote Services | TA0001, TA0003 | 7 rules; attack paths |
-| [T1190](https://attack.mitre.org/techniques/T1190/) | Exploit Public-Facing Application | TA0001 | 40 rules; attack paths; boundary crossings |
-| [T1195.002](https://attack.mitre.org/techniques/T1195/002/) | Supply Chain Compromise: Compromise Software Supply Chain | TA0001 | 6 rules |
+| [T1190](https://attack.mitre.org/techniques/T1190/) | Exploit Public-Facing Application | TA0001 | 42 rules; attack paths; boundary crossings |
+| [T1195.002](https://attack.mitre.org/techniques/T1195/002/) | Supply Chain Compromise: Compromise Software Supply Chain | TA0001 | 7 rules |
+| [T1199](https://attack.mitre.org/techniques/T1199/) | Trusted Relationship | TA0001 | `AGENTCORE_TARGET_REMOTE_MCP_SERVER` |
 | [T1485](https://attack.mitre.org/techniques/T1485/) | Data Destruction | TA0040 | 9 rules |
 | [T1498](https://attack.mitre.org/techniques/T1498/) | Network Denial of Service | TA0040 | `AZURE_VNET_NO_DDOS` |
 | [T1499](https://attack.mitre.org/techniques/T1499/) | Endpoint Denial of Service | TA0040 | 5 rules |
 | [T1525](https://attack.mitre.org/techniques/T1525/) | Implant Internal Image | TA0003 | `ECR_MUTABLE_TAGS` |
-| [T1528](https://attack.mitre.org/techniques/T1528/) | Steal Application Access Token | TA0006 | `GCP_IAM_SA_KEY`, `K8S_AUTOMOUNT_DEFAULT`, `K8S_AUTOMOUNT_SA_TOKEN` |
-| [T1530](https://attack.mitre.org/techniques/T1530/) | Data from Cloud Storage | TA0009 | 25 rules; attack paths; boundary crossings |
+| [T1528](https://attack.mitre.org/techniques/T1528/) | Steal Application Access Token | TA0006 | 4 rules |
+| [T1530](https://attack.mitre.org/techniques/T1530/) | Data from Cloud Storage | TA0009 | 27 rules; attack paths; boundary crossings |
 | [T1542.003](https://attack.mitre.org/techniques/T1542/003/) | Pre-OS Boot: Bootkit | TA0003, TA0005 | `GCP_VM_NO_SHIELDED`, `GKE_NO_SHIELDED_NODES` |
-| [T1548](https://attack.mitre.org/techniques/T1548/) | Abuse Elevation Control Mechanism | TA0004 | `K8S_ALLOW_PRIVILEGE_ESCALATION`, `SAGEMAKER_NOTEBOOK_ROOT_ACCESS` |
+| [T1548](https://attack.mitre.org/techniques/T1548/) | Abuse Elevation Control Mechanism | TA0004 | 7 rules |
 | [T1548.003](https://attack.mitre.org/techniques/T1548/003/) | Abuse Elevation Control Mechanism: Sudo and Sudo Caching | TA0004 | `DOCKER_RUN_SUDO` |
-| [T1552.001](https://attack.mitre.org/techniques/T1552/001/) | Unsecured Credentials: Credentials In Files | TA0006 | 8 rules; attack paths; secret findings |
-| [T1552.005](https://attack.mitre.org/techniques/T1552/005/) | Unsecured Credentials: Cloud Instance Metadata API | TA0006 | `EC2_IMDSV1`, `EKS_NO_IRSA`, `GKE_NO_WORKLOAD_IDENTITY`; attack paths |
+| [T1550.001](https://attack.mitre.org/techniques/T1550/001/) | Use Alternate Authentication Material: Application Access Token | TA0008 | `AGENTCORE_JWT_ISSUER_ONLY` |
+| [T1552.001](https://attack.mitre.org/techniques/T1552/001/) | Unsecured Credentials: Credentials In Files | TA0006 | 9 rules; attack paths; secret findings |
+| [T1552.005](https://attack.mitre.org/techniques/T1552/005/) | Unsecured Credentials: Cloud Instance Metadata API | TA0006 | 5 rules; attack paths |
 | [T1552.007](https://attack.mitre.org/techniques/T1552/007/) | Unsecured Credentials: Container API | TA0006 | `K8S_RBAC_SECRETS_READ`; attack paths |
 | [T1555.006](https://attack.mitre.org/techniques/T1555/006/) | Credentials from Password Stores: Cloud Secrets Management Stores | TA0006 | 6 rules |
 | [T1557](https://attack.mitre.org/techniques/T1557/) | Adversary-in-the-Middle | TA0006, TA0009 | 16 rules; boundary crossings |
 | [T1565.002](https://attack.mitre.org/techniques/T1565/002/) | Data Manipulation: Transmitted Data Manipulation | TA0040 | boundary crossings |
-| [T1567](https://attack.mitre.org/techniques/T1567/) | Exfiltration Over Web Service | TA0010 | `MCP_LETHAL_TRIFECTA`, `SAGEMAKER_NOTEBOOK_DIRECT_INTERNET` |
+| [T1567](https://attack.mitre.org/techniques/T1567/) | Exfiltration Over Web Service | TA0010 | 5 rules |
+| [T1580](https://attack.mitre.org/techniques/T1580/) | Cloud Infrastructure Discovery | TA0007 | `AGENTCORE_GATEWAY_DEBUG_EXCEPTIONS` |
+| [T1606](https://attack.mitre.org/techniques/T1606/) | Forge Web Credentials | TA0006 | `AGENTCORE_ROLE_USER_ID_TOKEN` |
 | [T1609](https://attack.mitre.org/techniques/T1609/) | Container Administration Command | TA0002 | `ECS_EXEC_ENABLED`, `K8S_RBAC_POD_EXEC` |
 | [T1611](https://attack.mitre.org/techniques/T1611/) | Escape to Host | TA0004 | 15 rules; attack paths |
 | [T1659](https://attack.mitre.org/techniques/T1659/) | Content Injection | TA0001, TA0011 | attack paths |

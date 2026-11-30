@@ -1,0 +1,32 @@
+# A memory encrypted with the service's key; the fix names a customer managed key.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Notes:
+          Type: AWS::BedrockAgentCore::Memory
+          Properties:
+            Name: notes
+            EventExpiryDuration: 30
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Notes:
+          Type: AWS::BedrockAgentCore::Memory
+          Properties:
+            Name: notes
+            EventExpiryDuration: 30
+            EncryptionKeyArn: arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_memory" "notes" {
+        name                  = "notes"
+        event_expiry_duration = 30
+      }
+    good: |
+      resource "aws_bedrockagentcore_memory" "notes" {
+        name                  = "notes"
+        event_expiry_duration = 30
+        encryption_key_arn    = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+      }

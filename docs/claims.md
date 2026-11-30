@@ -11,8 +11,8 @@ The blocks on this page run in the test suite, so a claim that stops being true 
 | 1 | It finds attack paths from the internet to data, secrets and admin identities in infrastructure code. | [Claim 1](#claim-1) and `tests/test_examples_paths.py` |
 | 2 | It reads Terraform plans and HCL, CloudFormation and SAM, Kubernetes, Helm, Dockerfiles and MCP agent configs. | `tests/test_docs.py::TestClaimsStayTrue::test_every_documented_input_round_trips_through_a_fixture` |
 | 3 | Attack paths are modeled for AWS, Kubernetes and MCP configs. Azure and GCP get findings but no topology. | `tests/test_docs.py::TestClaimsStayTrue::test_azure_and_gcp_have_rule_findings_and_no_attack_paths` |
-| 4 | It has 256<!-- count:rules --> built-in rules with STRIDE and ATT&CK mappings, in 6 groups. | [Rule catalog](rules.md), generated and checked by `scripts/gen_docs_counts.py --check` |
-| 5 | Rules and the engine reference 36<!-- count:techniques --> ATT&CK techniques in 12<!-- count:tactics --> tactics of ATT&CK v19.2<!-- count:attack_version -->. | [MITRE ATT&CK](mitre-attack.md), generated from the code |
+| 4 | It has 282<!-- count:rules --> built-in rules with STRIDE and ATT&CK mappings, in 6 groups. | [Rule catalog](rules.md), generated and checked by `scripts/gen_docs_counts.py --check` |
+| 5 | Rules and the engine reference 40<!-- count:techniques --> ATT&CK techniques in 12<!-- count:tactics --> tactics of ATT&CK v19.2<!-- count:attack_version -->. | [MITRE ATT&CK](mitre-attack.md), generated from the code |
 | 6 | It joins Trivy, Grype, OSV-Scanner and SARIF results to the graph, so a critical CVE on an exposed workload is a step in a path. | [Claim 6](#claim-6) |
 | 7 | The exit code is 0 clean, 1 gate tripped, 2 the scan cannot be trusted. | [Claim 7](#claim-7) and `tests/test_pipeline.py` |
 | 8 | A scan never reports a clean pass for input it did not analyse. | [Claim 8](#claim-8) |
