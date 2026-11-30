@@ -22,7 +22,7 @@ import pytest
 import threatcode.ir._build as build
 import threatcode.ir.attributes as attributes
 import threatcode.ir.policy_documents as policy_documents
-import threatcode.ir.values as values
+import threatcode.ir.resolved as resolved
 from threatcode.ir._build import (
     Complete,
     Proof,
@@ -33,7 +33,7 @@ from threatcode.ir._build import (
     known,
     known_scalar,
 )
-from threatcode.ir.values import ListValue, Literal, MapValue, Scalar, Unknown, UnknownReason
+from threatcode.ir.resolved import ListValue, Literal, MapValue, Scalar, Unknown, UnknownReason
 
 SOURCE = Path(build.__file__).parent.parent
 
@@ -193,10 +193,10 @@ class TestTheMakersAskForTheirProof:
 
 class TestThePublicNames:
     def test_values_exports_what_a_consumer_reads_and_nothing_that_builds(self) -> None:
-        public = set(values.__all__)
-        assert len(values.__all__) == len(public) == 34
+        public = set(resolved.__all__)
+        assert len(resolved.__all__) == len(public) == 34
         for name in public:
-            assert hasattr(values, name), name
+            assert hasattr(resolved, name), name
         builders = {
             "ResolutionBudget",
             "budget_for",
@@ -215,10 +215,10 @@ class TestThePublicNames:
         }
         assert not builders & public
         # They are not even there any more: building is the business of _build
-        assert not [name for name in builders if hasattr(values, name)]
+        assert not [name for name in builders if hasattr(resolved, name)]
 
     def test_every_public_top_level_name_of_values_is_exported(self) -> None:
-        tree = ast.parse(Path(values.__file__).read_text(encoding="utf-8"))
+        tree = ast.parse(Path(resolved.__file__).read_text(encoding="utf-8"))
         defined: set[str] = set()
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
@@ -228,7 +228,7 @@ class TestThePublicNames:
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 defined.add(node.target.id)
         public = {name for name in defined if not name.startswith("_")}
-        assert public == set(values.__all__)
+        assert public == set(resolved.__all__)
 
     def test_the_other_two_modules_export_their_types(self) -> None:
         assert attributes.__all__ == ["ResolvedAttributes"]

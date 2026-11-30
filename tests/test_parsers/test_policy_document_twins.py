@@ -23,7 +23,7 @@ from threatcode.ir._build import (
     text_scalar,
 )
 from threatcode.ir.policy_documents import RecoveredDocument, RenderedDocument
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     ListValue,
     MapValue,
     Scalar,

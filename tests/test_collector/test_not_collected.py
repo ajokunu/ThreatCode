@@ -34,7 +34,7 @@ from threatcode.formatters.json_out import format_json
 from threatcode.formatters.markdown import format_markdown
 from threatcode.formatters.sarif import format_sarif
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     ListValue,
     MapValue,
     PathPart,

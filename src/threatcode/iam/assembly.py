@@ -150,7 +150,7 @@ from threatcode.iam.supplied import (
     account_of,
 )
 from threatcode.ir import policy_documents as ir_documents
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import (
     AssumptionKind,

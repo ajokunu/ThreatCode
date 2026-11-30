@@ -30,7 +30,7 @@ from threatcode.agentcore.collector.allowlist import NAMING, leaf_paths, spec_fo
 from threatcode.agentcore.collector.convert import WITHHELD, convert
 from threatcode.agentcore.collector.snapshot import load_snapshot
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
-from threatcode.ir.values import ListValue, MapValue, Scalar, Unknown, UnknownReason, Value
+from threatcode.ir.resolved import ListValue, MapValue, Scalar, Unknown, UnknownReason, Value
 from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser, mark_not_collected
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 

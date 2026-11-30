@@ -1,7 +1,7 @@
 """Reference resolution for CloudFormation templates.
 
 ``resolve_properties`` turns the ``Properties`` of one resource into a resolved value
-(see ``threatcode.ir.values``): every intrinsic function that can be followed inside the
+(see ``threatcode.ir.resolved``): every intrinsic function that can be followed inside the
 template becomes segments, and everything else becomes an unknown segment that says why.
 
 Followed inside the template:
@@ -81,7 +81,7 @@ from threatcode.ir._build import (
     strongest,
     unique_values,
 )
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Access,
     Certainty,
     Choice,

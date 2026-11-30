@@ -58,7 +58,7 @@ from threatcode.agentcore import access, access_adapters
 from threatcode.agentcore.access_adapters import UnstatedValue
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.policy import Known, PolicyValue, Unresolved
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import ReachCertainty
 

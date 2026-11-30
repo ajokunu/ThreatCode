@@ -70,7 +70,7 @@ from typing import Final
 
 from threatcode.exceptions import ThreatCodeError
 from threatcode.iam.policy import OpaquePolicy, Policy, load_policy
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 
 __all__ = [
     "MAX_FILE_BYTES",

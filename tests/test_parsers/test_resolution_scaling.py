@@ -59,7 +59,7 @@ from threatcode.ir._build import (
     scalar,
     text_scalar,
 )
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     AnyInstance,
     Certainty,
     Choice,
@@ -68,7 +68,7 @@ from threatcode.ir.values import (
     Unfollowed,
     ValueState,
 )
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Literal as LiteralSegment,
 )
 from threatcode.parsers.base import ParsedOutput, ParsedResource

@@ -41,7 +41,7 @@ from threatcode.iam.roles import (
     deployment_partition,
     node_arn,
 )
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir._build import parse_policy_json, text_scalar, unreadable_properties
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableKind, NotEvaluableReason

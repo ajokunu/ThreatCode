@@ -58,7 +58,7 @@ from tests.test_agentcore.test_access_region_rule import (
 )
 from threatcode.agentcore import access_adapters
 from threatcode.engine.hybrid import HybridEngine
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import OwnNamedBy, OwnNamedByKind, OwnNamedWith, ThreatReport
 from threatcode.parsers.cloudformation import CloudFormationParser

@@ -34,7 +34,7 @@ from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.formatters.markdown import format_markdown
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import Scalar
+from threatcode.ir.resolved import Scalar
 from threatcode.models.report import OwnNamedBy, OwnNamedByKind, OwnNamedWith, Reach, ThreatReport
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.terraform_plan import TerraformPlanParser

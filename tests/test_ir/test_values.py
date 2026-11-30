@@ -1,4 +1,4 @@
-"""Tests for resolved property values (``threatcode.ir.values``)."""
+"""Tests for resolved property values (``threatcode.ir.resolved``)."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ from threatcode.ir.policy_documents import (
     RenderedDocument,
     policy_document,
 )
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Access,
     AnyInstance,
     Certainty,

@@ -19,7 +19,7 @@ from threatcode.engine.rules.loader import load_builtin_rules
 from threatcode.engine.rules.matcher import matches_rule
 from threatcode.ir import nodes
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
-from threatcode.ir.values import Literal, MapValue, Scalar, Unknown, UnknownReason
+from threatcode.ir.resolved import Literal, MapValue, Scalar, Unknown, UnknownReason
 
 NOT_COLLECTED = Scalar((Unknown(UnknownReason.NOT_COLLECTED, "a test value not collected"),))
 COMPUTED = Scalar((Unknown(UnknownReason.COMPUTED, "known after apply"),))

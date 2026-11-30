@@ -39,7 +39,7 @@ from threatcode.ir.policy_documents import (
     RecoveredDocument,
     RenderedDocument,
 )
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Access,
     AnyInstance,
     Certainty,
@@ -2513,7 +2513,7 @@ class TestBudget:
 
 
 def test_values_are_values(policies: ParsedOutput) -> None:
-    """Every resolved tree holds only the types of threatcode.ir.values."""
+    """Every resolved tree holds only the types of threatcode.ir.resolved."""
 
     def check(value: Value) -> None:
         if isinstance(value, Scalar):

@@ -50,7 +50,7 @@ same name, and two different things never the same one.
   Both are the same text wherever they stand, which is why the name alone
   identifies them.
 - Any other part that the input does not determine is the same text only as
-  the very same part: ``threatcode.ir.values`` gives each one the occurrence it
+  the very same part: ``threatcode.ir.resolved`` gives each one the occurrence it
   is (the resource it was found in, its number there, and the path that was
   looked up below it), and two parts that were written the same way, or that
   read the same attribute, are two occurrences. Its name is
@@ -101,7 +101,7 @@ Terraform values:
 - A value the plan knows is text: ``Known(text)``. A plan holds no expression
   text, so a known value has no reference in it; it is compared as text.
 - A computed read: a scalar that is unknown at plan time and reads exactly one
-  attribute of one node (``threatcode.ir.values.node_scope`` gives a scope).
+  attribute of one node (``threatcode.ir.resolved.node_scope`` gives a scope).
   It becomes the same segment as a CloudFormation ``NodeAttribute`` of that
   node, so that a grant written as ``aws_bedrockagentcore_memory.m.arn``
   compares equal to the ARN of that memory. That is an assumption, not a fact:
@@ -152,7 +152,7 @@ from threatcode.iam.policy import (
     Statement,
     Unresolved,
 )
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import (
     AssumptionKind,
@@ -165,7 +165,7 @@ from threatcode.models.threat import (
 if TYPE_CHECKING:
     from threatcode.ir.graph import InfraGraph
     from threatcode.ir.nodes import InfraNode
-    from threatcode.ir.values import Access, Scalar
+    from threatcode.ir.resolved import Access, Scalar
 
 __all__ = [
     "ACCOUNT_REFERENCE",
@@ -212,7 +212,7 @@ __all__ = [
 ]
 
 # The path of an attribute inside the properties of a resource: mapping keys and list
-# indexes. The same type as threatcode.ir.values.AttributePath.
+# indexes. The same type as threatcode.ir.resolved.AttributePath.
 AttributePath = tuple[str | int, ...]
 
 # -- Reference names -------------------------------------------------------------------------
@@ -305,7 +305,7 @@ def import_reference(export: str) -> str:
 def unknown_reference(resource: str, serial: int, below: Sequence[str] = ()) -> str:
     """The name of one unknown part of one resource: ``unknown:<resource>#<serial>``.
 
-    The three arguments are those of ``threatcode.ir.values.Occurrence``: the address
+    The three arguments are those of ``threatcode.ir.resolved.Occurrence``: the address
     of the resource the part was found in, its number among the unknown parts of that
     resource, and the path that was looked up below it, which follows as
     ``#<part>#<part>``. Two parts get the same name exactly when they are the same

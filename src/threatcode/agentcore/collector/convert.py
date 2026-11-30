@@ -88,7 +88,7 @@ from threatcode.agentcore.collector.snapshot import (
 from threatcode.exceptions import ThreatCodeError
 from threatcode.iam import identity
 from threatcode.ir.graph import MAX_NODES
-from threatcode.ir.values import Gap
+from threatcode.ir.resolved import Gap
 
 __all__ = [
     "ATTRIBUTES",

@@ -1,13 +1,13 @@
 """Building resolved values: what the parsers use, and nothing a consumer reads.
 
-``threatcode.ir.values`` holds the types of resolved values and the functions that read
+``threatcode.ir.resolved`` holds the types of resolved values and the functions that read
 them; that is the interface. This module holds what makes values: the resolution
 budget, the limits, and the makers through which every value passes. It is private:
 consumers of resolved values do not import it, and its names may change with the
 parsers.
 
 Three things are made in one place each, so that the rule of resolution (see
-``threatcode.ir.values``) cannot be broken where a parser happens to build a value:
+``threatcode.ir.resolved``) cannot be broken where a parser happens to build a value:
 
 - Known text. A ``Literal`` is made by ``known`` and ``known_scalar`` only, and each
   call names its ``Proof``: the input states the text as a literal, Terraform planned
@@ -38,7 +38,7 @@ from enum import Enum
 from typing import Final, TypeVar
 
 from threatcode.exceptions import ParseError
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     AttributePath,
     Certainty,
     ListValue,

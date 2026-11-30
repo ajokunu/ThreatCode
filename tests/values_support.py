@@ -1,7 +1,7 @@
 """Expected values for tests of resolved values.
 
 An unknown part of a resolved value is an occurrence of its own
-(``threatcode.ir.values.Occurrence``): two of them are equal only when they are the
+(``threatcode.ir.resolved.Occurrence``): two of them are equal only when they are the
 same unknown text, so an unknown part that a test writes down would never equal the one
 a parser made. ``unknown`` makes the expected part instead: it equals any unknown part
 with the same reason, detail and reads, whatever occurrence that is. Tests that are
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from threatcode.ir.values import MapValue, Read, Scalar, Unknown, UnknownReason
+from threatcode.ir.resolved import MapValue, Read, Scalar, Unknown, UnknownReason
 
 
 class AnyOccurrence(Unknown):
@@ -55,7 +55,7 @@ def plain(value: object) -> object:
     For comparing two values that a parser made where the occurrences differ by design
     (two resources, two inputs).
     """
-    from threatcode.ir.values import Choice, ListValue
+    from threatcode.ir.resolved import Choice, ListValue
 
     if isinstance(value, Unknown):
         return unknown(value.reason, value.detail, value.reads)

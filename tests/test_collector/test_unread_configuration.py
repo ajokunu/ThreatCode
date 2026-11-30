@@ -44,7 +44,7 @@ from threatcode.agentcore.access import (
 from threatcode.agentcore.collector.allowlist import RESOURCE_NAMES
 from threatcode.cli import cli
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import ListValue, MapValue, Scalar, Unknown, UnknownReason, Value
+from threatcode.ir.resolved import ListValue, MapValue, Scalar, Unknown, UnknownReason, Value
 from threatcode.parsers import detect_and_parse
 
 Json = dict[str, Any]

@@ -50,7 +50,7 @@ from threatcode.iam import roles as iam_roles
 from threatcode.iam.evaluate import Binding
 from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue, Segment, Unresolved
 from threatcode.iam.roles import RoleAssembly, RolePolicy, ValuePosition
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.models.threat import AssumptionKind, PathAssumption
 from threatcode.parsers.cloudformation import _cfn_to_terraform_type
 
@@ -2555,8 +2555,8 @@ def configured_unstated(
     hold as a whole is ``environment_unstated``'s. Of a map that is one of several
     (``environment_options``), each variable that an option lists holds what the input
     holds for it once an option is chosen: the choice of its value in each option, None
-    where an option does not set it (``ir.values.lookup``), which is unstated as a choice
-    of values is.
+    where an option does not set it (``threatcode.ir.resolved.lookup``), which is unstated
+    as a choice of values is.
     """
     where = _entry_configuration(node, graph)
     variables = node.attribute(where.environment) if where is not None else None

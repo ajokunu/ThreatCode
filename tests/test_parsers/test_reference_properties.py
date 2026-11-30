@@ -21,7 +21,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import threatcode.ir._build as build_module
-import threatcode.ir.values as values_module
+import threatcode.ir.resolved as resolved_module
 from tests.test_parsers.terraform_plans import Json, address, block, change, plan, planned, refs
 from tests.values_support import (
     unknown,
@@ -32,7 +32,7 @@ from threatcode.ir._build import (
     size_of,
 )
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     AnyInstance,
     AttributePath,
     Choice,
@@ -677,8 +677,8 @@ def assert_unreadable_is_unknown(parsed: ParsedOutput, address_: str, stated: An
     if stated is None or isinstance(stated, dict):
         return
     assert resource.unresolved is not None, stated
-    assert resource.unresolved.reason is values_module.UnknownReason.MALFORMED_INPUT, stated
-    assert resource.attribute_state("x") is values_module.ValueState.UNKNOWN
+    assert resource.unresolved.reason is resolved_module.UnknownReason.MALFORMED_INPUT, stated
+    assert resource.attribute_state("x") is resolved_module.ValueState.UNKNOWN
     node = InfraGraph.from_parsed(parsed).get_node(address_)
     assert node is not None and node.unresolved == resource.unresolved
     assert any("cannot be read" in gap for gap in parsed.metadata["resolution_gaps"])
@@ -744,8 +744,8 @@ class TestNeverRaises:
         if not isinstance(properties, dict):
             # A body that is null is not a body either
             assert resource.unresolved is not None
-            assert resource.unresolved.reason is values_module.UnknownReason.MALFORMED_INPUT
-            assert resource.attribute_state("x") is values_module.ValueState.UNKNOWN
+            assert resource.unresolved.reason is resolved_module.UnknownReason.MALFORMED_INPUT
+            assert resource.attribute_state("x") is resolved_module.ValueState.UNKNOWN
 
 
 class TestStaysWithinTheBudget:
@@ -842,10 +842,10 @@ class TestStaysWithinTheBudget:
 # an absent one, and never turns an unknown one into a known one. And with a budget too
 # small for the input, no attribute the input holds reads as absent.
 
-ABSENT = values_module.ValueState.ABSENT
-KNOWN = values_module.ValueState.KNOWN
-UNKNOWN = values_module.ValueState.UNKNOWN
-States = dict[AttributePath, values_module.ValueState]
+ABSENT = resolved_module.ValueState.ABSENT
+KNOWN = resolved_module.ValueState.KNOWN
+UNKNOWN = resolved_module.ValueState.UNKNOWN
+States = dict[AttributePath, resolved_module.ValueState]
 
 
 def is_intrinsic(node: Any) -> bool:

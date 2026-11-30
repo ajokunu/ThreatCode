@@ -19,7 +19,7 @@ from threatcode.iam.roles import (
     attribute_shape,
     written_attribute,
 )
-from threatcode.ir.values import Access
+from threatcode.ir.resolved import Access
 from threatcode.parsers.cloudformation import _cfn_to_terraform_type
 
 ROWS = [pytest.param(row, id=row.cloudformation) for row in IDENTITIES]

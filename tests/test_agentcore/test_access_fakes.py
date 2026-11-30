@@ -52,7 +52,7 @@ from threatcode.iam.roles import (
 )
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Access,
     Certainty,
     MapValue,

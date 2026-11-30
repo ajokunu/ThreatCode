@@ -70,7 +70,7 @@ from threatcode.agentcore.collector.redact import RedactedAnswer
 from threatcode.agentcore.collector.snapshot import load_snapshot
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import UnknownReason
+from threatcode.ir.resolved import UnknownReason
 from threatcode.models.report import ThreatReport
 from threatcode.parsers import detect_and_parse
 

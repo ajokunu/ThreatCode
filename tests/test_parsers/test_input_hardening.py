@@ -25,7 +25,7 @@ from threatcode.exceptions import (
     ThreatCodeError,
     UnsupportedFormatError,
 )
-from threatcode.ir.values import Gap, GapReason, ValueState
+from threatcode.ir.resolved import Gap, GapReason, ValueState
 from threatcode.parsers import (
     _FORMAT_LABELS,
     _REGISTRY,

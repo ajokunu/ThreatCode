@@ -51,7 +51,7 @@ from tests.test_collector.test_follow_ups import (
 from tests.test_collector.test_withheld import _first_at, _positions, unknowns
 from threatcode.agentcore.collector.allowlist import FOLLOW_UPS, LeafKind, leaf_paths
 from threatcode.agentcore.collector.redact import RedactedAnswer
-from threatcode.ir.values import UnknownReason
+from threatcode.ir.resolved import UnknownReason
 
 pytestmark = pytest.mark.usefixtures("home")
 Json = dict[str, Any]

@@ -7,7 +7,7 @@ names its expression refers to. ``PlanResolver`` joins the two, per instance:
 
 - what each argument reads (``references``), and from that the dependencies of the
   instance;
-- the attributes as a resolved value (see ``threatcode.ir.values``), in which an
+- the attributes as a resolved value (see ``threatcode.ir.resolved``), in which an
   attribute that is unknown at plan time is unknown, not absent
   (``resource_changes[].change.after_unknown``).
 
@@ -131,7 +131,7 @@ from threatcode.ir._build import (
     weaken,
 )
 from threatcode.ir.policy_documents import RecoveredDocument
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Access,
     AnyInstance,
     AttributePath,

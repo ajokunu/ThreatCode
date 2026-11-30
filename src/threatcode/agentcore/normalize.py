@@ -19,7 +19,7 @@ How a fact is written
   string ``"unknown"`` (``UNKNOWN``). Unknown is never written as false or as an empty
   string. A fact is definite exactly when the attributes it is derived from are known
   or positively absent in the resolved properties
-  (``threatcode.ir.values.ValueState``); anything else makes it unknown.
+  (``threatcode.ir.resolved.ValueState``); anything else makes it unknown.
 - Rules fire on definite values only. A rule condition compares a fact with ``equals``
   or ``matches_any`` against the definite value it is about, so neither ``"unknown"``
   nor a missing fact matches. A rule never uses ``is_true``, ``not_equals``,
@@ -112,7 +112,7 @@ for a reference fact a branch that sets nothing gives no answer. The facts
 whose derivation says more than its readings (``Derivation.rule``) have a function of
 their own in ``_EVALUATORS``, which still takes every path from the table.
 
-What a resolved value (``threatcode.ir.values``) means for a fact is decided by the
+What a resolved value (``threatcode.ir.resolved``) means for a fact is decided by the
 functions in the section "Adapters over the resolved values".
 
 The hook never raises. A resource it fails on keeps its ``kind``, has every other fact
@@ -138,7 +138,7 @@ from threatcode.agentcore.model import RESERVED_KEY as TC_KEY
 from threatcode.agentcore.tc_facts import DerivedFact, Deriver, Dialect, FactType, Reading
 from threatcode.ir._build import Unknowns, budget_for, literal_value, unreadable_properties
 from threatcode.ir.policy_documents import RenderedDocument, policy_document
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     AnyInstance,
     AttributePath,
     Choice,
@@ -369,7 +369,7 @@ def with_facts(properties: dict[str, Any], facts: Mapping[str, FactValue]) -> di
 # Adapters over the resolved values
 # ---------------------------------------------------------------------------
 #
-# What a value of threatcode.ir.values means for a fact is decided here: which reasons
+# What a value of threatcode.ir.resolved means for a fact is decided here: which reasons
 # leave a value set, assigned or undetermined, what counts as text, as an entry of a
 # mapping and as a read of another resource. The code below this section walks a tree
 # through its four value classes and judges what it finds with these functions, so a

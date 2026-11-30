@@ -22,7 +22,7 @@ from threatcode.agentcore.normalize import (
     without_facts,
 )
 from threatcode.engine.rules.matcher import evaluate_rule
-from threatcode.ir.values import GapReason
+from threatcode.ir.resolved import GapReason
 
 
 class TestConstants:

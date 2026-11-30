@@ -47,7 +47,7 @@ from threatcode.ir._build import (
     open_list,
     parse_policy_json,
 )
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     ListValue,
     Literal,
     MapValue,

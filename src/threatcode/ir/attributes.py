@@ -11,7 +11,7 @@ from typing import Any
 
 from threatcode.ir._build import attribute_value, unreadable_properties, whole_unknown
 from threatcode.ir.policy_documents import PolicyDocument, RecoveredDocument, policy_document
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     AnyInstance,
     AttributePath,
     MapValue,
@@ -44,7 +44,7 @@ class ResolvedAttributes:
 
         ``path`` is a tuple of keys and list indexes, or the same as dotted text
         ("network_configuration.0.network_mode"). Every method that takes a path reads
-        it the same way; see ``threatcode.ir.values.path_key``.
+        it the same way; see ``threatcode.ir.resolved.path_key``.
         """
         return attribute_value(self.resolved, self.properties, path, self._address)
 

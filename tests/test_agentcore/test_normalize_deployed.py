@@ -42,7 +42,7 @@ from threatcode.agentcore.tc_facts import DerivedFact, FactType, Reading
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir._build import text_scalar
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Access,
     AnyInstance,
     Certainty,

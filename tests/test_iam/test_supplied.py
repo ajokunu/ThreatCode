@@ -29,7 +29,7 @@ from threatcode.iam.supplied import (
     SuppliedPolicyError,
     parse_key,
 )
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableReason
 from threatcode.models.threat import PolicyProvenance

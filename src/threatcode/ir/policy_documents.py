@@ -34,7 +34,7 @@ from enum import Enum
 from typing import ClassVar
 
 from threatcode.ir._build import parse_policy_json
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Certainty,
     Choice,
     MapValue,

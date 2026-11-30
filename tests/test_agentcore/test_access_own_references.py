@@ -50,7 +50,7 @@ from threatcode.agentcore.access import FORM_RIVALS_COMPARED, StatedNames
 from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.policy import PolicyValue
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import (
     AgentBlastRadius,

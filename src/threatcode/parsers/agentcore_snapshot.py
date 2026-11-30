@@ -54,7 +54,7 @@ from threatcode.agentcore.collector.convert import (
 from threatcode.agentcore.collector.snapshot import SnapshotError, load_snapshot
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import Complete, opened_list, opened_map
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     AttributePath,
     ListValue,
     MapValue,

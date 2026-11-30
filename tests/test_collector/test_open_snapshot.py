@@ -41,7 +41,7 @@ from threatcode.cli import cli
 from threatcode.engine.rules.loader import Rule
 from threatcode.engine.rules.matcher import matches_rule
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import ListValue, MapValue, Occurrence, Unknown, UnknownReason
+from threatcode.ir.resolved import ListValue, MapValue, Occurrence, Unknown, UnknownReason
 from threatcode.parsers.agentcore_snapshot import (
     NOT_COUNTED,
     NOT_WRITTEN,

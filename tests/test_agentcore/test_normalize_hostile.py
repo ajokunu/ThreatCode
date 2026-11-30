@@ -44,7 +44,7 @@ from threatcode.agentcore.normalize import (
 )
 from threatcode.agentcore.tc_facts import Deriver, FactType
 from threatcode.ir._build import Unknowns, budget_for, literal_value
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     AnyInstance,
     Choice,
     ListValue,

@@ -19,7 +19,7 @@ from threatcode.ir._build import (
     text_scalar,
 )
 from threatcode.ir.policy_documents import RecoveredDocument
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Access,
     Certainty,
     MapValue,

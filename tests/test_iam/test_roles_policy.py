@@ -24,7 +24,7 @@ from tests.test_iam.test_roles_support import (
 from threatcode import iam
 from threatcode.iam.policy import OpaquePolicy, Policy
 from threatcode.iam.roles import RolePolicy, assumed, node_arn, role_policy
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir._build import text_scalar
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.threat import AssumptionKind, PolicyProvenance, ReachCertainty

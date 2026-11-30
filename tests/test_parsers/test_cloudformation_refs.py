@@ -20,7 +20,7 @@ from threatcode.ir._build import (
 from threatcode.ir.edges import EdgeType
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.policy_documents import DocumentChoice, OpaqueDocument, RenderedDocument
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Access,
     Certainty,
     Choice,

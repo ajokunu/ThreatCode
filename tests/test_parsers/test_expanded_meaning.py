@@ -40,7 +40,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from tests.test_parsers.terraform_plans import Json, block, change, const, plan, planned, refs
-from threatcode.ir.values import Scalar, ValueState
+from threatcode.ir.resolved import Scalar, ValueState
 from threatcode.parsers.base import ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.terraform_hcl import TerraformHCLParser

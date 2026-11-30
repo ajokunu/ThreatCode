@@ -38,7 +38,7 @@ from tests.test_agentcore.test_access_own_unmatched import (
 from tests.test_agentcore.test_access_own_unstated import with_uri
 from threatcode.agentcore import access_adapters
 from threatcode.engine.hybrid import HybridEngine
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.models.report import OwnNamedBy, OwnNamedByKind, OwnNamedWith, ThreatReport
 
 Json = dict[str, Any]

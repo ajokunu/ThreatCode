@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from threatcode.agentcore import access_adapters, tc_facts
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers.agentcore_snapshot import NOT_WRITTEN, AgentCoreSnapshotParser
 from threatcode.parsers.cloudformation import CloudFormationParser

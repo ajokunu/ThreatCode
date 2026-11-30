@@ -45,7 +45,7 @@ from threatcode.ir import nodes
 from threatcode.ir._build import Unknowns, text_scalar
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import NodeCategory, TrustZone, categorize_resource, infer_trust_zone
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Choice,
     GapReason,
     ListValue,
@@ -1729,7 +1729,7 @@ class TestWhatTheHookReturns:
 
 
 class TestTheReasonsAValueIsUnknownFor:
-    """How the normalizer reads each reason of ``threatcode.ir.values``; a new reason
+    """How the normalizer reads each reason of ``threatcode.ir.resolved``; a new reason
     has to be put in one of the three groups here before this test passes again."""
 
     # A value is certainly there: CloudFormation fills it in when it deploys

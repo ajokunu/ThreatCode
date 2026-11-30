@@ -31,7 +31,7 @@ from tests.test_parsers.test_reference_properties import (
     states_of,
 )
 from threatcode.ir.policy_documents import RecoveredDocument
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Certainty,
     Unfollowed,
     UnknownReason,

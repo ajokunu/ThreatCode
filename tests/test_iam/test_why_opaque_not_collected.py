@@ -20,7 +20,7 @@ from threatcode.agentcore import access_paths
 from threatcode.iam import assembly
 from threatcode.iam.policy import OpaquePolicy
 from threatcode.iam.roles import RoleModel, RolePolicy
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import PolicyProvenance

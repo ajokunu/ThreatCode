@@ -18,7 +18,7 @@ import pytest
 
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.policy_documents import RecoveredDocument
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Occurrence,
     Scalar,
     Unknown,

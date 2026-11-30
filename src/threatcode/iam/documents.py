@@ -69,7 +69,7 @@ from threatcode.iam.roles import (
     policy_value,
 )
 from threatcode.ir import policy_documents as ir_documents
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.models.threat import AssumptionKind, PathAssumption, PolicyProvenance
 
 if TYPE_CHECKING:

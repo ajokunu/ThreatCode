@@ -53,8 +53,8 @@ from threatcode.iam.roles import (
     parameter_segment,
 )
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import Access, AnyInstance, Certainty, NodeAttribute, Unfollowed
-from threatcode.ir.values import UnknownReason as Reason
+from threatcode.ir.resolved import Access, AnyInstance, Certainty, NodeAttribute, Unfollowed
+from threatcode.ir.resolved import UnknownReason as Reason
 from threatcode.models.report import EntryKind
 from threatcode.models.threat import (
     AssumptionKind,

@@ -9,7 +9,7 @@ from typing import Any
 
 from threatcode.ir._build import Unknowns
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import MapValue, Occurrence, Scalar, Unknown, UnknownReason
+from threatcode.ir.resolved import MapValue, Occurrence, Scalar, Unknown, UnknownReason
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser

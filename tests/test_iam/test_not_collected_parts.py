@@ -31,7 +31,7 @@ from tests.test_iam.test_roles_support import TERRAFORM_PLAN, cfn_role, resource
 from tests.test_iam.test_why_opaque_not_collected import ALLOW, role_of, withheld
 from threatcode.iam import assembly
 from threatcode.iam.roles import RoleModel
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableReason
 from threatcode.parsers.base import ParsedOutput, ParsedResource

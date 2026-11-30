@@ -35,7 +35,7 @@ from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.policy import OpaquePolicy
 from threatcode.iam.roles import ALL_ACTIONS_FACT
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import Gap, GapReason, NotCollected
+from threatcode.ir.resolved import Gap, GapReason, NotCollected
 from threatcode.models.report import (
     NotEvaluable,
     NotEvaluableClass,

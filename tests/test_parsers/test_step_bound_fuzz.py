@@ -35,7 +35,7 @@ from hypothesis import strategies as st
 from tests.test_parsers.terraform_plans import Json, block, change, const, plan, planned, refs
 from tests.test_parsers.work_count import counted, most_calls
 from threatcode.ir._build import count_distinct_values
-from threatcode.ir.values import UnknownReason, ValueState
+from threatcode.ir.resolved import UnknownReason, ValueState
 from threatcode.parsers.base import ParsedOutput
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.terraform_hcl import TerraformHCLParser

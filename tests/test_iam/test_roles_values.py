@@ -25,7 +25,7 @@ from threatcode.iam.roles import (
     split_node_reference,
     unknown_reference,
 )
-from threatcode.ir import values as ir
+from threatcode.ir import resolved as ir
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.threat import AssumptionKind
 

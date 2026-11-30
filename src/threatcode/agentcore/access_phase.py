@@ -57,7 +57,7 @@ from threatcode.engine.rules.loader import load_builtin_rules
 from threatcode.engine.rules.matcher import can_hold_without, could_not_be_read
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
-from threatcode.ir.values import GapReason
+from threatcode.ir.resolved import GapReason
 from threatcode.models.report import (
     AgentBlastRadius,
     EntryKind,

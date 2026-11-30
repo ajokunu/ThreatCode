@@ -325,7 +325,7 @@ from threatcode.iam.roles import (
     deployment_partition,
     policy_value,
 )
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Choice,
     MapValue,
     NodeAttribute,

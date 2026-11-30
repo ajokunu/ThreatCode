@@ -27,7 +27,7 @@ from threatcode.agentcore.normalize import TC_KEY, UNKNOWN, Dialect, derivation_
 from threatcode.agentcore.tc_facts import DerivedFact, FactType, Reading
 from threatcode.cli import cli
 from threatcode.ir._build import text_scalar
-from threatcode.ir.values import (
+from threatcode.ir.resolved import (
     Choice,
     ListValue,
     MapValue,
