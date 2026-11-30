@@ -15,6 +15,7 @@ value a parser builds cannot be known or absent by default.
 from __future__ import annotations
 
 import ast
+import importlib
 from pathlib import Path
 
 import pytest
@@ -65,14 +66,48 @@ def name_of(call: ast.Call) -> str:
     return ""
 
 
-def imports_name(tree: ast.Module, module: str, name: str) -> bool:
-    """Whether ``tree`` imports ``name`` from ``module``, and not also from ``ir.resolved``."""
-    sources = {
-        node.module
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and any(alias.name == name for alias in node.names)
-    }
-    return module in sources and "threatcode.ir.resolved" not in sources
+# What a value of a call's function stands for when it cannot be looked up
+_NOT_FOUND = object()
+
+
+def resolve_function(function: ast.expr, namespace: dict[str, object]) -> object:
+    """The object a call's function is, looked up in the namespace of its module.
+
+    A name is looked up in the namespace, and each attribute on what it found; anything
+    else (a call, a subscript, a name the module does not bind, such as a parameter) is
+    ``_NOT_FOUND``.
+    """
+    if isinstance(function, ast.Name):
+        return namespace.get(function.id, _NOT_FOUND)
+    if isinstance(function, ast.Attribute):
+        base = resolve_function(function.value, namespace)
+        return _NOT_FOUND if base is _NOT_FOUND else getattr(base, function.attr, _NOT_FOUND)
+    return _NOT_FOUND
+
+
+def made_unknowns(tree: ast.AST, namespace: dict[str, object]) -> list[ast.Call]:
+    """The calls of ``tree`` that make a resolved ``Unknown`` part by hand.
+
+    Told by what the call's function is, not by its name or by what the module imports:
+    1.0.0's ``threatcode.values.Unknown`` (the rules' marker, a str) is not a resolved
+    value and may be made anywhere, while ``threatcode.ir.resolved.Unknown`` reached
+    under any name (an alias, an attribute of the module) may not. A call named
+    ``Unknown`` or ``unknown_map`` whose function cannot be looked up counts as one.
+    """
+    made: list[ast.Call] = []
+    for call in calls(tree):
+        found = resolve_function(call.func, namespace)
+        if isinstance(found, type) and issubclass(found, Unknown):
+            made.append(call)
+        elif found is _NOT_FOUND and name_of(call) in ("Unknown", "unknown_map"):
+            made.append(call)
+    return made
+
+
+def namespace_of(module: str) -> dict[str, object]:
+    """The namespace of a module of ``BUILDERS``, imported."""
+    dotted = "threatcode." + module.removesuffix(".py").replace("/", ".")
+    return vars(importlib.import_module(dotted))
 
 
 def parsed(module: str) -> ast.Module:
@@ -116,13 +151,8 @@ class TestValuesAreMadeInOnePlace:
 
     def test_no_unknown_part_is_made_outside_the_maker(self, module: str) -> None:
         # An unknown part made by hand has no occurrence: it equals every other one
-        # that was written the same way. A module that takes ``Unknown`` from
-        # ``threatcode.values`` (1.0.0's marker for the rules, a str) makes that one,
-        # which is not a resolved value
-        tree = parsed(module)
-        theirs = imports_name(tree, "threatcode.values", "Unknown")
-        names = {"unknown_map"} if theirs else {"Unknown", "unknown_map"}
-        made = [where(module, call) for call in calls(tree) if name_of(call) in names]
+        # that was written the same way; see ``made_unknowns``
+        made = [where(module, call) for call in made_unknowns(parsed(module), namespace_of(module))]
         assert made == []
 
     def test_no_container_is_made_outside_the_makers(self, module: str) -> None:
@@ -163,6 +193,38 @@ class TestValuesAreMadeInOnePlace:
                 ):
                     bare.append(where(module, node))
         assert bare == []
+
+
+class TestTheCheckTellsTheTwoUnknownsApart:
+    """``made_unknowns`` decides by what a call makes, whatever the module imports."""
+
+    PREAMBLE = (
+        "import threatcode.ir.resolved as _r\n"
+        "from threatcode.ir.resolved import Unknown as Resolved\n"
+        "from threatcode.values import Unknown\n"
+    )
+
+    @staticmethod
+    def found(body: str) -> list[str]:
+        source = TestTheCheckTellsTheTwoUnknownsApart.PREAMBLE + body
+        namespace: dict[str, object] = {}
+        exec(compile(source, "<made>", "exec"), namespace)  # noqa: S102 - the test's own text
+        return [ast.unparse(call.func) for call in made_unknowns(ast.parse(source), namespace)]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "def f():\n    return _r.Unknown(_r.UnknownReason.COMPUTED)\n",
+            "def f():\n    return Resolved(_r.UnknownReason.COMPUTED)\n",
+            "def f(made):\n    return made.Unknown(1)\n",
+        ],
+        ids=["attribute", "alias", "not_looked_up"],
+    )
+    def test_a_resolved_unknown_is_found_under_any_name(self, body: str) -> None:
+        assert len(self.found(body)) == 1
+
+    def test_the_rules_unknown_is_not(self) -> None:
+        assert self.found('def f():\n    return Unknown("var.x")\n') == []
 
 
 class TestTheMakersAskForTheirProof:

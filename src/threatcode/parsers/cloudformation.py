@@ -48,6 +48,7 @@ from threatcode.parsers.base import BaseParser, ParsedEdge, ParsedOutput, Parsed
 from threatcode.parsers.cloudformation_refs import (
     FOR_EACH_PREFIX,
     TRANSFORM_KEY,
+    fill_dependency_certainty,
     generated_resolution,
     holds_agentcore,
     resolve_template,
@@ -510,14 +511,28 @@ def _attach_resolution(
 
     The template is resolved as written, and each resource gets the resolution of the
     entry with its logical id. A resource that only 1.0.0's expansion of AWS SAM wrote is
-    unknown as a whole. Every entry that 1.0.0 skipped gets a stand-in, so that what names
-    it reads as a resource that cannot be read. Then the normalizer derives the facts of
-    every resource from its resolution (``agentcore.normalize.normalize_unit``).
+    unknown as a whole, and exists under the condition of the serverless resource it
+    came from. A DependsOn on a resource that exists only under a condition is
+    conditional (``Resolution.dependency_certainty``). Every entry that 1.0.0 skipped
+    gets a stand-in, so that what names it reads as a resource that cannot be read. Then
+    the normalizer derives the facts of every resource from its resolution
+    (``agentcore.normalize.normalize_unit``).
     """
     resolution = resolve_template(template, budget_limit)
     for resource in output.resources:
         found = resolution.resources.get(resource.address)
-        resource.resolution = found or generated_resolution(resource.address)
+        if found is None:
+            origin = resource.meta.get("sam_origin")
+            source = resolution.resources.get(origin) if isinstance(origin, str) else None
+            found = generated_resolution(resource.address, source)
+        resource.resolution = found
+    fill_dependency_certainty(
+        {
+            resource.address: resource.resolution
+            for resource in output.resources
+            if resource.resolution is not None
+        }
+    )
     parsed = {resource.address for resource in output.resources}
     block = template.get("Resources")
     entries = list(block.items()) if isinstance(block, Mapping) else []

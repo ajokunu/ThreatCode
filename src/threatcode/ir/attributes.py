@@ -67,7 +67,10 @@ class Resolution:
     # is in ``reads`` and is not a dependency. 1.0.0's ``ParsedResource.dependencies``
     # drive the graph's edges; these do not.
     dependencies: list[str] = field(default_factory=list)
-    # How sure each dependency is, by address; a dependency that is not listed is definite
+    # How sure each dependency is, by address; a dependency that is not listed is
+    # definite. In a plan a dependency is as sure as the surest read of that instance
+    # (what depends_on names is definite); in a template a DependsOn is conditional when
+    # its target exists only under a condition, and definite otherwise.
     dependency_certainty: dict[str, Certainty] = field(default_factory=dict)
     # Whether the resource exists once the input is deployed. Conditional for a
     # CloudFormation resource with a Condition (``condition`` names it), whatever the
@@ -150,19 +153,28 @@ class Resolution:
 
 @dataclass(frozen=True)
 class StandIn:
-    """A resource the input states and 1.0.0's parser skipped.
+    """A resource the input states that 1.0.0's parser did not model.
 
-    1.0.0 skips a CloudFormation resource whose Properties are not a mapping
-    (``cfn.skipped_resource``). The analysis must not read an agent or a role that names
-    such a resource as naming nothing (``role_not_in_input``): the stand-in says that the
-    resource is there and cannot be read (``properties_unreadable``).
+    It is one of two kinds, and the list of ``UnitResolution`` it is in says which:
+
+    - in ``stand_ins``, a resource that cannot be read. 1.0.0 skips a CloudFormation
+      entry it cannot model (``cfn.skipped_resource``) and a Terraform resource whose
+      body is not an object. The analysis must not read an agent or a role that names
+      such a resource as naming nothing (``role_not_in_input``): the stand-in says that
+      the resource is there and cannot be read (``properties_unreadable``). Its
+      resolution is unknown as a whole, with the reason "malformed_input".
+    - in ``left_out``, a Terraform resource block that 1.0.0 left out because a count or
+      for_each came to nothing by a value the input does not decide (a variable default,
+      a tfvars value, a local), or because it is in a module call left out that way. The
+      analysis treats it as a resource that exists under a condition: its resolution is
+      the block's own, read like every other block, with ``existence`` conditional.
     """
 
-    # The logical id, and the type as the input names it and as the graph would
+    # The address (a logical id in a template), and the type as the input names it and
+    # as the graph would
     address: str
     input_type: str
     resource_type: str
-    # Unknown as a whole, with the reason "malformed_input"
     resolution: Resolution
 
 
@@ -184,8 +196,12 @@ class UnitResolution:
     # The units of work resolution spent and the units it had (``ResolutionBudget``)
     steps: int = 0
     step_limit: int = 0
-    # Resources the input states that 1.0.0's parser skipped, in input order
+    # Resources the input states that 1.0.0's parser skipped because they cannot be
+    # read, in input order; see ``StandIn``
     stand_ins: list[StandIn] = field(default_factory=list)
+    # Terraform resource blocks that 1.0.0 left out by a count or for_each the input does
+    # not decide, each existing under a condition, in parse order; see ``StandIn``
+    left_out: list[StandIn] = field(default_factory=list)
 
     @property
     def sentences(self) -> list[str]:

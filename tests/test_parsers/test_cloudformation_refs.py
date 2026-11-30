@@ -51,6 +51,7 @@ from threatcode.parsers.cloudformation_refs import (
     PSEUDO_PARAMETERS,
     SERVERLESS,
     TemplateResolver,
+    holds_agentcore,
     template_transforms,
 )
 
@@ -676,9 +677,11 @@ class TestReferencesAndEdges:
             node.resolution.existence is Certainty.CONDITIONAL
             and node.resolution.condition == "IsProd"
         )
-        # 1.0.0's edges carry no certainty: whether a dependency's target exists is read
-        # from the target's resolution
-        assert _resource(parsed, "After").resolution.dependencies == ["Sometimes", "Always"]
+        # A dependency on a resource that may not exist is there only if the resource
+        # is; 1.0.0's edges carry no certainty, so the resolution says it
+        after = _resource(parsed, "After").resolution
+        assert after.dependencies == ["Sometimes", "Always"]
+        assert after.dependency_certainty == {"Sometimes": Certainty.CONDITIONAL}
 
     def test_gaps_are_typed(self) -> None:
         template = {
@@ -1143,6 +1146,38 @@ class TestTransforms:
         assert bucket.resolution.attribute_state("BucketName") is ValueState.KNOWN
         assert bucket.resolution.attribute_state("VersioningConfiguration") is ValueState.ABSENT
         assert "generated resources" in parsed.resolution.sentences[0]
+
+    @pytest.mark.parametrize(
+        ("condition", "existence"),
+        [("IsProd", Certainty.CONDITIONAL), (None, Certainty.DEFINITE)],
+    )
+    def test_a_generated_resource_exists_under_the_condition_of_its_source(
+        self, condition: str | None, existence: Certainty
+    ) -> None:
+        function: dict[str, Any] = {
+            "Type": "AWS::Serverless::Function",
+            "Properties": {"Handler": "app.handler", "Runtime": "python3.12"},
+        }
+        if condition is not None:
+            function["Condition"] = condition
+        parsed = CloudFormationParser(resolve=True).parse(
+            {
+                "Transform": SERVERLESS,
+                "Conditions": {"IsProd": {"Fn::Equals": ["a", "b"]}},
+                "Resources": {
+                    "Fun": function,
+                    "After": {"Type": "AWS::SQS::Queue", "DependsOn": "FunRole"},
+                },
+            }
+        )
+        role = _resource(parsed, "FunRole")
+        assert role.meta["sam_origin"] == "Fun"
+        assert role.resolution.unresolved is not None
+        assert role.resolution.existence is existence
+        assert role.resolution.condition == (condition or "")
+        # What depends on it is there only if it is
+        expected = {} if condition is None else {"FunRole": Certainty.CONDITIONAL}
+        assert _resource(parsed, "After").resolution.dependency_certainty == expected
 
     def _served(self, **extra: Any) -> ParsedOutput:
         """A function with an S3 event on one bucket; the transform writes into that bucket."""
@@ -1649,3 +1684,41 @@ class TestWideJoins:
                 text_scalar("x" * 200 + "dev" + "y" * 200),
             )
         )
+
+
+RUNTIME_TYPE = "AWS::BedrockAgentCore::Runtime"
+
+
+class TestWhereAnAgentIsLookedFor:
+    """``holds_agentcore`` reads a type only where a resource type stands."""
+
+    def test_a_type_key_inside_properties_is_no_resource(self) -> None:
+        template = {
+            "Resources": {
+                "B": {"Type": "AWS::S3::Bucket", "Properties": {"X": {"Type": RUNTIME_TYPE}}}
+            }
+        }
+        assert not holds_agentcore(template)
+        assert CloudFormationParser().parse(template).resolution is None
+
+    @pytest.mark.parametrize(
+        "resources",
+        [
+            {"A": {"Type": RUNTIME_TYPE}},
+            # An entry 1.0.0 skips
+            {"A": {"Type": RUNTIME_TYPE, "Properties": 7}},
+            {"Fn::ForEach::Agents": ["N", ["A"], {"Agent${N}": {"Type": RUNTIME_TYPE}}]},
+            {
+                "Fn::ForEach::Outer": [
+                    "N",
+                    ["A"],
+                    {"Fn::ForEach::Inner": ["M", ["B"], {"Agent${N}${M}": {"Type": RUNTIME_TYPE}}]},
+                ]
+            },
+        ],
+        ids=["entry", "skipped_entry", "for_each", "nested_for_each"],
+    )
+    def test_an_agent_where_a_type_stands_is_found(self, resources: dict[str, Any]) -> None:
+        template = {"Transform": LANGUAGE_EXTENSIONS, "Resources": resources}
+        assert holds_agentcore(template)
+        assert CloudFormationParser().parse(template).resolution is not None

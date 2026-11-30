@@ -185,6 +185,205 @@ class TestDefaultsAreNoProof:
         assert roles == {'aws_iam_role.agent["billing"]'}
 
 
+def _runtime(graph: InfraGraph) -> Any:
+    (node,) = [n for n in graph.nodes.values() if n.resource_type.endswith("agent_runtime")]
+    assert node.resolution is not None
+    return node.resolution
+
+
+class TestOnlyWhatTheBlockStatesIsProof:
+    """Each value is written in the block itself, so that only the check under test
+    stands between it and a known value."""
+
+    def test_a_module_output_is_not_known(self, tmp_path: Path) -> None:
+        (tmp_path / "mod").mkdir()
+        (tmp_path / "mod" / "main.tf").write_text('output "o" {\n  value = "x"\n}\n')
+        (tmp_path / "main.tf").write_text(
+            'module "m" {\n  source = "./mod"\n}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "a" {\n'
+            "  description = module.m.o\n}\n"
+        )
+        graph = _analyze(tmp_path)
+        (runtime,) = [n for n in graph.nodes.values() if n.resource_type.endswith("runtime")]
+        # 1.0.0's evaluator follows the output; the resolution does not
+        assert runtime.properties["description"] == "x"
+        assert runtime.resolution is not None
+        description = runtime.resolution.attribute("description")
+        assert _unknown_reason(description) is UnknownReason.HCL_NOT_EVALUATED
+
+    def test_a_policy_document_data_source_is_not_known(self, tmp_path: Path) -> None:
+        (tmp_path / "main.tf").write_text(
+            'data "aws_iam_policy_document" "d" {\n'
+            '  statement {\n    actions = ["s3:GetObject"]\n    resources = ["*"]\n  }\n}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "a" {\n'
+            "  description = data.aws_iam_policy_document.d.json\n}\n"
+        )
+        graph = _analyze(tmp_path)
+        (runtime,) = [n for n in graph.nodes.values() if n.resource_type.endswith("runtime")]
+        assert "s3:GetObject" in runtime.properties["description"]
+        assert runtime.resolution is not None
+        description = runtime.resolution.attribute("description")
+        assert _unknown_reason(description) is UnknownReason.HCL_NOT_EVALUATED
+
+    def test_an_escape_in_the_block_is_not_known(self, tmp_path: Path) -> None:
+        (tmp_path / "main.tf").write_text(
+            'resource "aws_bedrockagentcore_agent_runtime" "a" {\n  description = "a\\nb"\n}\n'
+        )
+        description = _runtime(_analyze(tmp_path)).attribute("description")
+        assert _unknown_reason(description) is UnknownReason.HCL_NOT_EVALUATED
+
+    def test_a_quote_outside_an_interpolation_is_not_known(self, tmp_path: Path) -> None:
+        # The shape python-hcl2 4.x gives "p" == var.x ? "x" : "y"; the JSON syntax
+        # writes it on every version
+        body = {"description": '"p" == var.x ? "x" : "y"', "role_arn": "arn"}
+        data = {"resource": {"aws_bedrockagentcore_agent_runtime": {"a": body}}}
+        (tmp_path / "main.tf.json").write_text(json.dumps(data))
+        runtime = _runtime(_analyze(tmp_path))
+        description = runtime.attribute("description")
+        assert _unknown_reason(description) is UnknownReason.HCL_NOT_EVALUATED
+        assert runtime.attribute("role_arn") == text_scalar("arn")
+
+    def test_an_object_whose_key_is_an_expression_is_not_known(self, tmp_path: Path) -> None:
+        (tmp_path / "main.tf").write_text(
+            'resource "aws_bedrockagentcore_agent_runtime" "a" {\n'
+            '  tags = { (var.k) = "v" }\n  labels = { team = "v" }\n}\n'
+        )
+        runtime = _runtime(_analyze(tmp_path))
+        assert _unknown_reason(runtime.attribute("tags")) is UnknownReason.HCL_NOT_EVALUATED
+        assert runtime.attribute("labels.team") == text_scalar("v")
+
+    @pytest.mark.parametrize(
+        ("meta", "module_meta", "existence"),
+        [
+            ("count = var.n", "", "conditional"),
+            ("for_each = var.m", "", "conditional"),
+            ("", "count = var.n", "conditional"),
+            ("count = 2", "", "definite"),
+            ("", "", "definite"),
+        ],
+        ids=["count", "for_each", "module_count", "literal_count", "plain"],
+    )
+    def test_a_block_whose_instances_the_input_does_not_decide_exists_conditionally(
+        self, tmp_path: Path, meta: str, module_meta: str, existence: str
+    ) -> None:
+        (tmp_path / "mod").mkdir()
+        (tmp_path / "mod" / "main.tf").write_text(
+            'variable "n" {}\nvariable "m" {}\n'
+            f'resource "aws_bedrockagentcore_agent_runtime" "a" {{\n  {meta}\n}}\n'
+        )
+        (tmp_path / "main.tf").write_text(
+            'variable "n" {}\nvariable "m" {}\n'
+            f'module "w" {{\n  source = "./mod"\n  {module_meta}\n  n = var.n\n  m = var.m\n}}\n'
+        )
+        assert _runtime(_analyze(tmp_path)).existence.value == existence
+
+
+LEFT_OUT = "aws_bedrockagentcore_agent_runtime.gone"
+
+
+class TestWhatADefaultLeavesOut:
+    """A variable default never decides that an agent is not there."""
+
+    @pytest.mark.parametrize(
+        ("variable", "meta"),
+        [
+            ("default = false", "count = var.on ? 1 : 0"),
+            ("default = {}", "for_each = var.on"),
+        ],
+        ids=["count", "for_each"],
+    )
+    def test_a_resource_a_default_leaves_out_exists_under_a_condition(
+        self, tmp_path: Path, variable: str, meta: str
+    ) -> None:
+        (tmp_path / "main.tf").write_text(
+            f'variable "on" {{\n  {variable}\n}}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "gone" {\n'
+            f'  {meta}\n  agent_runtime_name = "x"\n}}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "kept" {\n'
+            '  agent_runtime_name = "y"\n}\n'
+        )
+        graph = _analyze(tmp_path)
+        # 1.0.0 does not model it
+        assert graph.get_node(LEFT_OUT) is None
+        (unit,) = graph.unit_resolutions.values()
+        (record,) = unit.left_out
+        assert (record.address, record.resource_type) == (LEFT_OUT, LEFT_OUT.split(".")[0])
+        assert record.resolution.existence.value == "conditional"
+        assert record.resolution.attribute("agent_runtime_name") == text_scalar("x")
+        assert unit.stand_ins == []
+
+    def test_a_module_a_default_leaves_out_still_holds_an_agent(self, tmp_path: Path) -> None:
+        (tmp_path / "mod").mkdir()
+        (tmp_path / "mod" / "main.tf").write_text(
+            'resource "aws_bedrockagentcore_agent_runtime" "r" {\n  agent_runtime_name = "x"\n}\n'
+        )
+        (tmp_path / "main.tf").write_text(
+            'variable "on" {\n  default = false\n}\n'
+            'module "m" {\n  count = var.on ? 1 : 0\n  source = "./mod"\n}\n'
+        )
+        # The module's directory, which 1.0.0 does not follow, is a unit of its own too
+        unit = _analyze(tmp_path).unit_resolutions["."]
+        assert [record.address for record in unit.left_out] == [
+            "module.m.aws_bedrockagentcore_agent_runtime.r"
+        ]
+        assert unit.left_out[0].resolution.existence.value == "conditional"
+
+    @pytest.mark.parametrize("meta", ["count = 0", "for_each = {}"])
+    def test_a_resource_the_input_shows_to_create_nothing_is_not_recorded(
+        self, tmp_path: Path, meta: str
+    ) -> None:
+        (tmp_path / "main.tf").write_text(
+            'resource "aws_bedrockagentcore_agent_runtime" "gone" {\n'
+            f"  {meta}\n}}\n"
+            'resource "aws_bedrockagentcore_agent_runtime" "kept" {\n}\n'
+        )
+        (unit,) = _analyze(tmp_path).unit_resolutions.values()
+        assert unit.left_out == []
+
+    def test_a_module_only_the_strict_reading_opens_changes_no_report(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Without an agent: a module that a default leaves out, which the strict
+        # reading opens, holds a file that does not parse and a directory that cannot
+        # be listed; the scan is what 1.0.0 makes of it
+        (tmp_path / "mod" / "deeper").mkdir(parents=True)
+        (tmp_path / "mod" / "broken.tf").write_text('resource "aws_s3_bucket" {\n')
+        (tmp_path / "mod" / "main.tf").write_text('module "d" {\n  source = "./deeper"\n}\n')
+        (tmp_path / "main.tf").write_text(
+            'variable "on" {\n  default = false\n}\n'
+            'module "m" {\n  count = var.on ? 1 : 0\n  source = "./mod"\n}\n'
+            'resource "aws_s3_bucket" "b" {\n}\n'
+        )
+        (tmp_path / "mod" / "deeper").chmod(0)
+        try:
+            strict, graph = _report(tmp_path)
+            assert graph.unit_resolutions == {}
+            monkeypatch.setattr(terraform_hcl, "_strict_scope", lambda parsed, _documents: parsed)
+            plain, _ = _report(tmp_path)
+        finally:
+            (tmp_path / "mod" / "deeper").chmod(0o755)
+        assert strict == plain
+
+    @pytest.mark.parametrize("module", [False, True], ids=["resource", "module"])
+    def test_the_report_is_the_same_without_the_records(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: bool
+    ) -> None:
+        runtime = 'resource "aws_bedrockagentcore_agent_runtime" "gone" {\n'
+        if module:
+            (tmp_path / "mod").mkdir()
+            (tmp_path / "mod" / "main.tf").write_text(runtime + "}\n")
+            gated = 'module "m" {\n  count = var.on ? 1 : 0\n  source = "./mod"\n}\n'
+        else:
+            gated = runtime + "  count = var.on ? 1 : 0\n}\n"
+        (tmp_path / "main.tf").write_text('variable "on" {\n  default = false\n}\n' + gated)
+        resolved, graph = _report(tmp_path)
+        assert graph.unit_resolutions
+        monkeypatch.setattr(terraform_hcl, "_holds_agentcore", lambda _scope: False)
+        plain, graph = _report(tmp_path)
+        assert graph.unit_resolutions == {}
+        assert plain == resolved
+
+
 class TestTheGate:
     def test_only_the_unit_with_an_agent_is_resolved(self, tmp_path: Path) -> None:
         (tmp_path / "agent.json").write_text(json.dumps(TEMPLATE), encoding="utf-8")

@@ -47,7 +47,7 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
@@ -649,11 +649,19 @@ class TerraformHCLParser(BaseParser):
         documents: list[tuple[str, HclDocument]],
         texts: dict[str, str],
     ) -> ParsedOutput:
-        """``output`` with a resolution, when the unit is to be resolved; see ``__init__``."""
-        wanted = self._resolve if self._resolve is not None else _holds_agentcore(scope)
-        if wanted:
+        """``output`` with a resolution, when the unit is to be resolved; see ``__init__``.
+
+        Whether the unit holds an AgentCore resource is decided on the strict reading
+        (``_strict_scope``) as well as on 1.0.0's, so that a variable default that leaves a
+        module or a resource out never decides that the unit holds no agent.
+        """
+        if self._resolve is False:
+            drop_planted_facts(output.resources)
+            return output
+        strict = _strict_scope(scope, documents)
+        if self._resolve or _holds_agentcore(scope) or _holds_agentcore(strict):
             output.resolution = _resolve_unit(
-                output.resources, scope, documents, _SourceTexts(texts), self._budget_limit
+                output.resources, strict, _SourceTexts(texts), self._budget_limit
             )
         else:
             drop_planted_facts(output.resources)
@@ -913,6 +921,17 @@ def _attach_modules(scope: _Scope, session: _Session, stack: list[str]) -> None:
             )
             continue
         real = os.path.realpath(child_dir)
+        if real not in session.documents:
+            try:
+                files = _terraform_files(child_dir)
+            except ParseError as exc:
+                if not session.no_variables:
+                    raise
+                # The resolution pass reads modules that 1.0.0 left out; one it cannot
+                # list must not fail a scan that 1.0.0 passes
+                _skip_module(session, address, shown, str(exc), label, block.start_line)
+                continue
+            session.documents[real], _ = _read_documents(files, session)
         session.instances += 1
         inputs = {
             key: value
@@ -920,8 +939,6 @@ def _attach_modules(scope: _Scope, session: _Session, stack: list[str]) -> None:
             if key not in ("source", "version", "providers", "count", "for_each", "depends_on")
         }
         child = _Scope(session, address, child_dir, scope, inputs, None, scope.directory_mode)
-        if real not in session.documents:
-            session.documents[real], _ = _read_documents(_terraform_files(child_dir), session)
         for file_label, document in session.documents[real]:
             child.add_document(file_label, document)
         child.module_instances_unknown = "count" in body or "for_each" in body
@@ -1440,51 +1457,72 @@ def _holds_agentcore(scope: _Scope) -> bool:
     return False
 
 
-def _resolve_unit(
-    resources: list[ParsedResource],
-    parsed: _Scope,
-    documents: list[tuple[str, HclDocument]],
-    texts: _SourceTexts,
-    budget_limit: int | None,
-) -> UnitResolution:
-    """Give every managed resource of ``resources`` its resolution; return the unit's.
+def _strict_scope(parsed: _Scope, documents: list[tuple[str, HclDocument]]) -> _Scope:
+    """The unit read again in the mode that resolves no variable, local, module output or
+    data source, with the same files and the local modules it calls.
 
-    The unit is read again in the mode that resolves no variable, with the same files
-    and modules, and each managed resource gets the resolution of the block with its
-    address. A resource that the second reading does not have (a module that a variable
-    default made 1.0.0 follow) is unknown as a whole and exists only conditionally.
+    A module call is followed unless the input itself shows that it creates nothing (a
+    count of 0 or an empty for_each written as such), so a module that 1.0.0 leaves out
+    by a variable default or a tfvars value is read here. The modules 1.0.0 read are not
+    read again.
     """
     session = _Session(no_variables=True)
+    session.documents = dict(parsed.session.documents)
     scope = _Scope(
         session, "", parsed.directory, None, None, None, directory_mode=parsed.directory_mode
     )
     for label, document in documents:
         scope.add_document(label, document)
     _attach_modules(scope, session, [os.path.realpath(scope.directory)] if scope.directory else [])
+    return scope
+
+
+def _resolve_unit(
+    resources: list[ParsedResource],
+    scope: _Scope,
+    texts: _SourceTexts,
+    budget_limit: int | None,
+) -> UnitResolution:
+    """Give every managed resource of ``resources`` its resolution; return the unit's.
+
+    ``scope`` is the strict reading of the unit (``_strict_scope``); each managed
+    resource gets the resolution of the block with its address. A resource that the
+    strict reading does not have (a module that a resolution limit left out) is unknown
+    as a whole and exists only conditionally. A block of the strict reading that 1.0.0
+    left out (a count or for_each that a variable default, a tfvars value or a local
+    sets to nothing) is recorded in ``UnitResolution.left_out`` with its own resolution,
+    existing only conditionally; a block that the input itself shows to create nothing
+    is not.
+    """
     blocks = list(_resource_blocks(scope))
     budget = budget_for([block.body for _, _, block in blocks], budget_limit)
-    found: dict[str, Resolution] = {}
+    found: dict[str, tuple[Resolution, str]] = {}
     for owner, label, block in blocks:
         address = _address(owner, block)
-        if address not in found:
-            found[address] = _resolve_block(
-                owner, address, block, budget, texts.heredocs(label, block)
-            )
+        if address not in found and not _instances(owner, block.body).drop:
+            resolution = _resolve_block(owner, address, block, budget, texts.heredocs(label, block))
+            found[address] = (resolution, block.labels[0])
     for resource in resources:
         if resource.mode == "data":
             continue
-        resolution = found.get(resource.address)
-        if resolution is None:
-            resolution = Resolution(
-                address=resource.address,
-                resolved=Unknowns(resource.address).whole(
-                    UnknownReason.HCL_NOT_EVALUATED,
-                    "the resource is there only by the value of a variable",
-                ),
-                existence=Certainty.CONDITIONAL,
-            )
-        resource.resolution = resolution
+        entry = found.get(resource.address)
+        if entry is not None:
+            resource.resolution = entry[0]
+            continue
+        resource.resolution = Resolution(
+            address=resource.address,
+            resolved=Unknowns(resource.address).whole(
+                UnknownReason.HCL_NOT_EVALUATED,
+                "the resource is there only by the value of a variable",
+            ),
+            existence=Certainty.CONDITIONAL,
+        )
     parsed_addresses = {resource.address for resource in resources}
+    left_out = [
+        StandIn(address, rtype, rtype, replace(resolution, existence=Certainty.CONDITIONAL))
+        for address, (resolution, rtype) in found.items()
+        if address not in parsed_addresses
+    ]
     stand_ins = [item for item in _stand_ins(scope) if item.address not in parsed_addresses]
     gaps = normalize_unit(Dialect.TERRAFORM, resources)
     if stand_ins:
@@ -1506,6 +1544,7 @@ def _resolve_unit(
         steps=budget.spent,
         step_limit=budget.limit,
         stand_ins=stand_ins,
+        left_out=left_out,
     )
 
 
