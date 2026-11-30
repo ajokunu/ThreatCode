@@ -1163,6 +1163,74 @@ class TestTagDirectives:
         with pytest.raises(ParseError, match="line 3: a %TAG prefix of"):
             load_yaml_documents(text)
 
+    # Every line break the YAML reader accepts, in libyaml and in PyYAML's own reader. A
+    # directive is read after each of them, and each starts a new line in the reader's count.
+    LINE_BREAKS = (
+        ("lf", "\n"),
+        ("cr", "\r"),
+        ("crlf", "\r\n"),
+        ("nel", "\x85"),
+        ("ls", " "),
+        ("ps", " "),
+    )
+
+    @pytest.mark.parametrize(
+        "line_break", [b for _n, b in LINE_BREAKS], ids=[n for n, _b in LINE_BREAKS]
+    )
+    def test_prefix_past_the_limit_is_refused_after_every_line_break(self, line_break: str) -> None:
+        """Without the fix the directive after CR, NEL, LS or PS is read but not checked:
+        a 130 KB file then took 394 MB in ``threatcode scan``, against 49 MB after LF."""
+        prefix = "a" * (MAX_TAG_PREFIX_LENGTH + 1)
+        text = line_break.join(["a: 1", "...", f"%TAG !e! {prefix}", "---", "b: 2", ""])
+        with pytest.raises(ParseError) as excinfo:
+            load_yaml_documents(text, source="stack.yml")
+        assert str(excinfo.value) == (
+            f"Invalid YAML in stack.yml, line 3: a %TAG prefix of {MAX_TAG_PREFIX_LENGTH + 1} "
+            f"characters; the loader accepts prefixes of up to {MAX_TAG_PREFIX_LENGTH} characters"
+        )
+
+    @pytest.mark.parametrize(
+        "line_break", [b for _n, b in LINE_BREAKS], ids=[n for n, _b in LINE_BREAKS]
+    )
+    def test_ordinary_directive_after_every_line_break_loads(self, line_break: str) -> None:
+        text = line_break.join(
+            ["a: 1", "...", "%TAG !e! tag:yaml.org,2002:", "---", "- !e!str 12", ""]
+        )
+        assert load_yaml_documents(text) == [{"a": 1}, ["12"]]
+        assert list(yaml.safe_load_all(text)) == [{"a": 1}, ["12"]]
+
+    def test_prefix_past_the_limit_is_refused_after_a_byte_order_mark(self) -> None:
+        """The reader skips a byte order mark at the start of the text, then reads the
+        directive; one anywhere else makes the text invalid."""
+        prefix = "a" * (MAX_TAG_PREFIX_LENGTH + 1)
+        with pytest.raises(ParseError) as excinfo:
+            load_yaml_documents(f"﻿%TAG !e! {prefix}\n---\na: 1\n", source="stack.yml")
+        assert str(excinfo.value) == (
+            f"Invalid YAML in stack.yml, line 1: a %TAG prefix of {MAX_TAG_PREFIX_LENGTH + 1} "
+            f"characters; the loader accepts prefixes of up to {MAX_TAG_PREFIX_LENGTH} characters"
+        )
+        text = "﻿%TAG !e! tag:yaml.org,2002:\n---\n- !e!str 12\n"
+        assert load_yaml_documents(text) == [["12"]] == list(yaml.safe_load_all(text))
+
+    @pytest.mark.parametrize(
+        "line_break", [b for _n, b in LINE_BREAKS], ids=[n for n, _b in LINE_BREAKS]
+    )
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "a: |{br}  %TAG !e! {prefix}{br}",
+            'a: "x %TAG !e! {prefix}"{br}',
+            'a: "x\t%TAG !e! {prefix}"{br}',
+        ],
+        ids=["block_scalar", "quoted_mid_line", "after_a_tab"],
+    )
+    def test_directive_text_off_a_line_start_is_not_refused(
+        self, line_break: str, template: str
+    ) -> None:
+        """Text that reads like a directive but does not start a line is scalar content."""
+        text = template.format(br=line_break, prefix="a" * (MAX_TAG_PREFIX_LENGTH * 2))
+        assert load_yaml_documents(text) == list(yaml.safe_load_all(text))
+
     def test_long_tag_written_in_full_is_not_limited_by_the_prefix_limit(self) -> None:
         """Such a tag costs what it takes to write it, once."""
         tag = "a" * (MAX_TAG_PREFIX_LENGTH * 3)

@@ -444,7 +444,11 @@ def _check_block_depth(text: str, source: str) -> None:
             )
 
 
-_TAG_DIRECTIVE = re.compile(r"^%TAG[ \t]+\S+[ \t]+(\S+)", re.MULTILINE)
+# The line breaks of the YAML reader, libyaml's and PyYAML's alike: CR LF is one break, and a
+# lone CR, LF, NEL, LS or PS is one each. A directive is read after any of them, or at the
+# start of the text, where the reader skips a byte order mark first. ``\S`` stops at each.
+_LINE_BREAK = re.compile(r"\r\n?|[\n\x85\u2028\u2029]")
+_TAG_DIRECTIVE = re.compile(r"(?:\A\ufeff?|(?<=[\r\n\x85\u2028\u2029]))%TAG[ \t]+\S+[ \t]+(\S+)")
 
 
 def _check_tag_prefixes(text: str, source: str) -> None:
@@ -452,15 +456,17 @@ def _check_tag_prefixes(text: str, source: str) -> None:
 
     This reads the text, not the parser's events, because libyaml joins the prefix to the
     tags of the nodes inside the parser, where no Python code runs. A directive is a line
-    that starts with ``%TAG``. The one other line that can start so is the continuation of
-    a quoted scalar; it is counted too, and refused only if it also has a prefix that long.
+    that starts with ``%TAG``. The other lines that can start so continue a quoted or a
+    plain scalar; they are counted too, and refused only if they also have a prefix that
+    long. A line of a block scalar is indented, or else it ends the scalar and the reader
+    takes it for a directive itself.
     """
     if "%TAG" not in text:
         return
     for found in _TAG_DIRECTIVE.finditer(text):
         prefix = found.group(1)
         if len(prefix) > MAX_TAG_PREFIX_LENGTH:
-            line = text.count("\n", 0, found.start()) + 1
+            line = len(_LINE_BREAK.findall(text, 0, found.start())) + 1
             raise ParseError(
                 f"Invalid YAML in {source}, line {line}: a %TAG prefix of {len(prefix):,} "
                 f"characters; the loader accepts prefixes of up to {MAX_TAG_PREFIX_LENGTH} "
