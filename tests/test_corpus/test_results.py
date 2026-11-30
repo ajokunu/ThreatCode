@@ -429,14 +429,15 @@ class TestThePageStatesTheFile:
         assert first_later["findings"] == last_later["findings"] == second["findings"]
         assert _stated(
             r"labelled again, (\d+) and then (\d+), each by two readers working blind, and all "
-            r"came out true, so the counts of the table above hold for both\."
+            r"came out true, so the counts of the table of the second scan hold for both\."
         ) == (
             str(first_later["labelled_again"]["attack_paths"]),
             str(last_later["labelled_again"]["attack_paths"]),
         )
         assert _stated(
-            r"What moved is the certainty of the attack paths: (\d+) of the (\d+) were definite "
-            r"in the second scan, (\d+) at `\w+` and (\d+) at `\w+`\."
+            r"What moved in the counts is the certainty of the attack paths: "
+            r"(\d+) of the (\d+) were definite in the second scan, "
+            r"(\d+) at `\w+` and (\d+) at `\w+`\."
         ) == (
             str(second["definite_attack_paths"]),
             str(second["families"]["attack_paths"]["findings"]),
