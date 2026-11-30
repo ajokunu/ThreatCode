@@ -1,4 +1,10 @@
-"""Tests for threatcode.parsers.loading: CloudFormation tags and the plain-tree copy."""
+"""Tests for the YAML loader's input guards and for threatcode.parsers.loading.
+
+The YAML loader is ``threatcode.parsers._yaml``: merge keys resolved under a budget, text
+keys, ``!!set`` as a sorted list, a limit on the length of an integer and on a ``%TAG``
+prefix, and no surrogate code points. ``threatcode.parsers.loading`` keeps the plain-tree
+copy, its node budget and depth cap, and the decoding of JSON text inside the input.
+"""
 
 from __future__ import annotations
 
@@ -17,59 +23,20 @@ from packaging.version import Version
 
 from threatcode.config import load_config
 from threatcode.engine.rules.loader import load_rules_from_file
-from threatcode.exceptions import (
-    ConfigError,
-    MalformedInputError,
-    ParseError,
-    RuleLoadError,
-    ThreatCodeError,
-    UnsupportedFormatError,
-)
-from threatcode.parsers.loading import (
-    CFN_TAGS,
-    MAX_INPUT_DEPTH,
+from threatcode.exceptions import ConfigError, ParseError, RuleLoadError, ThreatCodeError
+from threatcode.parsers._yaml import (
     MAX_INTEGER_LENGTH,
     MAX_TAG_PREFIX_LENGTH,
-    MIN_NODE_BUDGET,
-    CloudFormationLoader,
+    CfnSafeLoader,
     MergeBudgetLoader,
-    load_yaml,
     load_yaml_documents,
+)
+from threatcode.parsers.loading import (
+    MAX_INPUT_DEPTH,
+    MIN_NODE_BUDGET,
     node_budget,
-    safe_load_yaml,
     to_plain_tree,
 )
-
-# The accepted tags, written out so that a change to the allowlist shows up here: the
-# intrinsic functions with a short form, and the rule-specific ones of the Rules section
-EXPECTED_TAGS = {
-    "!Ref": "Ref",
-    "!Condition": "Condition",
-    "!GetAtt": "Fn::GetAtt",
-    "!Sub": "Fn::Sub",
-    "!Join": "Fn::Join",
-    "!Select": "Fn::Select",
-    "!Split": "Fn::Split",
-    "!If": "Fn::If",
-    "!Equals": "Fn::Equals",
-    "!And": "Fn::And",
-    "!Or": "Fn::Or",
-    "!Not": "Fn::Not",
-    "!FindInMap": "Fn::FindInMap",
-    "!ImportValue": "Fn::ImportValue",
-    "!GetAZs": "Fn::GetAZs",
-    "!Base64": "Fn::Base64",
-    "!Cidr": "Fn::Cidr",
-    "!Transform": "Fn::Transform",
-    "!Length": "Fn::Length",
-    "!ToJsonString": "Fn::ToJsonString",
-    "!Contains": "Fn::Contains",
-    "!EachMemberEquals": "Fn::EachMemberEquals",
-    "!EachMemberIn": "Fn::EachMemberIn",
-    "!RefAll": "Fn::RefAll",
-    "!ValueOf": "Fn::ValueOf",
-    "!ValueOfAll": "Fn::ValueOfAll",
-}
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -83,10 +50,22 @@ AMPLE = 10_000_000
 
 
 def _load(text: str) -> Any:
-    """Load one YAML document the way detect_and_parse does."""
+    """Load one YAML document the way detect_and_parse does, as a plain tree."""
     docs = load_yaml_documents(text)
     assert len(docs) == 1
     return to_plain_tree(docs[0], max_nodes=node_budget(len(text)))
+
+
+def _load_with_budget(text: str, max_merged_pairs: int) -> list[Any]:
+    """Load every document with a merge budget of ``max_merged_pairs`` pairs."""
+    loader = CfnSafeLoader(text, max_merged_pairs=max_merged_pairs)
+    try:
+        documents: list[Any] = []
+        while loader.check_node():
+            documents.append(loader.construct_document(loader.get_node()))
+        return documents
+    finally:
+        loader.dispose()
 
 
 # Every bomb in this file is sized so that walking all of it costs a fraction of a
@@ -152,155 +131,6 @@ def _depth_of(value: Any) -> int:
         depth += 1
         value = value[0] if value else None
     return depth
-
-
-class TestCloudFormationTags:
-    def test_allowlist_is_exactly_the_documented_tags(self) -> None:
-        assert dict(CFN_TAGS) == EXPECTED_TAGS
-
-    @pytest.mark.parametrize(("tag", "key"), sorted(EXPECTED_TAGS.items()))
-    def test_scalar_form(self, tag: str, key: str) -> None:
-        # GetAtt has its own scalar form, tested below
-        expected: Any = ["Bucket", "Arn"] if tag == "!GetAtt" else "Bucket.Arn"
-        assert _load(f"Value: {tag} Bucket.Arn\n") == {"Value": {key: expected}}
-
-    @pytest.mark.parametrize(("tag", "key"), sorted(EXPECTED_TAGS.items()))
-    def test_sequence_form(self, tag: str, key: str) -> None:
-        flow = _load(f"Value: {tag} [first, 2, true]\n")
-        block = _load(f"Value: {tag}\n  - first\n  - 2\n  - true\n")
-        assert flow == block == {"Value": {key: ["first", 2, True]}}
-
-    @pytest.mark.parametrize(("tag", "key"), sorted(EXPECTED_TAGS.items()))
-    def test_mapping_form(self, tag: str, key: str) -> None:
-        flow = _load(f"Value: {tag} {{Name: x, Count: 2}}\n")
-        block = _load(f"Value: {tag}\n  Name: x\n  Count: 2\n")
-        assert flow == block == {"Value": {key: {"Name": "x", "Count": 2}}}
-
-    def test_get_att_dotted_string_becomes_the_list_form(self) -> None:
-        assert _load("V: !GetAtt Bucket.Arn\n") == {"V": {"Fn::GetAtt": ["Bucket", "Arn"]}}
-
-    def test_get_att_splits_on_the_first_dot_only(self) -> None:
-        loaded = _load("V: !GetAtt Database.Endpoint.Address\n")
-        assert loaded == {"V": {"Fn::GetAtt": ["Database", "Endpoint.Address"]}}
-
-    def test_get_att_list_form_is_kept(self) -> None:
-        assert _load("V: !GetAtt [Bucket, Arn]\n") == {"V": {"Fn::GetAtt": ["Bucket", "Arn"]}}
-
-    def test_get_att_without_a_dot_is_left_alone(self) -> None:
-        assert _load("V: !GetAtt Bucket\n") == {"V": {"Fn::GetAtt": "Bucket"}}
-
-    def test_tagged_scalar_is_text_even_when_it_looks_like_a_number(self) -> None:
-        assert _load("V: !Ref 123\n") == {"V": {"Ref": "123"}}
-
-    def test_empty_scalar(self) -> None:
-        assert _load('V: !GetAZs ""\n') == {"V": {"Fn::GetAZs": ""}}
-        assert _load("V: !GetAZs\n") == {"V": {"Fn::GetAZs": ""}}
-
-    def test_nested_tags(self) -> None:
-        text = (
-            'Arn: !Join ["", [!GetAtt Bucket.Arn, "/*"]]\n'
-            "Url: !Sub\n"
-            '  - "https://${Domain}/in"\n'
-            "  - Domain: !GetAtt Bucket.DomainName\n"
-            "Zone: !Select [0, !GetAZs {Ref: Region}]\n"
-        )
-        assert _load(text) == {
-            "Arn": {"Fn::Join": ["", [{"Fn::GetAtt": ["Bucket", "Arn"]}, "/*"]]},
-            "Url": {
-                "Fn::Sub": [
-                    "https://${Domain}/in",
-                    {"Domain": {"Fn::GetAtt": ["Bucket", "DomainName"]}},
-                ]
-            },
-            "Zone": {"Fn::Select": [0, {"Fn::GetAZs": {"Ref": "Region"}}]},
-        }
-
-    def test_two_short_forms_in_a_row_are_invalid_yaml(self) -> None:
-        # CloudFormation documents this limit: a node can carry one tag only
-        with pytest.raises(UnsupportedFormatError, match="Invalid YAML"):
-            load_yaml_documents("V: !GetAZs !Ref Region\n")
-
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "V: !Frobnicate x\n",
-            "V: !ref x\n",  # tags are case-sensitive
-            "V: !Fn::GetAtt [a, b]\n",  # the long-form name is not a tag
-            "V: !GetParam [a, b, c]\n",  # an intrinsic with no short form
-            "V: !!python/object/apply:os.system ['true']\n",
-            "V: !!python/name:os.system\n",
-        ],
-    )
-    def test_unknown_tag_is_rejected(self, text: str) -> None:
-        with pytest.raises(UnsupportedFormatError, match="Invalid YAML: unsupported YAML tag"):
-            load_yaml_documents(text)
-
-    def test_unknown_tag_error_names_the_tag_and_its_position(self) -> None:
-        with pytest.raises(UnsupportedFormatError) as excinfo:
-            load_yaml_documents("Resources:\n  Bucket:\n    Name: !Frobnicate x\n")
-        message = str(excinfo.value)
-        assert "'!Frobnicate'" in message
-        assert "line 3, column 11" in message
-        # The message says what is accepted
-        assert "!Ref" in message and "!GetAtt" in message
-
-    def test_standard_yaml_tags_still_load(self) -> None:
-        assert _load('V: !!str 123\nN: !!int "7"\n') == {"V": "123", "N": 7}
-
-
-class TestSafeLoaderIsUntouched:
-    """Rule and config files are read with yaml.SafeLoader's tables, which reject the tags."""
-
-    def test_nothing_is_registered_on_safe_loader(self) -> None:
-        for tag in CFN_TAGS:
-            assert tag not in yaml.SafeLoader.yaml_constructors
-            assert tag in CloudFormationLoader.yaml_constructors
-        assert (
-            yaml.SafeLoader.yaml_constructors[None]
-            is yaml.constructor.SafeConstructor.construct_undefined
-        )
-        assert not yaml.SafeLoader.yaml_multi_constructors
-
-    @pytest.mark.parametrize("tag", sorted(EXPECTED_TAGS))
-    def test_safe_load_rejects_every_cloudformation_tag(self, tag: str) -> None:
-        with pytest.raises(yaml.constructor.ConstructorError):
-            yaml.safe_load(f"value: {tag} x\n")
-
-    def test_rule_loader_rejects_cloudformation_tags(self, tmp_path: Path) -> None:
-        rule_file = tmp_path / "rules.yml"
-        rule_file.write_text(
-            "rules:\n"
-            "  - id: TAGGED_RULE\n"
-            "    title: A rule that uses a CloudFormation tag\n"
-            "    description: Must not load\n"
-            "    stride_category: tampering\n"
-            "    severity: high\n"
-            "    resource_type: aws_s3_bucket\n"
-            "    condition:\n"
-            "      acl:\n"
-            "        equals: !Ref PublicAcl\n",
-            encoding="utf-8",
-        )
-        with pytest.raises(RuleLoadError, match="!Ref"):
-            load_rules_from_file(rule_file)
-
-    def test_rule_loader_still_loads_a_rule_without_tags(self, tmp_path: Path) -> None:
-        # The control for the test above: the same file without the tag loads
-        rule_file = tmp_path / "rules.yml"
-        rule_file.write_text(
-            "rules:\n"
-            "  - id: PLAIN_RULE\n"
-            "    title: A plain rule\n"
-            "    description: Loads\n"
-            "    stride_category: tampering\n"
-            "    severity: high\n"
-            "    resource_type: aws_s3_bucket\n"
-            "    condition:\n"
-            "      acl:\n"
-            "        equals: public-read\n",
-            encoding="utf-8",
-        )
-        assert [rule.id for rule in load_rules_from_file(rule_file)] == ["PLAIN_RULE"]
 
 
 class TestAliasBomb:
@@ -481,23 +311,18 @@ class TestMergeKeys:
         assert len(text) < 1000
 
         started = time.process_time()
-        with pytest.raises(ParseError, match="merge keys are resolved.*alias bombs") as excinfo:
-            load_yaml_documents(text)
+        with pytest.raises(ParseError, match="merge keys copy more than.*merge bombs") as excinfo:
+            load_yaml_documents(text, source="bomb.yml")
         cpu_seconds = time.process_time() - started
 
         assert isinstance(excinfo.value, ThreatCodeError)
-        # Not "this is no format ThreatCode reads": the input was refused
-        assert not isinstance(excinfo.value, UnsupportedFormatError)
         assert f"{MIN_NODE_BUDGET:,}" in str(excinfo.value)
+        assert str(excinfo.value).startswith("Invalid YAML in bomb.yml, line ")
         assert cpu_seconds < 1.0
 
-    def test_merge_bomb_is_rejected_by_the_one_call_load(self) -> None:
-        with pytest.raises(ParseError, match="merge keys are resolved"):
-            load_yaml(_merge_bomb())
-
     def test_loader_used_directly_has_the_budget_too(self) -> None:
-        with pytest.raises(ParseError, match="merge keys are resolved"):
-            yaml.load(_merge_bomb(), Loader=CloudFormationLoader)
+        with pytest.raises(yaml.YAMLError, match="merge keys copy more than"):
+            yaml.load(_merge_bomb(), Loader=CfnSafeLoader)
 
     def test_every_merged_pair_counts(self) -> None:
         levels = 8
@@ -505,25 +330,33 @@ class TestMergeKeys:
         pairs = _merged_pairs(levels)
         assert pairs == 510
 
-        loaded = load_yaml_documents(text, max_nodes=pairs)
+        loaded = _load_with_budget(text, pairs)
         assert loaded == [{f"m{level}": {"k": "v"} for level in range(levels + 1)}]
-        with pytest.raises(ParseError, match="more than 509 values"):
-            load_yaml_documents(text, max_nodes=pairs - 1)
+        with pytest.raises(yaml.YAMLError, match="more than 509 key-value pairs"):
+            _load_with_budget(text, pairs - 1)
 
     def test_same_alias_many_times_in_one_merge_counts_each_time(self) -> None:
         block = ", ".join(f"k{i}: {i}" for i in range(100))
         text = f"base: &b {{{block}}}\nwide: {{<<: [{', '.join(['*b'] * 50)}]}}\n"
-        wide = load_yaml_documents(text, max_nodes=5000)[0]["wide"]
+        wide = _load_with_budget(text, 5000)[0]["wide"]
         assert wide == {f"k{i}": i for i in range(100)}
-        with pytest.raises(ParseError, match="more than 4,999 values"):
-            load_yaml_documents(text, max_nodes=4999)
+        with pytest.raises(yaml.YAMLError, match="more than 4,999 key-value pairs"):
+            _load_with_budget(text, 4999)
 
     def test_budget_covers_every_document_of_the_stream(self) -> None:
         document = "base: &b {a: 1, b: 2, c: 3}\nuse: {<<: *b}\n"
         text = "---\n".join([document] * 4)  # 4 documents, 3 merged pairs each
-        assert len(load_yaml_documents(text, max_nodes=12)) == 4
-        with pytest.raises(ParseError, match="more than 11 values"):
-            load_yaml_documents(text, max_nodes=11)
+        assert len(_load_with_budget(text, 12)) == 4
+        with pytest.raises(yaml.YAMLError, match="more than 11 key-value pairs"):
+            _load_with_budget(text, 11)
+
+    def test_the_budget_is_the_node_budget_for_the_length_of_the_text(self) -> None:
+        text = _merge_bomb(MERGE_BOMB_LEVELS)
+        loader = CfnSafeLoader(text)
+        try:
+            assert loader._max_merged_pairs == node_budget(len(text)) == MIN_NODE_BUDGET
+        finally:
+            loader.dispose()
 
     def test_honest_merge_reuse_is_accepted(self) -> None:
         # The docker-compose idiom: many services that each merge one block of defaults
@@ -532,6 +365,17 @@ class TestMergeKeys:
         loaded = _load(text)
         assert len(loaded) == 301
         assert loaded["s299"] == loaded["defaults"]
+
+    def test_the_merge_loader_alone_builds_what_safe_load_builds(self) -> None:
+        """``MergeBudgetLoader`` changes only merges: the input guards are not on it."""
+        text = "day: 2012-10-17\n1: [x, {y: 1.5}]\ns: !!set {a}\nn: ~\n"
+        assert yaml.load(text, Loader=MergeBudgetLoader) == yaml.safe_load(text)
+        with pytest.raises(yaml.constructor.ConstructorError, match="!Ref"):
+            yaml.load("v: !Ref x\n", Loader=MergeBudgetLoader)
+        merged = "z: {<<: [{mode: strict}, {mode: lax}]}\n"
+        assert yaml.load(merged, Loader=MergeBudgetLoader) == {"z": {"mode": "strict"}}
+        with pytest.raises(yaml.YAMLError, match="merge keys copy more than"):
+            yaml.load(_merge_bomb(), Loader=MergeBudgetLoader)
 
     def test_every_merge_document_has_a_written_out_result(self) -> None:
         assert sorted(MERGE_RESULTS) == sorted(MERGE_DOCUMENTS)
@@ -543,7 +387,6 @@ class TestMergeKeys:
         assert load_yaml_documents(text) == [expected]
         # Key order is part of the result: it decides the order of everything downstream
         assert _key_orders(load_yaml_documents(text)[0]) == _key_orders(expected)
-        assert load_yaml(text) == [expected]
 
     @pytest.mark.skipif(
         Version(yaml.__version__) > LAST_PYYAML_WITH_SPECIFIED_MERGES,
@@ -564,18 +407,15 @@ class TestMergeKeys:
 
         monkeypatch.setattr(yaml.constructor.SafeConstructor, "flatten_mapping", refuse)
         for name, text in MERGE_DOCUMENTS.items():
-            assert load_yaml(text) == [MERGE_RESULTS[name]], name
-            assert safe_load_yaml(text) == MERGE_RESULTS[name], name
-        assert load_yaml("s: !!set {b, a}\n") == [{"s": ["a", "b"]}]
-        assert safe_load_yaml("s: !!set {b, a}\n") == {"s": {"a", "b"}}
+            assert load_yaml_documents(text) == [MERGE_RESULTS[name]], name
+        assert load_yaml_documents("s: !!set {b, a}\n") == [{"s": ["a", "b"]}]
 
     def test_first_listed_mapping_wins_whatever_the_length_of_the_key(self) -> None:
         # The case PyYAML 6.0.4 gets wrong: it gives "lax", the value of the mapping
         # listed last, for this key and "strict" for a key of one character
         for key in ("m", "mode"):
             text = f"z: {{<<: [{{{key}: strict}}, {{{key}: lax}}]}}\n"
-            assert load_yaml(text) == [{"z": {key: "strict"}}]
-            assert safe_load_yaml(text) == {"z": {key: "strict"}}
+            assert load_yaml_documents(text) == [{"z": {key: "strict"}}]
 
     @pytest.mark.parametrize(
         ("text", "found"),
@@ -594,7 +434,7 @@ class TestMergeKeys:
     ) -> None:
         with pytest.raises(yaml.constructor.ConstructorError):
             yaml.safe_load(text)
-        with pytest.raises(MalformedInputError, match=f"(?s)Invalid YAML: .*{found}"):
+        with pytest.raises(ParseError, match=f"Invalid YAML in <input>, line 1: {found}"):
             load_yaml_documents(text)
 
     def test_mapping_that_merges_its_parent_is_rejected_as_a_cycle(self) -> None:
@@ -612,96 +452,22 @@ def _key_orders(value: Any) -> Any:
     return None
 
 
-class TestSafeLoadYaml:
-    """How rule files and the configuration file are read: ``yaml.safe_load``, merges aside."""
-
-    def test_builds_what_safe_load_builds(self) -> None:
-        text = "day: 2012-10-17\n1: [x, {y: 1.5}]\ns: !!set {a}\nb: !!binary aGk=\nn: ~\n"
-        loaded = safe_load_yaml(text)
-        assert loaded == yaml.safe_load(text)
-        # The types PyYAML gives, not those of the plain tree
-        assert [type(value).__name__ for value in loaded.values()] == [
-            "date",
-            "list",
-            "set",
-            "bytes",
-            "NoneType",
-        ]
-        assert 1 in loaded
-
-    def test_text_without_a_document_is_none(self) -> None:
-        assert safe_load_yaml("") is None
-        assert safe_load_yaml("# only a comment\n") is None
-
-    def test_a_second_document_is_refused_as_safe_load_refuses_it(self) -> None:
-        with pytest.raises(yaml.composer.ComposerError, match="expected a single document"):
-            safe_load_yaml("a: 1\n---\nb: 2\n")
-
-    @pytest.mark.parametrize("tag", sorted(EXPECTED_TAGS))
-    def test_cloudformation_tags_are_refused(self, tag: str) -> None:
-        with pytest.raises(yaml.constructor.ConstructorError, match=tag):
-            safe_load_yaml(f"value: {tag} x\n")
-
-    def test_nothing_is_registered_on_the_merge_budget_loader(self) -> None:
-        assert MergeBudgetLoader.yaml_constructors is yaml.SafeLoader.yaml_constructors
-        assert issubclass(CloudFormationLoader, MergeBudgetLoader)
-
-    def test_merge_bomb_is_refused(self) -> None:
-        started = time.process_time()
-        with pytest.raises(ParseError, match="merge keys are resolved.*alias bombs"):
-            safe_load_yaml(_merge_bomb())
-        assert time.process_time() - started < 1.0
-
-    def test_errors_name_the_source(self) -> None:
-        with pytest.raises(yaml.YAMLError, match="rules.yml"):
-            safe_load_yaml("a: [\n", source_name="rules.yml")
-
-
-_RULE_BODY = (
-    "    description: A rule\n"
-    "    resource_type: aws_s3_bucket\n"
-    "    condition:\n"
-    "      acl:\n"
-    "        equals: public-read\n"
-)
-
-
 class TestRuleAndConfigFiles:
-    """Merge keys in a rule file or the configuration file: one meaning, and a budget.
+    """Merge keys in the configuration file and in rule files.
 
-    Both files were read by ``yaml.safe_load``, whose merges PyYAML 6.0.4 changed and
-    PyYAML up to 6.0.3 expands without a limit.
+    The configuration file is read by ``yaml.safe_load``, whose merges PyYAML 6.0.4 changed
+    and PyYAML up to 6.0.3 expands without a limit: a ``.threatcode.yml`` of 673 bytes in a
+    scanned directory took 8 seconds and 600 MB on PyYAML 6.0.1. Rule files refuse merge
+    keys outright, so a merge bomb in one costs nothing.
     """
 
-    def test_rule_file_merge_means_the_same_on_every_pyyaml(self, tmp_path: Path) -> None:
-        rule_file = tmp_path / "rules.yml"
-        rule_file.write_text(
-            "strict: &strict {severity: high, stride_category: tampering}\n"
-            "lax: &lax {severity: low, title: From the second block}\n"
-            "rules:\n"
-            "  - <<: [*strict, *lax]\n"
-            "    id: MERGED_RULE\n" + _RULE_BODY,
-            encoding="utf-8",
-        )
-        (rule,) = load_rules_from_file(rule_file)
-        # The first mapping listed wins; what only the second one has is still merged
-        assert (rule.severity, rule.title) == ("high", "From the second block")
-
-    def test_rule_file_merge_bomb_is_refused(self, tmp_path: Path) -> None:
+    def test_rule_file_merge_bomb_is_refused_at_once(self, tmp_path: Path) -> None:
         rule_file = tmp_path / "rules.yml"
         rule_file.write_text(_merge_bomb() + "rules: []\n", encoding="utf-8")
         started = time.process_time()
-        with pytest.raises(RuleLoadError, match="merge keys are resolved.*alias bombs"):
+        with pytest.raises(RuleLoadError, match="tag:yaml.org,2002:merge"):
             load_rules_from_file(rule_file)
         assert time.process_time() - started < 1.0
-
-    def test_rule_file_errors_name_the_file_not_a_placeholder(self, tmp_path: Path) -> None:
-        rule_file = tmp_path / "rules.yml"
-        rule_file.write_text("rules: [\n", encoding="utf-8")
-        with pytest.raises(RuleLoadError) as excinfo:
-            load_rules_from_file(rule_file)
-        assert "<unicode string>" not in str(excinfo.value)
-        assert str(rule_file) in str(excinfo.value)
 
     def test_config_file_merge_means_the_same_on_every_pyyaml(self, tmp_path: Path) -> None:
         config_file = tmp_path / "config.yml"
@@ -710,25 +476,23 @@ class TestRuleAndConfigFiles:
             encoding="utf-8",
         )
         config = load_config(config_file)
+        # The first mapping listed wins; what only the second one has is still merged
         assert (config.llm.max_tokens, config.llm.temperature) == (1000, 0.5)
 
     def test_config_file_merge_bomb_is_refused(self, tmp_path: Path) -> None:
         config_file = tmp_path / "config.yml"
         config_file.write_text(_merge_bomb() + "no_llm: true\n", encoding="utf-8")
-        with pytest.raises(ConfigError, match="merge keys are resolved.*alias bombs"):
+        with pytest.raises(ConfigError, match="merge keys copy more than"):
             load_config(config_file)
 
-    def test_discovered_config_file_merge_bomb_is_refused(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_discovered_config_file_merge_bomb_is_refused(self, tmp_path: Path) -> None:
         # The file a scanned checkout can bring along, read without being asked for
         (tmp_path / ".threatcode.yml").write_text(
             _merge_bomb() + "no_llm: true\n", encoding="utf-8"
         )
-        monkeypatch.chdir(tmp_path)
         started = time.process_time()
-        with pytest.raises(ConfigError, match="merge keys are resolved.*alias bombs"):
-            load_config(None)
+        with pytest.raises(ConfigError, match="merge keys copy more than"):
+            load_config(None, search_dirs=[tmp_path])
         assert time.process_time() - started < 1.0
 
 
@@ -769,88 +533,6 @@ class TestSupportedPyYamlReleases:
             if requirement.name.lower() == "pyyaml"
         )
         assert allowed.specifier.contains(yaml.__version__)
-
-
-class TestLoadYaml:
-    """load_yaml is the load and the plain-tree copy in one call."""
-
-    def test_returns_every_document_as_a_plain_tree(self) -> None:
-        loaded = load_yaml("a: &a [1, 2012-10-17]\nb: *a\n---\n---\nc: !Ref X\n")
-        assert loaded == [
-            {"a": [1, "2012-10-17"], "b": [1, "2012-10-17"]},
-            {"c": {"Ref": "X"}},
-        ]
-        assert loaded[0]["a"] is not loaded[0]["b"]
-
-    def test_empty_stream(self) -> None:
-        assert load_yaml("") == []
-        assert load_yaml("# only a comment\n") == []
-
-    def test_alias_bomb_is_rejected(self) -> None:
-        with pytest.raises(ParseError, match="aliases are followed.*alias bombs"):
-            load_yaml(_billion_laughs())
-
-    def test_budget_is_shared_by_the_documents(self) -> None:
-        # Each document alone is well inside the floor of the budget; together they are not
-        block = "x: &x [" + ", ".join(["v"] * 100) + "]\n"
-        document = block + "".join(f"k{i}: *x\n" for i in range(150))  # about 15,000 values
-        assert len(load_yaml("---\n".join([document] * 6))) == 6
-        with pytest.raises(ParseError, match="alias bombs"):
-            load_yaml("---\n".join([document] * 8))
-
-    def test_each_document_may_be_as_deep_as_one_alone(self) -> None:
-        at_cap = "[" * MAX_INPUT_DEPTH + "]" * MAX_INPUT_DEPTH
-        assert len(load_yaml(f"--- {at_cap}\n--- {at_cap}\n")) == 2
-        with pytest.raises(ParseError, match=f"more than {MAX_INPUT_DEPTH} levels deep"):
-            load_yaml(f"--- {at_cap}\n--- [{at_cap}]\n")
-
-    def test_self_reference_is_rejected(self) -> None:
-        with pytest.raises(ParseError, match="contains itself"):
-            load_yaml("a: &a [*a]\n")
-
-
-class TestSourceNames:
-    """An error says which file it is about, not PyYAML's "<unicode string>"."""
-
-    @pytest.mark.parametrize(
-        ("text", "position"),
-        [
-            # An unknown tag: found when the value is constructed
-            ("Resources:\n  Bucket:\n    Name: !Frobnicate x\n", "line 3, column 11"),
-            # A tab where YAML wants spaces: found by the scanner
-            ("Resources:\n\tBucket: 1\n", "line 2, column 1"),
-            # An unclosed bracket: found by the parser
-            ("key: [unclosed\n", "line 2, column 1"),
-            # A merge of something that is not a mapping: found by the loader's own code
-            ("a:\n  b: {<<: 5}\n", "line 2, column 11"),
-        ],
-        ids=["tag", "tab", "syntax", "merge"],
-    )
-    def test_error_names_the_source(self, text: str, position: str) -> None:
-        with pytest.raises(MalformedInputError) as excinfo:
-            load_yaml(text, source_name="template.yml")
-        message = str(excinfo.value)
-        assert f'in "template.yml", {position}' in message
-        assert "<unicode string>" not in message
-
-    def test_character_yaml_does_not_allow_names_the_source(self) -> None:
-        # The reader refuses the text before the loader exists
-        with pytest.raises(MalformedInputError) as excinfo:
-            load_yaml("key: \x07bell\n", source_name="template.yml")
-        message = str(excinfo.value)
-        assert 'in "template.yml", position 5' in message
-        assert "<unicode string>" not in message
-
-    def test_without_a_name_the_error_still_gives_the_position(self) -> None:
-        with pytest.raises(MalformedInputError, match="line 1, column 4"):
-            load_yaml("V: !Frobnicate x\n")
-
-    def test_invalid_yaml_is_still_an_unsupported_format_error(self) -> None:
-        # What callers caught before MalformedInputError existed keeps working
-        with pytest.raises(UnsupportedFormatError, match="Invalid YAML") as excinfo:
-            load_yaml("key: [unclosed\n")
-        assert isinstance(excinfo.value, MalformedInputError)
-        assert excinfo.value.looks_like is None
 
 
 class TestNodeBudget:
@@ -922,7 +604,7 @@ class TestCycles:
         assert isinstance(excinfo.value, ThreatCodeError)
 
     def test_self_reference_through_a_tag_is_rejected_at_load(self) -> None:
-        with pytest.raises(UnsupportedFormatError, match="recursive"):
+        with pytest.raises(ParseError, match="recursive"):
             load_yaml_documents("a: &a !Join [*a]\n")
 
     def test_cycle_is_found_by_identity_not_equality(self) -> None:
@@ -960,31 +642,27 @@ class TestDepth:
         assert _depth_of(copied) == depth
 
     def test_yaml_too_deep_to_load_is_a_parse_error(self) -> None:
-        with pytest.raises(ParseError, match="nested too deeply"):
+        with pytest.raises(ParseError, match="flow collections nest deeper than 256 levels"):
             load_yaml_documents("[" * 1000 + "]" * 1000)
 
 
 class TestPlainValues:
-    def test_date_becomes_iso_text(self) -> None:
+    def test_date_is_the_text_that_was_written(self) -> None:
         assert _load("Version: 2012-10-17\n") == {"Version": "2012-10-17"}
 
     def test_quoted_date_is_unchanged(self) -> None:
         assert _load('Version: "2012-10-17"\n') == {"Version": "2012-10-17"}
 
-    def test_timestamp_becomes_iso_text(self) -> None:
+    def test_timestamp_is_the_text_that_was_written(self) -> None:
         loaded = _load("naive: 2001-12-14 21:59:43\nzoned: 2001-12-14T21:59:43.5-05:00\n")
-        assert loaded == {
-            "naive": "2001-12-14T21:59:43",
-            "zoned": "2001-12-14T21:59:43.500000-05:00",
-        }
+        assert loaded == {"naive": "2001-12-14 21:59:43", "zoned": "2001-12-14T21:59:43.5-05:00"}
 
     def test_date_inside_lists_and_as_a_key(self) -> None:
         loaded = _load("days: [2024-01-31, 2024-02-01]\n2024-03-01: x\n")
         assert loaded == {"days": ["2024-01-31", "2024-02-01"], "2024-03-01": "x"}
 
-    def test_invalid_date_is_invalid_yaml_not_a_crash(self) -> None:
-        with pytest.raises(UnsupportedFormatError, match="Invalid YAML"):
-            load_yaml_documents("Version: 2012-13-45\n")
+    def test_invalid_date_is_text_not_a_crash(self) -> None:
+        assert load_yaml_documents("Version: 2012-13-45\n") == [{"Version": "2012-13-45"}]
 
     def test_integers_are_left_as_they_are(self) -> None:
         loaded = _load("Port: 443\nMode: 0755\nBig: 123456789012345678901234567890\n")
@@ -1089,6 +767,7 @@ MAP_TAG = "tag:yaml.org,2002:map"
 SET_TAG = "tag:yaml.org,2002:set"
 INT_TAG = "tag:yaml.org,2002:int"
 NULL_TAG = "tag:yaml.org,2002:null"
+STR_TAG = "tag:yaml.org,2002:str"
 
 
 def least_cpu_seconds(run: Callable[[], object], repeats: int = 3) -> float:
@@ -1154,7 +833,7 @@ def _integer_keyed_node(tag: str, keys: list[int]) -> yaml.MappingNode:
 
 def _construct(node: yaml.Node) -> Any:
     """What the loader builds for a node."""
-    loader = CloudFormationLoader("")
+    loader = CfnSafeLoader("")
     try:
         return loader.construct_document(node)
     finally:
@@ -1249,11 +928,13 @@ class TestMappingKeysAreText:
 
     @pytest.mark.parametrize("key", ["[1, 2]", "{a: 1}", "!Ref x"], ids=["list", "map", "tag"])
     def test_key_that_is_a_container_is_invalid_yaml(self, key: str) -> None:
-        with pytest.raises(MalformedInputError, match="(?s)Invalid YAML: .*found unhashable key"):
+        with pytest.raises(
+            ParseError, match="Invalid YAML in <input>, line 1: found unhashable key"
+        ):
             load_yaml_documents(f"? {key}\n: value\n")
 
     def test_map_tag_on_something_else_is_invalid_yaml(self) -> None:
-        with pytest.raises(MalformedInputError, match="expected a mapping node, but found scalar"):
+        with pytest.raises(ParseError, match="expected a mapping node, but found a scalar"):
             load_yaml_documents("a: !!map text\n")
 
     def test_keys_with_one_hash_value_all_load(self) -> None:
@@ -1271,20 +952,22 @@ class TestSets:
 
     def test_members_keep_their_types_and_the_order_of_the_plain_tree(self) -> None:
         text = "s: !!set {b, 30, a, 4, 2.5, 2024-01-31, true, null}\n"
-        # What the copy makes of the set that PyYAML builds
-        expected = to_plain_tree(yaml.safe_load(text), max_nodes=AMPLE)
-        assert expected == {"s": [None, True, "2024-01-31", 2.5, 30, 4, "a", "b"]}
+        # Sorted by type name, then by text; a date is the text that was written
+        expected = {"s": [None, True, 2.5, 30, 4, "2024-01-31", "a", "b"]}
         assert _load(text) == expected
         assert [type(member) for member in _load(text)["s"]] == [
             type(None),
             bool,
-            str,
             float,
             int,
             int,
             str,
             str,
+            str,
         ]
+        # The members PyYAML's set holds, in the order the plain tree gives a set
+        members = to_plain_tree(yaml.safe_load(text), max_nodes=AMPLE)["s"]
+        assert sorted(map(str, members)) == sorted(map(str, expected["s"]))
 
     def test_repeated_member_is_listed_once(self) -> None:
         assert _load("s: !!set {a, b, a, 1, 1}\n") == {"s": [1, "a", "b"]}
@@ -1294,18 +977,19 @@ class TestSets:
         assert _load("base: &b {x: 1}\ns: !!set {<<: *b, y: }\n")["s"] == ["x", "y"]
 
     def test_member_that_is_a_container_is_invalid_yaml(self) -> None:
-        with pytest.raises(MalformedInputError, match="(?s)Invalid YAML: .*found unhashable key"):
+        with pytest.raises(
+            ParseError, match="Invalid YAML in <input>, line 2: found unhashable key"
+        ):
             load_yaml_documents("s: !!set\n  ? [1, 2]\n")
 
     def test_set_tag_on_a_sequence_is_invalid_yaml(self) -> None:
-        with pytest.raises(
-            MalformedInputError, match="expected a mapping node, but found sequence"
-        ):
+        with pytest.raises(ParseError, match="expected a mapping node, but found a sequence"):
             load_yaml_documents("s: !!set [a, b]\n")
 
-    def test_unknown_tag_on_the_value_of_a_member_is_still_rejected(self) -> None:
-        with pytest.raises(MalformedInputError, match="unsupported YAML tag"):
-            load_yaml_documents("s: !!set {a: !Frobnicate x}\n")
+    def test_the_value_of_a_member_is_built(self) -> None:
+        """It is dropped, but what is wrong with it is still an error."""
+        with pytest.raises(ParseError, match="an integer written with"):
+            load_yaml_documents("s: !!set {a: " + "1" * (MAX_INTEGER_LENGTH + 1) + "}\n")
 
     def test_members_with_one_hash_value_all_load(self) -> None:
         keys = _one_hash_value(500)
@@ -1402,14 +1086,13 @@ class TestIntegers:
     )
     def test_integer_past_the_limit_is_refused(self, text: str) -> None:
         assert len(text) == MAX_INTEGER_LENGTH + 1
-        with pytest.raises(MalformedInputError) as excinfo:
-            load_yaml_documents(f"a: 1\nk: {text}\n", source_name="stack.yml")
-        message = str(excinfo.value)
-        assert message.startswith(
-            f"Invalid YAML: an integer written with {MAX_INTEGER_LENGTH + 1:,} characters; "
-            f"the loader accepts integers of up to {MAX_INTEGER_LENGTH:,} characters"
+        with pytest.raises(ParseError) as excinfo:
+            load_yaml_documents(f"a: 1\nk: {text}\n", source="stack.yml")
+        assert str(excinfo.value) == (
+            f"Invalid YAML in stack.yml, line 2: an integer written with "
+            f"{MAX_INTEGER_LENGTH + 1:,} characters; the loader accepts integers of up to "
+            f"{MAX_INTEGER_LENGTH:,} characters"
         )
-        assert 'in "stack.yml", line 2, column 4' in message
 
     @pytest.mark.parametrize(
         "document",
@@ -1417,8 +1100,8 @@ class TestIntegers:
         ids=["in_a_list", "as_a_key", "tagged", "tagged_and_quoted", "in_a_set"],
     )
     def test_integer_past_the_limit_is_refused_wherever_it_is(self, document: str) -> None:
-        with pytest.raises(MalformedInputError, match="an integer written with"):
-            load_yaml(document.format(_base_60(MAX_INTEGER_LENGTH)))
+        with pytest.raises(ParseError, match="an integer written with"):
+            load_yaml_documents(document.format(_base_60(MAX_INTEGER_LENGTH)))
 
     def test_long_text_that_is_no_integer_is_not_limited(self) -> None:
         digits = "9" * (MAX_INTEGER_LENGTH * 3)
@@ -1427,14 +1110,9 @@ class TestIntegers:
         assert loaded == {"quoted": digits, "word": colons + "x", "tagged": digits}
         assert _load(f"k: 1.{digits}\n") == {"k": float(f"1.{digits}")}
 
-    def test_base_60_number_too_large_for_a_float_is_invalid_yaml(self) -> None:
-        """PyYAML lets an OverflowError through for it."""
-        text = "k: " + _base_60(200) + ".5\n"
-        with pytest.raises(OverflowError):
-            yaml.safe_load(text)
-        with pytest.raises(MalformedInputError, match="Invalid YAML: int too large"):
-            load_yaml_documents(text)
-        # One that fits loads as PyYAML loads it
+    def test_base_60_number_that_fits_a_float_loads_as_pyyaml_loads_it(self) -> None:
+        """One too large for a float raises PyYAML's OverflowError; ``threatcode scan``
+        reports it as an input error (test_input_hardening.py)."""
         fits = "k: " + _base_60(100) + ".5\n"
         assert _load(fits) == yaml.safe_load(fits)
 
@@ -1462,10 +1140,10 @@ class TestTagDirectives:
         prefix = "tag:example.com,2000:".ljust(MAX_TAG_PREFIX_LENGTH, "a")
         assert _load(f"%TAG !e! {prefix}\n---\na: 1\n") == {"a": 1}
 
-    def test_no_tag_the_loader_accepts_is_longer_than_the_limit(self) -> None:
-        """So a prefix past the limit could only have made tags that are refused anyway."""
-        accepted = [tag for tag in CloudFormationLoader.yaml_constructors if tag is not None]
-        assert set(CFN_TAGS) < set(accepted)
+    def test_no_standard_tag_the_loader_accepts_is_longer_than_the_limit(self) -> None:
+        """So a long prefix can only make a tag that is refused, or a local one: the name
+        of a CloudFormation function, none of which comes near the limit."""
+        accepted = [tag for tag in CfnSafeLoader.yaml_constructors if tag is not None]
         assert max(len(tag) for tag in accepted) == len("tag:yaml.org,2002:timestamp")
         assert max(len(tag) for tag in accepted) <= MAX_TAG_PREFIX_LENGTH
 
@@ -1473,26 +1151,35 @@ class TestTagDirectives:
     def test_prefix_past_the_limit_is_refused(self, handle: str) -> None:
         prefix = "a" * (MAX_TAG_PREFIX_LENGTH + 1)
         text = f"%YAML 1.1\n%TAG {handle} {prefix}\n---\na: 1\n"
-        with pytest.raises(MalformedInputError) as excinfo:
-            load_yaml(text, source_name="stack.yml")
-        message = " ".join(str(excinfo.value).split())
-        assert (
-            f"a %TAG prefix of {MAX_TAG_PREFIX_LENGTH + 1} characters; the loader accepts "
-            f"prefixes of up to {MAX_TAG_PREFIX_LENGTH} characters"
-        ) in message
-        assert 'while scanning a directive in "stack.yml", line 2, column 1' in message
+        with pytest.raises(ParseError) as excinfo:
+            load_yaml_documents(text, source="stack.yml")
+        assert str(excinfo.value) == (
+            f"Invalid YAML in stack.yml, line 2: a %TAG prefix of {MAX_TAG_PREFIX_LENGTH + 1} "
+            f"characters; the loader accepts prefixes of up to {MAX_TAG_PREFIX_LENGTH} characters"
+        )
 
     def test_prefix_past_the_limit_is_refused_in_a_later_document(self) -> None:
         text = "a: 1\n...\n%TAG !e! " + "a" * (MAX_TAG_PREFIX_LENGTH + 1) + "\n---\nb: 2\n"
-        with pytest.raises(MalformedInputError, match="a %TAG prefix of"):
-            load_yaml(text)
+        with pytest.raises(ParseError, match="line 3: a %TAG prefix of"):
+            load_yaml_documents(text)
 
     def test_long_tag_written_in_full_is_not_limited_by_the_prefix_limit(self) -> None:
-        """Such a tag costs what it takes to write it; it is refused as an unknown tag."""
+        """Such a tag costs what it takes to write it, once."""
         tag = "a" * (MAX_TAG_PREFIX_LENGTH * 3)
-        for text in (f"k: !<{tag}> x\n", f"k: !{tag} x\n"):
-            with pytest.raises(MalformedInputError, match="unsupported YAML tag"):
-                load_yaml(text)
+        with pytest.raises(ParseError, match="could not determine a constructor"):
+            load_yaml_documents(f"k: !<{tag}> x\n")
+        # A local tag is the short form of a CloudFormation function, whatever its name
+        assert load_yaml_documents(f"k: !{tag} x\n") == [{"k": {f"Fn::{tag}": "x"}}]
+
+    def test_a_quoted_line_that_reads_like_a_directive_counts_only_when_its_prefix_is_long(
+        self,
+    ) -> None:
+        """The only place a line can start with %TAG and not be a directive."""
+        text = 'a: "x\n%TAG !e! tag:example.com,2000:"\n'
+        assert load_yaml_documents(text) == [{"a": "x %TAG !e! tag:example.com,2000:"}]
+        long = text.replace("tag:example.com", "a" * MAX_TAG_PREFIX_LENGTH)
+        with pytest.raises(ParseError, match="a %TAG prefix of"):
+            load_yaml_documents(long)
 
     def test_long_prefix_takes_memory_in_proportion_to_the_text(self) -> None:
         """Without the limit: the tags of the larger input take 20 MB, 16 times the smaller.
@@ -1502,8 +1189,8 @@ class TestTagDirectives:
 
         def refuse(text: str) -> Callable[[], None]:
             def load() -> None:
-                with pytest.raises(MalformedInputError, match="a %TAG prefix of"):
-                    load_yaml(text)
+                with pytest.raises(ParseError, match="a %TAG prefix of"):
+                    load_yaml_documents(text)
 
             return load
 
@@ -1548,8 +1235,8 @@ class TestLoadTimeIsLinear:
             text = "k: " + _base_60(parts) + "\n"
 
             def load() -> None:
-                with pytest.raises(MalformedInputError, match="an integer written with"):
-                    load_yaml(text)
+                with pytest.raises(ParseError, match="an integer written with"):
+                    load_yaml_documents(text)
 
             return load
 
@@ -1557,7 +1244,47 @@ class TestLoadTimeIsLinear:
         small_calls = calls_made(refuse(BASE_60_PARTS))
         large_calls = calls_made(refuse(BASE_60_PARTS * SCALE))
 
-        assert small_calls > BASE_60_PARTS  # the scanner works on every part
+        # libyaml scans in C, where no call is counted; the pure Python scanner works on
+        # every part
+        assert small_calls > (0 if yaml.__with_libyaml__ else BASE_60_PARTS)
         assert large_calls < MAX_GROWTH * small_calls
         # the count is the same every time, which a time is not
         assert calls_made(refuse(BASE_60_PARTS)) == small_calls
+
+
+class TestSurrogates:
+    """Text that is not Unicode is refused, so no surrogate code point reaches a parser.
+
+    libyaml refuses the escape of one in its reader; the pure Python loader would build it
+    into the text, and the loader refuses it there. A resource address that holds one ends
+    a scan in a crash when it is hashed (test_input_hardening.py).
+    """
+
+    @pytest.mark.parametrize(
+        "escape",
+        ["\\ud800", "\\udfff", "\\udc00\\ud800", "\\ud835\\udc00", "\\U0000d800"],
+        ids=["high", "low", "reversed_pair", "pair", "long_escape"],
+    )
+    def test_an_escape_of_a_surrogate_is_refused_in_a_value_and_a_key(self, escape: str) -> None:
+        with pytest.raises(ParseError, match=r"Invalid YAML in <input>, line 1: .*Unicode"):
+            load_yaml_documents(f'k: "a{escape}"\n')
+        with pytest.raises(ParseError, match=r"Invalid YAML in <input>, line 1: .*Unicode"):
+            load_yaml_documents(f'"k{escape}": v\n')
+
+    @pytest.mark.parametrize("text", ["a\ud800", "\udc00", "\ud835\udc00"])
+    def test_the_loader_refuses_a_surrogate_in_the_text_it_builds(self, text: str) -> None:
+        node = yaml.MappingNode(
+            "tag:yaml.org,2002:map",
+            [
+                (
+                    yaml.ScalarNode(STR_TAG, "k"),
+                    yaml.ScalarNode(STR_TAG, text),
+                )
+            ],
+        )
+        with pytest.raises(yaml.YAMLError, match=r"not valid Unicode: a surrogate code point"):
+            _construct(node)
+
+    def test_other_text_beyond_ascii_loads(self) -> None:
+        loaded = load_yaml_documents('k: "caf\\u00e9 \\U0001d400"\nl: "\\u4e2d"\n')
+        assert loaded == [{"k": "caf\u00e9 \U0001d400", "l": "\u4e2d"}]

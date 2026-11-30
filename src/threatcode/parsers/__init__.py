@@ -23,6 +23,7 @@ from threatcode.constants import is_dockerfile_name, is_terraform_json_name, is_
 from threatcode.exceptions import ParseError, ThreatCodeError, UnsupportedFormatError
 from threatcode.parsers._text import MAX_INPUT_SIZE_BYTES, decode_input
 from threatcode.parsers._yaml import load_yaml_documents
+from threatcode.parsers.loading import refuse_lone_surrogates
 
 logger = logging.getLogger(__name__)
 
@@ -316,16 +317,37 @@ def _preparse(path: Path, text: str) -> Any:
 
 def _load_json(path: Path, text: str) -> Any:
     try:
-        return json.loads(text)
+        data = json.loads(text)
     except json.JSONDecodeError as e:
         data = _parse_jsonc_mcp_config(path, text)
         if data is None:
             raise UnsupportedFormatError(
                 f"Invalid JSON in {path.name}, line {e.lineno}: {e.msg}"
             ) from e
-        return data
     except RecursionError as e:
         raise UnsupportedFormatError(f"Invalid JSON in {path.name}: nesting is too deep") from e
+    if _SURROGATE_ESCAPE.search(text):
+        _refuse_lone_surrogates(path, data)
+    return data
+
+
+# A \u escape of a code point from U+D800 to U+DFFF. Only an escape can put a surrogate into
+# decoded JSON, because the file was read as strict UTF-8, so text without one is not walked.
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+
+
+def _refuse_lone_surrogates(path: Path, data: Any) -> None:
+    """Raise ParseError when the decoded JSON holds a lone surrogate.
+
+    Python carries it in a ``str`` that fails the first time it is encoded, and a resource
+    address is hashed as UTF-8, so a scan would end in a crash without a report. This is a
+    ``ParseError`` and not an ``UnsupportedFormatError``: the file is valid JSON, so a
+    directory scan must not take it for a file that is not infrastructure and pass it over.
+    """
+    try:
+        refuse_lone_surrogates(data)
+    except ParseError as e:
+        raise ParseError(f"Invalid JSON in {path.name}: {e}") from e
 
 
 def _load_yaml(path: Path, text: str) -> Any:

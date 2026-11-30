@@ -21,13 +21,13 @@ import yaml
 from click.testing import CliRunner
 
 from threatcode.cli import cli
-from threatcode.exceptions import MalformedInputError, ParseError
+from threatcode.exceptions import ParseError
 from threatcode.iam.policy import PolicyParseError, parse_policy
 from threatcode.ir._build import parse_policy_json
 from threatcode.parsers import detect_and_parse
-from threatcode.parsers.loading import load_json_text, load_yaml
+from threatcode.parsers._yaml import load_yaml_documents
+from threatcode.parsers.loading import load_json_text
 from threatcode.parsers.terraform_addresses import tokenize
-from threatcode.parsers.terraform_hcl import _literal_text
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
 
@@ -67,8 +67,8 @@ class TestLoadJsonText:
     def test_a_valid_pair_is_one_character(self) -> None:
         assert load_json_text('"\\ud835\\udc00"') == "\U0001d400"
 
-    def test_text_that_is_not_json_is_malformed_input(self) -> None:
-        with pytest.raises(MalformedInputError, match="Invalid JSON"):
+    def test_text_that_is_not_json_is_a_parse_error(self) -> None:
+        with pytest.raises(ParseError, match="Invalid JSON"):
             load_json_text("{not json")
 
     def test_nesting_is_capped_as_for_a_file(self) -> None:
@@ -105,11 +105,6 @@ class TestEveryDecodeSite:
         assert parse_policy_json(SURROGATE_DOCUMENT) is None
         assert parse_policy_json(NOT_JSON_DOCUMENT) is None
         assert parse_policy_json(SURROGATE_DOCUMENT.replace("\\ud800", "")) is not None
-
-    def test_an_hcl_escape_of_a_surrogate_is_not_a_literal(self) -> None:
-        assert _literal_text("name\\ud800") is None
-        assert _literal_text("name\\U0000dfff") is None
-        assert _literal_text("caf\\u00e9") == "café"
 
     def test_a_plan_address_key_with_a_surrogate_escape_cannot_be_read(self) -> None:
         assert tokenize('aws_iam_role.r["k\\ud800"]') is None
@@ -327,42 +322,47 @@ def test_the_same_policy_text_in_yaml_is_unreadable_too(tmp_path: Path) -> None:
 
 
 class TestPairsInBothLoaders:
-    """YAML 1.2 is a superset of JSON: the same text gives the same tree on both paths."""
+    """JSON joins a surrogate pair written as two escapes; YAML refuses every surrogate escape.
+
+    libyaml refuses the escape of a surrogate, a pair too, and the pure Python loader is
+    made to do the same (test_loading.py), so a lone surrogate reaches no parser either way.
+    """
 
     TEXT = (
         '{"Resources": {"R\\ud835\\udc00": {"Type": "AWS::S3::Bucket", "Name": "\\ud83d\\ude00"}}}'
     )
 
-    def test_a_valid_pair_is_joined_by_both(self) -> None:
-        from_json = load_json_text(self.TEXT)
-        assert load_yaml(self.TEXT) == [from_json]
-        assert from_json == {
+    def test_a_valid_pair_is_joined_by_json_and_refused_by_yaml(self) -> None:
+        assert load_json_text(self.TEXT) == {
             "Resources": {"R\U0001d400": {"Type": "AWS::S3::Bucket", "Name": "\U0001f600"}}
         }
+        with pytest.raises(ParseError, match="Unicode"):
+            load_yaml_documents(self.TEXT)
 
     @pytest.mark.parametrize("escape", ["\\ud800", "\\udc00", "\\udc00\\ud835", "\\ud835x"])
     def test_a_lone_surrogate_is_refused_by_both(self, escape: str) -> None:
         text = self.TEXT.replace("\\ud83d\\ude00", escape)
         with pytest.raises(ParseError, match="not valid Unicode"):
             load_json_text(text)
-        with pytest.raises(ParseError, match="not valid Unicode"):
-            load_yaml(text)
+        with pytest.raises(ParseError, match="Unicode"):
+            load_yaml_documents(text)
 
-    def test_a_template_written_as_json_loads_alike_as_json_and_as_yaml(
+    def test_a_template_written_as_json_with_a_pair_is_read_as_json_only(
         self, tmp_path: Path
     ) -> None:
         text = (
             '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": {"Logs": '
             '{"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "b\\ud835\\udc00"}}}}'
         )
-        trees = []
-        for name in ("stack.json", "stack.yaml"):
-            path = tmp_path / name
-            path.write_text(text, encoding="ascii")
-            parsed = detect_and_parse(path)
-            trees.append([(r.address, r.properties) for r in parsed.resources])
-        assert trees[0] == trees[1]
-        assert trees[0][0][1]["BucketName"] == "b\U0001d400"
+        as_json = tmp_path / "stack.json"
+        as_json.write_text(text, encoding="ascii")
+        (bucket,) = detect_and_parse(as_json).resources
+        assert bucket.address == "Logs"
+        assert "b\U0001d400" in json.dumps(bucket.properties, ensure_ascii=False)
+        as_yaml = tmp_path / "stack.yaml"
+        as_yaml.write_text(text, encoding="ascii")
+        with pytest.raises(ParseError, match="stack.yaml"):
+            detect_and_parse(as_yaml)
 
 
 # -- Escapes that other parsers decode ---------------------------------------------------
@@ -388,11 +388,12 @@ def test_a_terraform_file_with_surrogate_escapes(tmp_path: Path, output_format: 
     path.write_text(_TF_WITH_SURROGATES, encoding="ascii")
     out = tmp_path / "report.out"
 
-    result = _scan(path, output_format, out)
+    result = _scan(path, output_format, out, "--fail-on", "none")
 
-    # The bucket has findings; the role runs no agent, so the access analysis reads none
-    # of its policies and nothing is listed as not evaluated
-    assert result.exit_code == EXIT_FINDINGS, result.output
+    # No input error: 1.0.0's HCL evaluator keeps the escapes as text. The role runs no
+    # agent, so the access analysis reads none of its policies and nothing is listed as
+    # not evaluated
+    assert result.exit_code == 0, result.output
     assert "not evaluable" not in result.stderr
     text = out.read_bytes().decode("utf-8")
     assert "\ufffd" not in text
@@ -409,9 +410,10 @@ def test_a_plan_address_with_a_surrogate_escape(tmp_path: Path, output_format: s
     path.write_text(keyed, encoding="ascii")
     out = tmp_path / "report.out"
 
-    result = _scan(path, output_format, out)
+    result = _scan(path, output_format, out, "--fail-on", "none")
 
-    assert result.exit_code == 1, result.output
+    # The escape is a backslash and text in the address, not a surrogate: no input error
+    assert result.exit_code == 0, result.output
     written = out.read_bytes().decode("utf-8")
     if output_format in ("json", "sarif", "bitbucket", "matrix"):
         _strict_strings(json.loads(written))

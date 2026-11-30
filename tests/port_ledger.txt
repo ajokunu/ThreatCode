@@ -4,20 +4,28 @@
 # that step removes its entries. The ruff and mypy excludes of the same kind are in pyproject.toml.
 # Owners follow the plan's Files lists; a step that finds an entry it owns elsewhere moves it.
 
-# Step 4
-tests/test_parsers/test_input_hardening.py
-tests/test_parsers/test_loading.py
-tests/test_parsers/test_nested_json_text.py
-
-# Step 5
-tests/test_iam/test_assumed.py
-tests/test_iam/test_evaluate.py
-tests/test_iam/test_match.py
-tests/test_iam/test_oracle.py
-tests/test_iam/test_policy.py
-tests/test_iam/test_properties.py
-tests/test_iam/test_supplied.py
-tests/test_iam/test_traps.py
+# Step 4: none left. These ids wait for steps 9 and 10 (the access phase lists the role
+# as not evaluable; the exit contract makes that an input error, exit 2, without
+# --allow-unanalyzed). Step 10 owns them and rewrites them to its exit contract.
+tests/test_parsers/test_nested_json_text.py::test_a_surrogate_in_nested_json_is_an_unreadable_document[permissions_boundary-template.json-PolicyDocument-listed0]
+tests/test_parsers/test_nested_json_text.py::test_a_surrogate_in_nested_json_is_an_unreadable_document[passrole_privesc-template.json-AssumeRolePolicyDocument-listed1]
+tests/test_parsers/test_nested_json_text.py::test_a_surrogate_in_nested_json_is_an_unreadable_document[lambda_target_modify-template.json-AssumeRolePolicyDocument-listed2]
+tests/test_parsers/test_nested_json_text.py::test_a_surrogate_in_nested_json_is_an_unreadable_document[shared_wildcard_role-plan.json-policy-listed3]
+tests/test_parsers/test_nested_json_text.py::test_a_surrogate_in_nested_json_is_an_unreadable_document[shared_wildcard_role-plan.json-assume_role_policy-listed4]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[json]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[sarif]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[markdown]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[bitbucket]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[navigator]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[mermaid]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[diagram]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[text]
+tests/test_parsers/test_nested_json_text.py::test_the_same_policy_text_in_yaml_is_unreadable_too
+# These wait for config.py to read the file with threatcode.parsers._yaml.MergeBudgetLoader
+# (merges resolved under a budget, one meaning on every PyYAML); step 10 owns config.py.
+tests/test_parsers/test_loading.py::TestRuleAndConfigFiles::test_config_file_merge_means_the_same_on_every_pyyaml
+tests/test_parsers/test_loading.py::TestRuleAndConfigFiles::test_config_file_merge_bomb_is_refused
+tests/test_parsers/test_loading.py::TestRuleAndConfigFiles::test_discovered_config_file_merge_bomb_is_refused
 
 # Step 6
 tests/test_ir/test_build_discipline.py
@@ -220,6 +228,9 @@ tests/test_iam/test_roles_policy.py
 tests/test_iam/test_roles_support.py
 tests/test_iam/test_roles_values.py
 tests/test_iam/test_why_opaque_not_collected.py
+# Moved here by step 5: role and scan tests in its files (the graph's roles, the report model, the rules)
+tests/test_iam/test_supplied.py
+tests/test_iam/test_evaluate.py::TestAnExclusionOfEveryResourceInAScan::test_the_finding_fires_on_a_grant_on_every_resource
 tests/test_interfaces/test_access.py
 tests/test_interfaces/test_normalize.py
 tests/test_interfaces/test_roles.py

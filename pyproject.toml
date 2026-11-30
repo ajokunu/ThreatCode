@@ -119,17 +119,11 @@ extend-exclude = [
     "src/threatcode/agentcore/snapshots.py",
     "src/threatcode/agentcore/tc_facts.py",
     "src/threatcode/iam/assembly.py",
-    "src/threatcode/iam/documents.py",
-    "src/threatcode/iam/evaluate.py",
-    "src/threatcode/iam/match.py",
-    "src/threatcode/iam/policy.py",
     "src/threatcode/ir/_build.py",
     "src/threatcode/parsers/agentcore_snapshot.py",
     "src/threatcode/parsers/cloudformation_refs.py",
-    "src/threatcode/parsers/loading.py",
     "src/threatcode/parsers/terraform_hcl.py",
     "src/threatcode/parsers/terraform_refs.py",
-    "tests/test_parsers/test_input_hardening.py",
     "tests/test_scanner/test_fs_cdk_out.py",
 ]
 
@@ -196,6 +190,5 @@ module = [
     "threatcode.iam.documents",
     "threatcode.iam.roles",
     "threatcode.parsers.agentcore_snapshot",
-    "threatcode.parsers.loading",
 ]
 ignore_errors = true
