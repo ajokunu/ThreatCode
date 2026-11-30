@@ -202,6 +202,11 @@ class UnitResolution:
     # Terraform resource blocks that 1.0.0 left out by a count or for_each the input does
     # not decide, each existing under a condition, in parse order; see ``StandIn``
     left_out: list[StandIn] = field(default_factory=list)
+    # The type of each resource as the input writes it, by address, where it is not the
+    # resource's type: a template names ``AWS::IAM::ManagedPolicy`` and
+    # ``AWS::IAM::Policy``, which 1.0.0 both types ``aws_iam_policy``. The AgentCore
+    # analysis tells them apart by it (``threatcode.agentcore.access_scope``)
+    input_types: dict[str, str] = field(default_factory=dict)
 
     @property
     def sentences(self) -> list[str]:

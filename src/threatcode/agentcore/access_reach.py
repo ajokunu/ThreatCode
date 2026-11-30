@@ -104,6 +104,7 @@ from threatcode.agentcore.access_iam import (
     references_in,
     trusted_principals,
 )
+from threatcode.agentcore.access_scope import AccessScope, ScopeNode
 from threatcode.iam.match import Tri, any_of, match_action, negate
 from threatcode.iam.policy import (
     Effect,
@@ -115,8 +116,6 @@ from threatcode.iam.policy import (
     Statement,
 )
 from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy
-from threatcode.ir.graph import InfraGraph
-from threatcode.ir.nodes import InfraNode
 from threatcode.models.report import (
     GrantSetAside,
     NotEvaluable,
@@ -762,14 +761,14 @@ class RoleReaches:
 
     def __init__(
         self,
-        graph: InfraGraph,
+        graph: AccessScope,
         roles: RoleAssembly,
         catalog: CapabilityCatalog,
         arns: NodeArns,
         questions: Questions,
         policies: AttachedPolicies | None = None,
     ) -> None:
-        self._nodes: dict[str, InfraNode] = graph.nodes
+        self._nodes: dict[str, ScopeNode] = graph.nodes
         self._roles = roles
         self._capabilities = tuple(catalog.capabilities())
         self._arns = arns
@@ -859,7 +858,7 @@ class RoleReaches:
                     wildcards.append(wildcard)
         except LimitExceeded as error:
             gaps.append(self._gap(role, NotEvaluableReason.EVALUATION_LIMIT, error))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - a failure is a gap of its role, never a clean answer
             # A defect of the analysis, or of something it was handed, must be a gap
             # that every report shows and not a role without findings
             gaps.append(self._gap(role, NotEvaluableReason.ANALYSIS_ERROR, error))
@@ -1484,7 +1483,7 @@ class RoleReaches:
 
     # -- what the input does not create -------------------------------------------------------
 
-    def _external(
+    def _external(  # noqa: C901 - one branch per kind of target outside the input
         self, asked: _Asked, capability: Capability, kinds: Sequence[str], side: _Side
     ) -> list[Held]:
         """One target for each scope that names something the input does not create.

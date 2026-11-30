@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import (
     CONDITIONAL,
     DEFINITE,
@@ -53,6 +54,7 @@ from threatcode.agentcore import (
     snapshots,
 )
 from threatcode.agentcore.access_iam import GENERATED_SUFFIX_LENGTH, Questions, StepBudget
+from threatcode.agentcore.access_scope import AccessScope
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam import identity
 from threatcode.iam.policy import Known, PolicyValue
@@ -302,17 +304,17 @@ ECR = "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/"
 class TestTheKindDecidesWhatLiesUnderAResource:
     """The reach of a role asks with the kind of the resource, not with every separator."""
 
-    def asked(self) -> tuple[access_reach._Asked, InfraGraph]:
+    def asked(self) -> tuple[access_reach._Asked, AccessScope]:
         data = template(
             Role=role(allow(S3, "*")),
             Data=bucket("agent-data"),
             App=repository("team/app"),
             Agent=runtime("Role"),
         )
-        graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
-        (model,) = graph.roles.roles
-        questions = Questions(access.analysis_premises(graph))
-        return access_reach._Asked(model, questions), graph
+        graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
+        (model,) = only_scope(graph).roles.roles
+        questions = Questions(access.analysis_premises(only_scope(graph)))
+        return access_reach._Asked(model, questions), only_scope(graph)
 
     def test_a_slash_continues_a_bucket_and_not_a_repository(self) -> None:
         asked, graph = self.asked()
@@ -596,9 +598,9 @@ class TestASecretNamedByItsNameAndSixQuestionMarks:
     def test_the_statement_is_cited_as_the_policy_writes_it(self, engine: HybridEngine) -> None:
         report = scan(engine, self.reading(allow(READ_SECRET, TYPED + MARKS)))
 
-        (first, *_) = [threat for threat in report.threats if threat.path is not None]
-        assert first.path is not None
-        (evidence,) = first.path.hops[0].evidence
+        (first, *_) = [threat for threat in report.threats if threat.agent_path is not None]
+        assert first.agent_path is not None
+        (evidence,) = first.agent_path.hops[0].evidence
         assert evidence.resource == TYPED + MARKS
 
     @pytest.mark.parametrize("marks", ["?" * 5, "?" * 7])
@@ -689,12 +691,12 @@ class TestWhatTheCapOnPathsKeeps:
     @pytest.fixture(scope="class")
     @staticmethod
     def analyses() -> tuple[access.AccessAnalysis, access.AccessAnalysis]:
-        graph = InfraGraph.from_parsed(CloudFormationParser().parse(crowd()))
-        cut = access.analyze(graph, graph.roles, CATALOG)
+        graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(crowd()))
+        cut = access.analyze(only_scope(graph), only_scope(graph).roles, CATALOG)
         patch = pytest.MonkeyPatch()
         patch.setattr(access_paths, "MAX_PATH_THREATS_PER_ENTRY", 100_000)
         try:
-            whole = access.analyze(graph, graph.roles, CATALOG)
+            whole = access.analyze(only_scope(graph), only_scope(graph).roles, CATALOG)
         finally:
             patch.undo()
         return cut, whole
@@ -758,7 +760,7 @@ class TestWhatTheCapOnPathsKeeps:
         graph = InfraGraph.from_parsed(
             detect_and_parse(FIXTURES / "shared_wildcard_role" / "template.json")
         )
-        analysis = access.analyze(graph, graph.roles, CATALOG)
+        analysis = access.analyze(only_scope(graph), only_scope(graph).roles, CATALOG)
 
         for entry in {path.entry for path in analysis.paths}:
             mine = [path for path in analysis.paths if path.entry == entry]

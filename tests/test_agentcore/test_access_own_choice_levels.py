@@ -46,7 +46,8 @@ from tests.test_agentcore.test_access_own_unstated import given, with_uri
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.models.report import OwnNamedBy, OwnNamedByKind, OwnNamedWith, ThreatReport
 from threatcode.models.threat import AssumptionKind, ReachCertainty
-from threatcode.parsers.loading import load_yaml
+from threatcode.parsers._yaml import load_yaml_documents
+from threatcode.parsers.loading import node_budget, to_plain_tree
 
 Json = dict[str, Any]
 
@@ -109,6 +110,12 @@ def as_yaml(data: Json) -> str:
     text = yaml.dump(_short(data), Dumper=_ShortFormDumper, sort_keys=False)
     assert any(f"!{name}" in text for name in ("If", "Ref", "Sub", "GetAtt", "Join")), text
     return text
+
+
+def load_yaml(text: str) -> list[object]:
+    """The documents of a YAML text as the scan's loader hands them to the parser."""
+    budget = node_budget(len(text))
+    return [to_plain_tree(document, max_nodes=budget) for document in load_yaml_documents(text)]
 
 
 def read(engine: HybridEngine, data: Json, form: str) -> ThreatReport:
@@ -204,10 +211,12 @@ def test_a_repository_outside_the_input_one_option_pulls_from_is_not_the_agent_s
         pulled(TARGET),
     )
     report = read(engine, external(uri, shared=True), form)
-    (threat,) = [t for t in path_threats(report, TARGET) if t.path.capability == "image.pull"]
-    assert threat.path.certainty is ReachCertainty.CONDITIONAL and threat.confidence == 0.6
+    (threat,) = [t for t in path_threats(report, TARGET) if t.agent_path.capability == "image.pull"]
+    assert threat.agent_path.certainty is ReachCertainty.CONDITIONAL and threat.confidence == 0.6
     assert "may not be its own" in threat.title
-    (doubt,) = [a for a in threat.path.hops[-1].assumptions if a.kind is AssumptionKind.NOT_OWN]
+    (doubt,) = [
+        a for a in threat.agent_path.hops[-1].assumptions if a.kind is AssumptionKind.NOT_OWN
+    ]
     assert (doubt.subject, doubt.text) == (TARGET, pulled(TARGET))
 
 
@@ -328,9 +337,13 @@ def assert_undetermined_row(report: ThreatReport, target: str, text: str) -> Non
     """Every path to ``target`` is conditional under one ``not_own`` assumption of ``text``,
     and every row to it is conditional and not own, with that sentence."""
     for threat in path_threats(report, target):
-        assert threat.path.certainty is ReachCertainty.CONDITIONAL and threat.confidence == 0.6
+        assert (
+            threat.agent_path.certainty is ReachCertainty.CONDITIONAL and threat.confidence == 0.6
+        )
         assert [
-            a.text for a in threat.path.hops[-1].assumptions if a.kind is AssumptionKind.NOT_OWN
+            a.text
+            for a in threat.agent_path.hops[-1].assumptions
+            if a.kind is AssumptionKind.NOT_OWN
         ] == [text]
     assert path_threats(report, target), target
     assert {(row.own, row.certainty, row.own_undetermined) for row in rows(report, target)} == {

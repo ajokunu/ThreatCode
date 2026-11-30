@@ -7,6 +7,7 @@ import re
 import pytest
 
 from threatcode.agentcore import capabilities, model, snapshots, validators
+from threatcode.agentcore.access_scope import template_type as _cfn_to_terraform_type
 from threatcode.iam import identity
 from threatcode.iam.identity import IDENTITIES, Identity
 from threatcode.iam.roles import (
@@ -20,7 +21,6 @@ from threatcode.iam.roles import (
     written_attribute,
 )
 from threatcode.ir.resolved import Access
-from threatcode.parsers.cloudformation import _cfn_to_terraform_type
 
 ROWS = [pytest.param(row, id=row.cloudformation) for row in IDENTITIES]
 CANONICAL = {ARN, ID, NAME}

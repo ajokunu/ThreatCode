@@ -29,6 +29,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import scan, sub
 from tests.test_agentcore.test_access_own_unmatched import (
     assert_definite_not_own,
@@ -232,14 +233,14 @@ def test_a_map_a_transform_rewrites_could_hold_any_value() -> None:
     reason TRANSFORM, which the same reasons place."""
     data = stack({"X": "gamma"}, Target=resource("bucket", "beta-two"))
     data["Transform"] = "Rewrite"
-    graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
-    node = graph.nodes["Agent"]
+    graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
+    node = only_scope(graph).nodes["Agent"]
     value = node.attribute(("EnvironmentVariables",))
     assert isinstance(value, ir.Scalar)
     assert [part.reason for part in value.segments if isinstance(part, ir.Unknown)] == [
         ir.UnknownReason.TRANSFORM
     ]
-    found = access_adapters.environment_unstated(node, graph)
+    found = access_adapters.environment_unstated(node, only_scope(graph))
     assert found is not None
     assert found.forms == (access_adapters.ANY_VALUE,)
 
@@ -248,5 +249,5 @@ def test_a_map_a_snapshot_did_not_collect_is_not_unstated(tmp_path: Path) -> Non
     """What a snapshot did not collect stays the rule of ``access.UnreadConfiguration``."""
     path = withheld_map(tmp_path)
     graph = InfraGraph.from_parsed(detect_and_parse(path))
-    node = graph.nodes[BILLING_AGENT]
-    assert access_adapters.environment_unstated(node, graph) is None
+    node = only_scope(graph).nodes[BILLING_AGENT]
+    assert access_adapters.environment_unstated(node, only_scope(graph)) is None

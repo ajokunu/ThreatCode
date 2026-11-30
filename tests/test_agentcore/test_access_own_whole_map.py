@@ -28,6 +28,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_own_unmatched import assert_definite_not_own, rows
 from tests.test_agentcore.test_access_region_rule import (
     HARNESS,
@@ -95,11 +96,13 @@ def assert_conditional(report: ThreatReport, target: str, text: str, agent: str)
     found = [
         threat
         for threat in report.threats
-        if threat.path is not None and threat.path.entry == agent and threat.path.target == target
+        if threat.agent_path is not None
+        and threat.agent_path.entry == agent
+        and threat.agent_path.target == target
     ]
     assert found
     for threat in found:
-        assert threat.path.certainty is ReachCertainty.CONDITIONAL
+        assert threat.agent_path.certainty is ReachCertainty.CONDITIONAL
         assert "may not be its own" in threat.title
 
 
@@ -150,15 +153,17 @@ def test_the_map_is_read_from_the_plan_by_its_reason() -> None:
         (None, ir.UnknownReason.COMPUTED),
     ):
         graph = InfraGraph.from_parsed(
-            TerraformPlanParser().parse(whole_map("runtime", configuration, bucket("beta-two")))
+            TerraformPlanParser(resolve=True).parse(
+                whole_map("runtime", configuration, bucket("beta-two"))
+            )
         )
-        node = graph.nodes[RUNTIME]
+        node = only_scope(graph).nodes[RUNTIME]
         value = node.attribute(("environment_variables",))
         assert isinstance(value, ir.Scalar)
         assert [
             segment.reason for segment in value.segments if isinstance(segment, ir.Unknown)
         ] == [reason]
-        found = access_adapters.environment_unstated(node, graph)
+        found = access_adapters.environment_unstated(node, only_scope(graph))
         assert (found is not None) is (reason is ir.UnknownReason.EXPRESSION_NOT_IN_PLAN)
 
 
@@ -219,11 +224,11 @@ def test_the_converted_plan_of_a_snapshot_leaves_the_map_to_the_provider(tmp_pat
         if "environment_variables" in item["expressions"]
     }
     assert configured == set()
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(converted))
-    node = graph.nodes[BILLING_AGENT]
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(converted))
+    node = only_scope(graph).nodes[BILLING_AGENT]
     value = node.attribute(("environment_variables",))
     assert isinstance(value, ir.Scalar)
     assert [segment.reason for segment in value.segments if isinstance(segment, ir.Unknown)] == [
         ir.UnknownReason.COMPUTED
     ]
-    assert access_adapters.environment_unstated(node, graph) is None
+    assert access_adapters.environment_unstated(node, only_scope(graph)) is None

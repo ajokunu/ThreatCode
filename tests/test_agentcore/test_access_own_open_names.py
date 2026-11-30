@@ -35,6 +35,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import repository, template
 from tests.test_agentcore.test_access_own_literal import (
     PULL_ANY,
@@ -458,10 +459,12 @@ class TestPastTheCapThroughTheEngine:
         name = "r" * length
         uri = f"123456789012.dkr.ecr.us-east-1.amazonaws.com/{name}:latest"
         data = template(Images=repository(name), **agent("runtime", PULL_ANY, uri=uri))
-        graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
-        (image,) = access_adapters.container_repositories(graph.nodes["Agent"], graph)
+        graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
+        (image,) = access_adapters.container_repositories(
+            only_scope(graph).nodes["Agent"], only_scope(graph)
+        )
 
-        assert StatedNames(graph).pulled(image) == pulled
+        assert StatedNames(only_scope(graph)).pulled(image) == pulled
 
 
 # -- Whole scans with the index switched off ----------------------------------------------------
@@ -473,7 +476,7 @@ def engine() -> HybridEngine:
 
 
 def report_of(engine: HybridEngine, data: dict[str, Any], *, plan: bool = False) -> str:
-    parser = TerraformPlanParser() if plan else CloudFormationParser()
+    parser = TerraformPlanParser(resolve=True) if plan else CloudFormationParser(resolve=True)
     graph = InfraGraph.from_parsed(parser.parse(data))
     report = engine.analyze(graph, input_file="input.json").to_dict()
     report.pop("timestamp")
@@ -531,7 +534,9 @@ class TestTheIndexSwitchedOff:
             resources[f"Other{index}"] = other
         data = template(**resources)
         data["Parameters"] = {"Env": {"Type": "String"}}
-        names = StatedNames(InfraGraph.from_parsed(CloudFormationParser().parse(data)))
+        names = StatedNames(
+            only_scope(InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data)))
+        )
         monkeypatch.setattr(access, "texts_equal", counting)
         monkeypatch.setattr(OpenNames, "owned_candidates", index_off)
 

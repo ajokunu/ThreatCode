@@ -180,6 +180,8 @@ def types_matching(patterns: Iterable[str], resource_type: str) -> bool:
 PARSER_MODULES = (
     # The normalizer the CloudFormation and Terraform parsers call: the facts under _tc
     "threatcode.agentcore.normalize",
+    # The role pass of InfraGraph.from_units: the facts under _tc of an IAM role
+    "threatcode.iam.assembly",
     "threatcode.parsers.cloudformation",
     "threatcode.parsers.dockerfile",
     "threatcode.parsers.helm",

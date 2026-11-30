@@ -29,6 +29,7 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_normalize import facts_of, nest, plan_of, reads
 from threatcode.agentcore import model, tc_facts
 from threatcode.agentcore.model import Kind
@@ -127,7 +128,7 @@ def planned(
     }
     type_name = model.resource_type(reference.kind).terraform
     plan = plan_of(type_name, values, {}, expressions, others={reference.target: target})
-    return facts_of(TerraformPlanParser().parse(plan), f"{type_name}.subject")
+    return facts_of(TerraformPlanParser(resolve=True).parse(plan), f"{type_name}.subject")
 
 
 @pytest.mark.parametrize("reference", REFERENCES, ids=[r.id for r in REFERENCES])
@@ -229,7 +230,7 @@ def test_a_block_that_one_expression_assigns_as_a_whole_is_unknown(reference: Re
     type_name = model.resource_type(reference.kind).terraform
     plan = plan_of(type_name, values, {}, expressions, others={reference.target: target})
 
-    found = facts_of(TerraformPlanParser().parse(plan), f"{type_name}.subject")
+    found = facts_of(TerraformPlanParser(resolve=True).parse(plan), f"{type_name}.subject")
 
     assert found[reference.fact.name] == UNKNOWN
 
@@ -352,7 +353,7 @@ def _open_policy_plan(runtime_arn_known: bool, resource_arn: str = RUNTIME_ARN) 
 
 
 def _fired(plan: dict[str, Any]) -> set[str]:
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
     return {
         threat.rule_id
         for threat in HybridEngine().analyze(graph).threats
@@ -363,7 +364,8 @@ def _fired(plan: dict[str, Any]) -> set[str]:
 def test_an_open_resource_policy_on_a_deployed_runtime_is_reported() -> None:
     plan = _open_policy_plan(runtime_arn_known=True)
     found = facts_of(
-        TerraformPlanParser().parse(plan), "aws_bedrockagentcore_resource_policy.subject"
+        TerraformPlanParser(resolve=True).parse(plan),
+        "aws_bedrockagentcore_resource_policy.subject",
     )
 
     assert found["attached_to"] == f"{RUNTIME}.agent"
@@ -380,7 +382,8 @@ def test_an_open_resource_policy_on_another_runtime_than_it_reads_is_not() -> No
         _open_policy_plan(runtime_arn_known=False, resource_arn=elsewhere),
     ):
         found = facts_of(
-            TerraformPlanParser().parse(plan), "aws_bedrockagentcore_resource_policy.subject"
+            TerraformPlanParser(resolve=True).parse(plan),
+            "aws_bedrockagentcore_resource_policy.subject",
         )
         assert found["attached_to"] == UNKNOWN
         assert "AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL" not in _fired(plan)
@@ -650,7 +653,7 @@ def test_the_role_fact_and_the_role_assembly_agree_on_every_form_of_the_fixture(
         graph = InfraGraph.from_parsed(detect_and_parse(DEPLOYED / form))
         bound = {
             resource.address: role.address
-            for role in graph.roles.roles
+            for role in only_scope(graph).roles.roles
             for resource in role.bound
             if resource.certainty.value == Certainty.DEFINITE.value
         }

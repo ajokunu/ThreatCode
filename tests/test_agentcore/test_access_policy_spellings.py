@@ -49,7 +49,7 @@ from tests.test_agentcore.test_access_unread import (
 )
 from threatcode.agentcore import access_adapters, capabilities, facts
 from threatcode.engine.hybrid import HybridEngine
-from threatcode.models.threat import AssumptionKind, AttackPath
+from threatcode.models.threat import AgentPath, AssumptionKind
 
 ACCOUNT = "123456789012"
 SECRET_PREFIX = f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:"
@@ -71,7 +71,7 @@ def engine() -> HybridEngine:
     return HybridEngine()
 
 
-def _said(found: dict[tuple[str, str], AttackPath], entry: str, target: str, policy: str) -> str:
+def _said(found: dict[tuple[str, str], AgentPath], entry: str, target: str, policy: str) -> str:
     path = found.get((entry, target))
     if path is None:
         return APPLIES

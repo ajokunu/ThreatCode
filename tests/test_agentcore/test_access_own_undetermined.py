@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.test_agentcore.scope_support import only_scope
 from threatcode.agentcore.access import Ownership, StatedNames
 from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
@@ -129,7 +130,7 @@ def allow(plan: Json, action: str) -> None:
 
 
 def graph_of(plan: Json) -> InfraGraph:
-    return InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+    return InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
 
 
 def analyze(graph: InfraGraph) -> ThreatReport:
@@ -142,9 +143,11 @@ def analyze(graph: InfraGraph) -> ThreatReport:
 def paths_to(report: ThreatReport, target: str, agent: str = BILLING) -> dict[str, Any]:
     """The path threats of ``agent`` that end in ``target``, by capability."""
     return {
-        threat.path.capability: threat
+        threat.agent_path.capability: threat
         for threat in report.threats
-        if threat.path is not None and threat.path.entry == agent and threat.path.target == target
+        if threat.agent_path is not None
+        and threat.agent_path.entry == agent
+        and threat.agent_path.target == target
     }
 
 
@@ -157,7 +160,7 @@ def doubts(threat: Any) -> list[PathAssumption]:
     """The assumptions of the kind ``NOT_OWN`` anywhere on a path."""
     return [
         assumption
-        for hop in threat.path.hops
+        for hop in threat.agent_path.hops
         for assumption in hop.assumptions
         if assumption.kind is AssumptionKind.NOT_OWN
     ]
@@ -170,11 +173,11 @@ def assert_undetermined(report: ThreatReport, target: str, sentence: str) -> Non
     found = paths_to(report, target)
     assert found, target
     for capability, threat in found.items():
-        assert threat.path.certainty is ReachCertainty.CONDITIONAL, capability
+        assert threat.agent_path.certainty is ReachCertainty.CONDITIONAL, capability
         (doubt,) = doubts(threat)
         assert doubt.subject == target
         assert doubt.text == sentence
-        assert doubt in threat.path.hops[-1].assumptions
+        assert doubt in threat.agent_path.hops[-1].assumptions
         assert "may not be its own" in threat.title
         assert f"on {target}, which may not be its own." in threat.description
         assert "is not its own" not in threat.title + threat.description
@@ -227,11 +230,11 @@ def test_a_second_memory_that_states_the_same_id_leaves_both_undetermined() -> N
         )
     # The support agent's memory, which nothing rivals, is untouched
     support = paths_to(report, SUPPORT_MEMORY)
-    assert {threat.path.certainty for threat in support.values()} == {ReachCertainty.DEFINITE}
+    assert {threat.agent_path.certainty for threat in support.values()} == {ReachCertainty.DEFINITE}
     assert not [
         doubt
         for threat in report.threats
-        if threat.path
+        if threat.agent_path
         for doubt in doubts(threat)
         if doubt.subject == SUPPORT_MEMORY
     ]
@@ -255,11 +258,11 @@ def test_a_memory_whose_name_cannot_be_the_id_of_a_contested_match_is_no_rival()
     report = analyze(graph_of(plan))
     found = paths_to(report, third)
     assert found
-    assert {threat.path.certainty for threat in found.values()} == {ReachCertainty.DEFINITE}
+    assert {threat.agent_path.certainty for threat in found.values()} == {ReachCertainty.DEFINITE}
     assert not [doubt for threat in found.values() for doubt in doubts(threat)]
     assert {row.own_undetermined for row in rows_to(report, third).values()} == {""}
     # The two that state it are both undetermined
-    assert {threat.path.certainty for threat in paths_to(report, COPY).values()} == {
+    assert {threat.agent_path.certainty for threat in paths_to(report, COPY).values()} == {
         ReachCertainty.CONDITIONAL
     }
 
@@ -272,8 +275,8 @@ def test_a_match_nobody_rivals_is_the_agent_s_own_with_no_assumption() -> None:
     assert all(
         row.certainty is ReachCertainty.DEFINITE and row.threat_id == "" for row in rows.values()
     )
-    assert not [doubt for threat in report.threats if threat.path for doubt in doubts(threat)]
-    names = StatedNames(graph_of(plan_of()))
+    assert not [doubt for threat in report.threats if threat.agent_path for doubt in doubts(threat)]
+    names = StatedNames(only_scope(graph_of(plan_of())))
     assert names.matched_with(BILLING_MEMORY_ID) == ((BILLING_MEMORY, OwnNamedWith.ID, None),)
 
 
@@ -313,7 +316,7 @@ def test_an_id_match_beside_an_interpreter_whose_name_is_not_known_is_conditiona
     assert invoke.capability == "interpreter.invoke"
     assert invoke.certainty is ReachCertainty.CONDITIONAL and not invoke.own
     assert "interpreter.invoke" not in rows_to(report, OTHER_INTERPRETER)
-    names = StatedNames(graph_of(plan))
+    names = StatedNames(only_scope(graph_of(plan)))
     ((address, what, rival),) = names.matched_with(INTERPRETER_ID)
     assert (address, what) == (INTERPRETER, OwnNamedWith.ID)
     assert rival == (
@@ -321,10 +324,10 @@ def test_an_id_match_beside_an_interpreter_whose_name_is_not_known_is_conditiona
     )
     # Through the interpreter, the secret is read for certain
     (read,) = paths_to(report, SECRET).values()
-    assert [hop.destination for hop in read.path.hops] == [INTERPRETER, SECRET]
-    assert read.path.certainty is ReachCertainty.DEFINITE
+    assert [hop.destination for hop in read.agent_path.hops] == [INTERPRETER, SECRET]
+    assert read.agent_path.certainty is ReachCertainty.DEFINITE
     assert not doubts(read)
-    assert [hop.certainty for hop in read.path.hops] == [ReachCertainty.DEFINITE] * 2
+    assert [hop.certainty for hop in read.agent_path.hops] == [ReachCertainty.DEFINITE] * 2
     assert rows_to(report, SECRET)["secrets.read"].certainty is ReachCertainty.DEFINITE
 
 
@@ -355,14 +358,14 @@ def test_two_repositories_of_one_name_leave_the_image_s_repository_undetermined(
     twin(plan, REPOSITORY, "aws_ecr_repository.copy", lambda values: None)
     report = analyze(graph_of(plan))
     (pull,) = paths_to(report, REPOSITORY).values()
-    assert pull.path.capability == "image.pull"
+    assert pull.agent_path.capability == "image.pull"
     (doubt,) = doubts(pull)
     assert doubt.text == (
         f"The container URI of {BILLING} pulls from {REPOSITORY}, and "
         "aws_ecr_repository.copy has the same name, so whether "
         f"{REPOSITORY} is the agent's own cannot be told, and it is taken not to be."
     )
-    assert pull.path.certainty is ReachCertainty.CONDITIONAL
+    assert pull.agent_path.certainty is ReachCertainty.CONDITIONAL
 
 
 # -- A template whose second interpreter's name is a parameter ----------------------------------
@@ -504,7 +507,7 @@ def test_a_match_by_name_beside_an_interpreter_named_by_a_parameter_is_condition
         "whether OtherInterpreter is the agent's own cannot be told, and it is taken not to be."
     )
     graph = InfraGraph.from_parsed(detect_and_parse(_template(tmp_path, {"Ref": "OtherName"})))
-    ((address, what, rival),) = StatedNames(graph).matched_with("warehouse_interpreter")
+    ((address, what, rival),) = StatedNames(only_scope(graph)).matched_with("warehouse_interpreter")
     assert (address, what) == ("WarehouseInterpreter", OwnNamedWith.NAME)
     assert rival == (
         "OtherInterpreter could have that text as its name, which is not known (a template "
@@ -543,13 +546,13 @@ def test_the_json_states_the_assumption_and_a_conditional_row(undetermined_plan:
     (threat,) = (
         threat
         for threat in report["threats"]
-        if threat.get("path")
-        and threat["path"]["entry"] == BILLING
-        and threat["path"]["target"] == BILLING_MEMORY
-        and threat["path"]["capability"] == "memory.read"
+        if threat.get("agent_path")
+        and threat["agent_path"]["entry"] == BILLING
+        and threat["agent_path"]["target"] == BILLING_MEMORY
+        and threat["agent_path"]["capability"] == "memory.read"
     )
-    assert threat["path"]["certainty"] == "conditional"
-    assert {"kind": "not_own", "subject": BILLING_MEMORY, "text": SENTENCE} in threat["path"][
+    assert threat["agent_path"]["certainty"] == "conditional"
+    assert {"kind": "not_own", "subject": BILLING_MEMORY, "text": SENTENCE} in threat["agent_path"][
         "hops"
     ][-1]["assumptions"]
     assert threat["title"] == "Agent reaches a resource that may not be its own (memory.read)"

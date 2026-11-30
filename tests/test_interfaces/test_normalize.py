@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.test_normalize_support import stored_facts
 from threatcode.agentcore.normalize import (
     KIND_FACT,
     PROBLEM_FACT,
@@ -23,6 +24,7 @@ from threatcode.agentcore.normalize import (
 )
 from threatcode.engine.rules.matcher import evaluate_rule
 from threatcode.ir.resolved import GapReason
+from threatcode.values import is_unknown
 
 
 class TestConstants:
@@ -61,9 +63,9 @@ class TestWithFacts:
 
         second = with_facts(first, {"trusts_without_source_condition": UNKNOWN})
 
-        assert second["_tc"] == {
+        assert stored_facts(second) == {
             "is_agentcore_execution_role": True,
-            "trusts_without_source_condition": "unknown",
+            "trusts_without_source_condition": UNKNOWN,
         }
         assert first["_tc"] == {"is_agentcore_execution_role": True}
         assert second["_tc"] is not first["_tc"]
@@ -155,12 +157,14 @@ class TestRulesFireOnDefiniteValuesOnly:
 
         assert evaluate_rule(condition, properties) is fires
 
-    def test_the_operators_a_rule_must_not_use_fire_on_unknown(self) -> None:
-        """Why the contract names them: each is true for a fact that is not determined."""
-        unknown = {"_tc": {"has_execution_role": "unknown"}}
+    def test_a_fact_that_is_not_determined_fires_no_operator(self) -> None:
+        """A fact the input does not determine is stored as ``values.Unknown``, and 1.0.0's
+        matcher is three-valued: no operator fires on it. A missing fact is absent."""
+        unknown = with_facts({}, {"has_execution_role": UNKNOWN})
 
-        assert evaluate_rule({"_tc.has_execution_role": {"is_true": True}}, unknown)
-        assert evaluate_rule({"_tc.has_execution_role": {"not_equals": False}}, unknown)
+        assert not evaluate_rule({"_tc.has_execution_role": {"is_true": True}}, unknown)
+        assert not evaluate_rule({"_tc.has_execution_role": {"not_equals": False}}, unknown)
+        assert not evaluate_rule({"_tc.has_execution_role": {"equals": False}}, unknown)
         assert evaluate_rule({"_tc.has_execution_role": {"not_exists": True}}, {"_tc": {}})
         assert evaluate_rule({"_tc.has_execution_role": {"is_empty": True}}, {"_tc": {}})
 
@@ -223,7 +227,7 @@ class TestTheHook:
         new = normalize(Dialect.CLOUDFORMATION, self.GATEWAY, {"AuthorizerType": "NEWER"}, None)
 
         assert evaluate_rule(condition, none.properties)
-        assert new.properties[TC_KEY]["inbound_auth"] == UNKNOWN
+        assert is_unknown(new.properties[TC_KEY]["inbound_auth"])
         assert not evaluate_rule(condition, new.properties)
 
     @pytest.mark.parametrize("properties", [{}, {"AuthorizerType": {"a": [1]}}, None, "text", []])

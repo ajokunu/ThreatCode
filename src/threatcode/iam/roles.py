@@ -29,7 +29,7 @@ same non-empty ``ref`` hold the same text. So the same thing must always get the
 same name, and two different things never the same one.
 
 - An attribute of a node: ``node_reference(address, attribute)``, for example
-  ``node:RuntimeA#arn``. ``address`` is the node address (``InfraNode.id``).
+  ``node:RuntimeA#arn``. ``address`` is the node address (``ScopeNode.id``).
   ``attribute`` is canonical: what the attribute is, not how the input spelled
   it. ``ARN``, ``ID`` and ``NAME`` are the three every resource can have; a
   CloudFormation ``Ref``, ``Fn::GetAtt X.Arn`` and a Terraform ``.arn`` that all
@@ -163,19 +163,16 @@ from threatcode.models.threat import (
 )
 
 if TYPE_CHECKING:
-    from threatcode.ir.graph import InfraGraph
-    from threatcode.ir.nodes import InfraNode
+    from threatcode.agentcore.access_scope import AccessScope, ScopeNode
     from threatcode.ir.resolved import Access, Scalar
 
 __all__ = [
     "ACCOUNT_REFERENCE",
-    "ALL_ACTIONS_FACT",
     "ARN",
     "ID",
     "MAX_ALTERNATIVES",
     "NAME",
     "OBJECT",
-    "OPEN_TRUST_FACT",
     "PARTITION_REFERENCE",
     "PSEUDO_PARAMETERS",
     "REF",
@@ -336,7 +333,7 @@ _STATEMENT_KEYS: Final = frozenset({"Statement", "statement"})
 _STATEMENT_TEXT: Final = '"Statement"'
 
 
-def deployment_partition(graph: InfraGraph) -> str | None:
+def deployment_partition(graph: AccessScope) -> str | None:
     """The partition the input is deployed to, as far as the input says; None when it does not.
 
     A role can never reach a resource of another partition, so a template is taken to
@@ -472,7 +469,7 @@ def attribute_shape(resource_type: str, access: Access, attribute: str) -> Attri
     """Say what an attribute of a resource is: the identity table.
 
     ``resource_type`` is the ThreatCode resource type of the node
-    (``InfraNode.resource_type``), ``access`` how the input referred to it and
+    (``ScopeNode.resource_type``), ``access`` how the input referred to it and
     ``attribute`` the name as written (empty for a CloudFormation ``Ref`` and for a
     Terraform read of the whole resource).
 
@@ -584,7 +581,7 @@ class ConvertedValue:
     unknown_reach: tuple[str, ...] = ()
 
 
-def policy_value(value: Scalar, graph: InfraGraph, position: ValuePosition) -> ConvertedValue:
+def policy_value(value: Scalar, graph: AccessScope, position: ValuePosition) -> ConvertedValue:
     """Turn a resolved scalar into a ``PolicyValue``.
 
     The module docstring states, segment by segment, which ``ref`` each part gets and
@@ -633,7 +630,7 @@ def _computed_read(value: Scalar) -> ir.NodeScope | None:
     return ir.node_scope(value)
 
 
-def _node_segment(read: ir.NodeAttribute, graph: InfraGraph) -> Unresolved:
+def _node_segment(read: ir.NodeAttribute, graph: AccessScope) -> Unresolved:
     """The policy segment of a node attribute; anonymous when the graph has no such node."""
     node = graph.get_node(read.address)
     if node is None:
@@ -682,7 +679,7 @@ _ARN_POSITIONS: Final = frozenset(
 
 
 def _computed_value(
-    scope: ir.NodeScope, graph: InfraGraph, position: ValuePosition
+    scope: ir.NodeScope, graph: AccessScope, position: ValuePosition
 ) -> ConvertedValue:
     """A Terraform computed read as the attribute it reads, on the assumption that it is it."""
     read = scope.reference
@@ -739,7 +736,7 @@ def _unknown_reach(reach: Sequence[ir.AnyInstance]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def node_arn(node: InfraNode) -> PolicyValue:
+def node_arn(node: ScopeNode) -> PolicyValue:
     """The ARN of a node as the policies of the same input refer to it.
 
     For a node whose type the identity table knows this is one segment,
@@ -772,7 +769,7 @@ def node_arn(node: InfraNode) -> PolicyValue:
     return PolicyValue((node_attribute_segment(node.id, AttributeShape(ARN, True, colons)),))
 
 
-def _stated_arn(node: InfraNode) -> str | None:
+def _stated_arn(node: ScopeNode) -> str | None:
     """The ARN of a node where a plan states it as text; None when it does not."""
     row = identity.plan_identity(node.resource_type)
     if row is None:
@@ -1151,7 +1148,7 @@ class UnresolvedRole:
 
 @dataclass(frozen=True)
 class RoleAssembly:
-    """The roles of one graph. What ``assemble_roles`` returns and ``InfraGraph.roles`` holds.
+    """The roles of one graph. What ``assemble_roles`` returns and ``AccessScope.roles`` holds.
 
     ``roles`` are sorted by address, one per role node. ``unresolved`` lists the
     resources whose role is not one of them, sorted by resource address.
@@ -1191,11 +1188,11 @@ class RoleAssembly:
         return self._by_resource.get(resource, ())
 
 
-def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) -> RolePolicy:
+def role_policy(node: ScopeNode, attribute: AttributePath, graph: AccessScope) -> RolePolicy:
     """Read the policy document a property holds, as a ``RolePolicy``.
 
     ``node`` is the holder and ``attribute`` the path of the document in its
-    properties; the document is read through ``InfraNode.policy_document``, which says
+    properties; the document is read through ``ScopeNode.policy_document``, which says
     where it comes from (``threatcode.ir.policy_documents``). The label is
     ``policy_label(node.id, attribute)``.
 
@@ -1245,12 +1242,12 @@ def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     return replace(policy, not_collected=missing) if missing else policy
 
 
-def assemble_roles(graph: InfraGraph) -> RoleAssembly:
+def assemble_roles(graph: AccessScope) -> RoleAssembly:
     """Assemble a ``RoleModel`` for every role node of ``graph``.
 
-    One pass over the graph, run by ``InfraGraph.from_parsed`` after every node and
-    edge is in place; the result is kept as ``InfraGraph.roles``. A graph built by hand
-    without that call has an empty assembly. The dialect is ``InfraGraph.format_type``
+    One pass over the graph, run by ``InfraGraph.from_units`` (the role pass) after every node and
+    edge is in place; the result is kept as ``AccessScope.roles``. A graph built by hand
+    without that call has an empty assembly. The dialect is ``AccessScope.format_type``
     ("cloudformation", "terraform_plan", "terraform_hcl"), which the same stream adds.
 
     What it reads, in both dialects:
@@ -1296,18 +1293,18 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
       very value as its name, and otherwise a role the input does not create; a policy
       attached that way that holds a Deny or cannot be read is still taken to reach
       every role, because it may take away what another policy allows.
-    - A resource that exists only under a condition (``InfraNode.existence``) says what
+    - A resource that exists only under a condition (``ScopeNode.existence``) says what
       it says only while it is there: the policy it attaches and the role it runs as
       are conditional, with an assumption that names the condition, unless the role is
       created under the same condition. What a role states about itself holds whenever
       the role exists.
-    - A node whose resolution was cut short (``InfraNode.truncated``) or that is
+    - A node whose resolution was cut short (``ScopeNode.truncated``) or that is
       unknown as a whole is not read as if it stated nothing: a role in that state has
       an opaque trust policy and one opaque identity policy, and a policy resource in
       that state is attached to every role as an ``OpaquePolicy``. While
-      ``graph.metadata["resolution_truncated"]`` is set no role is evaluable in full,
+      ``scope.resolution_truncated`` is set no role is evaluable in full,
       because a reference to it may be among those that were not followed.
-    - Where the input holds resources the graph does not (``InfraGraph.gaps``: what a
+    - Where the input holds resources the graph does not (``AccessScope.gaps``: what a
       transform, a macro or ``Fn::ForEach`` generates, a module that is nested too
       deeply), each of them may be a policy or an attachment that names a role. Every
       role then holds one ``OpaquePolicy`` for them and is not evaluable in full:
@@ -1337,44 +1334,16 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
     return assemble(graph).roles
 
 
-# The facts of the two rules that move from text matching to derived facts. Both are
-# yes-or-no facts, stored as threatcode.agentcore.normalize says: true, false or "unknown".
-#
-# ALL_ACTIONS_FACT is written on every resource that holds an identity policy document
-# (a policy resource, and a role for its inline policies): true when an Allow statement
-# of a document the resource itself holds has the action "*" alone, in string or list
-# form, whichever way the conditions of the template fall; false when every such
-# document was read in full and none has; unknown otherwise. Whichever way the
-# conditions fall means in each way of the document (RolePolicy.alternatives), in
-# whichever statement; Resource plays no part, the fact is about the actions. Unknown
-# are: a document that is opaque, actions that are not all known, a wildcard that only
-# some ways of the document have, and an Allow with NotAction. Such a statement allows
-# every action but the ones it lists, which is
-# neither the unrestricted access the rule reports nor its absence, so it is not judged
-# here; only a NotAction that lists "*" is read, as allowing nothing.
-# IAM_WILDCARD_ACTION fires on true, on the resource where the statement lives, once.
-ALL_ACTIONS_FACT: Final = "grants_all_actions"
-# OPEN_TRUST_FACT is written on every role: true when its trust policy lets anyone assume
-# it whatever the request: an Allow without a condition, for an action that assumes a
-# role (sts:AssumeRole, sts:AssumeRoleWithWebIdentity or sts:AssumeRoleWithSAML, written
-# out or covered by a pattern), whose principal is "*", {"AWS": "*"} or {"AWS": ["*"]},
-# or {"Federated": "*"} for the two federated actions. {"Service": "*"} lets nobody in:
-# IAM does not take it as a service principal. threatcode.iam.trust answers,
-# for AnonymousCaller and each of the three actions. False when the trust policy was
-# read and no statement lets anyone in; unknown otherwise, which includes a wildcard
-# principal under a condition. Like ALL_ACTIONS_FACT it is worked out for each way the
-# conditions of the template can fall (RolePolicy.alternatives). IAM_OVERPERMISSIVE_ROLE
-# fires on true.
-OPEN_TRUST_FACT: Final = "trust_allows_anyone"
-
-
-def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> dict[str, bool | str]:
+def role_facts(
+    role: RoleModel, assembly: RoleAssembly, graph: AccessScope
+) -> dict[str, bool | str]:
     """The derived facts of a role, for the ``_tc`` key of its node.
 
     The facts are those the derived-fact table (``threatcode.agentcore.tc_facts``) lists
     for IAM roles (``threatcode.agentcore.model.IamRoleFacts``:
-    ``is_agentcore_execution_role`` on every role, the others where it is true), plus
-    ``OPEN_TRUST_FACT`` and, for a role with inline policies, ``ALL_ACTIONS_FACT``.
+    ``is_agentcore_execution_role`` on every role, the others where it is true). Which
+    actions a policy allows and whether anyone can assume a role are 1.0.0's derived
+    facts (``derived.allows_all_actions`` and friends), which its IAM rules read.
     Every fact is tri-state: a statement that could not be read makes a fact unknown,
     never false. A role is an AgentCore execution role when a resource of an AgentCore
     kind that names an execution role is bound to it (``RoleModel.bound``); a binding
@@ -1382,9 +1351,7 @@ def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> di
     could not be resolved (``RoleAssembly.unresolved``) makes it unknown on every role
     that is not bound for certain.
 
-    The graph pass writes the result with ``threatcode.agentcore.normalize.with_facts``.
-    Policy resources get ``ALL_ACTIONS_FACT`` the same way, on the resource that holds
-    the statement.
+    The role pass writes the result with ``threatcode.agentcore.normalize.with_facts``.
 
     A question the evaluator cannot answer within its limits (``MatchLimitError``) makes
     the facts that rest on it unknown for this role, and no other. The pass then lists

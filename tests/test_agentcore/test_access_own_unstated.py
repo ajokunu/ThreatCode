@@ -33,6 +33,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import get_att, repository, scan, sub
 from tests.test_agentcore.test_access_own_undetermined import (
     BILLING,
@@ -544,8 +545,8 @@ def test_a_stated_arn_is_compared_as_text_whatever_the_form_of_names() -> None:
     compared with the ARN the plan states; the repository part of a URI is a name, and
     is not."""
     graph = graph_of(plan_of())
-    names = access.StatedNames(graph)
-    arn = access_adapters.identifier_values_of(graph.nodes[SUPPORT_MEMORY])
+    names = access.StatedNames(only_scope(graph))
+    arn = access_adapters.identifier_values_of(only_scope(graph).nodes[SUPPORT_MEMORY])
     (stated,) = [value.text for canonical, value in arn if canonical == "arn" and value is not None]
     assert stated is not None
     head = stated.rsplit("/", 1)[0] + "/"

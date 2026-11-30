@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import (
     PULL,
     STACK,
@@ -117,16 +118,16 @@ def named_memory(name: str) -> dict[str, Any]:
 
 
 def scan(engine: HybridEngine, data: dict[str, Any], *, plan: bool = False) -> ThreatReport:
-    parser = TerraformPlanParser() if plan else CloudFormationParser()
+    parser = TerraformPlanParser(resolve=True) if plan else CloudFormationParser(resolve=True)
     graph = InfraGraph.from_parsed(parser.parse(data))
     return engine.analyze(graph, input_file="plan.json" if plan else "template.json")
 
 
 def path_targets(report: ThreatReport, capability: str) -> set[str]:
     return {
-        threat.path.target
+        threat.agent_path.target
         for threat in report.threats
-        if threat.path is not None and threat.path.capability == capability
+        if threat.agent_path is not None and threat.agent_path.capability == capability
     }
 
 
@@ -714,11 +715,11 @@ class TestThePathsAreTheSchemas:
         assert stated.container_uri[0] in known
 
     def test_the_runtime_plan_holds_the_uri_at_its_path(self) -> None:
-        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(fixture_plan()))
-        node = graph.get_node(RUNTIME)
+        graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(fixture_plan()))
+        node = only_scope(graph).get_node(RUNTIME)
         assert node is not None
 
-        (found,) = access_adapters.container_repositories(node, graph)
+        (found,) = access_adapters.container_repositories(node, only_scope(graph))
         assert "".join(found.repository) == "agents/concierge"
 
 

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
+from tests.test_agentcore.scope_support import only_scope
 from threatcode import iam
 from threatcode.agentcore import (
     access,
@@ -34,7 +35,7 @@ from threatcode.iam import roles as iam_roles
 from threatcode.iam.policy import PolicyValue, Unresolved
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import ThreatReport
-from threatcode.models.threat import AssumptionKind, AttackPath, HopKind, PathAssumption
+from threatcode.models.threat import AgentPath, AssumptionKind, HopKind, PathAssumption
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
@@ -368,7 +369,7 @@ class TestAnEntryTheShapeCannotCarry:
 
 
 def template(resources: dict[str, Any], **sections: Any) -> InfraGraph:
-    parsed = CloudFormationParser().parse({"Resources": resources, **sections})
+    parsed = CloudFormationParser(resolve=True).parse({"Resources": resources, **sections})
     return InfraGraph.from_parsed(parsed)
 
 
@@ -486,7 +487,7 @@ class TestTheArnWrittenOut:
     )
     def test_each_kind_of_node(self, graph: InfraGraph, address: str, written: str) -> None:
         arns = access_adapters.RoleArns()
-        node = graph.nodes[address]
+        node = only_scope(graph).nodes[address]
 
         assert str(arns.spelled(node)) == written
         assert str(arns.arn(node)) == f"<node:{address}#arn>"
@@ -499,7 +500,7 @@ class TestTheArnWrittenOut:
     ) -> None:
         """A role whose path is not text, a type without a format, a resource without an ARN."""
         arns = access_adapters.RoleArns()
-        node = graph.nodes[address]
+        node = only_scope(graph).nodes[address]
 
         assert arns.spelled(node) == arns.arn(node)
         assert [b for b in arns.bindings([node]) if b.ref.endswith("#arn")] == []
@@ -508,7 +509,9 @@ class TestTheArnWrittenOut:
         arns = access_adapters.RoleArns()
         bound = {
             binding.ref: binding.text
-            for binding in arns.bindings([graph.nodes[a] for a in ("Images", "Pathed", "Role")])
+            for binding in arns.bindings(
+                [only_scope(graph).nodes[a] for a in ("Images", "Pathed", "Role")]
+            )
         }
 
         assert bound["node:Images#name"] == "team/app"
@@ -517,7 +520,7 @@ class TestTheArnWrittenOut:
         assert "node:Role#name" not in bound
 
     def test_a_wildcard_of_the_stack_covers_its_node_for_certain(self, graph: InfraGraph) -> None:
-        premises = access.analysis_premises(graph)
+        premises = access.analysis_premises(only_scope(graph))
         document = iam.parse_policy(
             {
                 "Version": "2012-10-17",
@@ -533,7 +536,7 @@ class TestTheArnWrittenOut:
             access_adapters.spelled("${Account}").segments[0],
             ":memory/*",
         )
-        node = graph.nodes["Notes"]
+        node = only_scope(graph).nodes["Notes"]
 
         assert iam.match_arn(wildcard, access_adapters.RoleArns().arn(node)) is iam.Tri.MAYBE
         decision = iam.decide(
@@ -568,8 +571,8 @@ class TestTheArnWrittenOut:
             ],
             "configuration": {"root_module": {"resources": []}},
         }
-        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
-        bound = {b.ref: str(b.text) for b in access.analysis_premises(graph).bindings}
+        graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
+        bound = {b.ref: str(b.text) for b in access.analysis_premises(only_scope(graph)).bindings}
 
         assert bound["node:aws_ecr_repository.app#name"] == "team/app"
         assert bound["node:aws_ecr_repository.app#arn"] == arn(
@@ -609,15 +612,19 @@ def scan(resources: dict[str, Any], **sections: Any) -> ThreatReport:
     return HybridEngine().analyze(template(resources, **sections))
 
 
-def paths(report: ThreatReport) -> dict[tuple[str, str, str], AttackPath]:
+def paths(report: ThreatReport) -> dict[tuple[str, str, str], AgentPath]:
     return {
-        (threat.path.entry, threat.path.target, threat.path.capability): threat.path
+        (
+            threat.agent_path.entry,
+            threat.agent_path.target,
+            threat.agent_path.capability,
+        ): threat.agent_path
         for threat in report.threats
-        if threat.path is not None
+        if threat.agent_path is not None
     }
 
 
-def rests_on(path: AttackPath) -> set[tuple[AssumptionKind, str]]:
+def rests_on(path: AgentPath) -> set[tuple[AssumptionKind, str]]:
     found = set()
     for hop in path.hops:
         found |= {(a.kind, a.subject) for a in hop.assumptions}
@@ -772,7 +779,7 @@ class TestTheResourcePolicyOfATarget:
             }
         return resources
 
-    def invoke(self, report: ThreatReport) -> AttackPath | None:
+    def invoke(self, report: ThreatReport) -> AgentPath | None:
         return paths(report).get(("Caller", "Ledger", "runtime.invoke"))
 
     def deny(self, **more: Any) -> dict[str, Any]:
@@ -1060,7 +1067,7 @@ class TestATargetUnderACondition:
             resources[address]["Condition"] = condition
         return resources
 
-    def read(self, **conditions: str) -> AttackPath:
+    def read(self, **conditions: str) -> AgentPath:
         report = scan(self.stack(**conditions), **self.CONDITIONS)
         return paths(report)[("Agent", "Notes", "memory.read")]
 
@@ -1081,7 +1088,7 @@ class TestATargetUnderACondition:
     def test_an_entry_under_a_condition_is_a_conditional_entry(self) -> None:
         graph = template(self.stack(Agent="IsProd"), **self.CONDITIONS)
 
-        (entry,) = access.entry_points(graph, graph.roles)
+        (entry,) = access.entry_points(only_scope(graph), only_scope(graph).roles)
 
         assert entry.certainty.value == "conditional"
         assert "Agent is created only when the condition IsProd" in entry.assumptions[0].text
@@ -1158,12 +1165,14 @@ class TestWhatAPlanDoesNotState:
         assert [(row.capability, row.target, row.certainty.value) for row in ops.reach] == [
             ("runtime.exec", "aws_bedrockagentcore_agent_runtime.ledger", "unknown")
         ]
-        assert not [threat for threat in report.threats if threat.path is not None]
+        assert not [threat for threat in report.threats if threat.agent_path is not None]
 
     def test_the_templates_state_it_and_give_the_path(self) -> None:
         for file in ("template.json", "template.yml"):
             report = support.report("runtime_exec", file)
-            (found,) = [threat.path for threat in report.threats if threat.path is not None]
+            (found,) = [
+                threat.agent_path for threat in report.threats if threat.agent_path is not None
+            ]
             assert [hop.kind for hop in found.hops] == [HopKind.ASSUME, HopKind.ACCESS]
             assert found.certainty.value == "definite"
 
@@ -1171,7 +1180,7 @@ class TestWhatAPlanDoesNotState:
 class TestTheHarnessIsAnOpenPoint:
     def test_a_command_on_a_harness_rests_on_the_open_point_of_the_catalog(self) -> None:
         report = support.report("harness", "template.json")
-        (path,) = [threat.path for threat in report.threats if threat.path is not None]
+        (path,) = [threat.agent_path for threat in report.threats if threat.agent_path is not None]
 
         assert path.hops[0].capability == "runtime.exec"
         assert (AssumptionKind.OPEN_QUESTION, "command-on-harness-arn") in rests_on(path)

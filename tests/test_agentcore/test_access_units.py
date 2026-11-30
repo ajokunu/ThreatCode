@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope, scope_of
 from tests.test_agentcore.test_access_fakes import (
     AC,
     CAPABILITIES,
@@ -40,6 +41,7 @@ from threatcode.agentcore.access import (
     role_is_shared,
     targets,
 )
+from threatcode.agentcore.access_scope import AccessScope
 from threatcode.agentcore.normalize import PROBLEM_FACT, TC_KEY
 from threatcode.iam import Binding
 from threatcode.iam.match import Tri
@@ -52,22 +54,29 @@ from threatcode.iam.roles import (
     import_reference,
     parameter_segment,
 )
-from threatcode.ir.graph import InfraGraph
-from threatcode.ir.resolved import Access, AnyInstance, Certainty, NodeAttribute, Unfollowed
+from threatcode.ir.attributes import Resolution
+from threatcode.ir.resolved import (
+    Access,
+    AnyInstance,
+    Certainty,
+    MapValue,
+    NodeAttribute,
+    Unfollowed,
+)
 from threatcode.ir.resolved import UnknownReason as Reason
 from threatcode.models.report import EntryKind
 from threatcode.models.threat import (
+    AgentHop,
+    AgentPath,
     AssumptionKind,
-    AttackPath,
     GrantEvidence,
     HopKind,
     PathClass,
-    PathHop,
     PolicyProvenance,
     ReachCertainty,
     path_rule_id,
 )
-from threatcode.parsers.base import ParsedOutput, ParsedResource
+from threatcode.parsers.base import ParsedResource
 
 DEFINITE = ReachCertainty.DEFINITE
 CONDITIONAL = ReachCertainty.CONDITIONAL
@@ -85,26 +94,26 @@ class TestTheThirdHopKind:
         assert [kind.value for kind in HopKind] == ["assume", "influence", "access"]
 
     def test_an_access_hop_ends_a_path(self) -> None:
-        read = PathHop("Runtime", "Memory", HopKind.ACCESS, "memory.read", DEFINITE, (evidence(),))
+        read = AgentHop("Runtime", "Memory", HopKind.ACCESS, "memory.read", DEFINITE, (evidence(),))
 
-        path = AttackPath("Runtime", "Memory", "memory.read", (read,))
+        path = AgentPath("Runtime", "Memory", "memory.read", (read,))
 
         assert path.to_dict()["hops"][0]["kind"] == "access"
 
     def test_no_hop_follows_an_access_hop(self) -> None:
-        read = PathHop("Runtime", "Memory", HopKind.ACCESS, "memory.read", DEFINITE, (evidence(),))
-        more = PathHop("Memory", "Secret", HopKind.ACCESS, "secrets.read", DEFINITE, (evidence(),))
+        read = AgentHop("Runtime", "Memory", HopKind.ACCESS, "memory.read", DEFINITE, (evidence(),))
+        more = AgentHop("Memory", "Secret", HopKind.ACCESS, "secrets.read", DEFINITE, (evidence(),))
 
         with pytest.raises(ValueError, match="only an assume hop"):
-            AttackPath("Runtime", "Secret", "secrets.read", (read, more))
+            AgentPath("Runtime", "Secret", "secrets.read", (read, more))
 
     def test_an_access_hop_ends_a_path_through_a_gained_role(self) -> None:
-        gain = PathHop(
+        gain = AgentHop(
             "Runtime", "Tool", HopKind.ASSUME, "interpreter.invoke", DEFINITE, (evidence(),)
         )
-        read = PathHop("Tool", "Secret", HopKind.ACCESS, "secrets.read", DEFINITE, (evidence(),))
+        read = AgentHop("Tool", "Secret", HopKind.ACCESS, "secrets.read", DEFINITE, (evidence(),))
 
-        path = AttackPath("Runtime", "Secret", "secrets.read", (gain, read))
+        path = AgentPath("Runtime", "Secret", "secrets.read", (gain, read))
 
         assert [hop.kind for hop in path.hops] == [HopKind.ASSUME, HopKind.ACCESS]
 
@@ -329,8 +338,8 @@ class TestGrantScope:
         }
 
 
-def graph_of(*resources: ParsedResource) -> InfraGraph:
-    return InfraGraph.from_parsed(ParsedOutput(resources=list(resources), format_type="test"))
+def graph_of(*resources: ParsedResource) -> AccessScope:
+    return scope_of(resources)
 
 
 def resource(
@@ -411,7 +420,7 @@ class TestEntryPoints:
             resource("Queue", None),
         )
 
-        found = entry_points(graph, Stack().roles())
+        found = entry_points(only_scope(graph), Stack().roles())
 
         assert [(entry.address, entry.kind, entry.certainty) for entry in found] == [
             ("Harness", EntryKind.HARNESS, DEFINITE),
@@ -502,36 +511,48 @@ class TestTargets:
 
 
 class TestOwnTargets:
-    def graph(self) -> InfraGraph:
+    def graph(self) -> AccessScope:
         runtime = ParsedResource(
             "x",
             "Runtime",
             "Runtime",
             "aws",
             {TC_KEY: {"kind": "runtime"}},
-            references={
-                ("RoleArn",): (NodeAttribute("Role", "Arn", Access.GET_ATT),),
-                ("Memory",): (
-                    NodeAttribute("Memory", "", Access.OBJECT, Certainty.CONDITIONAL),
-                    AnyInstance("aws_memory.per", ("Memory", "OtherMemory")),
-                ),
-                ("Image",): (Unfollowed(Reason.LOCAL_VALUE, "local.image"),),
-                ("Gone",): (NodeAttribute("NotInTheInput", "Arn", Access.GET_ATT),),
-            },
+            resolution=Resolution(
+                address="Runtime",
+                resolved=MapValue(),
+                reads={
+                    ("RoleArn",): (NodeAttribute("Role", "Arn", Access.GET_ATT),),
+                    ("Memory",): (
+                        NodeAttribute("Memory", "", Access.OBJECT, Certainty.CONDITIONAL),
+                        AnyInstance("aws_memory.per", ("Memory", "OtherMemory")),
+                    ),
+                    ("Image",): (Unfollowed(Reason.LOCAL_VALUE, "local.image"),),
+                    ("Gone",): (NodeAttribute("NotInTheInput", "Arn", Access.GET_ATT),),
+                },
+            ),
         )
         memory = ParsedResource(
             "x",
             "Memory",
             "Memory",
             "aws",
-            references={("Key",): (NodeAttribute("Key", "Arn", Access.GET_ATT),)},
+            resolution=Resolution(
+                address="Memory",
+                resolved=MapValue(),
+                reads={("Key",): (NodeAttribute("Key", "Arn", Access.GET_ATT),)},
+            ),
         )
         refers_back = ParsedResource(
             "x",
             "Endpoint",
             "Endpoint",
             "aws",
-            references={("Runtime",): (NodeAttribute("Runtime", "Arn", Access.GET_ATT),)},
+            resolution=Resolution(
+                address="Endpoint",
+                resolved=MapValue(),
+                reads={("Runtime",): (NodeAttribute("Runtime", "Arn", Access.GET_ATT),)},
+            ),
         )
         others = [resource(name, None) for name in ("Role", "OtherMemory", "Key")]
         return graph_of(runtime, memory, refers_back, *others)
@@ -549,7 +570,7 @@ class TestOwnTargets:
         }
 
     @staticmethod
-    def referring(entry_kind: str, *named: tuple[str, str | None]) -> InfraGraph:
+    def referring(entry_kind: str, *named: tuple[str, str | None]) -> AccessScope:
         """An entry of a kind that refers to each of ``named``: an address and its kind."""
         entry = ParsedResource(
             "x",
@@ -557,10 +578,14 @@ class TestOwnTargets:
             "Entry",
             "aws",
             {TC_KEY: {"kind": entry_kind}},
-            references={
-                ("Names", index): (NodeAttribute(address, "Arn", Access.GET_ATT),)
-                for index, (address, _) in enumerate(named)
-            },
+            resolution=Resolution(
+                address="Entry",
+                resolved=MapValue(),
+                reads={
+                    ("Names", index): (NodeAttribute(address, "Arn", Access.GET_ATT),)
+                    for index, (address, _) in enumerate(named)
+                },
+            ),
         )
         others = [
             resource(address, None if kind is None else {"kind": kind})
@@ -662,7 +687,7 @@ class TestPremises:
         text = '{"Targets":[{"Arn":"arn:aws-cn:s3:::bucket"}]}'
         graph = graph_of(ParsedResource("aws_thing", "P", "P", "aws", {"config": text}))
 
-        premises = analysis_premises(graph, arns=Stack().arns())
+        premises = analysis_premises(only_scope(graph), arns=Stack().arns())
 
         assert premises.bindings == (Binding(PARTITION_REFERENCE, "aws-cn"),)
 
@@ -681,13 +706,13 @@ class TestPremises:
         """What a grant names is what is judged, not where the input is deployed."""
         graph = graph_of(ParsedResource("aws_iam_policy", "P", "P", "aws", properties))
 
-        assert analysis_premises(graph, arns=Stack().arns()).bindings == ()
+        assert analysis_premises(only_scope(graph), arns=Stack().arns()).bindings == ()
 
     def test_a_policy_document_that_names_aws_keeps_the_default(self) -> None:
         text = '{"Statement":[{"Effect":"Allow","Resource":"arn:aws:s3:::bucket"}]}'
         graph = graph_of(ParsedResource("aws_iam_policy", "P", "P", "aws", {"policy": text}))
 
-        assert analysis_premises(graph, arns=Stack().arns()).bindings == (
+        assert analysis_premises(only_scope(graph), arns=Stack().arns()).bindings == (
             Binding(PARTITION_REFERENCE, "aws"),
         )
 
@@ -698,7 +723,7 @@ class TestPremises:
             ParsedResource("aws_sns_topic", "T", "T", "aws", {"arn": "arn:aws:sns:r:1:t"}),
         )
 
-        assert analysis_premises(graph, arns=Stack().arns()).bindings == (
+        assert analysis_premises(only_scope(graph), arns=Stack().arns()).bindings == (
             Binding(PARTITION_REFERENCE, "aws"),
         )
 
@@ -707,7 +732,7 @@ class TestPremises:
             ParsedResource("x", "N", "N", "aws", {"a": "barn:aws-cn:x", "b": ["arn:gcp:x:y"]})
         )
 
-        assert analysis_premises(graph, arns=Stack().arns()).bindings == (
+        assert analysis_premises(only_scope(graph), arns=Stack().arns()).bindings == (
             Binding(PARTITION_REFERENCE, "aws"),
         )
 

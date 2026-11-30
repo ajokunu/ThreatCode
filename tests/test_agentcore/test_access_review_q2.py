@@ -51,8 +51,8 @@ def tampering(report: ThreatReport) -> dict[str, Threat]:
     for threat in report.threats:
         if threat.metadata.get("capability") != "control.tamper":
             continue
-        if threat.path is not None:
-            found[f"{threat.path.entry}->{threat.path.target}"] = threat
+        if threat.agent_path is not None:
+            found[f"{threat.agent_path.entry}->{threat.agent_path.target}"] = threat
         elif threat.rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX):
             found[threat.resource_address] = threat
     return found
@@ -99,8 +99,8 @@ class TestADenyOfPassRoleThatMayApply:
         path = found["A->B"]
 
         assert path.metadata["certainty"] == found["RA"].metadata["certainty"] == "conditional"
-        assert path.path is not None
-        (hop,) = path.path.hops
+        assert path.agent_path is not None
+        (hop,) = path.agent_path.hops
         assert [assumption.subject for assumption in hop.assumptions] == [
             "update-without-pass-role"
         ]
@@ -161,9 +161,9 @@ def invoking(report: ThreatReport) -> Threat:
     (found,) = [
         threat
         for threat in report.threats
-        if threat.path is not None
-        and threat.path.capability == "runtime.invoke"
-        and (threat.path.entry, threat.path.target) == ("A", "B")
+        if threat.agent_path is not None
+        and threat.agent_path.capability == "runtime.invoke"
+        and (threat.agent_path.entry, threat.agent_path.target) == ("A", "B")
     ]
     return found
 
@@ -183,8 +183,8 @@ class TestASecondPermissionOnSeveralPlaces:
         threat = invoking(scan(engine, data))
 
         assert threat.metadata["certainty"] == "conditional"
-        assert threat.path is not None
-        cited = [entry.action for hop in threat.path.hops for entry in hop.evidence]
+        assert threat.agent_path is not None
+        cited = [entry.action for hop in threat.agent_path.hops for entry in hop.evidence]
         assert cited == [INVOKE, FOR_USER]
 
     def test_held_on_both_places_for_certain_it_is_definite(self, engine: HybridEngine) -> None:
@@ -197,8 +197,8 @@ class TestASecondPermissionOnSeveralPlaces:
         threat = invoking(scan(engine, invoked(ON_THE_RUNTIME)))
 
         assert threat.metadata["certainty"] == "conditional"
-        assert threat.path is not None
-        points = [entry.subject for hop in threat.path.hops for entry in hop.assumptions]
+        assert threat.agent_path is not None
+        points = [entry.subject for hop in threat.agent_path.hops for entry in hop.assumptions]
         assert points == [WITHOUT_FOR_USER]
 
 

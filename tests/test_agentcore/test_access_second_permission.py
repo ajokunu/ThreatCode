@@ -276,8 +276,8 @@ class TestADenyOnSomeRole:
         path = path_hop(report)
         assert path.metadata["certainty"] == CONDITIONAL
         assert role_level(report)["control.tamper"].metadata["certainty"] == CONDITIONAL
-        assert path.path is not None
-        assert [a.subject for hop in path.path.hops for a in hop.assumptions] == [OPEN_POINT]
+        assert path.agent_path is not None
+        assert [a.subject for hop in path.agent_path.hops for a in hop.assumptions] == [OPEN_POINT]
 
     def test_a_deny_on_the_role_that_asks_alone_still_counts(self, engine: HybridEngine) -> None:
         """The Deny is asked about each role: on Role it is not on OtherRole."""
@@ -335,9 +335,9 @@ def path_hop(report: ThreatReport) -> Threat:
     (found,) = [
         threat
         for threat in report.threats
-        if threat.path is not None
-        and threat.path.capability == "control.tamper"
-        and (threat.path.entry, threat.path.target) == ("Agent", "Other")
+        if threat.agent_path is not None
+        and threat.agent_path.capability == "control.tamper"
+        and (threat.agent_path.entry, threat.agent_path.target) == ("Agent", "Other")
     ]
     return found
 
@@ -393,7 +393,7 @@ class TestAPathAndARoleAgree:
         report = scan(engine, two_agents(allow(UPDATE, RUNTIMES), *passing))
         finding = role_level(report)["control.tamper"]
         path = path_hop(report)
-        (hop,) = path.path.hops if path.path is not None else pytest.fail("no path")
+        (hop,) = path.agent_path.hops if path.agent_path is not None else pytest.fail("no path")
 
         assert path.metadata["certainty"] == finding.metadata["certainty"] == certainty
         assert [(e.action, e.resource) for e in hop.evidence] == cited(finding)
@@ -409,7 +409,7 @@ class TestAPathAndARoleAgree:
         )
         finding = role_level(report)["control.tamper"]
         path = path_hop(report)
-        (hop,) = path.path.hops if path.path is not None else pytest.fail("no path")
+        (hop,) = path.agent_path.hops if path.agent_path is not None else pytest.fail("no path")
 
         assert path.metadata["certainty"] == finding.metadata["certainty"] == CONDITIONAL
         assert [(e.action, e.resource) for e in hop.evidence] == cited(finding)

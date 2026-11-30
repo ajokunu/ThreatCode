@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import (
     allow,
     bucket,
@@ -314,7 +315,9 @@ class TestCouldBeNamed:
             resources[address] = stated
         data = template(**resources)
         data["Parameters"] = {"P": {"Type": "String"}}
-        return StatedNames(InfraGraph.from_parsed(CloudFormationParser().parse(data)))
+        return StatedNames(
+            only_scope(InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data)))
+        )
 
     @pytest.mark.parametrize(
         ("name", "could"),

@@ -14,6 +14,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from tests.test_agentcore.scope_support import only_scope
+from tests.test_agentcore.test_normalize_support import facts_in
 from tests.test_iam.test_roles_policy import OVER_BUDGET, TREES
 from tests.test_iam.test_roles_support import (
     allow,
@@ -27,6 +29,7 @@ from tests.test_iam.test_roles_support import (
     unknown_as_a_whole,
 )
 from tests.test_parsers.terraform_plans import block, change, const, plan, planned, refs
+from tests.values_support import parse_resolved
 from threatcode import iam
 from threatcode.agentcore import access, snapshots
 from threatcode.agentcore.normalize import without_facts
@@ -46,7 +49,6 @@ from threatcode.ir._build import parse_policy_json, text_scalar, unreadable_prop
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import AssumptionKind, PolicyProvenance, ReachCertainty
-from threatcode.parsers import detect_and_parse
 from threatcode.parsers.cloudformation import CloudFormationParser
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
@@ -116,9 +118,8 @@ class TestTheGraphHoldsItsRoles:
         assert graph.roles == assemble_roles(graph)
         assert [role.address for role in graph.roles.roles] == ["Role"]
 
-    def test_a_graph_built_by_hand_has_an_empty_assembly(self) -> None:
-        assert InfraGraph().roles == RoleAssembly()
-        assert InfraGraph().format_type == ""
+    def test_a_graph_built_by_hand_has_no_input_the_role_pass_reads(self) -> None:
+        assert InfraGraph().access_scopes == []
 
     def test_a_graph_without_iam_resources_has_no_roles_and_gains_no_fact(self) -> None:
         graph = graph_of(resource("aws_s3_bucket", "Bucket", {"bucket": "b"}))
@@ -129,12 +130,15 @@ class TestTheGraphHoldsItsRoles:
 
     def test_the_properties_of_the_parser_are_not_changed(self) -> None:
         template = {"Resources": {"Role": cfn_role(Policies=[inline(allow("*"))])}}
-        parsed = CloudFormationParser().parse(template)
+        parsed = CloudFormationParser(resolve=True).parse(template)
         before = json.dumps(parsed.resources[0].properties, sort_keys=True)
 
-        graph = InfraGraph.from_parsed(parsed)
+        graph = only_scope(InfraGraph.from_parsed(parsed))
 
-        assert json.dumps(parsed.resources[0].properties, sort_keys=True) == before
+        # 1.0.0's enrichment adds its own derived facts in place; the role pass adds none
+        # to the parser's mapping
+        assert "_tc" not in parsed.resources[0].properties
+        assert json.loads(before).items() <= parsed.resources[0].properties.items()
         node = graph.get_node("Role")
         assert node is not None and node.properties is not parsed.resources[0].properties
 
@@ -1075,17 +1079,17 @@ class TestTemplateBindings:
     def test_a_resource_without_the_kind_fact_is_not_bound(self) -> None:
         """The kind is read from the facts the normalizer writes, not from the type."""
         resources = {"Role": cfn_role(), "Runtime": runtime(arn_of("Role"))}
-        parsed = CloudFormationParser().parse({"Resources": resources})
-        assert model(InfraGraph.from_parsed(parsed)).bound == (
+        parsed = CloudFormationParser(resolve=True).parse({"Resources": resources})
+        assert model(only_scope(InfraGraph.from_parsed(parsed))).bound == (
             BoundResource("Runtime", ("RoleArn",)),
         )
 
         # The same resource as a producer that does not normalize would hand it over
-        stripped = CloudFormationParser().parse({"Resources": resources})
+        stripped = CloudFormationParser(resolve=True).parse({"Resources": resources})
         for found in stripped.resources:
             found.properties = without_facts(found.properties)
 
-        assert model(InfraGraph.from_parsed(stripped)).bound == ()
+        assert model(only_scope(InfraGraph.from_parsed(stripped))).bound == ()
 
     def test_a_choice_between_roles_binds_each_under_the_condition(self) -> None:
         graph = template_graph(
@@ -1304,8 +1308,10 @@ class TestPlanRole:
     def test_a_role_of_a_real_plan_is_evaluable_although_the_provider_computes_two_lists(
         self,
     ) -> None:
-        graph = InfraGraph.from_parsed(
-            detect_and_parse(FIXTURES / "agentcore" / "for_each_roles" / "plan.json")
+        graph = only_scope(
+            InfraGraph.from_parsed(
+                parse_resolved(FIXTURES / "agentcore" / "for_each_roles" / "plan.json")
+            )
         )
 
         for role in graph.roles.roles:
@@ -1596,8 +1602,6 @@ class TestInlinePoliciesAPlanDoesNotShow:
         assert policy.label == "aws_iam_role.agent#inline_policy"
         assert isinstance(policy.document, OpaquePolicy) and not policy.document.allow_only
         assert reasons(role) == {NotEvaluableReason.POLICY_OPAQUE}
-        node = graph.get_node("aws_iam_role.agent")
-        assert node is not None and node.properties["_tc"]["grants_all_actions"] == "unknown"
         return role
 
     def test_blocks_written_out_beside_the_generated_ones_leave_the_role_open(self) -> None:
@@ -1722,9 +1726,6 @@ class TestARoleThatExistsAlready:
         role = model(graph, "aws_iam_role.agent")
         assert labels(role) == ["aws_iam_role_policy.wild#policy"]
         assert role.evaluable and role.boundary is None
-        tc = {address: node.properties.get("_tc", {}) for address, node in graph.nodes.items()}
-        assert "grants_all_actions" not in tc["aws_iam_role.agent"]
-        assert tc["aws_iam_role_policy.wild"] == {"grants_all_actions": True}
 
     def test_what_the_plan_deploys_is_the_document_of_the_resource(self) -> None:
         """The block holds what the last refresh found; the resource what is planned."""
@@ -1750,8 +1751,6 @@ class TestARoleThatExistsAlready:
             "aws_iam_role.agent#inline_policy.0.policy",
             "aws_iam_role_policy.p#policy",
         ]
-        node = graph.get_node("aws_iam_role.agent")
-        assert node is not None and node.properties["_tc"]["grants_all_actions"] is True
 
     def test_a_policy_resource_of_another_role_or_of_an_unknown_name_takes_no_block(self) -> None:
         other = planned_role("other", arn="arn:aws:iam::123456789012:role/other")
@@ -2263,7 +2262,7 @@ class TestHostilePolicy:
         ]
         assert says in hostile.not_evaluable[0].detail
         # What rests on the question that was not answered is unknown, never false
-        facts = graph.nodes["Hostile"].properties["_tc"]
+        facts = facts_in(graph.nodes["Hostile"].properties)
         assert facts["allows_user_id_token"] == "unknown"
         # The other role is what it is without the hostile one
         alone = self.honest_alone()
@@ -2282,7 +2281,7 @@ class TestHostilePolicy:
         )
 
         assert model(graph, "Hostile").evaluable
-        assert graph.nodes["Hostile"].properties["_tc"]["allows_user_id_token"] is False
+        assert facts_in(graph.nodes["Hostile"].properties)["allows_user_id_token"] is False
         with pytest.raises(iam.MatchLimitError, match="steps"):
             iam.grants(model(graph, "Hostile").policy_set(), "s3:GetObject")
         honest = iam.grants(model(graph, "Honest").policy_set(), "s3:GetObject")
@@ -2296,7 +2295,7 @@ class TestHostilePolicy:
 
         role = model(graph)
 
-        assert graph.nodes["Role"].properties["_tc"]["is_agentcore_execution_role"] is False
+        assert facts_in(graph.nodes["Role"].properties)["is_agentcore_execution_role"] is False
         assert [entry.reason for entry in role.not_evaluable] == [
             NotEvaluableReason.EVALUATION_LIMIT
         ]
@@ -2390,50 +2389,6 @@ class TestHostilePolicy:
         assert reasons(model(graph, "A")) == {NotEvaluableReason.EVALUATION_LIMIT}
         assert reasons(model(graph, "B")) == {NotEvaluableReason.EVALUATION_LIMIT}
         assert model(graph, "C").evaluable
-
-    def test_a_limit_met_on_a_document_reaches_the_roles_the_document_applies_to(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Whatever question about a held document is refused, no role it applies to looks clean."""
-        from threatcode.iam import assembly
-
-        covers = assembly.action_covers
-
-        def refusing(outer: Any, inner: Any) -> bool:
-            if "hostile" in str(outer):
-                raise iam.MatchLimitError("match needs more than 50000 steps")
-            return covers(outer, inner)
-
-        def plain_role(**properties: Any) -> dict[str, Any]:
-            # No execution role: the one question asked is about the documents held
-            assume = {"AssumeRolePolicyDocument": trust("lambda.amazonaws.com")}
-            return {"Type": "AWS::IAM::Role", "Properties": {**assume, **properties}}
-
-        monkeypatch.setattr(assembly, "action_covers", refusing)
-        graph = template_graph(
-            {
-                "Own": plain_role(Policies=[inline(allow("hostile:Act"))]),
-                "Attached": plain_role(),
-                "Other": plain_role(Policies=[inline(READ)]),
-                "Shared": {
-                    "Type": "AWS::IAM::Policy",
-                    "Properties": {
-                        "PolicyName": "shared",
-                        "PolicyDocument": document(allow("hostile:Act")),
-                        "Roles": [{"Ref": "Attached"}],
-                    },
-                },
-            }
-        )
-
-        for address in ("Own", "Attached"):
-            (gap,) = model(graph, address).not_evaluable
-            assert gap.reason is NotEvaluableReason.EVALUATION_LIMIT
-            assert "50000 steps" in gap.detail
-        assert graph.nodes["Own"].properties["_tc"]["grants_all_actions"] == "unknown"
-        assert graph.nodes["Shared"].properties["_tc"]["grants_all_actions"] == "unknown"
-        assert model(graph, "Other").evaluable
-        assert graph.nodes["Other"].properties["_tc"]["grants_all_actions"] is False
 
     def test_one_document_of_a_choice_over_a_cap_is_a_limit(self) -> None:
         big = document(*[READ] * (iam.MAX_STATEMENTS + 1))
@@ -2660,7 +2615,7 @@ class TestWhetherTheInputHoldsAnUnreadableDocument:
                 {"AWSTemplateFormatVersion": "2010-09-09", "Resources": resources}
             )
             path.write_text(text, encoding="utf-8")
-            graph = InfraGraph.from_parsed(detect_and_parse(path))
+            graph = only_scope(InfraGraph.from_parsed(parse_resolved(path)))
 
         role = model(graph)
         (policy,) = role.identity
@@ -2976,7 +2931,7 @@ def terraform_attachment(tmp_path: Path, role: str, policy_arn: str) -> InfraGra
         + f"  role       = {role}\n  policy_arn = {policy_arn}\n}}\n",
         encoding="utf-8",
     )
-    return InfraGraph.from_parsed(detect_and_parse(source))
+    return only_scope(InfraGraph.from_parsed(parse_resolved(source)))
 
 
 class TestAnAttachmentWhosePolicyIsNotKnown:

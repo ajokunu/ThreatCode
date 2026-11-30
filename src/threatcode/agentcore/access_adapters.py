@@ -12,7 +12,7 @@ following a change of one of them is a change of a few lines in one place:
   same ARN written out, and the bindings that tie the two forms together. The default,
   ``RoleArns``, is ``threatcode.iam.roles.node_arn`` with the ARN formats of the
   vendored service reference.
-- ``graph_roles``: the role assembly of a graph (``InfraGraph.roles``).
+- ``graph_roles``: the role assembly of a graph (``AccessScope.roles``).
 - ``default_catalog``: the capability catalog (``threatcode.agentcore.capabilities``),
   adapted to ``access.CapabilityCatalog`` by ``access_catalog``.
 - ``open_gateway_targets`` and ``resource_policies``: the two readings of the graph
@@ -43,6 +43,7 @@ from threatcode.agentcore.access_regions import (
     KNOWN_FORM_PSEUDO_PARAMETERS,
     Deployment,
 )
+from threatcode.agentcore.access_scope import template_type
 from threatcode.agentcore.normalize import KIND_FACT, PROBLEM_FACT, TC_KEY, UNKNOWN
 from threatcode.iam import assembly as iam_assembly
 from threatcode.iam import identity
@@ -52,12 +53,11 @@ from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue, Segmen
 from threatcode.iam.roles import RoleAssembly, RolePolicy, ValuePosition
 from threatcode.ir import resolved as ir
 from threatcode.models.threat import AssumptionKind, PathAssumption
-from threatcode.parsers.cloudformation import _cfn_to_terraform_type
+from threatcode.values import is_unknown
 
 if TYPE_CHECKING:
     from threatcode.agentcore.access import Capability, CapabilityCatalog
-    from threatcode.ir.graph import InfraGraph
-    from threatcode.ir.nodes import InfraNode
+    from threatcode.agentcore.access_scope import AccessScope, ScopeNode
 
 __all__ = [
     "AGENT_KINDS",
@@ -99,6 +99,8 @@ __all__ = [
     "UNSTATED_REASONS",
     "UnstatedValue",
     "can_name_a_resource",
+    "stated_address",
+    "could_not_be_read",
     "configured_choices",
     "configured_unstated",
     "container_choice",
@@ -198,7 +200,7 @@ INBOUND_AUTH_VALUES: Final = frozenset(
 _NO_FACTS: Final[Mapping[str, object]] = {}
 
 
-def facts_of(node: InfraNode) -> Mapping[str, object]:
+def facts_of(node: ScopeNode) -> Mapping[str, object]:
     """The derived facts of a node: the mapping under ``_tc``, empty when it has none.
 
     At merge this can become ``model.facts_of(node.properties) or {}``; the behaviour is
@@ -209,21 +211,45 @@ def facts_of(node: InfraNode) -> Mapping[str, object]:
     return found if isinstance(found, Mapping) else _NO_FACTS
 
 
-def kind_of(node: InfraNode) -> str | None:
+def stated_address(value: object) -> str | None:
+    """The address a reference fact holds; None for one that is not known.
+
+    A reference fact the input does not decide is stored as ``threatcode.values.Unknown``,
+    which is text too: it is never read as an address, and nor is the text ``unknown``.
+    """
+    if not isinstance(value, str) or not value or is_unknown(value) or value == UNKNOWN:
+        return None
+    return value
+
+
+def kind_of(node: ScopeNode) -> str | None:
     """The ``kind`` fact of a node; None for a node that states none."""
     kind = facts_of(node).get(KIND_FACT)
-    if isinstance(kind, str) and kind and kind != UNKNOWN:
+    if isinstance(kind, str) and kind and kind != UNKNOWN and not is_unknown(kind):
         return kind
     return None
 
 
-def normalization_problem(node: InfraNode) -> str | None:
+def could_not_be_read(node: ScopeNode) -> ir.Unknown | None:
+    """Why the properties of a node could not be read; None when they could.
+
+    That is a node unknown as a whole with the reason "malformed_input": a stand-in for
+    an entry 1.0.0 skipped (``Properties: [..]``, a ``Type`` that is not text, a body that
+    is not an object). What names it names a resource that is there and unreadable.
+    """
+    unresolved = node.unresolved
+    if unresolved is not None and unresolved.reason is ir.UnknownReason.MALFORMED_INPUT:
+        return unresolved
+    return None
+
+
+def normalization_problem(node: ScopeNode) -> str | None:
     """The sentence the normalizer left on a node it failed on; None when it did not."""
     problem = facts_of(node).get(PROBLEM_FACT)
     return problem if isinstance(problem, str) and problem else None
 
 
-def while_it_exists(node: InfraNode) -> PathAssumption | None:
+def while_it_exists(node: ScopeNode) -> PathAssumption | None:
     """What reaching a node rests on when the input creates the node only under a condition.
 
     None for a node that is always there. A resource with a ``Condition`` exists only
@@ -246,11 +272,11 @@ def while_it_exists(node: InfraNode) -> PathAssumption | None:
 class NodeArns(Protocol):
     """The ARN of each node, in the forms the questions to the evaluator use."""
 
-    def arn(self, node: InfraNode) -> PolicyValue:
+    def arn(self, node: ScopeNode) -> PolicyValue:
         """The ARN of ``node`` as the policies of the same input refer to it."""
         ...
 
-    def spelled(self, node: InfraNode) -> PolicyValue:
+    def spelled(self, node: ScopeNode) -> PolicyValue:
         """The same ARN written out: text, the references of the deployment and of names.
 
         A policy can name a node by the reference of its ARN or spell the ARN out
@@ -261,7 +287,7 @@ class NodeArns(Protocol):
         """
         ...
 
-    def bindings(self, nodes: Sequence[InfraNode]) -> tuple[Binding, ...]:
+    def bindings(self, nodes: Sequence[ScopeNode]) -> tuple[Binding, ...]:
         """What is known to hold between the forms of the ARNs of ``nodes``: facts."""
         ...
 
@@ -476,7 +502,7 @@ _STRUCTURE: Final = frozenset("()|?*+{},")
 _ESCAPED: Final = frozenset(".-_")
 
 
-def pattern_admits(pattern: str, char: str) -> bool:
+def pattern_admits(pattern: str, char: str) -> bool:  # noqa: C901 - one branch per wildcard and character class of a pattern
     """Whether text that a schema ``pattern`` accepts may hold ``char``; True unless proven not.
 
     A JSON schema pattern is not anchored, so only a pattern that starts with ``^`` and
@@ -599,10 +625,9 @@ def cut_above(arn: PolicyValue, keep: int) -> PolicyValue | None:
     slashes = 0
     for segment in arn.segments:
         if not isinstance(segment, Known):
-            if colons < _ARN_COLONS:
-                if segment.colons != 0:
-                    # Where the path starts cannot be told
-                    return None
+            if colons < _ARN_COLONS and segment.colons != 0:
+                # Where the path starts cannot be told
+                return None
             kept.append(segment)
             continue
         text = segment.text
@@ -710,7 +735,7 @@ def _name_properties_of_either_dialect(resource_type: str) -> tuple[str, ...]:
     )
 
 
-def _stated_name(node: InfraNode) -> str | None:
+def _stated_name(node: ScopeNode) -> str | None:
     """The name of a node, where the input states it as text."""
     for name in _name_properties_of_either_dialect(node.resource_type):
         value = node.attribute((name,))
@@ -771,21 +796,21 @@ class RoleArns:
     and the ARN of a type whose two dialects disagree about it.
     """
 
-    def __init__(self, nodes: Mapping[str, InfraNode] | None = None) -> None:
+    def __init__(self, nodes: Mapping[str, ScopeNode] | None = None) -> None:
         self._spelled: dict[str, PolicyValue] = {}
-        self._nodes: Mapping[str, InfraNode] = nodes if nodes is not None else {}
+        self._nodes: Mapping[str, ScopeNode] = nodes if nodes is not None else {}
 
-    def arn(self, node: InfraNode) -> PolicyValue:
+    def arn(self, node: ScopeNode) -> PolicyValue:
         return iam_roles.node_arn(node)
 
-    def spelled(self, node: InfraNode) -> PolicyValue:
+    def spelled(self, node: ScopeNode) -> PolicyValue:
         found = self._spelled.get(node.id)
         if found is None:
             found = self._write_out(node)
             self._spelled[node.id] = found
         return found
 
-    def bindings(self, nodes: Sequence[InfraNode]) -> tuple[Binding, ...]:
+    def bindings(self, nodes: Sequence[ScopeNode]) -> tuple[Binding, ...]:
         found: list[Binding] = []
         for node in nodes:
             if identity.arn_colons_of(node.resource_type) is None:
@@ -805,7 +830,7 @@ class RoleArns:
                 found.append(Binding(reference, added[1]))
         return tuple(found)
 
-    def _write_out(self, node: InfraNode) -> PolicyValue:
+    def _write_out(self, node: ScopeNode) -> PolicyValue:
         arn = iam_roles.node_arn(node)
         if arn.is_known:
             added = self._stated_suffix(node, arn)
@@ -858,7 +883,7 @@ class RoleArns:
 
     @staticmethod
     def _with_suffix(
-        node: InfraNode, written: PolicyValue, own: Segment, properties: Sequence[str]
+        node: ScopeNode, written: PolicyValue, own: Segment, properties: Sequence[str]
     ) -> PolicyValue:
         """The ARN of a resource whose id is its stated name and characters AWS adds.
 
@@ -878,7 +903,7 @@ class RoleArns:
         return written
 
     @classmethod
-    def _stated_suffix(cls, node: InfraNode, arn: PolicyValue) -> tuple[str, str] | None:
+    def _stated_suffix(cls, node: ScopeNode, arn: PolicyValue) -> tuple[str, str] | None:
         """A stated ARN cut before the characters AWS added to the stated name of the node.
 
         The text up to and with the hyphen, and the characters after it. None for an
@@ -901,7 +926,7 @@ class RoleArns:
         return None
 
     @staticmethod
-    def _resource_type(node: InfraNode) -> str:
+    def _resource_type(node: ScopeNode) -> str:
         """The IAM resource type of a node, where the dialects agree on it."""
         rows = [
             row
@@ -918,12 +943,11 @@ class RoleArns:
     def _above(arn_format: str, facts: Mapping[str, object]) -> str | None:
         """The address of the node a resource lies under, by the format of that node's ARN."""
         fact = _PARENT_FACTS.get(arn_format)
-        address = facts.get(fact) if fact is not None else None
-        return address if isinstance(address, str) and address and address != UNKNOWN else None
+        return stated_address(facts.get(fact)) if fact is not None else None
 
     @staticmethod
     def _with_path(
-        node: InfraNode, written: PolicyValue, arn: PolicyValue, before_path: str
+        node: ScopeNode, written: PolicyValue, arn: PolicyValue, before_path: str
     ) -> PolicyValue:
         """The ARN of a role or managed policy with its path, which stands before its name.
 
@@ -952,15 +976,15 @@ class RoleArns:
         return arn
 
 
-# -- The roles of a graph (InfraGraph.roles) -----------------------------------------------------
+# -- The roles of a graph (AccessScope.roles) -----------------------------------------------------
 
 
-def graph_roles(graph: InfraGraph) -> RoleAssembly:
+def graph_roles(graph: AccessScope) -> RoleAssembly:
     """The role assembly of a graph; an empty one for a graph that carries none.
 
-    ``InfraGraph.from_parsed`` fills ``InfraGraph.roles``. Something that stands in for
-    a graph without that attribute has no role that is known: every entry point is
-    then reported with a role that could not be evaluated.
+    The role pass of ``InfraGraph.from_units`` fills ``AccessScope.roles``. Something
+    that stands in for a graph without that attribute has no role that is known: every
+    entry point is then reported with a role that could not be evaluated.
     """
     found = getattr(graph, "roles", None)
     return found if isinstance(found, RoleAssembly) else RoleAssembly()
@@ -975,7 +999,7 @@ class EmptyCatalog:
     def capabilities(self) -> Sequence[Capability]:
         return ()
 
-    def get(self, capability_id: str) -> Capability | None:
+    def get(self, capability_id: str) -> Capability | None:  # noqa: ARG002 - the protocol's
         return None
 
 
@@ -1016,12 +1040,12 @@ class ForwardedTo:
     undecided: bool = False
 
 
-def _dialect(graph: InfraGraph) -> tc_facts.Dialect:
+def _dialect(graph: AccessScope) -> tc_facts.Dialect:
     template = graph.format_type == "cloudformation"
     return tc_facts.Dialect.CLOUDFORMATION if template else tc_facts.Dialect.TERRAFORM
 
 
-def _reading_paths(fact: str, kind: model.Kind, graph: InfraGraph) -> tuple[str, ...]:
+def _reading_paths(fact: str, kind: model.Kind, graph: AccessScope) -> tuple[str, ...]:
     """The properties a fact of a kind is read from, in the dialect of a graph."""
     return tuple(
         reading.path for reading in tc_facts.fact(fact).derivation(kind).of(_dialect(graph))
@@ -1064,7 +1088,7 @@ def _held(value: ir.Value | None, raw: object) -> str:
     return ""
 
 
-def misread_references(node: InfraNode, graph: InfraGraph) -> tuple[tuple[str, str], ...]:
+def misread_references(node: ScopeNode, graph: AccessScope) -> tuple[tuple[str, str], ...]:
     """The properties of a node that name one resource and hold a value of another type.
 
     Each as the property, as the dialect writes it, and what it holds: a list, a
@@ -1096,7 +1120,7 @@ def misread_references(node: InfraNode, graph: InfraGraph) -> tuple[tuple[str, s
     return tuple(sorted(found.items()))
 
 
-def stated_identity(node: InfraNode) -> frozenset[str]:
+def stated_identity(node: ScopeNode) -> frozenset[str]:
     """The texts the input states for what identifies a node: its ARN, its id, its name.
 
     A plan over infrastructure that is deployed already states them; a plan that
@@ -1119,7 +1143,7 @@ def stated_identity(node: InfraNode) -> frozenset[str]:
 
 
 def _names(
-    node: InfraNode, paths: Sequence[str], named: InfraNode, graph: InfraGraph
+    node: ScopeNode, paths: Sequence[str], named: ScopeNode, graph: AccessScope
 ) -> ForwardedTo | None:
     """How surely the property of a node that names another node is the node ``named``.
 
@@ -1155,7 +1179,7 @@ def _names(
 
 
 def _names_another(
-    node: InfraNode, paths: Sequence[str], named: InfraNode, graph: InfraGraph
+    node: ScopeNode, paths: Sequence[str], named: ScopeNode, graph: AccessScope
 ) -> bool:
     """Whether the property of a node that names a gateway names another one for certain.
 
@@ -1193,7 +1217,7 @@ def _names_another(
     return False
 
 
-def open_gateway_targets(graph: InfraGraph, gateway: str) -> tuple[ForwardedTo, ...]:
+def open_gateway_targets(graph: AccessScope, gateway: str) -> tuple[ForwardedTo, ...]:
     """The targets of a gateway, sorted by address: every target whose gateway it is or may be.
 
     A target names its gateway in the fact ``gateway``. One whose fact names another
@@ -1214,8 +1238,8 @@ def open_gateway_targets(graph: InfraGraph, gateway: str) -> tuple[ForwardedTo, 
     for _, node in sorted(graph.nodes.items()):
         if kind_of(node) != GATEWAY_TARGET:
             continue
-        fact = facts_of(node).get(GATEWAY)
-        if isinstance(fact, str) and fact != gateway and fact in graph.nodes:
+        fact = stated_address(facts_of(node).get(GATEWAY))
+        if fact is not None and fact != gateway and fact in graph.nodes:
             continue
         named = _names(node, paths, entry, graph) if fact == gateway else None
         if named is not None:
@@ -1290,7 +1314,7 @@ def _unattached(policy: RolePolicy) -> PathAssumption:
     )
 
 
-def _absent(policy: RolePolicy, holder: InfraNode) -> PathAssumption:
+def _absent(policy: RolePolicy, holder: ScopeNode) -> PathAssumption:
     condition = f"the condition {holder.condition}" if holder.condition else "a condition"
     return PathAssumption(
         AssumptionKind.LIMITED_BY,
@@ -1311,7 +1335,7 @@ class _Attachments:
     def add(
         self,
         policy: RolePolicy,
-        holder: InfraNode,
+        holder: ScopeNode,
         certain: Sequence[str],
         maybe: Sequence[str],
     ) -> None:
@@ -1340,7 +1364,7 @@ class _Attachments:
         )
 
 
-def _agentcore_policies(graph: InfraGraph, found: _Attachments) -> None:
+def _agentcore_policies(graph: AccessScope, found: _Attachments) -> None:
     """The resource policies of AgentCore resources (``capabilities.RESOURCE_POLICY``).
 
     What each is attached to is the reference fact ``attached_by``: a policy on an
@@ -1360,11 +1384,11 @@ def _agentcore_policies(graph: InfraGraph, found: _Attachments) -> None:
         if kind_of(node) != described.kind.value:
             continue
         policy = iam_assembly.read_policy(node, tuple(paths[0].split(".")), graph)
-        attached = facts_of(node).get(described.attached_by)
-        target = nodes.get(attached) if isinstance(attached, str) else None
+        attached = stated_address(facts_of(node).get(described.attached_by))
+        target = nodes.get(attached) if attached is not None else None
         if target is not None and kind_of(target) == _RUNTIME_ENDPOINT:
-            runtime = facts_of(target).get(RUNTIME)
-            target = nodes.get(runtime) if isinstance(runtime, str) else None
+            runtime = stated_address(facts_of(target).get(RUNTIME))
+            target = nodes.get(runtime) if runtime is not None else None
         if target is None:
             found.add(policy, node, (), carriers)
         else:
@@ -1374,14 +1398,14 @@ def _agentcore_policies(graph: InfraGraph, found: _Attachments) -> None:
 def _holder_type(holder: capabilities.PolicyHolder) -> str:
     """The resource type a node that holds a policy of ``holder`` carries."""
     if holder.dialect == tc_facts.Dialect.CLOUDFORMATION.value:
-        return _cfn_to_terraform_type(holder.type_name)
+        return template_type(holder.type_name)
     return holder.type_name
 
 
 def _target_type(target: capabilities.Target, dialect: str) -> str:
     """The resource type a node of a catalog target carries in a dialect."""
     if dialect == tc_facts.Dialect.CLOUDFORMATION.value:
-        return _cfn_to_terraform_type(target.cloudformation_type)
+        return template_type(target.cloudformation_type)
     return target.terraform_type
 
 
@@ -1549,7 +1573,7 @@ def _arn_head(text: str) -> tuple[str, ...]:
     return tuple(text.split(":", 5)[1:5])
 
 
-def _is_another(node: InfraNode, path: str, candidate: InfraNode, graph: InfraGraph) -> bool:
+def _is_another(node: ScopeNode, path: str, candidate: ScopeNode, graph: AccessScope) -> bool:
     """Whether the property of a policy that names its target names another node for certain.
 
     A reference to another node of the input is that node. Known text is another
@@ -1601,7 +1625,7 @@ def _is_another(node: InfraNode, path: str, candidate: InfraNode, graph: InfraGr
     return not _could_be(text, named_by, names, arns)
 
 
-def _holds_no_policy(node: InfraNode, value: ir.Value | None) -> bool:
+def _holds_no_policy(node: ScopeNode, value: ir.Value | None) -> bool:
     """Whether the policy property of a target shows that the target has no policy there.
 
     Only a position the input shows to be empty is no policy: it is not set, or it is
@@ -1629,7 +1653,7 @@ def _holds_no_policy(node: InfraNode, value: ir.Value | None) -> bool:
     return computed and not _exists_already(node)
 
 
-def _exists_already(node: InfraNode) -> bool:
+def _exists_already(node: ScopeNode) -> bool:
     """Whether the input states the ARN or the id of a node as text (``identifier_values_of``):
     a resource that exists, such as one of a plan over deployed infrastructure."""
     return any(
@@ -1637,7 +1661,7 @@ def _exists_already(node: InfraNode) -> bool:
     )
 
 
-def _service_policies(graph: InfraGraph, found: _Attachments) -> None:
+def _service_policies(graph: AccessScope, found: _Attachments) -> None:
     """The resource policies of the other services (``capabilities.SERVICE_POLICIES``).
 
     A policy written on the target itself is attached to it. One written as a resource
@@ -1684,7 +1708,7 @@ def _service_policies(graph: InfraGraph, found: _Attachments) -> None:
                 found.add(policy, node, certain, maybe)
 
 
-def resource_policies(graph: InfraGraph) -> AttachedPolicies:
+def resource_policies(graph: AccessScope) -> AttachedPolicies:
     """Read every resource policy of a graph, with what it is or may be attached to.
 
     Where a resource policy is, which fact or property says what it is attached to,
@@ -1746,7 +1770,7 @@ def _in_dialect(properties: tuple[str, str], dialect: tc_facts.Dialect) -> str:
     return template if dialect is tc_facts.Dialect.CLOUDFORMATION else plan
 
 
-def name_values_of(node: InfraNode, graph: InfraGraph) -> tuple[ir.Value | None, ...] | None:
+def name_values_of(node: ScopeNode, graph: AccessScope) -> tuple[ir.Value | None, ...] | None:
     """The values of the properties that state the name the ARN of a node is built from.
 
     The name property of the identity table (``_name_properties``: ``RepositoryName``,
@@ -1782,7 +1806,7 @@ def name_values_of(node: InfraNode, graph: InfraGraph) -> tuple[ir.Value | None,
     return tuple(node.attribute((name,)) for name in dict.fromkeys(names))
 
 
-def stated_name_of(node: InfraNode, graph: InfraGraph) -> str | None:
+def stated_name_of(node: ScopeNode, graph: AccessScope) -> str | None:
     """The name the ARN of a node is built from, where the input states all of it as text.
 
     The first of ``name_values_of`` that is text. None for a name that is not stated,
@@ -1875,7 +1899,7 @@ IDENTIFIERS: Final = (identity.ARN, identity.ID)
 """The two identifiers besides its name that a value can name a node by."""
 
 
-def identifier_values_of(node: InfraNode) -> tuple[tuple[str, ir.Value | None], ...]:
+def identifier_values_of(node: ScopeNode) -> tuple[tuple[str, ir.Value | None], ...]:
     """The values of the attributes that state a node's ARN or id, with which each is.
 
     The attributes are those the identity table lists for a plan
@@ -1959,13 +1983,13 @@ ENTRY_CONFIGURATION: Final[Mapping[str, Mapping[tc_facts.Dialect, EntryConfigura
 )
 
 
-def entry_configuration(node: InfraNode, graph: InfraGraph) -> EntryConfiguration | None:
+def entry_configuration(node: ScopeNode, graph: AccessScope) -> EntryConfiguration | None:
     """Where an entry states what can name its own, in the dialect of the graph; None for
     a node of a kind that is no entry (``ENTRY_CONFIGURATION``)."""
     return _entry_configuration(node, graph)
 
 
-def _entry_configuration(node: InfraNode, graph: InfraGraph) -> EntryConfiguration | None:
+def _entry_configuration(node: ScopeNode, graph: AccessScope) -> EntryConfiguration | None:
     kind = kind_of(node)
     by_dialect = ENTRY_CONFIGURATION.get(kind) if kind is not None else None
     return by_dialect.get(_dialect(graph)) if by_dialect is not None else None
@@ -2038,7 +2062,7 @@ def _whole_region_or_account(value: ir.Scalar) -> bool:
     )
 
 
-def reference_form(value: ir.Value | None, graph: InfraGraph) -> PolicyValue | None:
+def reference_form(value: ir.Value | None, graph: AccessScope) -> PolicyValue | None:
     """The form of a value that is the same text wherever the same form stands, though the
     input does not state all of it; None for every other value.
 
@@ -2081,7 +2105,7 @@ def reference_form(value: ir.Value | None, graph: InfraGraph) -> PolicyValue | N
     return form
 
 
-def configured_forms(node: InfraNode, graph: InfraGraph) -> Mapping[PolicyValue, tuple[str, ...]]:
+def configured_forms(node: ScopeNode, graph: AccessScope) -> Mapping[PolicyValue, tuple[str, ...]]:
     """The values of a node's environment variables that are no text but have a form
     (``reference_form``), each with the variables that hold it (sorted).
 
@@ -2098,7 +2122,7 @@ def configured_forms(node: InfraNode, graph: InfraGraph) -> Mapping[PolicyValue,
 
 
 def forms_of_map(
-    variables: ir.MapValue, graph: InfraGraph
+    variables: ir.MapValue, graph: AccessScope
 ) -> Mapping[PolicyValue, tuple[str, ...]]:
     """``configured_forms`` of one map of environment variables: the map itself, or one
     option of a map that is one of several (``environment_options``)."""
@@ -2110,7 +2134,7 @@ def forms_of_map(
     return MappingProxyType({form: tuple(sorted(keys)) for form, keys in found.items()})
 
 
-def configured_texts(node: InfraNode, graph: InfraGraph) -> Mapping[str, tuple[str, ...]]:
+def configured_texts(node: ScopeNode, graph: AccessScope) -> Mapping[str, tuple[str, ...]]:
     """The literal values of a node's environment variables, each with the variables
     that hold it (sorted).
 
@@ -2131,7 +2155,7 @@ def configured_texts(node: InfraNode, graph: InfraGraph) -> Mapping[str, tuple[s
     return texts_of_map(variables, graph)
 
 
-def texts_of_map(variables: ir.MapValue, graph: InfraGraph) -> Mapping[str, tuple[str, ...]]:
+def texts_of_map(variables: ir.MapValue, graph: AccessScope) -> Mapping[str, tuple[str, ...]]:
     """``configured_texts`` of one map of environment variables: the map itself, or one
     option of a map that is one of several (``environment_options``)."""
     found: dict[str, list[str]] = {}
@@ -2142,14 +2166,14 @@ def texts_of_map(variables: ir.MapValue, graph: InfraGraph) -> Mapping[str, tupl
     return MappingProxyType({text: tuple(sorted(keys)) for text, keys in found.items()})
 
 
-def _environment(node: InfraNode, graph: InfraGraph) -> ir.Value | None:
+def _environment(node: ScopeNode, graph: AccessScope) -> ir.Value | None:
     """The map of environment variables of an entry, at its exact path, as the input holds
     it: a map, a value unknown as a whole, a choice of maps, or None."""
     where = _entry_configuration(node, graph)
     return node.attribute(where.environment) if where is not None else None
 
 
-def environment_options(node: InfraNode, graph: InfraGraph) -> tuple[ir.Value | None, ...]:
+def environment_options(node: ScopeNode, graph: AccessScope) -> tuple[ir.Value | None, ...]:
     """The options of the map of environment variables of an entry where the map as a whole
     is one of several (``ir.Choice``, review V7a's M1: ``EnvironmentVariables: !If [C,
     {X: beta-two}, !Ref AWS::NoValue]``), each a map, None for one that leaves it not set
@@ -2215,7 +2239,7 @@ MAX_NAME_HOPS: Final = 8
 
 
 def read_identity(
-    read: ir.Read | ir.Segment, graph: InfraGraph, *, uri: bool = False
+    read: ir.Read | ir.Segment, graph: AccessScope, *, uri: bool = False
 ) -> str | None:
     """What of the node a read is, by the identity table (``iam.roles.attribute_shape``):
     its ARN, its id or its name (``identity.ARN``, ``identity.ID``, ``identity.NAME``),
@@ -2240,7 +2264,7 @@ def read_identity(
     return shape.canonical
 
 
-def reads_its_identifier(read: ir.Read, graph: InfraGraph, *, uri: bool = False) -> bool:
+def reads_its_identifier(read: ir.Read, graph: AccessScope, *, uri: bool = False) -> bool:
     """Whether a read is of an identifier of the node it reads: its ARN, id or name, what
     ``Ref`` returns for a runtime, a code interpreter or a browser, or with ``uri`` the
     URI of an ECR repository (``read_identity``)."""
@@ -2248,7 +2272,7 @@ def reads_its_identifier(read: ir.Read, graph: InfraGraph, *, uri: bool = False)
 
 
 def names_by_reference(
-    segments: Sequence[ir.Segment], graph: InfraGraph, *, uri: bool = False
+    segments: Sequence[ir.Segment], graph: AccessScope, *, uri: bool = False
 ) -> bool:
     """Whether a value is, as a whole, one reference to an identifier of a node that
     settles what the value is (``SETTLING_READS``): its ARN, its id, an id or an ARN that
@@ -2271,7 +2295,7 @@ def names_by_reference(
     return found is not None and found in SETTLING_READS
 
 
-def name_reference(segments: Sequence[ir.Segment], graph: InfraGraph) -> str | None:
+def name_reference(segments: Sequence[ir.Segment], graph: AccessScope) -> str | None:
     """The address of the node a value is, as a whole, one reference to the name of: a
     ``Ref`` of a type whose ``Ref`` is its name, such as a bucket, a table, a function or a
     repository, or a read of the attribute the identity table lists as the name. None for
@@ -2284,9 +2308,8 @@ def name_reference(segments: Sequence[ir.Segment], graph: InfraGraph) -> str | N
     if len(segments) != 1:
         return None
     (segment,) = segments
-    if read_identity(segment, graph) != identity.NAME:
+    if read_identity(segment, graph) != identity.NAME or not isinstance(segment, ir.NodeAttribute):
         return None
-    assert isinstance(segment, ir.NodeAttribute)
     return segment.address
 
 
@@ -2301,7 +2324,7 @@ class _NameRead:
     readable: bool = True
 
 
-def _name_read(value: ir.Value | None, graph: InfraGraph) -> _NameRead | None:
+def _name_read(value: ir.Value | None, graph: AccessScope) -> _NameRead | None:
     """The name a value stands for, where it is, as a whole, one reference to the name of a
     node (``name_reference``); None for every other value."""
     if not isinstance(value, ir.Scalar):
@@ -2316,7 +2339,7 @@ def _name_read(value: ir.Value | None, graph: InfraGraph) -> _NameRead | None:
     return _NameRead(address, node.attribute((properties[0],)))
 
 
-def text_of(value: ir.Value | None, graph: InfraGraph, hops: int = 0) -> str | None:
+def text_of(value: ir.Value | None, graph: AccessScope, hops: int = 0) -> str | None:
     """The text a value of an entry is: the text the input states, or for a value that is,
     as a whole, one reference to the name of a node, that name where the input states it as
     text, which the value stands for and is compared as a literal value is (ACCESS-19, M2):
@@ -2391,7 +2414,7 @@ def _why_unstated(segments: Sequence[ir.Segment]) -> str:
 
 
 def _unstated_scalar(
-    value: ir.Scalar, graph: InfraGraph, stated: StatedValues
+    value: ir.Scalar, graph: AccessScope, stated: StatedValues
 ) -> UnstatedValue | None:
     """A scalar of an entry the input does not state (``unstated_value``); None for one it
     states, one taken to name nothing, one that a reference to an identifier of a node
@@ -2413,7 +2436,7 @@ def _unstated_scalar(
 
 
 def unstated_value(
-    value: ir.Value | None, graph: InfraGraph, stated: StatedValues
+    value: ir.Value | None, graph: AccessScope, stated: StatedValues
 ) -> UnstatedValue | None:
     """The forms of a value of an entry that the input does not state; None for one it
     does, and for one that is left as it was.
@@ -2445,7 +2468,7 @@ CHOSEN_WHY: Final = "which is one of several, chosen when the input is deployed"
 
 
 def _unstated(
-    value: ir.Value | None, graph: InfraGraph, stated: StatedValues, hops: int
+    value: ir.Value | None, graph: AccessScope, stated: StatedValues, hops: int
 ) -> UnstatedValue | None:
     """``unstated_value``, ``hops`` names deep into the names a value stands for."""
     if isinstance(value, ir.Scalar):
@@ -2466,7 +2489,7 @@ def _unstated(
 
 
 def _unstated_name(
-    name: _NameRead, graph: InfraGraph, stated: StatedValues, hops: int
+    name: _NameRead, graph: AccessScope, stated: StatedValues, hops: int
 ) -> UnstatedValue | None:
     """What a value that is one reference to the name of a node leaves unstated
     (``name_reference``): nothing where the input states the name as text, which the value
@@ -2523,7 +2546,7 @@ def options_of(value: ir.Choice) -> tuple[ir.Value | None, ...]:
 
 
 def configured_choices(
-    node: InfraNode, graph: InfraGraph
+    node: ScopeNode, graph: AccessScope
 ) -> Mapping[str, tuple[ir.Value | None, ...]]:
     """The environment variables of a node whose value is one of several (``ir.Choice``),
     each with its options (``options_of``), in the order of the map, read from the same
@@ -2545,7 +2568,7 @@ def choices_of_map(variables: ir.MapValue) -> Mapping[str, tuple[ir.Value | None
 
 
 def configured_unstated(
-    node: InfraNode, graph: InfraGraph, stated: StatedValues
+    node: ScopeNode, graph: AccessScope, stated: StatedValues
 ) -> Mapping[UnstatedValue, tuple[str, ...]]:
     """The values of a node's environment variables that the input does not state
     (``unstated_value``), each with the variables that hold it (sorted), read from the
@@ -2584,7 +2607,7 @@ ANY_VALUE: Final = PolicyValue((Unresolved(),))
 """The form of a value that could be any text."""
 
 
-def environment_unstated(node: InfraNode, graph: InfraGraph) -> UnstatedValue | None:
+def environment_unstated(node: ScopeNode, graph: AccessScope) -> UnstatedValue | None:
     """The map of an entry's environment variables, where the input does not state it as a
     whole; None for every other map.
 
@@ -2658,9 +2681,8 @@ def form_could_be_name(kind: str, form: PolicyValue, deployment: Deployment) -> 
         return False
     for segment in form.segments:
         name = pseudo_name(segment)
-        if name not in KNOWN_FORM_PSEUDO_PARAMETERS:
+        if name is None or name not in KNOWN_FORM_PSEUDO_PARAMETERS:
             continue
-        assert name is not None
         texts = deployment.texts_of(name)
         if texts is None:
             texts = tuple(digit * ACCOUNT_ID_LENGTH for digit in ACCOUNT_ID_DIGITS)
@@ -2788,7 +2810,7 @@ def is_repository_type(resource_type: str) -> bool:
     return row is not None and row.iam_resource == _ECR_REPOSITORY
 
 
-def repository_of_node(node: InfraNode, graph: InfraGraph) -> ImageRepository | None:
+def repository_of_node(node: ScopeNode, graph: AccessScope) -> ImageRepository | None:
     """The repository a node of the input is, by the name it states; None without one.
 
     The account and the Region are stated only where the input states the ARN of the
@@ -2806,7 +2828,7 @@ def repository_of_node(node: InfraNode, graph: InfraGraph) -> ImageRepository | 
     return ImageRepository(tuple(name))
 
 
-def container_repositories(node: InfraNode, graph: InfraGraph) -> tuple[ImageRepository, ...]:
+def container_repositories(node: ScopeNode, graph: AccessScope) -> tuple[ImageRepository, ...]:
     """The repository the image of an entry is pulled from, where the input says.
 
     Read only from the property in which the entry states its artifact, at its exact
@@ -2823,7 +2845,7 @@ def container_repositories(node: InfraNode, graph: InfraGraph) -> tuple[ImageRep
     return _repository_of_value(value, graph)
 
 
-def _repository_of_value(value: ir.Scalar, graph: InfraGraph) -> tuple[ImageRepository, ...]:
+def _repository_of_value(value: ir.Scalar, graph: AccessScope) -> tuple[ImageRepository, ...]:
     """The repository a container URI pulls from (``container_repositories``)."""
     converted = iam_roles.policy_value(value, graph, ValuePosition.OTHER)
     if converted.assumptions:
@@ -2847,7 +2869,7 @@ def _repository_of_value(value: ir.Scalar, graph: InfraGraph) -> tuple[ImageRepo
     return (ImageRepository(name, *host),)
 
 
-def container_choice(node: InfraNode, graph: InfraGraph) -> tuple[ImageRepository | None, ...]:
+def container_choice(node: ScopeNode, graph: AccessScope) -> tuple[ImageRepository | None, ...]:
     """The repository each option of the container URI of an entry pulls from, where the
     URI is one of several (``ir.Choice``); empty for a URI that is no choice.
 
@@ -2868,10 +2890,10 @@ def container_choice(node: InfraNode, graph: InfraGraph) -> tuple[ImageRepositor
     return tuple(found)
 
 
-def container_reads_beside_text(
-    node: InfraNode, graph: InfraGraph
+def container_reads_beside_text(  # noqa: C901 - one branch per form a container URI takes
+    node: ScopeNode, graph: AccessScope
 ) -> frozenset[tuple[ir.PathKey, ir.NodeAttribute]]:
-    """The reads of an entry's properties (``InfraNode.references``, by the path key they
+    """The reads of an entry's properties (``ScopeNode.references``, by the path key they
     are recorded at) that are reads of its container URI and name nothing by themselves
     (ACCESS-19, item 8 of review V7a): ``<host>/team/${R1}:latest`` names the repository
     ``team/<R1's name>``, not R1, so the reference does not make R1 the entry's own
@@ -2920,13 +2942,15 @@ def container_reads_beside_text(
                 # does not evaluate, a tag) adds to the text around it and names no
                 # repository by itself; what an unknown repository part reads is not shown
                 shown.update(segment.reads)
-        if parts is not None and len(parts.repository) == 1:
-            if names_by_reference(parts.repository, graph, uri=True) or name_reference(
-                parts.repository, graph
-            ):
-                naming.update(
-                    read for read in parts.repository if isinstance(read, ir.NodeAttribute)
-                )
+        if (
+            parts is not None
+            and len(parts.repository) == 1
+            and (
+                names_by_reference(parts.repository, graph, uri=True)
+                or name_reference(parts.repository, graph)
+            )
+        ):
+            naming.update(read for read in parts.repository if isinstance(read, ir.NodeAttribute))
         images.extend(_repository_of_value(option, graph))
     stated = all(option.text is not None for option in options)
     found: set[tuple[ir.PathKey, ir.NodeAttribute]] = set()
@@ -2973,12 +2997,12 @@ def _reads_besides(value: ir.Value | None, rest: ir.PathKey) -> frozenset[ir.Rea
     return frozenset(ir.reads_of(value))
 
 
-def _container_value(node: InfraNode, graph: InfraGraph) -> ir.Value | None:
+def _container_value(node: ScopeNode, graph: AccessScope) -> ir.Value | None:
     where = _entry_configuration(node, graph)
     return node.attribute(where.container_uri) if where is not None else None
 
 
-def _converted(segments: Sequence[ir.Segment], graph: InfraGraph) -> PolicyValue:
+def _converted(segments: Sequence[ir.Segment], graph: AccessScope) -> PolicyValue:
     """A part of a value in the matcher's form (``iam.roles.policy_value``)."""
     return iam_roles.policy_value(ir.Scalar(tuple(segments)), graph, ValuePosition.OTHER).value
 
@@ -3028,7 +3052,7 @@ def _after_a_host(form: PolicyValue) -> PolicyValue:
 
 
 def _unstated_uri(
-    value: ir.Scalar, graph: InfraGraph, stated: StatedValues
+    value: ir.Scalar, graph: AccessScope, stated: StatedValues
 ) -> UnstatedValue | None:
     """The repository part of a container URI the input does not state (``container_unstated``)."""
     segments = value.segments
@@ -3075,7 +3099,7 @@ def _unstated_uri(
 
 
 def container_unstated(
-    node: InfraNode, graph: InfraGraph, stated: StatedValues
+    node: ScopeNode, graph: AccessScope, stated: StatedValues
 ) -> UnstatedValue | None:
     """The repository part of the container URI of an entry, where the input does not
     state it; None where it does (``container_repositories``), where a reference to a
@@ -3136,7 +3160,7 @@ _ENGINE_ARN_PATHS: Final = (
 )
 
 
-def _engine_arn(gateway: InfraNode) -> str:
+def _engine_arn(gateway: ScopeNode) -> str:
     """The ARN of a gateway's policy engine where the input states it as text; else empty."""
     for path in _ENGINE_ARN_PATHS:
         value = gateway.attribute(path)
@@ -3165,7 +3189,7 @@ class PolicyEngines:
     unsettled: bool
 
     @classmethod
-    def of(cls, nodes: Mapping[str, InfraNode]) -> PolicyEngines:
+    def of(cls, nodes: Mapping[str, ScopeNode]) -> PolicyEngines:
         """Read every policy of the input once."""
         by_engine: dict[str, list[bool]] = {}
         unsettled = False
@@ -3177,8 +3201,8 @@ class PolicyEngines:
                 facts.get(PERMITS_EVERYTHING_FACT) is True
                 and facts.get(ENFORCEMENT_MODE_FACT) == model.EnforcementMode.ACTIVE.value
             )
-            holder = facts.get(POLICY_ENGINE_FACT)
-            if isinstance(holder, str) and holder in nodes:
+            holder = stated_address(facts.get(POLICY_ENGINE_FACT))
+            if holder is not None and holder in nodes:
                 by_engine.setdefault(holder, []).append(answer)
             else:
                 # A policy whose engine the input does not settle may be in any one
@@ -3189,7 +3213,7 @@ class PolicyEngines:
         )
 
     def assumption(
-        self, gateway: InfraNode, nodes: Mapping[str, InfraNode]
+        self, gateway: ScopeNode, nodes: Mapping[str, ScopeNode]
     ) -> PathAssumption | None:
         """What a call through a gateway rests on because of its policy engine; None for nothing.
 
@@ -3210,8 +3234,8 @@ class PolicyEngines:
         mode = facts.get(POLICY_ENGINE_MODE_FACT)
         if mode in (model.PolicyEngineMode.NONE.value, model.PolicyEngineMode.LOG_ONLY.value):
             return None
-        engine = facts.get(POLICY_ENGINE_FACT)
-        named = engine if isinstance(engine, str) and engine in nodes else None
+        engine = stated_address(facts.get(POLICY_ENGINE_FACT))
+        named = engine if engine is not None and engine in nodes else None
         if mode != model.PolicyEngineMode.ENFORCE.value:
             text = (
                 f"Whether {gateway.id} has a policy engine that enforces its decisions is not "
@@ -3239,8 +3263,8 @@ class PolicyEngines:
 
 
 def policy_engine_assumption(
-    gateway: InfraNode,
-    nodes: Mapping[str, InfraNode],
+    gateway: ScopeNode,
+    nodes: Mapping[str, ScopeNode],
     engines: PolicyEngines | None = None,
 ) -> PathAssumption | None:
     """What a call through a gateway rests on because of its policy engine; None for nothing.

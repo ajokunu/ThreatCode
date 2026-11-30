@@ -100,20 +100,11 @@ extend-exclude = [
     "lab/agentcore/labkit/inventory.py",
     "lab/agentcore/labkit/runner.py",
     "lab/agentcore/labkit/scrub.py",
-    "src/threatcode/agentcore/access.py",
-    "src/threatcode/agentcore/access_adapters.py",
-    "src/threatcode/agentcore/access_iam.py",
-    "src/threatcode/agentcore/access_paths.py",
-    "src/threatcode/agentcore/access_phase.py",
-    "src/threatcode/agentcore/access_reach.py",
-    "src/threatcode/agentcore/access_threats.py",
-    "src/threatcode/agentcore/capabilities.py",
     "src/threatcode/agentcore/collector/allowlist.py",
     "src/threatcode/agentcore/collector/aws.py",
     "src/threatcode/agentcore/collector/convert.py",
     "src/threatcode/agentcore/collector/redact.py",
     "src/threatcode/agentcore/collector/snapshot.py",
-    "src/threatcode/iam/assembly.py",
     "src/threatcode/parsers/agentcore_snapshot.py",
     "tests/test_scanner/test_fs_cdk_out.py",
 ]
@@ -166,19 +157,8 @@ warn_unused_configs = true
 # typing until their port step brings them in. Step 14 removes this override.
 [[tool.mypy.overrides]]
 module = [
-    "threatcode.agentcore.access",
-    "threatcode.agentcore.access_adapters",
-    "threatcode.agentcore.access_catalog",
-    "threatcode.agentcore.access_iam",
-    "threatcode.agentcore.access_paths",
-    "threatcode.agentcore.access_phase",
-    "threatcode.agentcore.access_reach",
-    "threatcode.agentcore.access_threats",
     "threatcode.formatters.coverage",
     "threatcode.formatters.severity_filter",
-    "threatcode.iam.assembly",
-    "threatcode.iam.documents",
-    "threatcode.iam.roles",
     "threatcode.parsers.agentcore_snapshot",
 ]
 ignore_errors = true

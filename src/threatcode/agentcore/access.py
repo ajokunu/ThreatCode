@@ -17,7 +17,7 @@ The model
 =========
 
 Access lives in a graph of its own: entry point, role, grant, target. It is never
-added to the edges of ``InfraGraph``, because that graph merges edges between the same
+added to the edges of ``AccessScope``, because that graph merges edges between the same
 pair of nodes, reports a boundary crossing for each, and drops edges past its limit.
 
 - Entry points (``entry_points``): every node whose ``_tc.kind`` is runtime or harness,
@@ -131,7 +131,7 @@ conditional entry.
 One hop needs no grant. A gateway without inbound auth forwards the calls of anyone to
 its targets: for each target it forwards to (``access_adapters.open_gateway_targets``)
 there is a hop of the capability ``OPEN_GATEWAY_CAPABILITY`` that rests on the fact
-that the gateway is open (``PathHop.open_access``) and cites no statement. The
+that the gateway is open (``AgentHop.open_access``) and cites no statement. The
 gateway's role is still evaluated, because the tools act with it; what it reaches is
 reported as conditional at most, under ``AssumptionKind.GATEWAY_TOOL``: a caller acts
 through the tools the gateway offers and not with the role itself, so the role is an
@@ -145,7 +145,7 @@ read is conditional), its gates, and, for the first hop, the entry itself
 Only ``ASSUME`` hops are followed, to at most ``MAX_ASSUME_DEPTH`` of them. An
 ``ASSUME`` hop gains the role its destination runs as, or the destination itself when
 that is a role. Each role is entered once per entry, by its best path
-(``AttackPath.order_key``): the surest, then the shortest.
+(``AgentPath.order_key``): the surest, then the shortest.
 
 What could not be read
 ======================
@@ -262,7 +262,7 @@ finding of severity info and one ``NotEvaluable`` entry per reason.
 Per entry at most ``MAX_PATH_THREATS_PER_ENTRY`` paths become threats: the most severe
 capabilities first, then the surest paths, then the shortest, and among equals the
 capabilities take turns, the first path of each before the second of any, each in the
-order of ``AttackPath.order_key``, so that a cap keeps the one path that reads a secret
+order of ``AgentPath.order_key``, so that a cap keeps the one path that reads a secret
 beside the many that run a command in another agent. The paths that are kept are
 reported in the order of that key; the others stay in the blast radius as reach
 without a threat id. At most ``MAX_LISTED_REACH_PER_ENTRY`` reaches are listed one by
@@ -345,8 +345,8 @@ from threatcode.models.report import (
     OwnNamedWith,
 )
 from threatcode.models.threat import (
+    AgentPath,
     AssumptionKind,
-    AttackPath,
     GrantEvidence,
     HopKind,
     PathAssumption,
@@ -357,8 +357,7 @@ from threatcode.models.threat import (
 )
 
 if TYPE_CHECKING:
-    from threatcode.ir.graph import InfraGraph
-    from threatcode.ir.nodes import InfraNode
+    from threatcode.agentcore.access_scope import AccessScope, ScopeNode
 
 __all__ = [
     "EXTERNAL_TARGET_PREFIX",
@@ -971,7 +970,7 @@ class UnreadConfiguration:
 
 
 def unread_configuration(
-    entry: str, node: InfraNode, graph: InfraGraph
+    entry: str, node: ScopeNode, graph: AccessScope
 ) -> UnreadConfiguration | None:
     """What of the configuration of the entry at ``node`` was not collected; None where
     nothing that can name its own was (``UnreadConfiguration``). Its ``uncollected`` is
@@ -991,7 +990,7 @@ def unread_configuration(
     return UnreadConfiguration(entry, environment, withheld, container_uri, MappingProxyType({}))
 
 
-def _container_uri(node: InfraNode, path: tuple[str, ...]) -> Value | None:
+def _container_uri(node: ScopeNode, path: tuple[str, ...]) -> Value | None:
     """The container URI at ``path``, or the first block above it that is unknown as a
     whole: a block that was not collected holds no URI the snapshot knows."""
     for end in range(1, len(path) + 1):
@@ -1231,7 +1230,8 @@ class Rivals:
     def _external_repository(self, target: Target, value: adapters.UnstatedValue) -> str | None:
         """Why a repository outside the input, which a grant names by ARN, could be the one
         a container URI the input does not state pulls from; None where it cannot be."""
-        assert target.scope is not None
+        if target.scope is None:
+            return None
         named = adapters.repository_of_arn(target.scope)
         if named is None or any(len(atom) > 1 for atom in named.repository):
             return None
@@ -1390,9 +1390,8 @@ def _known_form_step(
     """Where a pseudo parameter of a known form that starts at ``at`` of ``text`` can end;
     None for a segment of no known form."""
     name = adapters.pseudo_name(segment)
-    if name not in KNOWN_FORM_PSEUDO_PARAMETERS:
+    if name is None or name not in KNOWN_FORM_PSEUDO_PARAMETERS:
         return None
-    assert name is not None
     texts = deployment.texts_of(name)
     if texts is not None:
         return [at + len(item) for item in texts if text.startswith(item, at)]
@@ -1404,7 +1403,7 @@ def _known_form_step(
     )
 
 
-def _could_spell(form: PolicyValue, text: str, deployment: Deployment | None = None) -> bool:
+def _could_spell(form: PolicyValue, text: str, deployment: Deployment | None = None) -> bool:  # noqa: C901 - one pass over the segments, a branch per kind of segment
     """Whether the segments of ``form`` can spell ``text`` exactly; see ``name_could_be``.
 
     With ``deployment``, a pseudo parameter of a known form spells only what it can be
@@ -1669,7 +1668,7 @@ class OpenNames:
         return None
 
 
-def _identifiers_not_known(node: InfraNode, graph: InfraGraph) -> tuple[str, ...]:
+def _identifiers_not_known(node: ScopeNode, graph: AccessScope) -> tuple[str, ...]:
     """Which of the name, the id and the ARN of a node the input does not state as text,
     in words, for a node of a kind an environment value can name in a snapshot
     (``NAMED_BY_A_COLLECTED_VALUE``); empty for every other node."""
@@ -1731,7 +1730,7 @@ class StatedNames:
         "uncollected",
     )
 
-    def __init__(self, graph: InfraGraph) -> None:
+    def __init__(self, graph: AccessScope) -> None:
         self._graph = graph
         # Where the input is deployed, for a value that is a Region code and for the forms
         # of the pseudo parameters; its partition is read only when a value needs it
@@ -1841,7 +1840,7 @@ class StatedNames:
         filed = self._ends.get(kind, {}).get(end[-END_PIECE_LENGTH:], [])
         return list(dict.fromkeys((*filed, *self._open_ended.get(kind, ()))))
 
-    def _add_open(self, kind: str, owner: str, node: InfraNode, graph: InfraGraph) -> None:
+    def _add_open(self, kind: str, owner: str, node: ScopeNode, graph: AccessScope) -> None:
         """Index the name of a node that does not state all of it as text, if its kind has one."""
         values = adapters.name_values_of(node, graph)
         if values is None:
@@ -2042,11 +2041,10 @@ class StatedNames:
         names = self._open.get(kind)
         open_names = names.names_of(owner) if names is not None else ()
         for form in value.forms:
-            if adapters.form_could_be_name(kind, form, self.deployment):
-                if open_names is None or any(
-                    _texts_may_be_equal(form, name) for name in open_names
-                ):
-                    return self._carrying_value(owner)
+            if adapters.form_could_be_name(kind, form, self.deployment) and (
+                open_names is None or any(_texts_may_be_equal(form, name) for name in open_names)
+            ):
+                return self._carrying_value(owner)
             for what, text in self._stated[owner][1]:
                 if what is OwnNamedWith.NAME:
                     if not adapters.form_could_be_name(kind, form, self.deployment):
@@ -2167,7 +2165,7 @@ class StatedNames:
             named = by_name.get(kind, [])
             identified = by_identifier.get(kind, {})
             stated = {
-                **{address: OwnNamedWith.NAME for address in named},
+                **dict.fromkeys(named, OwnNamedWith.NAME),
                 **{address: what for address, what in identified.items() if address not in named},
             }
             if len(stated) > 1:
@@ -2230,7 +2228,7 @@ FORM_RIVALS_COMPARED: Final = 256
 END_PIECE_LENGTH: Final = 4
 
 
-def _name_form(node: InfraNode, graph: InfraGraph) -> PolicyValue | None:
+def _name_form(node: ScopeNode, graph: AccessScope) -> PolicyValue | None:
     """The form of the name of a node whose name the input does not state as text, where it
     is the same text wherever that form stands (``access_adapters.reference_form``): the
     one name value that is set. None for any other name."""
@@ -2273,7 +2271,7 @@ def together(each: Sequence[tuple[Named, Named]]) -> tuple[Named, Named]:
     return certain_found, some_found
 
 
-def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None) -> Ownership:
+def ownership(entry: EntryPoint, graph: AccessScope, names: StatedNames | None = None) -> Ownership:  # noqa: C901 - the ownership rules of docs/agentcore.md, one branch each
     """What is the entry's own: ``own_targets``, the repositories its image is in, and
     why each target that only a literal value names is its own.
 
@@ -2500,7 +2498,7 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     return Ownership(nodes, images, named_by, undetermined, unread, rivals, chosen_images)
 
 
-def _unstated(node: InfraNode, graph: InfraGraph, names: StatedNames) -> tuple[Unstated, ...]:
+def _unstated(node: ScopeNode, graph: AccessScope, names: StatedNames) -> tuple[Unstated, ...]:
     """The values of the entry at ``node`` that the input does not state (``Unstated``): of
     its environment variables (``access_adapters.configured_unstated``), its map of them
     as a whole (``access_adapters.environment_unstated``) and its container URI
@@ -2529,7 +2527,7 @@ _A_HOLDS_WORD: Final[Mapping[OwnNamedWith, str]] = {
 }
 
 
-def _why_not_stated(node: InfraNode, graph: InfraGraph) -> str:
+def _why_not_stated(node: ScopeNode, graph: AccessScope) -> str:
     """Why the input does not state the name of a node, as a clause that starts with
     ``which``: the first part of its name that is not text, or that none is set."""
     values = [value for value in adapters.name_values_of(node, graph) or () if value is not None]
@@ -2731,7 +2729,7 @@ def _first_upper(text: str) -> str:
 
 
 def own_targets(
-    entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None
+    entry: EntryPoint, graph: AccessScope, names: StatedNames | None = None
 ) -> frozenset[str]:
     """The addresses that are the entry's own: reach to them is inventory.
 
@@ -2739,7 +2737,7 @@ def own_targets(
     node its properties refer to directly that is not itself a runtime, a harness or a
     gateway, by reference or by a literal value (below).
 
-    "Refer to directly" is each ``NodeAttribute`` read in ``InfraNode.references`` of
+    "Refer to directly" is each ``NodeAttribute`` read in ``ScopeNode.references`` of
     the entry, definite or conditional (the role it runs as, its memory, its image
     repository, a code interpreter it is handed). A conditional reference counts,
     because a Terraform plan has no other kind; unknown reach (``AnyInstance``) and
@@ -2825,7 +2823,7 @@ def role_is_shared(role: RoleModel, entries: Sequence[EntryPoint]) -> bool:
     return len({binding.address for binding in role.bound if binding.address in addresses}) > 1
 
 
-def gate_state(gate: Gate, target: InfraNode) -> Tri:
+def gate_state(gate: Gate, target: ScopeNode) -> Tri:
     """Whether a gate holds of a target: yes, no, or cannot tell.
 
     Read from the derived facts of the node: ``inbound_auth`` for
@@ -3076,7 +3074,7 @@ class AccessAnalysis:
 
     ``entries`` are the entry points, sorted by address. ``paths`` are the path
     findings, at most ``MAX_PATH_THREATS_PER_ENTRY`` per entry and one per entry,
-    target and capability, sorted by entry and then by ``AttackPath.order_key``.
+    target and capability, sorted by entry and then by ``AgentPath.order_key``.
     ``unscoped`` are the role-level findings, sorted by role and capability.
     ``not_evaluable`` lists the roles that were not evaluated in full, one entry per
     role and reason, sorted: the roles the entries act with, and the roles a hop could
@@ -3087,7 +3085,7 @@ class AccessAnalysis:
     """
 
     entries: tuple[EntryPoint, ...] = ()
-    paths: tuple[AttackPath, ...] = ()
+    paths: tuple[AgentPath, ...] = ()
     unscoped: tuple[UnscopedGrant, ...] = ()
     not_evaluable: tuple[NotEvaluable, ...] = ()
     blast_radius: tuple[AgentBlastRadius, ...] = ()
@@ -3101,7 +3099,10 @@ class AccessAnalysis:
 _ENTRY_KINDS: Final[Mapping[str, EntryKind]] = {kind.value: kind for kind in EntryKind}
 
 
-def entry_points(graph: InfraGraph, roles: RoleAssembly) -> tuple[EntryPoint, ...]:
+def entry_points(
+    graph: AccessScope,
+    roles: RoleAssembly,  # noqa: ARG001 - decides nothing here; see the docstring
+) -> tuple[EntryPoint, ...]:
     """The entry points of a graph, sorted by address; see ``EntryPoint``.
 
     Read from the derived facts of each node: its kind, and for a gateway its inbound
@@ -3139,7 +3140,7 @@ def entry_points(graph: InfraGraph, roles: RoleAssembly) -> tuple[EntryPoint, ..
     return tuple(found)
 
 
-def _resource_kind(node: InfraNode, kinds: frozenset[str]) -> str | None:
+def _resource_kind(node: ScopeNode, kinds: frozenset[str]) -> str | None:
     """The catalog's name for what a node is, when a capability applies to it."""
     kind = adapters.kind_of(node)
     if kind is not None and kind in kinds:
@@ -3147,7 +3148,7 @@ def _resource_kind(node: InfraNode, kinds: frozenset[str]) -> str | None:
     return node.resource_type if node.resource_type in kinds else None
 
 
-def targets(graph: InfraGraph, catalog: CapabilityCatalog) -> tuple[Target, ...]:
+def targets(graph: AccessScope, catalog: CapabilityCatalog) -> tuple[Target, ...]:
     """The nodes a capability of the catalog applies to, sorted by address.
 
     A node is named by its ``kind`` fact when a capability names that kind, and by its
@@ -3165,7 +3166,7 @@ def targets(graph: InfraGraph, catalog: CapabilityCatalog) -> tuple[Target, ...]
     return tuple(found)
 
 
-def analysis_premises(graph: InfraGraph, *, arns: NodeArns | None = None) -> Premises:
+def analysis_premises(graph: AccessScope, *, arns: NodeArns | None = None) -> Premises:
     """What every question to the evaluator may take as given.
 
     Bindings, which are facts and do not lower a certainty:
@@ -3214,7 +3215,7 @@ def analysis_premises(graph: InfraGraph, *, arns: NodeArns | None = None) -> Pre
 
 
 def analyze(
-    graph: InfraGraph,
+    graph: AccessScope,
     roles: RoleAssembly,
     catalog: CapabilityCatalog,
     *,
@@ -3240,15 +3241,15 @@ def analyze(
 
 
 def threats(
-    analysis: AccessAnalysis, catalog: CapabilityCatalog, graph: InfraGraph
+    analysis: AccessAnalysis, catalog: CapabilityCatalog, graph: AccessScope
 ) -> list[Threat]:
     """The threats of an analysis, in a fixed order.
 
-    Every threat has the source ``ThreatSource.PATH``, the rule id of its class
+    Every threat has the source ``ThreatSource.AGENT_PATH``, the rule id of its class
     (``path_rule_id``) and the id ``path_threat_id`` gives for what its docstring says
     each class passes.
 
-    - A path: ``Threat.path`` is the path; the severity is ``path_severity`` of the
+    - A path: ``Threat.agent_path`` is the path; the severity is ``path_severity`` of the
       capability's severity and the path's certainty, the confidence
       ``path_confidence``; ``resource_address`` and ``resource_type`` are those of the
       entry; the metadata holds the class, the capability, the certainty and the
@@ -3265,4 +3266,4 @@ def threats(
     """
     from threatcode.agentcore import access_threats
 
-    return access_threats.render(analysis, catalog, graph)
+    return access_threats.render(analysis, catalog, graph.nodes)

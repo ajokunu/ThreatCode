@@ -106,7 +106,7 @@ AGENTCORE_RULES = frozenset(
 _COUNTS = ("summary", "summary_base", "total_threats")
 # Step 9 adds the agents' blast radius and the notices of what could not be evaluated, and
 # the agent paths as threats of their own source; they read the resolution by design, and
-# this comparison leaves them out (the agent paths with the AgentCore findings) once they exist
+# this comparison leaves them out (the agent paths with the AgentCore findings)
 _AGENT_ANALYSIS = ("agent_blast_radius", "not_evaluable")
 # The AgentCore types whose zone a definite derived fact moves to the internet zone
 # (``threatcode.ir.catalog.aws.zone_override``); without the facts each keeps its kind's zone
@@ -131,12 +131,18 @@ def _scan(path: Path) -> tuple[dict[str, Any], AnalysisResult]:
     return rendered, analysis
 
 
+def _is_agentcore(threat: dict[str, Any]) -> bool:
+    """A finding of an AgentCore rule, or of the agent analysis (an agent path, an unscoped
+    grant, a role not evaluable): each reads the resolution by design."""
+    return threat["rule_id"] in AGENTCORE_RULES or threat["source"] == "agent_path"
+
+
 def _agentcore(report: dict[str, Any]) -> list[dict[str, Any]]:
-    return [threat for threat in report["threats"] if threat["rule_id"] in AGENTCORE_RULES]
+    return [threat for threat in report["threats"] if _is_agentcore(threat)]
 
 
 def _others(report: dict[str, Any]) -> list[dict[str, Any]]:
-    return [threat for threat in report["threats"] if threat["rule_id"] not in AGENTCORE_RULES]
+    return [threat for threat in report["threats"] if not _is_agentcore(threat)]
 
 
 def _by_severity(threats: list[dict[str, Any]]) -> Counter[str]:

@@ -266,7 +266,7 @@ def template_sites(template: dict[str, Any]) -> list[tuple[str, Site]]:
 
 def parse_template(template: dict[str, Any]) -> dict[str, dict[str, Any]]:
     before = copy.deepcopy(template)
-    parsed = CloudFormationParser().parse(template)
+    parsed = CloudFormationParser(resolve=True).parse(template)
     assert template == before
     return check_facts(parsed)
 
@@ -313,7 +313,7 @@ def test_a_huge_value_raises_nothing(name: str) -> None:
         for value in values:
             mutated = copy.deepcopy(base)
             set_at(mutated["Resources"][logical_id]["Properties"], site, value)
-            parsed = CloudFormationParser().parse(mutated)
+            parsed = CloudFormationParser(resolve=True).parse(mutated)
             check_facts(parsed, (logical_id, site))
 
 
@@ -331,7 +331,9 @@ def test_a_resource_without_properties_or_with_odd_ones_raises_nothing(name: str
             # is unknown as a whole; any other shape is a resource unknown as a whole
             if properties is not None and not isinstance(properties, dict):
                 assert logical_id not in found, (logical_id, properties)
-                resolution = CloudFormationParser().parse(copy.deepcopy(mutated)).resolution
+                resolution = (
+                    CloudFormationParser(resolve=True).parse(copy.deepcopy(mutated)).resolution
+                )
                 assert resolution is not None
                 assert logical_id in {stand_in.address for stand_in in resolution.stand_ins}
             elif properties is not None and "Ref" in properties:
@@ -357,7 +359,7 @@ def test_a_template_whose_every_agentcore_property_is_a_parameter_has_no_finding
         template = mutable(support.loaded(name, "template.json"))
         for _, _, definition in support.agentcore_resources(template):
             definition["Properties"] = dict.fromkeys(definition.get("Properties", {}), PARAMETER)
-        parsed = CloudFormationParser().parse(template)
+        parsed = CloudFormationParser(resolve=True).parse(template)
         found = check_facts(parsed)
         for address, facts in found.items():
             for fact_name, value in facts.items():
@@ -402,7 +404,7 @@ def plan_entries(
 
 def parse_plan(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
     before = copy.deepcopy(plan)
-    parsed = TerraformPlanParser().parse(plan)
+    parsed = TerraformPlanParser(resolve=True).parse(plan)
     assert plan == before
     return check_facts(parsed)
 
@@ -512,7 +514,7 @@ def test_a_huge_planned_value_raises_nothing() -> None:
                 if resource["address"] == address:
                     set_at(resource["values"], site, value)
                     set_at(change["after"], site, value)
-            check_facts(TerraformPlanParser().parse(mutated), (address, site))
+            check_facts(TerraformPlanParser(resolve=True).parse(mutated), (address, site))
 
 
 # -- Every part of every resolved resource, made unreadable --------------------------------
@@ -800,7 +802,7 @@ def test_generated_properties_of_a_template_raise_nothing(
     kind, template = case
     before = copy.deepcopy(template)
 
-    parsed = CloudFormationParser().parse(template)
+    parsed = CloudFormationParser(resolve=True).parse(template)
 
     assert template == before
     found = check_facts(parsed)
@@ -869,7 +871,7 @@ def test_generated_planned_values_raise_nothing(case: tuple[Kind, dict[str, Any]
     kind, plan = case
     before = copy.deepcopy(plan)
 
-    parsed = TerraformPlanParser().parse(plan)
+    parsed = TerraformPlanParser(resolve=True).parse(plan)
 
     assert plan == before
     found = check_facts(parsed)
@@ -1167,7 +1169,7 @@ def test_a_plan_with_an_address_that_is_not_text_does_not_fail_in_the_normalizer
         },
     }
 
-    parsed = TerraformPlanParser().parse(plan)
+    parsed = TerraformPlanParser(resolve=True).parse(plan)
 
     (gateway,) = parsed.resources
     assert support.facts_in(gateway.properties)["inbound_auth"] == "none"

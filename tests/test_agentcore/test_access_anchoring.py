@@ -107,7 +107,7 @@ def _template(action: str, resource: object) -> dict[str, Any]:
 
 
 def _report(data: dict[str, Any]) -> ThreatReport:
-    graph = InfraGraph.from_parsed(CloudFormationParser().parse(copy.deepcopy(data)))
+    graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(copy.deepcopy(data)))
     return HybridEngine().analyze(graph, input_file="template.json")
 
 
@@ -115,7 +115,7 @@ def _findings(report: ThreatReport) -> set[tuple[str, str]]:
     return {
         (threat.rule_id, str(threat.metadata.get("certainty")))
         for threat in report.threats
-        if threat.source is ThreatSource.PATH
+        if threat.source is ThreatSource.AGENT_PATH
     }
 
 

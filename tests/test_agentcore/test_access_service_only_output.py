@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import (
     CATALOG,
     allow,
@@ -117,12 +118,12 @@ class TestTheFixture:
         report = support.report(FIXTURE, support.FORMS[form])
 
         assert data_read(report) == []
-        assert [threat for threat in report.threats if threat.path is not None] == []
+        assert [threat for threat in report.threats if threat.agent_path is not None] == []
 
     @pytest.mark.parametrize("form", _forms())
     def test_the_analysis_sets_the_statement_aside(self, form: str) -> None:
         graph = support.graph(FIXTURE, support.FORMS[form])
-        analysis = access.analyze(graph, graph.roles, CATALOG)
+        analysis = access.analyze(only_scope(graph), only_scope(graph).roles, CATALOG)
 
         assert [entry.statement_index for entry in analysis.set_aside] == [0]
 
@@ -133,7 +134,7 @@ class TestTheFixture:
         graph = support.graph(FIXTURE, support.FORMS[form])
         report = support.report(FIXTURE, support.FORMS[form])
         (entry,) = report.agent_blast_radius[0].set_aside
-        (model,) = [found for found in graph.roles.roles if found.address == entry.role]
+        (model,) = [found for found in only_scope(graph).roles.roles if found.address == entry.role]
         policy = model.policy(entry.policy)
 
         assert policy is not None

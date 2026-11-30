@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import (
     CATALOG,
     allow,
@@ -62,7 +63,7 @@ def data_read(report: ThreatReport) -> list[Any]:
         threat
         for threat in report.threats
         if threat.metadata.get("capability") == "data.read"
-        and (threat.path is not None or threat.rule_id.startswith("AGENTCORE_UNSCOPED"))
+        and (threat.agent_path is not None or threat.rule_id.startswith("AGENTCORE_UNSCOPED"))
     ]
 
 
@@ -179,10 +180,10 @@ class TestAnotherStatement:
 
     def path_evidence(self, report: ThreatReport) -> set[tuple[str, int]]:
         return {
-            (threat.path.entry, evidence.statement_index)
+            (threat.agent_path.entry, evidence.statement_index)
             for threat in report.threats
-            if threat.path is not None and threat.path.capability == "data.read"
-            for hop in threat.path.hops
+            if threat.agent_path is not None and threat.agent_path.capability == "data.read"
+            for hop in threat.agent_path.hops
             for evidence in hop.evidence
             if evidence.action == GET
         }
@@ -223,7 +224,7 @@ class TestWhatIsSetAside:
             )
         )
 
-        (aside,) = access.analyze(graph, roles, CATALOG).set_aside
+        (aside,) = access.analyze(only_scope(graph), roles, CATALOG).set_aside
         assert (aside.role, aside.statement_index, aside.sid, aside.service) == (
             "Role",
             1,
@@ -241,7 +242,7 @@ class TestWhatIsSetAside:
     ) -> None:
         graph = support.graph(name, support.FORMS[form])
 
-        assert access.analyze(graph, graph.roles, CATALOG).set_aside == ()
+        assert access.analyze(only_scope(graph), only_scope(graph).roles, CATALOG).set_aside == ()
 
 
 class TestTheReading:

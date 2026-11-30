@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import (
     PULL,
     TOKEN,
@@ -151,12 +152,12 @@ class TestOwnTargetsScale:
 
         monkeypatch.setattr(access_adapters, "stated_name_of", counting_name)
         monkeypatch.setattr(access_adapters.ImageRepository, "is_named_by", counting_compare)
-        graph = InfraGraph.from_parsed(CloudFormationParser().parse(agents(count)))
+        graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(agents(count)))
         report = engine.analyze(graph, input_file="template.json")
         monkeypatch.undo()
 
         # Each agent's memory and repository are its own: no path finding at all
-        assert not [threat for threat in report.threats if threat.path is not None]
+        assert not [threat for threat in report.threats if threat.agent_path is not None]
         own = [row for radius in report.agent_blast_radius for row in radius.reach if row.own]
         assert len(own) == 2 * count
         return calls["named"], calls["compared"]
@@ -212,7 +213,7 @@ class TestPartlyKnownNamesScale:
         monkeypatch.setattr(access, "texts_equal", counting)
         if data is None:
             data = agents(count, partly_known=True)
-        graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
+        graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
         report = engine.analyze(graph, input_file="template.json")
         monkeypatch.undo()
 
@@ -249,9 +250,9 @@ class TestPartlyKnownNamesScale:
         # agent's two values are asked as the analysis asks them (``StatedNames.named``)
         for count in (100, 200, 400, 800):
             graph = InfraGraph.from_parsed(
-                CloudFormationParser().parse(shared_ends(count, sharing=sharing))
+                CloudFormationParser(resolve=True).parse(shared_ends(count, sharing=sharing))
             )
-            names = access.StatedNames(graph)
+            names = access.StatedNames(only_scope(graph))
             calls = {"compared": 0}
             texts_equal = access.texts_equal
 
@@ -332,7 +333,9 @@ class TestTheWindowsOfTheIndex:
             resources[f"Other{index}"] = other
         data = template(**resources)
         data["Parameters"] = {"MemoryName": {"Type": "String", "Default": "archive"}}
-        names = access.StatedNames(InfraGraph.from_parsed(CloudFormationParser().parse(data)))
+        names = access.StatedNames(
+            only_scope(InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data)))
+        )
         windows = self.counted(monkeypatch)
 
         assert names.named(megabyte) == ()

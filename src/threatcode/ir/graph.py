@@ -8,7 +8,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import networkx as nx
 
@@ -44,6 +44,10 @@ from threatcode.ir.references import (
 )
 from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
 from threatcode.values import is_unknown
+
+if TYPE_CHECKING:
+    from threatcode.agentcore.access_scope import AccessScope
+    from threatcode.iam.supplied import SuppliedPolicies
 
 logger = logging.getLogger(__name__)
 
@@ -280,6 +284,10 @@ class InfraGraph:
         # whole, for each unit that holds an AgentCore resource (ParsedOutput.resolution).
         # The AgentCore analysis reads it per unit; nothing of 1.0.0 does
         self.unit_resolutions: dict[str, UnitResolution] = {}
+        # One scope per unit of unit_resolutions, in input order: the unit as the role pass
+        # and the AgentCore access analysis read it, with its role assembly; see
+        # threatcode.agentcore.access_scope. Empty for every other graph
+        self.access_scopes: list[AccessScope] = []
         self._edges_skipped = 0
         self._adjacency_size = -1
         self._out: dict[str, list[InfraEdge]] = {}
@@ -294,6 +302,7 @@ class InfraGraph:
         max_edges: int | None = None,
         strict_edges: bool = True,
         max_fanout: int | None = None,
+        managed_policies: SuppliedPolicies | None = None,
     ) -> InfraGraph:
         """Build graph from parsed IaC output."""
         return cls.from_units(
@@ -302,6 +311,7 @@ class InfraGraph:
             max_edges=max_edges,
             strict_edges=strict_edges,
             max_fanout=max_fanout,
+            managed_policies=managed_policies,
         )
 
     @classmethod
@@ -313,6 +323,7 @@ class InfraGraph:
         max_edges: int | None = None,
         strict_edges: bool = True,
         max_fanout: int | None = None,
+        managed_policies: SuppliedPolicies | None = None,
     ) -> InfraGraph:
         """Build one graph from several parse outputs, such as a repository's files.
 
@@ -322,6 +333,11 @@ class InfraGraph:
         the ids do not depend on which unit came first.
         References, dependencies and declared edges resolve inside their own
         unit; a unit's diagnostics are carried into `graph.diagnostics`.
+
+        ``managed_policies`` are documents the user supplied for customer managed
+        policies that an input holding an AgentCore resource names and does not define
+        (``threatcode.iam.supplied``); the role pass reads them, and refuses one that
+        applies to nothing (``SuppliedPolicyError``).
         """
         graph = cls(
             max_nodes=max_nodes,
@@ -329,10 +345,58 @@ class InfraGraph:
             strict_edges=strict_edges,
             max_fanout=max_fanout,
         )
-        graph._build(list(units))
+        built = graph._build(list(units))
+        graph._assemble_roles(built, managed_policies)
         return graph
 
-    def _build(self, parsed_units: list[ParsedOutput]) -> None:
+    def _assemble_roles(
+        self, units: list[_Unit], managed_policies: SuppliedPolicies | None
+    ) -> None:
+        """The role pass: assemble the IAM roles of each AgentCore input, write their facts.
+
+        It runs once the graph is complete and before any rule, on each unit that holds
+        an AgentCore resource (``unit_resolutions``) by itself, through its
+        ``AccessScope``: what applies to a role is read from the policy resources,
+        attachments and resources of its own input only. The facts of the IAM nodes go
+        under the reserved key of the properties, on a copy; the parsers dropped any
+        that an input stated. A node whose properties could not be read gets none: a
+        fact that is missing reads as unknown, so no rule fires on it. Every other
+        graph is left as it is.
+
+        A supplied document that applies to no role of any input is refused
+        (``SuppliedPolicies.unmatched``), never silently ignored.
+        """
+        # Imported here: the pass reads the graph's nodes, and its modules import this one
+        from threatcode.agentcore.access_scope import build_scopes
+        from threatcode.iam.assembly import assemble
+        from threatcode.iam.supplied import SuppliedPolicies
+        from threatcode.ir.resolved import UnknownReason
+
+        supplied = managed_policies if managed_policies is not None else SuppliedPolicies()
+        self.access_scopes = build_scopes(
+            (
+                (unit.label, unit.parsed.format_type, unit.parsed.resolution, unit.by_key)
+                for unit in units
+            ),
+            supplied,
+        )
+        matched: dict[str, set[str]] = {}
+        for scope in self.access_scopes:
+            assembled = assemble(scope)
+            scope.roles = assembled.roles
+            for key, accounts in assembled.supplied.items():
+                matched.setdefault(key, set()).update(accounts)
+            for address, facts in sorted(assembled.facts.items()):
+                node = scope.get_node(address)
+                if node is None or not facts:
+                    continue
+                unresolved = node.unresolved
+                if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:
+                    continue
+                node.add_facts(facts)
+        supplied.unmatched({key: frozenset(accounts) for key, accounts in matched.items()})
+
+    def _build(self, parsed_units: list[ParsedOutput]) -> list[_Unit]:
         for parsed in parsed_units:
             self.diagnostics.extend(parsed.diagnostics)
         collisions = _colliding_addresses(parsed_units)
@@ -367,6 +431,7 @@ class InfraGraph:
         reachability.apply(self)
         self._mark_trust_boundary_crossings()
         self._flush_edge_cap()
+        return units
 
     @property
     def nodes(self) -> dict[str, InfraNode]:

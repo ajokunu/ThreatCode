@@ -30,8 +30,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 
 from tests.test_agentcore import test_normalize_support as support
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_fixture_paths import KNOWN_DEFECTS, PATH_COUNTS
 from tests.test_agentcore.test_normalize_support import FIXTURES, FORMS, NAMES
 from threatcode.agentcore import access, access_adapters, access_paths, access_reach
@@ -59,7 +61,9 @@ def engine() -> HybridEngine:
 
 
 def graph_of(data: dict[str, Any], file: str) -> InfraGraph:
-    parser = TerraformPlanParser() if file == PLAN else CloudFormationParser()
+    parser = (
+        TerraformPlanParser(resolve=True) if file == PLAN else CloudFormationParser(resolve=True)
+    )
     return InfraGraph.from_parsed(parser.parse(data))
 
 
@@ -68,7 +72,7 @@ def scan(engine: HybridEngine, data: dict[str, Any], file: str) -> ThreatReport:
 
 
 def path_threats(report: ThreatReport) -> list[Threat]:
-    return [threat for threat in report.threats if threat.path is not None]
+    return [threat for threat in report.threats if threat.agent_path is not None]
 
 
 def said(report: ThreatReport) -> dict[str, Any]:
@@ -91,7 +95,7 @@ def said(report: ThreatReport) -> dict[str, Any]:
                 "rule": threat.rule_id,
                 "severity": threat.severity.value,
                 "resource": threat.resource_address,
-                "path": threat.path.to_dict() if threat.path is not None else None,
+                "path": threat.agent_path.to_dict() if threat.agent_path is not None else None,
             }
             for threat in path_threats(report)
         ],
@@ -416,7 +420,9 @@ def many_agents(agents: int, memories: int) -> dict[str, Any]:
 
 def analysis_of(template: dict[str, Any]) -> access.AccessAnalysis:
     graph = graph_of(template, TEMPLATE)
-    return access.analyze(graph, graph.roles, access_adapters.default_catalog())
+    return access.analyze(
+        only_scope(graph), only_scope(graph).roles, access_adapters.default_catalog()
+    )
 
 
 MANY_AGENTS = 30
@@ -476,8 +482,8 @@ class TestManyAgents:
         assert len(found) == self.AGENTS * MAX_PATH_THREATS_PER_ENTRY
         by_entry: dict[str, list[Any]] = {}
         for threat in found:
-            assert threat.path is not None
-            by_entry.setdefault(threat.path.entry, []).append(threat.path)
+            assert threat.agent_path is not None
+            by_entry.setdefault(threat.agent_path.entry, []).append(threat.agent_path)
         for radius in uncut.blast_radius:
             every = [path for path in uncut.paths if path.entry == radius.agent]
             assert every == sorted(every, key=lambda path: path.order_key())
@@ -658,7 +664,7 @@ class TestScanInEveryFormat:
     def test_json(self, capsys: pytest.CaptureFixture[str]) -> None:
         report = json.loads(self.scan(capsys, "json"))
 
-        paths = [threat for threat in report["threats"] if threat.get("path")]
+        paths = [threat for threat in report["threats"] if threat.get("agent_path")]
         assert len(paths) == 10
         assert {threat["rule_id"] for threat in paths} == {
             "AGENTCORE_PATH_IMAGE_PULL",
@@ -668,9 +674,10 @@ class TestScanInEveryFormat:
             "AGENTCORE_PATH_SECRETS_READ",
         }
         (secret,) = [
-            threat["path"]
+            threat["agent_path"]
             for threat in paths
-            if threat["path"]["entry"] == BILLING and threat["path"]["target"] == WAREHOUSE
+            if threat["agent_path"]["entry"] == BILLING
+            and threat["agent_path"]["target"] == WAREHOUSE
         ]
         assert secret["certainty"] == "definite"
         assert [(hop["source"], hop["destination"], hop["kind"]) for hop in secret["hops"]] == [
@@ -774,49 +781,41 @@ class TestScanInEveryFormat:
 
         assert code == 1
         assert stderr.splitlines()[-1] == summary
-        paths = [threat for threat in json.loads(stdout)["threats"] if threat.get("path")]
+        paths = [threat for threat in json.loads(stdout)["threats"] if threat.get("agent_path")]
         assert len(paths) == 10
         certain = "conditional" if file == PLAN else "definite"
-        assert {threat["path"]["certainty"] for threat in paths} == {certain}
+        assert {threat["agent_path"]["certainty"] for threat in paths} == {certain}
 
 
 @pytest.fixture(scope="module")
-def result(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """What ``threatcode fs`` writes for the fixture directory, with its exit code."""
-    output = tmp_path_factory.mktemp("fs") / "result.json"
-    code = 0
-    try:
-        cli.main(
-            args=["fs", str(FIXTURES), "--scanners", "misconfig", "--no-llm", "-o", str(output)],
-            prog_name="threatcode",
-            standalone_mode=False,
-        )
-    except SystemExit as exit_:
-        code = exit_.code if isinstance(exit_.code, int) else 1
-    found: dict[str, Any] = json.loads(output.read_text(encoding="utf-8"))
-    found["exit_code"] = code
+def result() -> dict[str, Any]:
+    """What ``threatcode scan`` writes for the fixture directory, with its exit code.
+
+    1.0.0 reads every input under the directory into one graph, one unit per input, and
+    the AgentCore analysis runs on each unit by itself.
+    """
+    runner = CliRunner()
+    done = runner.invoke(cli, ["scan", str(FIXTURES), "--no-llm", "--no-timestamp", "-f", "json"])
+    found: dict[str, Any] = json.loads(done.stdout)
+    found["exit_code"] = done.exit_code
     return found
 
 
 class TestADirectoryOfFixtures:
-    """``threatcode fs`` over the fixture directory: every form of every fixture."""
+    """``threatcode scan`` over the fixture directory: every form of every fixture."""
 
     def test_every_file_is_analyzed(self, result: dict[str, Any]) -> None:
-        misconfig = result["misconfig"]
-
-        assert misconfig["failed_files"] == []
-        assert misconfig["iac_files_failed"] == 0
-        # Threats were found, and nothing that is in the input was left unanalyzed
+        assert result["coverage"]["errors"] == []
+        # Findings at or above high were found
         assert result["exit_code"] == 1
-        assert misconfig["resources_not_evaluable"] == 0
 
     def test_the_paths_of_every_form_of_every_fixture_are_found(
         self, result: dict[str, Any]
     ) -> None:
         found: Counter[str] = Counter()
-        for finding in result["misconfig"]["findings"]:
-            if finding["rule_id"].startswith(PATH_RULE_PREFIX) and finding.get("path"):
-                found[str(Path(finding["source_file"]).relative_to(FIXTURES))] += 1
+        for finding in result["threats"]:
+            if finding["rule_id"].startswith(PATH_RULE_PREFIX) and finding.get("agent_path"):
+                found[finding["location_file"]] += 1
 
         want: Counter[str] = Counter()
         for name, (template, plan) in PATH_COUNTS.items():
@@ -834,59 +833,18 @@ class TestADirectoryOfFixtures:
         assert found == +want
         assert sum(found.values()) == 159
 
-    def test_what_was_not_evaluated_names_its_file(self, result: dict[str, Any]) -> None:
-        entries = result["misconfig"]["not_evaluable"]
+    def test_what_was_not_evaluated_is_what_each_input_says(self, result: dict[str, Any]) -> None:
+        entries = {(entry["address"], entry["reason"]) for entry in result["not_evaluable"]}
 
-        assert entries
-        for entry in entries:
-            assert Path(entry["source_file"]).is_file()
-            assert entry["scan_incomplete"] is False
-        by_file = {
-            str(Path(entry["source_file"]).relative_to(FIXTURES)): entry["reason"]
-            for entry in entries
-            if not entry["source_file"].endswith(".tf")
-        }
-        assert by_file == {
-            "computed_policy/plan.json": "policy_opaque",
-            "computed_policy/template.json": "policy_opaque",
-            "computed_policy/template.yml": "policy_opaque",
-            "permissions_boundary/plan.json": "boundary_opaque",
+        assert entries == {
+            ("NotesAgentRole04338D8D", "policy_opaque"),
+            ("NotesRole", "policy_opaque"),
+            ("aws_iam_role.notes", "policy_opaque"),
+            ("permissions_boundary/plan.json::aws_iam_role.agent", "boundary_opaque"),
+            ("aws_bedrockagentcore_agent_runtime.this", "role_reference_unknown"),
         }
 
-    def test_a_raw_terraform_file_reports_no_path_and_says_why(
-        self, result: dict[str, Any]
-    ) -> None:
-        """A ``.tf`` file is not evaluated: no reference is followed, so no role is known."""
-        raw = f"{SHARED}/main.tf"
-        findings = [
-            finding
-            for finding in result["misconfig"]["findings"]
-            if finding["source_file"].endswith(raw)
-        ]
-        gaps = [
-            entry
-            for entry in result["misconfig"]["not_evaluable"]
-            if entry["source_file"].endswith(raw)
-        ]
 
-        assert not [finding for finding in findings if finding.get("path")]
-        assert {entry["reason"] for entry in gaps} == {"role_reference_unknown"}
-        assert len(gaps) == 2
-        assert sum(f["rule_id"] == "AGENTCORE_ROLE_NOT_EVALUABLE" for f in findings) == 2
-
-
-# -- A resource whose address or type is not text ----------------------------------------------
-#
-# Terraform writes the address and the type of a resource as text. An input can state
-# anything there. A parser keeps such a resource, and it cannot become a node of the
-# graph: the scan must end with an error that says so, in every output format, and never
-# with a traceback or with a report that reads as clean.
-
-SCAN_FORMATS: tuple[str, ...] = next(
-    tuple(parameter.type.choices)  # type: ignore[attr-defined]
-    for parameter in cli.commands["scan"].params  # type: ignore[attr-defined]
-    if parameter.name == "output_format"
-)
 NOT_TEXT: dict[str, Any] = {
     "a number": 7,
     "a list": ["aws_iam_role", "agent"],
@@ -910,85 +868,34 @@ def plan_with(field_: str, value: Any, address: str = "aws_iam_role.agent") -> d
 
 
 class TestAnAddressOrATypeThatIsNotText:
-    def test_every_format_of_scan_is_covered_here(self) -> None:
-        assert set(SCAN_FORMATS) >= {"json", "sarif", "markdown", "bitbucket", "matrix", "diagram"}
+    """1.0.0 leaves out a planned resource whose address or type is not text, and says
+    nothing of it. The agents that name such a role are still listed, and their role is
+    reported as not evaluated: it is never read as a role the input does not hold."""
 
-    @pytest.mark.parametrize("output_format", SCAN_FORMATS)
     @pytest.mark.parametrize(("field_", "found"), STATED, ids=[f"{f}-{v}" for f, v in STATED])
-    def test_scan_ends_with_an_error_and_writes_no_report(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        tmp_path: Path,
-        field_: str,
-        found: str,
-        output_format: str,
+    def test_the_agents_that_name_it_list_their_role_as_not_evaluated(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path, field_: str, found: str
     ) -> None:
         plan = tmp_path / "plan.json"
         plan.write_text(json.dumps(plan_with(field_, NOT_TEXT[found])), encoding="utf-8")
-        written = tmp_path / "report.out"
 
-        code, stdout, stderr = run(
-            capsys, "scan", str(plan), "--no-llm", "-f", output_format, "-o", str(written)
-        )
+        _, stdout, stderr = run(capsys, "scan", str(plan), "--no-llm", "-f", "json")
 
-        # An error before the scan could run: not 0, which is a clean scan, and not 3,
-        # which is a report that lists what it left out
-        assert code == 1
-        assert f"The {field_} of a resource" in stderr and f"is not text but {found}" in stderr
-        assert "ParseError" in stderr
-        assert "Traceback" not in stderr and "TypeError" not in stderr
-        assert stdout == ""
-        assert not written.exists()
-
-    @pytest.mark.parametrize(
-        "address", ["aws_iam_role.agent", "aws_bedrockagentcore_memory.billing"]
-    )
-    @pytest.mark.parametrize("found", sorted(NOT_TEXT))
-    def test_the_graph_refuses_the_resource_whatever_it_is(self, address: str, found: str) -> None:
-        """A role, which the role pass sorts, and a memory, which it does not."""
-        from threatcode.exceptions import ParseError
-
-        unchanged = TerraformPlanParser().parse(support.loaded(SHARED, PLAN))
-        parsed = TerraformPlanParser().parse(plan_with("address", NOT_TEXT[found], address))
-        # The parser keeps the resource: what it holds can still be read
-        assert len(parsed.resources) == len(unchanged.resources)
-        assert [r.address for r in parsed.resources if not isinstance(r.address, str)] == [
-            NOT_TEXT[found]
+        assert "Traceback" not in stderr
+        report = json.loads(stdout)
+        agents = [radius["agent"] for radius in report["agent_blast_radius"]]
+        assert agents == [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_agent_runtime.support",
         ]
-
-        with pytest.raises(ParseError, match=f"is not text but {found}"):
-            InfraGraph.from_parsed(parsed)
-
-    def test_the_error_names_the_type_of_a_resource_without_an_address(self) -> None:
-        from threatcode.exceptions import ParseError
-
-        parsed = TerraformPlanParser().parse(plan_with("address", 7))
-
-        with pytest.raises(ParseError, match=r"The address of a resource \(aws_iam_role\)"):
-            InfraGraph.from_parsed(parsed)
-
-    def test_a_directory_scan_lists_the_file_as_failed(
-        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
-    ) -> None:
-        """``threatcode fs``: the file was not analyzed, and the result says so."""
-        (tmp_path / "plan.json").write_text(
-            json.dumps(plan_with("address", ["a", "b"])), encoding="utf-8"
-        )
-        output = tmp_path / "result.json"
-
-        code, _, _ = run(
-            capsys, "fs", str(tmp_path), "--scanners", "misconfig", "--no-llm", "-o", str(output)
-        )
-
-        result = json.loads(output.read_text(encoding="utf-8"))["misconfig"]
-        assert code != 0
-        failed = [Path(entry["source_file"]).name for entry in result["failed_files"]]
-        assert failed == ["plan.json"]
-        assert "is not text but a list" in result["failed_files"][0]["error"]
-        assert result["findings"] == []
+        listed = {(entry["address"], entry["reason"]) for entry in report["not_evaluable"]}
+        assert {address for address, _ in listed} == set(agents)
+        assert not [reason for _, reason in listed if reason == "role_not_in_input"]
 
     def test_text_is_taken_as_it_is(self) -> None:
         """The control: the same plan with nothing changed builds its graph."""
-        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(support.loaded(SHARED, PLAN)))
+        graph = InfraGraph.from_parsed(
+            TerraformPlanParser(resolve=True).parse(support.loaded(SHARED, PLAN))
+        )
 
         assert "aws_iam_role.agent" in graph.nodes

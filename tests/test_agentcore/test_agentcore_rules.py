@@ -721,7 +721,7 @@ def _stack(*, hardened: bool) -> ParsedOutput:
             "TargetConfiguration": configuration,
         },
     }
-    return CloudFormationParser().parse({"Resources": resources})
+    return CloudFormationParser(resolve=True).parse({"Resources": resources})
 
 
 def _threats(parsed: ParsedOutput) -> set[tuple[str, str]]:

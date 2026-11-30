@@ -21,6 +21,8 @@ from typing import Any
 import pytest
 
 import threatcode
+from tests.test_agentcore.scope_support import only_scope
+from tests.values_support import parse_resolved
 from threatcode.iam.policy import Policy
 from threatcode.iam.supplied import (
     MAX_FILE_BYTES,
@@ -430,9 +432,14 @@ IN_THE_DEPLOYMENT = {"Fn::Sub": f"arn:${{AWS::Partition}}:iam::${{AWS::AccountId
 
 def _paths(report: dict[str, Any]) -> list[tuple[str, str, str, str]]:
     return sorted(
-        (t["rule_id"], t["path"]["entry"], t["path"]["target"], t["path"]["certainty"])
+        (
+            t["rule_id"],
+            t["agent_path"]["entry"],
+            t["agent_path"]["target"],
+            t["agent_path"]["certainty"],
+        )
         for t in report["threats"]
-        if t.get("path")
+        if t.get("agent_path")
     )
 
 
@@ -440,15 +447,15 @@ def _evidence(report: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         entry
         for t in report["threats"]
-        if t.get("path")
-        for hop in t["path"]["hops"]
+        if t.get("agent_path")
+        for hop in t["agent_path"]["hops"]
         for entry in hop["evidence"]
     ]
 
 
 def _role(path: Path, supplied: SuppliedPolicies) -> Any:
-    graph = InfraGraph.from_parsed(detect_and_parse(path), managed_policies=supplied)
-    return next(role for role in graph.roles.roles if role.address == ROLE)
+    graph = InfraGraph.from_parsed(parse_resolved(path), managed_policies=supplied)
+    return next(role for role in only_scope(graph).roles.roles if role.address == ROLE)
 
 
 class TestInATemplate:
@@ -464,7 +471,7 @@ class TestInATemplate:
             assert entry["boundary"]["provenance"] == "supplied"
             assert entry["boundary"]["supplied_from"] == str(document)
             assert entry["boundary"]["policy"] == f"{ROLE}#PermissionsBoundary"
-        described = [t["description"] for t in supplied["threats"] if t.get("path")]
+        described = [t["description"] for t in supplied["threats"] if t.get("agent_path")]
         assert all(f"as supplied in {document}" in text for text in described)
 
     def test_without_the_document_the_role_is_not_evaluated_in_full(self, tmp_path: Path) -> None:
@@ -515,7 +522,8 @@ class TestInATemplate:
         graph = InfraGraph.from_parsed(
             detect_and_parse(source), managed_policies=SuppliedPolicies.load({"tools": document})
         )
-        role = next(r for r in graph.roles.roles if r.address == "ReportsInterpreterRole1BD71753")
+        roles = only_scope(graph).roles.roles
+        role = next(r for r in roles if r.address == "ReportsInterpreterRole1BD71753")
         assert role.evaluable
         (attached,) = [p for p in role.identity if p.provenance is PolicyProvenance.SUPPLIED]
         assert attached.supplied_from == str(document)

@@ -229,7 +229,7 @@ def test_which_reads_name_their_node() -> None:
         Logs=resource("bucket", None),
         Repo={"Type": "AWS::ECR::Repository", "Properties": {"RepositoryName": "agents"}},
     )
-    graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
+    graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
     names = access_adapters.reads_its_identifier
     get = ir.Access.GET_ATT
     assert names(ir.NodeAttribute("Logs", "", ir.Access.REF), graph)

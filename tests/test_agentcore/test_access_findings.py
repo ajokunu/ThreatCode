@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
+from tests.test_agentcore.scope_support import only_scope
 from threatcode import iam
 from threatcode.agentcore import (
     access,
@@ -139,7 +140,7 @@ def template(**resources: Resource) -> dict[str, Any]:
 
 
 def scan(engine: HybridEngine, data: dict[str, Any]) -> ThreatReport:
-    graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
+    graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
     return engine.analyze(graph, input_file="template.json")
 
 
@@ -147,14 +148,14 @@ def paths(report: ThreatReport) -> set[tuple[str, str, str, int, str]]:
     """The path findings: entry, target, capability, number of hops and certainty."""
     return {
         (
-            threat.path.entry,
-            threat.path.target,
-            threat.path.capability,
-            len(threat.path.hops),
-            threat.path.certainty.value,
+            threat.agent_path.entry,
+            threat.agent_path.target,
+            threat.agent_path.capability,
+            len(threat.agent_path.hops),
+            threat.agent_path.certainty.value,
         )
         for threat in report.threats
-        if threat.path is not None
+        if threat.agent_path is not None
     }
 
 
@@ -898,8 +899,8 @@ def under_a_condition(**resources: Resource) -> dict[str, Any]:
 
 
 def roles_of(data: dict[str, Any]) -> tuple[InfraGraph, Any]:
-    graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
-    return graph, graph.roles
+    graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
+    return graph, only_scope(graph).roles
 
 
 def without_marks(roles: Any) -> Any:
@@ -1068,7 +1069,7 @@ class TestTheCapOfAPolicy:
         graphs = [roles_of(self.attached_under_a_condition())]
         for name in PLANS_WITH_CAPPED_POLICIES:
             graph = support.graph(name, "plan.json")
-            graphs.append((graph, graph.roles))
+            graphs.append((graph, only_scope(graph).roles))
         for graph, roles in graphs:
             policies = capped(roles)
             assert policies, "the input has no policy that rests on an assumption"
@@ -1076,7 +1077,7 @@ class TestTheCapOfAPolicy:
             seen |= set().union(*policies.values())
             sure |= the_evaluator_alone_is_sure(stripped, policies)
 
-            analysis = access.analyze(graph, stripped, CATALOG)
+            analysis = access.analyze(only_scope(graph), stripped, CATALOG)
 
             assert definite_from(analysis, policies) == []
             assert analysis.paths or analysis.unscoped
@@ -1092,8 +1093,10 @@ class TestTheCapOfAPolicy:
     def test_with_the_marks_the_same_inputs_say_the_same(self) -> None:
         for name in PLANS_WITH_CAPPED_POLICIES:
             graph = support.graph(name, "plan.json")
-            marked = access.analyze(graph, graph.roles, CATALOG)
-            stripped = access.analyze(graph, without_marks(graph.roles), CATALOG)
+            marked = access.analyze(only_scope(graph), only_scope(graph).roles, CATALOG)
+            stripped = access.analyze(
+                only_scope(graph), without_marks(only_scope(graph).roles), CATALOG
+            )
 
             assert [path.to_dict() for path in stripped.paths] == [
                 path.to_dict() for path in marked.paths
@@ -1107,7 +1110,7 @@ class TestTheCapOfAPolicy:
             report = support.report("computed_policy", file)
             opaque = {
                 policy.label
-                for model in support.graph("computed_policy", file).roles.roles
+                for model in only_scope(support.graph("computed_policy", file)).roles.roles
                 for policy in model.identity
                 if policy.certainty_cap is ReachCertainty.UNKNOWN
             }
@@ -1115,8 +1118,8 @@ class TestTheCapOfAPolicy:
             cited = {
                 entry.policy
                 for threat in report.threats
-                if threat.path is not None
-                for hop in threat.path.hops
+                if threat.agent_path is not None
+                for hop in threat.agent_path.hops
                 for entry in hop.evidence
             }
             assert not cited & opaque
@@ -1143,11 +1146,13 @@ class TestASecretNamedByItsName:
         graph, _ = roles_of(template(Vault=secret("service/credentials"), Other=secret("")))
         arns = access_adapters.RoleArns()
 
-        assert str(arns.spelled(graph.nodes["Vault"])).endswith(
+        assert str(arns.spelled(only_scope(graph).nodes["Vault"])).endswith(
             ":secret:service/credentials-<node:Vault#attr:generated-suffix>"
         )
         # A name the input does not state as text: the whole id stays one reference
-        assert str(arns.spelled(graph.nodes["Other"])).endswith(":secret:<node:Other#id>")
+        assert str(arns.spelled(only_scope(graph).nodes["Other"])).endswith(
+            ":secret:<node:Other#id>"
+        )
 
     @pytest.mark.parametrize(
         ("suffix", "certainty"),

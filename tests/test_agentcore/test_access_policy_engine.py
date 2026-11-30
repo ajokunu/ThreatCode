@@ -112,8 +112,8 @@ def invokes(engine: HybridEngine, data: dict[str, Any]) -> dict[tuple[str, str],
     report = scan_plan(engine, data) if "planned_values" in data else scan(engine, data)
     found = {}
     for threat in report.threats:
-        if threat.path is not None and threat.path.capability == "gateway.invoke":
-            found[(threat.path.entry, threat.path.target)] = threat
+        if threat.agent_path is not None and threat.agent_path.capability == "gateway.invoke":
+            found[(threat.agent_path.entry, threat.agent_path.target)] = threat
     assert {key for key in found} == {
         (entry, target)
         for entry, target, capability, _, _ in paths(report)
@@ -123,10 +123,10 @@ def invokes(engine: HybridEngine, data: dict[str, Any]) -> dict[tuple[str, str],
 
 
 def engine_points(threat: Threat) -> list[tuple[str, str]]:
-    assert threat.path is not None
+    assert threat.agent_path is not None
     return [
         (assumption.kind.value, assumption.subject)
-        for hop in threat.path.hops
+        for hop in threat.agent_path.hops
         for assumption in hop.assumptions
         if assumption.kind is AssumptionKind.LIMITED_BY and "policy engine" in assumption.text
     ]
@@ -171,8 +171,8 @@ class TestTheCallThroughTheEngine:
         found = invokes(engine, stack("NONE", configuration, *statements))
 
         threat = found[OPEN]
-        assert threat.path is not None
-        assert threat.path.certainty.value == certainty
+        assert threat.agent_path is not None
+        assert threat.agent_path.certainty.value == certainty
         assert engine_points(threat) == ([("limited_by", subject)] if subject else [])
 
     @pytest.mark.parametrize("case", sorted(CASES))
@@ -183,8 +183,8 @@ class TestTheCallThroughTheEngine:
         found = invokes(engine, stack("AWS_IAM", configuration, *statements))
 
         threat = found[CALLED]
-        assert threat.path is not None
-        assert threat.path.certainty.value == certainty
+        assert threat.agent_path is not None
+        assert threat.agent_path.certainty.value == certainty
         assert engine_points(threat) == ([("limited_by", subject)] if subject else [])
 
     def test_the_assumption_says_that_the_policies_are_not_evaluated(
@@ -211,8 +211,8 @@ class TestTheCallThroughTheEngine:
 
         threat = invokes(engine, data)[OPEN]
 
-        assert threat.path is not None
-        assert threat.path.certainty.value == "conditional"
+        assert threat.agent_path is not None
+        assert threat.agent_path.certainty.value == "conditional"
 
 
 # -- The policy's own enforcement mode (review P2, finding 1) ----------------------------------
@@ -233,7 +233,7 @@ TF_HARNESS = "aws_bedrockagentcore_harness.research"
 
 
 def scan_plan(engine: HybridEngine, plan: dict[str, Any]) -> ThreatReport:
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
     return engine.analyze(graph, input_file="plan.json")
 
 
@@ -378,8 +378,8 @@ class TestThePolicysOwnMode:
 
         for hop in HOPS[authorizer]:
             threat = found[hop]
-            assert threat.path is not None
-            assert threat.path.certainty.value == certainty, (case, hop)
+            assert threat.agent_path is not None
+            assert threat.agent_path.certainty.value == certainty, (case, hop)
             assert engine_points(threat) == ([("limited_by", "Engine")] if named else [])
 
     def test_a_logged_permit_beside_an_active_one_still_leaves_the_hop_conditional(
@@ -391,8 +391,8 @@ class TestThePolicysOwnMode:
 
         threat = invokes(engine, data)[OPEN]
 
-        assert threat.path is not None
-        assert threat.path.certainty.value == "conditional"
+        assert threat.agent_path is not None
+        assert threat.agent_path.certainty.value == "conditional"
         assert engine_points(threat) == [("limited_by", "Engine")]
 
     def test_a_permit_whose_engine_is_not_known_proves_nothing_of_an_empty_engine(
@@ -412,8 +412,8 @@ class TestThePolicysOwnMode:
 
         threat = invokes(engine, data)[OPEN]
 
-        assert threat.path is not None
-        assert threat.path.certainty.value == "conditional"
+        assert threat.agent_path is not None
+        assert threat.agent_path.certainty.value == "conditional"
         assert engine_points(threat) == [("limited_by", "Engine")]
 
 
@@ -434,8 +434,8 @@ class TestThePolicysModeInAPlan:
 
         for hop in hops:
             threat = found[hop]
-            assert threat.path is not None
-            assert threat.path.certainty.value == "conditional"
+            assert threat.agent_path is not None
+            assert threat.agent_path.certainty.value == "conditional"
             assert engine_points(threat) == [("limited_by", TF_ENGINE)], hop
 
     def test_the_control_an_engine_that_only_logs_names_no_engine(

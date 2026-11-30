@@ -98,7 +98,7 @@ def listed(report: ThreatReport) -> set[tuple[str, NotEvaluableKind]]:
 
 def secret_path_certainty(report: ThreatReport) -> ReachCertainty | None:
     for threat in report.threats:
-        path = threat.path
+        path = threat.agent_path
         if path is not None and path.entry == OPS and path.target == SECRET:
             return path.certainty
     return None

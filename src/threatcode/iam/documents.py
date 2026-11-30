@@ -73,8 +73,7 @@ from threatcode.ir import resolved as ir
 from threatcode.models.threat import AssumptionKind, PathAssumption, PolicyProvenance
 
 if TYPE_CHECKING:
-    from threatcode.ir.graph import InfraGraph
-    from threatcode.ir.nodes import InfraNode
+    from threatcode.agentcore.access_scope import AccessScope, ScopeNode
 
 __all__ = ["conditional_as_a_whole", "read_policy", "holds_choice", "unknown_reason", "ways_of"]
 
@@ -102,7 +101,7 @@ class _UnreadableError(Exception):
 class _Reading:
     """What reading one document has found beside its tree."""
 
-    def __init__(self, node: InfraNode, attribute: AttributePath, graph: InfraGraph) -> None:
+    def __init__(self, node: ScopeNode, attribute: AttributePath, graph: AccessScope) -> None:
         self.node = node
         self.attribute = attribute
         self.graph = graph
@@ -133,7 +132,7 @@ class _Reading:
         )
 
 
-def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) -> RolePolicy:
+def read_policy(node: ScopeNode, attribute: AttributePath, graph: AccessScope) -> RolePolicy:
     """The policy document at ``attribute`` of ``node``; see ``roles.role_policy``."""
     label = policy_label(node.id, attribute)
     reading = _Reading(node, attribute, graph)

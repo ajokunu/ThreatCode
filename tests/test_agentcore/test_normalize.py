@@ -109,7 +109,7 @@ def template(resources: dict[str, Any], **sections: Any) -> dict[str, Any]:
 
 
 def cfn_parse(resources: dict[str, Any], **sections: Any) -> ParsedOutput:
-    return CloudFormationParser().parse(template(resources, **sections))
+    return CloudFormationParser(resolve=True).parse(template(resources, **sections))
 
 
 def cfn(kind: Kind, properties: Any, **others: Any) -> dict[str, Any]:
@@ -234,7 +234,9 @@ def reads(*names: str) -> dict[str, Any]:
 def tf(kind: Kind, values: Any, unknown: Any = None, expressions: Any = None, **more: Any) -> Any:
     """The facts of one planned Terraform resource of a kind."""
     type_name = model.resource_type(kind).terraform
-    parsed = TerraformPlanParser().parse(plan_of(type_name, values, unknown, expressions, **more))
+    parsed = TerraformPlanParser(resolve=True).parse(
+        plan_of(type_name, values, unknown, expressions, **more)
+    )
     return facts_of(parsed, f"{type_name}.subject")
 
 
@@ -243,7 +245,7 @@ def hcl(kind: Kind, body: Any) -> dict[str, Any]:
     syntax: a string without an interpolation or a directive is a literal, and every
     other one an expression."""
     type_name = model.resource_type(kind).terraform
-    parsed = TerraformHCLParser().parse({"resource": {type_name: {"subject": body}}})
+    parsed = TerraformHCLParser(resolve=True).parse({"resource": {type_name: {"subject": body}}})
     return facts_of(parsed, f"{type_name}.subject")
 
 
@@ -1555,7 +1557,8 @@ class TestLinkFacts:
         )
 
         found = facts_of(
-            TerraformPlanParser().parse(plan), "aws_bedrockagentcore_resource_policy.subject"
+            TerraformPlanParser(resolve=True).parse(plan),
+            "aws_bedrockagentcore_resource_policy.subject",
         )
 
         assert found["attached_to"] == "aws_bedrockagentcore_agent_runtime.agent"
@@ -1699,12 +1702,12 @@ class TestWhatTheHookReturns:
         for name in support.NAMES:
             template_before = support.loaded(name, "template.json")
             template_after = copy.deepcopy(template_before)
-            CloudFormationParser().parse(template_after)
+            CloudFormationParser(resolve=True).parse(template_after)
             assert template_after == template_before, name
 
             plan_before = support.loaded(name, "plan.json")
             plan_after = copy.deepcopy(plan_before)
-            TerraformPlanParser().parse(plan_after)
+            TerraformPlanParser(resolve=True).parse(plan_after)
             assert plan_after == plan_before, name
 
     def test_the_facts_are_on_a_copy_and_the_properties_are_shared(self) -> None:
@@ -1812,8 +1815,8 @@ class TestFactsTheInputWrites:
         raw = {"resource": [{"aws_s3_bucket": {"subject": {"bucket": "b", TC_KEY: forged}}}]}
 
         from_template = cfn_parse({"Bucket": bucket}).resources
-        from_plan = TerraformPlanParser().parse(planned).resources
-        from_file = TerraformHCLParser().parse(raw).resources
+        from_plan = TerraformPlanParser(resolve=True).parse(planned).resources
+        from_file = TerraformHCLParser(resolve=True).parse(raw).resources
 
         for resources in (from_template, from_plan, from_file):
             (found,) = (item for item in resources if item.resource_type == "aws_s3_bucket")
@@ -1957,13 +1960,13 @@ class TestFactsTheInputWrites:
         elif site == "plan":
             others = {"aws_iam_role.planted": {"values": role}}
             plan = plan_of("aws_bedrockagentcore_gateway", gateway, others=others)
-            parsed = TerraformPlanParser().parse(plan)
+            parsed = TerraformPlanParser(resolve=True).parse(plan)
         else:
             blocks = {
                 "aws_bedrockagentcore_gateway": {"subject": gateway},
                 "aws_iam_role": {"planted": role},
             }
-            parsed = TerraformHCLParser().parse({"resource": blocks})
+            parsed = TerraformHCLParser(resolve=True).parse({"resource": blocks})
         report = HybridEngine().analyze(InfraGraph.from_parsed(parsed))
         return [threat.to_dict() for threat in report.threats]
 
@@ -2062,7 +2065,9 @@ class TestAResourceThatIsUnknownAsAWhole:
     def test_a_resolution_budget_that_ran_out(self) -> None:
         subject = {"Type": self.GATEWAY, "Properties": {"AuthorizerType": "NONE"}}
 
-        parsed = CloudFormationParser(budget_limit=0).parse(template({SUBJECT: subject}))
+        parsed = CloudFormationParser(budget_limit=0, resolve=True).parse(
+            template({SUBJECT: subject})
+        )
 
         assert _all_unknown(facts_of(parsed, SUBJECT), Kind.GATEWAY)
         assert parsed.resolution is not None and parsed.resolution.truncated is True
@@ -2075,7 +2080,7 @@ class TestAResourceThatIsUnknownAsAWhole:
         """1.0.0 drops the body; the unit's stand-in for it is unknown as a whole."""
         address = "aws_bedrockagentcore_gateway.subject"
         for body in (["authorizer_type"], "NONE", 7):
-            parsed = TerraformHCLParser().parse(
+            parsed = TerraformHCLParser(resolve=True).parse(
                 {"resource": {"aws_bedrockagentcore_gateway": {"subject": body}}}
             )
             assert address not in {resource.address for resource in parsed.resources}
@@ -2153,8 +2158,10 @@ class TestAFailure:
         raw = {"resource": [{"aws_bedrockagentcore_gateway": {"subject": {}}}]}
 
         from_template = cfn_parse({SUBJECT: subject, "Notes": other})
-        from_plan = TerraformPlanParser().parse(plan_of("aws_bedrockagentcore_gateway", {}))
-        from_file = TerraformHCLParser().parse(raw)
+        from_plan = TerraformPlanParser(resolve=True).parse(
+            plan_of("aws_bedrockagentcore_gateway", {})
+        )
+        from_file = TerraformHCLParser(resolve=True).parse(raw)
 
         assert from_template.resolution is not None
         (gap,) = from_template.resolution.sentences

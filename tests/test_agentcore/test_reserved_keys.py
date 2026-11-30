@@ -44,7 +44,7 @@ def _scan(path: Path) -> tuple[set[tuple[str, str]], list[str]]:
     findings = {
         (threat["rule_id"], threat["resource_address"])
         for threat in report["threats"]
-        if str(threat["rule_id"]).startswith("AGENTCORE_")
+        if threat["source"] == "rule" and str(threat["rule_id"]).startswith("AGENTCORE_")
     }
     return findings, [gap["code"] for gap in report["coverage"]["gaps"]]
 
@@ -109,7 +109,7 @@ Resources:
 
 def test_a_template_keeps_no_reserved_name_in_what_it_resolved_or_reads() -> None:
     """``resolved_without_facts`` and ``paths_without_facts`` on a parsed template."""
-    output = CloudFormationParser().parse_text(_TEMPLATE_READS, "template.yaml")
+    output = CloudFormationParser(resolve=True).parse_text(_TEMPLATE_READS, "template.yaml")
     (gateway,) = [r for r in output.resources if r.address == "Tools"]
     assert gateway.resolution is not None
     resolved_keys = [key for key, _ in gateway.resolution.resolved.entries]
@@ -199,7 +199,7 @@ def test_a_plan_argument_under_a_reserved_name_adds_no_dependency(
 ) -> None:
     """``_resource_without_planted_arguments``: what such an expression reads is no
     dependency of the resource (the first case shows that the plan does make one)."""
-    output = TerraformPlanParser().parse(_plan_reading_a_role(argument))
+    output = TerraformPlanParser(resolve=True).parse(_plan_reading_a_role(argument))
     (gateway,) = [r for r in output.resources if r.resource_type == _GATEWAY]
     assert gateway.resolution is not None
     assert ("aws_iam_role.r" in gateway.resolution.dependencies) is depends
@@ -476,7 +476,7 @@ def test_a_reserved_name_holding_a_reference_states_no_fact_and_keeps_1_0_0s_edg
     planted_scan = _scan(_write(tmp_path, "planted", "template.yaml", planted))
     assert planted_scan == _scan(_write(tmp_path, "clean", "template.yaml", clean))
     assert ("AGENTCORE_GATEWAY_NO_AUTH", "Tools") in planted_scan[0]
-    output = CloudFormationParser().parse_text(planted, "template.yaml")
+    output = CloudFormationParser(resolve=True).parse_text(planted, "template.yaml")
     (gateway,) = [r for r in output.resources if r.address == "Tools"]
     assert gateway.references == {"_tc.inbound_auth": ["Role"]}
     assert gateway.properties["_tc"]["inbound_auth"] == "none"

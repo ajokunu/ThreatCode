@@ -27,10 +27,11 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_normalize_support import FIXTURES, NAMES
 from threatcode.agentcore import access_adapters, access_paths, capabilities
 from threatcode.agentcore.access import METADATA_ASSUMPTIONS
-from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
+from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam import assembly as iam_assembly
 from threatcode.iam.policy import OpaquePolicy
@@ -52,6 +53,11 @@ from threatcode.models.threat import (
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser
+from threatcode.pipeline import EXIT_USAGE
+
+# 1.0.0 exits 2 for an input error; step 10 makes a scan the analysis left incomplete
+# exit with it
+EXIT_INCOMPLETE_SCAN = EXIT_USAGE
 
 TEMPLATE = "template.json"
 PLAN = "plan.json"
@@ -78,7 +84,9 @@ def load(fixture: str, file: str) -> dict[str, Any]:
 
 
 def graph_of(data: dict[str, Any], file: str) -> InfraGraph:
-    parser = TerraformPlanParser() if file == PLAN else CloudFormationParser()
+    parser = (
+        TerraformPlanParser(resolve=True) if file == PLAN else CloudFormationParser(resolve=True)
+    )
     return InfraGraph.from_parsed(parser.parse(data))
 
 
@@ -88,12 +96,12 @@ def scan(engine: HybridEngine, data: dict[str, Any], file: str) -> ThreatReport:
 
 def key(threat: Threat) -> Key:
     """What a finding is, without its words: rule, resource, target and certainty."""
-    if threat.path is not None:
+    if threat.agent_path is not None:
         return (
             threat.rule_id,
             threat.resource_address,
-            threat.path.target,
-            threat.path.certainty.value,
+            threat.agent_path.target,
+            threat.agent_path.certainty.value,
         )
     return (
         threat.rule_id,
@@ -516,7 +524,7 @@ class TestTheTrustPolicyOfTheRoleAnAgentRunsAs:
         return scan(engine, changed("passrole_privesc", TEMPLATE, edit), TEMPLATE)
 
     def test_the_first_hop_of_the_path_names_the_trust_policy(self, after: ThreatReport) -> None:
-        (path,) = [threat.path for threat in after.threats if threat.path is not None]
+        (path,) = [threat.agent_path for threat in after.threats if threat.agent_path is not None]
         first, *_ = path.hops
         assert first.source == INTAKE
         assert first.certainty is ReachCertainty.CONDITIONAL
@@ -694,7 +702,7 @@ class TestWhatTheInputDoesNotHold:
         for name in NAMES:
             for file in (TEMPLATE, PLAN):
                 graph = graph_of(load(name, file), file)
-                for role in graph.roles.roles:
+                for role in only_scope(graph).roles.roles:
                     for policy in role.policies:
                         assert not policy.stated, policy.label
 
@@ -864,12 +872,12 @@ class TestATargetWhoseGatewayIsNotSettled:
 
 
 def _forwarded(plan: dict[str, Any], gateway: str) -> tuple[access_adapters.ForwardedTo, ...]:
-    return access_adapters.open_gateway_targets(graph_of(plan, PLAN), gateway)
+    return access_adapters.open_gateway_targets(only_scope(graph_of(plan, PLAN)), gateway)
 
 
 def trust_of(data: dict[str, Any]) -> tuple[RolePolicy, InfraGraph]:
     graph = graph_of(data, TEMPLATE)
-    role = graph.roles.get(PIPELINE)
+    role = only_scope(graph).roles.get(PIPELINE)
     assert isinstance(role, RoleModel)
     return role.trust, graph
 
@@ -949,7 +957,7 @@ class TestWhetherTheInputStatesTheDocument:
 
         assert isinstance(policy.document, OpaquePolicy)
         assert policy.stated
-        role = graph.roles.get(PIPELINE)
+        role = only_scope(graph).roles.get(PIPELINE)
         assert role is not None
         assert [gap.reason for gap in role.not_evaluable] == [UNREADABLE]
 
@@ -966,7 +974,7 @@ class TestWhetherTheInputStatesTheDocument:
 
         assert isinstance(policy.document, OpaquePolicy)
         assert not policy.stated
-        role = graph.roles.get(PIPELINE)
+        role = only_scope(graph).roles.get(PIPELINE)
         assert role is not None
         assert [gap.reason for gap in role.not_evaluable] == [
             NotEvaluableReason.TRUST_POLICY_OPAQUE
@@ -1030,7 +1038,7 @@ class TestWhetherTheInputStatesTheDocument:
             ),
             TEMPLATE,
         )
-        role = graph.roles.get(PIPELINE)
+        role = only_scope(graph).roles.get(PIPELINE)
         assert role is not None
         boundary_graph = graph_of(
             changed(
@@ -1038,7 +1046,7 @@ class TestWhetherTheInputStatesTheDocument:
             ),
             TEMPLATE,
         )
-        bounded = boundary_graph.roles.get(SHARED_ROLE)
+        bounded = only_scope(boundary_graph).roles.get(SHARED_ROLE)
         assert bounded is not None and bounded.boundary is not None
 
         replaced: list[NotEvaluable | None] = [
@@ -1227,6 +1235,6 @@ class TestAReferenceOfTheWrongType:
 def test_no_fixture_holds_a_reference_of_the_wrong_type() -> None:
     for name in NAMES:
         for file in (TEMPLATE, PLAN):
-            graph = graph_of(load(name, file), file)
-            for node in graph.nodes.values():
-                assert access_adapters.misread_references(node, graph) == (), (name, node.id)
+            scope = only_scope(graph_of(load(name, file), file))
+            for node in scope.nodes.values():
+                assert access_adapters.misread_references(node, scope) == (), (name, node.id)

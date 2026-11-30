@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +46,6 @@ from threatcode.agentcore.tc_facts import FactType
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import TrustZone
-from threatcode.models.threat import ThreatSource
 from threatcode.parsers import detect_and_parse
 
 REPO = Path(__file__).resolve().parents[2]
@@ -615,87 +613,6 @@ def test_the_zones_of_the_other_kinds_follow_the_zone_table() -> None:
                     Kind.RESOURCE_POLICY: TrustZone.MANAGEMENT,
                 }.get(kind, TrustZone.PRIVATE)
                 assert zone is expected, (name, form, logical)
-
-
-def _boundary_changes(file: str) -> Counter[tuple[str, str, str, str]]:
-    """What the zone table changes in the boundary findings of the fixtures.
-
-    Each edge is judged twice: with every AgentCore node in the private zone, which is
-    where a type without a zone is, and with the zones the nodes have now. A change is
-    counted as (source type, target type, crossing before, crossing now).
-    """
-
-    # The branch's boundary severities; 1.0.0's engine judges a crossing its own way
-    from threatcode.engine.hybrid import _boundary_severity  # type: ignore[attr-defined]
-
-    def crossing(source: str, target: str) -> str:
-        if source == target:
-            return "none"
-        return f"{source}->{target} {_boundary_severity(source, target).value}"
-
-    changes: Counter[tuple[str, str, str, str]] = Counter()
-    for directory in sorted(path for path in FIXTURES.iterdir() if (path / file).is_file()):
-        found = support.graph(directory.name, file)
-        for edge in found.edges:
-            ends = (found.nodes[edge.source], found.nodes[edge.target])
-            now = [node.trust_zone.value for node in ends]
-            before = [
-                TrustZone.PRIVATE.value
-                if model.kind_of_terraform_type(node.resource_type) is not None
-                else node.trust_zone.value
-                for node in ends
-            ]
-            if crossing(*before) != crossing(*now):
-                types = [node.resource_type.removeprefix("aws_bedrockagentcore_") for node in ends]
-                changes[(types[0], types[1], crossing(*before), crossing(*now))] += 1
-    return changes
-
-
-def test_the_boundary_findings_the_zones_change_on_the_plans_are_these() -> None:
-    """Every plan under tests/fixtures/agentcore, the two reference fixtures included.
-
-    22 findings are new, one is now high, and nine keep their severity under another
-    pair of zones.
-    """
-    medium_to_high = ("private->management medium", "internet->management high")
-    assert _boundary_changes("plan.json") == {
-        # An agent that refers to its memory now crosses into the data zone
-        ("agent_runtime", "memory", "none", "private->data medium"): 13,
-        ("memory", "aws_kms_key", "none", "data->private medium"): 2,
-        # The role of a gateway that authenticates nobody
-        ("gateway", "aws_iam_role", *medium_to_high): 1,
-        # A gateway with inbound auth is an edge in the DMZ
-        ("gateway", "aws_kms_key", "none", "dmz->private medium"): 1,
-        ("gateway", "policy_engine", "none", "dmz->management medium"): 1,
-        ("gateway_target", "gateway", "none", "internet->dmz medium"): 1,
-        ("gateway_target", "gateway", "none", "private->dmz medium"): 1,
-        ("policy", "gateway", "none", "management->dmz medium"): 1,
-        # A resource policy names the runtime it governs, from the management zone
-        ("resource_policy", "agent_runtime", "none", "management->private medium"): 1,
-        ("policy_engine", "aws_kms_key", "none", "management->private medium"): 1,
-        # Findings that were there before, under the zones the two ends have now
-        (
-            "aws_iam_role_policy",
-            "memory",
-            "management->private medium",
-            "management->data medium",
-        ): 7,
-        ("gateway", "aws_iam_role", "private->management medium", "dmz->management medium"): 2,
-    }
-
-
-@pytest.mark.parametrize("file", ["template.json", "template.yml", "main.tf"])
-def test_the_zones_add_no_boundary_finding_where_references_are_no_edges(file: str) -> None:
-    """A template's references and a raw file's expressions are not dependency edges."""
-    assert not _boundary_changes(file)
-
-
-def test_the_boundary_findings_of_a_scan_are_the_crossings_of_the_graph() -> None:
-    found = support.report("hardened_gateway", "plan.json")
-    boundary = [threat for threat in found.threats if threat.source is ThreatSource.BOUNDARY]
-    edges = support.graph("hardened_gateway", "plan.json").get_boundary_crossing_edges()
-
-    assert len(boundary) == len(edges) == 6
 
 
 # -- The recordings ----------------------------------------------------------------------

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope, resolved_graph, resolved_output
 from tests.test_agentcore.test_access_fakes import CATALOG, Stack
 from tests.test_agentcore.test_access_shapes import shared_wildcard_role
 from threatcode.agentcore import (
@@ -19,9 +20,12 @@ from threatcode.agentcore import (
 )
 from threatcode.agentcore.normalize import PROBLEM_FACT, TC_KEY
 from threatcode.cli import cli
-from threatcode.engine.hybrid import NOT_EVALUABLE_RULE_ID, HybridEngine
+from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.roles import RoleAssembly
+from threatcode.ir._build import Unknowns
+from threatcode.ir.attributes import Resolution, StandIn
 from threatcode.ir.graph import InfraGraph
+from threatcode.ir.resolved import UnknownReason
 from threatcode.models.report import (
     NotEvaluable,
     NotEvaluableKind,
@@ -36,13 +40,27 @@ from threatcode.models.threat import (
     ThreatSource,
 )
 from threatcode.parsers import detect_and_parse
-from threatcode.parsers.base import ParsedOutput, ParsedResource
+from threatcode.parsers._cfn_properties import RAW_KEY
+from threatcode.parsers.base import ParsedResource
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 def graph_of(*resources: ParsedResource) -> InfraGraph:
-    return InfraGraph.from_parsed(ParsedOutput(resources=list(resources), format_type="test"))
+    return resolved_graph(resources)
+
+
+def graph_with_unreadable(address: str, *resources: ParsedResource) -> InfraGraph:
+    """A graph whose input holds a resource that cannot be read: 1.0.0 skips it, and the
+    input's resolution holds a stand-in for it, unknown as a whole (``StandIn``)."""
+    resolved = Unknowns(address).whole(UnknownReason.MALFORMED_INPUT, "Properties: [..]")
+    stand_in = StandIn(
+        address, "AWS::SQS::Queue", "aws_sqs_queue", Resolution(address=address, resolved=resolved)
+    )
+    parsed = resolved_output(resources, "cloudformation")
+    assert parsed.resolution is not None
+    parsed.resolution.stand_ins.append(stand_in)
+    return InfraGraph.from_parsed(parsed)
 
 
 def wired(monkeypatch: pytest.MonkeyPatch, stack: Stack) -> InfraGraph:
@@ -50,9 +68,9 @@ def wired(monkeypatch: pytest.MonkeyPatch, stack: Stack) -> InfraGraph:
     monkeypatch.setattr(access_adapters, "default_catalog", lambda: CATALOG)
     # The engine hands the ARNs the nodes of the graph; the stand-in has no use for them
     monkeypatch.setattr(access_adapters, "RoleArns", lambda _nodes=None: stack.arns())
-    graph = stack.graph()
-    # What stream ROLES adds to a graph
-    graph.roles = stack.roles()  # type: ignore[attr-defined]
+    graph = stack.infra_graph()
+    # What the role pass adds to the input
+    only_scope(graph).roles = stack.roles()
     return graph
 
 
@@ -71,11 +89,12 @@ class TestWithoutAgentCore:
 
         report = HybridEngine().analyze(graph)
 
-        assert not [threat for threat in report.threats if threat.source is ThreatSource.PATH]
+        assert not [threat for threat in report.threats if threat.source is ThreatSource.AGENT_PATH]
         assert report.agent_blast_radius == []
         assert report.not_evaluable == []
         assert not report.incomplete
         assert set(report.to_dict()) == {
+            "schema_version",
             "version",
             "timestamp",
             "input_file",
@@ -83,6 +102,8 @@ class TestWithoutAgentCore:
             "summary",
             "total_threats",
             "threats",
+            "attack_paths",
+            "coverage",
         }
 
     def test_the_phase_adds_nothing_and_returns_nothing(self) -> None:
@@ -95,10 +116,8 @@ class TestWithoutAgentCore:
 
 class TestWhatWasNotEvaluated:
     def test_a_resource_whose_properties_could_not_be_read_is_listed(self) -> None:
-        unreadable: Any = ["QueueName", "jobs"]
-        graph = graph_of(
-            ParsedResource("aws_sqs_queue", "Queue", "Queue", "aws", unreadable),
-            ParsedResource("aws_s3_bucket", "Bucket", "Bucket", "aws", {}),
+        graph = graph_with_unreadable(
+            "Queue", ParsedResource("aws_s3_bucket", "Bucket", "Bucket", "aws", {})
         )
 
         report = HybridEngine().analyze(graph)
@@ -111,12 +130,6 @@ class TestWhatWasNotEvaluated:
         )
         assert gap.detail
         assert report.incomplete
-        # The finding the engine raises for it is still there
-        assert [
-            threat.resource_address
-            for threat in report.threats
-            if threat.rule_id == NOT_EVALUABLE_RULE_ID
-        ] == ["Queue"]
         assert report.to_dict()["not_evaluable"] == [gap.to_dict()]
 
     def test_a_resource_the_normalizer_failed_on_is_listed(self) -> None:
@@ -125,7 +138,7 @@ class TestWhatWasNotEvaluated:
             ParsedResource("aws_bedrockagentcore_memory", "M", "M", "aws", {TC_KEY: facts})
         )
 
-        assert access_phase.resource_gaps(graph) == [
+        assert access_phase.resource_gaps(only_scope(graph)) == [
             NotEvaluable(
                 "M",
                 NotEvaluableKind.RESOURCE,
@@ -141,8 +154,7 @@ class TestWhatWasNotEvaluated:
         earlier = NotEvaluable(
             "Alpha", NotEvaluableKind.RESOURCE, NotEvaluableReason.RESOLUTION_TRUNCATED
         )
-        unreadable: Any = "text"
-        graph = graph_of(ParsedResource("aws_sqs_queue", "Queue", "Queue", "aws", unreadable))
+        graph = graph_with_unreadable("Queue")
         report = ThreatReport(not_evaluable=[known, earlier])
 
         access_phase.run(graph, report)
@@ -161,9 +173,9 @@ class TestWithAgents:
 
         report = HybridEngine().analyze(graph, input_file="stack.json")
 
-        found = [threat for threat in report.threats if threat.source is ThreatSource.PATH]
+        found = [threat for threat in report.threats if threat.source is ThreatSource.AGENT_PATH]
         assert len(found) == 15
-        assert sum(1 for threat in found if threat.path is not None) == 10
+        assert sum(1 for threat in found if threat.agent_path is not None) == 10
         assert [radius.agent for radius in report.agent_blast_radius] == [
             "BillingRuntime",
             "SupportRuntime",
@@ -181,9 +193,9 @@ class TestWithAgents:
         report = HybridEngine().analyze(graph)
 
         sources = [threat.source for threat in report.threats]
-        first = sources.index(ThreatSource.PATH)
-        assert set(sources[first:]) == {ThreatSource.PATH}
-        assert ThreatSource.PATH not in sources[:first]
+        first = sources.index(ThreatSource.AGENT_PATH)
+        assert set(sources[first:]) == {ThreatSource.AGENT_PATH}
+        assert ThreatSource.AGENT_PATH not in sources[:first]
 
     def test_the_log_counts_them(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -194,7 +206,7 @@ class TestWithAgents:
             HybridEngine().analyze(graph)
 
         (line,) = [record.getMessage() for record in caplog.records if "complete" in record.msg]
-        assert "path=15, llm=0)" in line
+        assert "agent path=15, llm=0)" in line
 
     def test_a_role_whose_policy_lies_outside_the_input_is_listed_and_the_scan_is_complete(
         self, monkeypatch: pytest.MonkeyPatch
@@ -212,7 +224,7 @@ class TestWithAgents:
         # No scan of this input can read the policy: reported, and not an incomplete scan
         assert not report.incomplete
         assert [
-            threat.rule_id for threat in report.threats if threat.source is ThreatSource.PATH
+            threat.rule_id for threat in report.threats if threat.source is ThreatSource.AGENT_PATH
         ] == [ROLE_NOT_EVALUABLE_RULE_ID]
         assert report.agent_blast_radius[0].not_evaluable == tuple(report.not_evaluable)
 
@@ -256,7 +268,7 @@ def other_threats(report: ThreatReport) -> list[tuple[str, str]]:
     return sorted(
         (threat.rule_id, threat.resource_address)
         for threat in report.threats
-        if threat.source is not ThreatSource.PATH
+        if threat.source is not ThreatSource.AGENT_PATH
     )
 
 
@@ -327,7 +339,7 @@ class TestAFailureInThePhase:
         assert all(radius.reach == () for radius in report.agent_blast_radius)
         assert all(radius.not_evaluable for radius in report.agent_blast_radius)
         # Nothing was worked out, so nothing is claimed
-        assert not [threat for threat in report.threats if threat.path is not None]
+        assert not [threat for threat in report.threats if threat.agent_path is not None]
 
     def test_when_the_entry_points_cannot_be_read_every_agent_is_named_by_its_kind(
         self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
@@ -360,7 +372,11 @@ class TestAFailureInThePhase:
         assert report.incomplete
         assert list(not_analyzed(report)) == [AGENT_ROLE]
         # What was worked out before the failure is reported, and it is a lower bound
-        found = {threat.path.capability for threat in report.threats if threat.path is not None}
+        found = {
+            threat.agent_path.capability
+            for threat in report.threats
+            if threat.agent_path is not None
+        }
         assert "runtime.invoke" in found and "memory.read" in found
         assert "memory.write" not in found
 
@@ -379,7 +395,7 @@ class TestAFailureInThePhase:
         report = HybridEngine().analyze(shared())
 
         assert other_threats(report) == other_threats(clean)
-        written = [threat for threat in report.threats if threat.path is not None]
+        written = [threat for threat in report.threats if threat.agent_path is not None]
         assert len(written) == 9
         assert report.incomplete
         (detail,) = not_analyzed(report)[BILLING]
@@ -401,7 +417,7 @@ class TestAFailureInThePhase:
         report = HybridEngine().analyze(shared())
 
         assert other_threats(report) == other_threats(clean)
-        assert len([threat for threat in report.threats if threat.path is not None]) == 10
+        assert len([threat for threat in report.threats if threat.agent_path is not None]) == 10
         assert report.incomplete
         assert len(not_analyzed(report)[AGENT_ROLE]) == 1
         assert "the unscoped grant of" in not_analyzed(report)[AGENT_ROLE][0]
@@ -424,19 +440,19 @@ class TestAFailureInThePhase:
     def test_a_resource_the_check_fails_on_is_listed_as_not_evaluated(
         self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
     ) -> None:
-        check = access_phase.could_not_be_read
+        check = access_adapters.could_not_be_read
 
         def on_one_resource(node: Any) -> Any:
             if node.id == BILLING:
                 raise InjectedError("injected for the test")
             return check(node)
 
-        monkeypatch.setattr(access_phase, "could_not_be_read", on_one_resource)
+        monkeypatch.setattr(access_adapters, "could_not_be_read", on_one_resource)
 
         report = HybridEngine().analyze(shared())
 
         assert other_threats(report) == other_threats(clean)
-        assert len([threat for threat in report.threats if threat.path is not None]) == 10
+        assert len([threat for threat in report.threats if threat.agent_path is not None]) == 10
         assert [
             (gap.address, gap.kind, gap.reason, gap.detail) for gap in report.not_evaluable
         ] == [
@@ -531,7 +547,7 @@ class TestBeforeTheOtherStreamsLand:
             assert catalog.get("memory.read") is None
 
     def test_an_agent_is_still_listed_and_its_role_reported_as_not_known(self) -> None:
-        graph = shared_wildcard_role().graph()
+        graph = shared_wildcard_role().infra_graph()
 
         report = HybridEngine().analyze(graph)
 
@@ -542,7 +558,7 @@ class TestBeforeTheOtherStreamsLand:
         assert {gap.reason for gap in report.not_evaluable} == {
             NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
         }
-        found = [threat for threat in report.threats if threat.source is ThreatSource.PATH]
+        found = [threat for threat in report.threats if threat.source is ThreatSource.AGENT_PATH]
         assert {threat.rule_id for threat in found} == {ROLE_NOT_EVALUABLE_RULE_ID}
 
 
@@ -582,12 +598,16 @@ def partition_bound(graph: InfraGraph) -> object:
     from threatcode.agentcore import access
     from threatcode.iam.roles import PARTITION_REFERENCE
 
-    bound = {binding.ref: binding.text for binding in access.analysis_premises(graph).bindings}
+    premises = access.analysis_premises(only_scope(graph))
+    bound = {binding.ref: binding.text for binding in premises.bindings}
     return bound.get(PARTITION_REFERENCE)
 
 
 class TestPropertiesBuiltToBeExpensive:
     """The access phase costs what the properties hold in memory, however they are shaped.
+
+    The value goes into the template's raw properties (``_cfn``), which the analysis reads
+    (``access_scope.ScopeNode``).
 
     Properties that a caller hands over without copying them can share one value many
     times over (a YAML alias bomb is 41 lists that read as 2 ** 40 leaves), nest it to
@@ -603,10 +623,12 @@ class TestPropertiesBuiltToBeExpensive:
     SECONDS = 60.0
 
     def _run(self, engine: HybridEngine, graph: InfraGraph) -> ThreatReport:
+        """The access phase alone: the parsers hand 1.0.0's phases plain trees only."""
         import time
 
         start = time.perf_counter()
-        report = engine.analyze(graph)
+        report = ThreatReport()
+        access_phase.run(graph, report)
         assert time.perf_counter() - start < self.SECONDS
         return report
 
@@ -619,7 +641,7 @@ class TestPropertiesBuiltToBeExpensive:
             bomb = counted([bomb, bomb])
         graph = shared()
         for node in graph.nodes.values():
-            node.properties["Tags"] = bomb
+            node.properties[RAW_KEY]["Tags"] = bomb
 
         report = self._run(engine, graph)
 
@@ -640,7 +662,10 @@ class TestPropertiesBuiltToBeExpensive:
             shared_values.append(counted(shared_values))
         graph = shared()
         for node in graph.nodes.values():
-            node.properties["Tags"] = {"All": shared_values, "Again": counted(shared_values)}
+            node.properties[RAW_KEY]["Tags"] = {
+                "All": shared_values,
+                "Again": counted(shared_values),
+            }
 
         report = self._run(engine, graph)
 
@@ -656,7 +681,7 @@ class TestPropertiesBuiltToBeExpensive:
         for _ in range(100_000):
             deep = [deep]
         graph = shared()
-        next(iter(graph.nodes.values())).properties["Tags"] = deep
+        next(iter(graph.nodes.values())).properties[RAW_KEY]["Tags"] = deep
 
         report = self._run(engine, graph)
 
@@ -673,7 +698,7 @@ class TestPropertiesBuiltToBeExpensive:
         loop.append({"Self": loop, "Items": counted([loop, loop])})
         graph = shared()
         for node in graph.nodes.values():
-            node.properties["Tags"] = loop
+            node.properties[RAW_KEY]["Tags"] = loop
 
         report = self._run(engine, graph)
 
@@ -691,12 +716,14 @@ class TestPropertiesBuiltToBeExpensive:
             bomb = counted([bomb, bomb])
         graph = shared()
         for node in graph.nodes.values():
-            node.properties["Tags"] = bomb
+            node.properties[RAW_KEY]["Tags"] = bomb
 
         report = self._run(engine, graph)
 
         def paths(found: ThreatReport) -> list[tuple[str, str]]:
-            return sorted((t.rule_id, t.id) for t in found.threats if t.source is ThreatSource.PATH)
+            return sorted(
+                (t.rule_id, t.id) for t in found.threats if t.source is ThreatSource.AGENT_PATH
+            )
 
         assert paths(report) == paths(clean)
         assert not_analyzed(report) == {}
@@ -717,7 +744,7 @@ def said_of(engine: HybridEngine, graph: InfraGraph) -> dict[str, Any]:
             (threat.rule_id or threat.source.value, threat.resource_address, threat.title)
             for threat in report.threats
         ),
-        "paths": sorted(t.id for t in report.threats if t.source is ThreatSource.PATH),
+        "paths": sorted(t.id for t in report.threats if t.source is ThreatSource.AGENT_PATH),
     }
 
 
@@ -745,7 +772,7 @@ class TestAFactKeyTheConfigurationAssigns:
     def _graph(plan: dict[str, Any]) -> InfraGraph:
         from threatcode.parsers.terraform_plan import TerraformPlanParser
 
-        return InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+        return InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
 
     def _planted(self) -> dict[str, Any]:
         """The role is given a ``_tc`` that reads the target: a read the stack does not have."""

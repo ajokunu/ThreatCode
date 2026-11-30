@@ -21,6 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from tests.test_agentcore.scope_support import only_scope, resolved_graph
 from threatcode import iam
 from threatcode.agentcore import access
 from threatcode.agentcore.access import (
@@ -35,6 +36,7 @@ from threatcode.agentcore.access import (
     Relation,
 )
 from threatcode.agentcore.access_adapters import NodeArns
+from threatcode.agentcore.access_scope import AccessScope
 from threatcode.agentcore.normalize import TC_KEY
 from threatcode.iam import roles as iam_roles
 from threatcode.iam.policy import Known, OpaquePolicy, PolicyDocument, PolicyValue
@@ -50,6 +52,7 @@ from threatcode.iam.roles import (
     policy_label,
     pseudo_parameter_segment,
 )
+from threatcode.ir.attributes import Resolution
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
 from threatcode.ir.resolved import (
@@ -65,8 +68,8 @@ from threatcode.ir.resolved import (
 )
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import (
+    AgentPath,
     AssumptionKind,
-    AttackPath,
     HopKind,
     PathAssumption,
     PathClass,
@@ -75,7 +78,7 @@ from threatcode.models.threat import (
     Severity,
     path_rule_id,
 )
-from threatcode.parsers.base import ParsedOutput, ParsedResource
+from threatcode.parsers.base import ParsedResource
 
 AC = "bedrock-agentcore"
 SERVICE = "bedrock-agentcore.amazonaws.com"
@@ -269,8 +272,7 @@ class Stack:
             name=address,
             provider="aws",
             properties=properties,
-            references=references,
-            resolved=resolved,
+            resolution=Resolution(address=address, resolved=resolved, reads=references),
         )
         self._kinds[address] = kind
         return address
@@ -348,8 +350,10 @@ class Stack:
         resolved = MapValue((("gateway_identifier", named),))
         added = self._add("gateway_target", address, facts=facts, resolved=resolved)
         if condition:
-            self._resources[address].existence = Certainty.CONDITIONAL
-            self._resources[address].condition = condition
+            resolution = self._resources[address].resolution
+            assert resolution is not None
+            resolution.existence = Certainty.CONDITIONAL
+            resolution.condition = condition
         return added
 
     def interpreter(
@@ -471,10 +475,15 @@ class Stack:
         """The ARN of a resource of the stack, as its policies write it."""
         return self.arns().arn_of(address)
 
-    def graph(self, order: Sequence[str] | None = None) -> InfraGraph:
+    def infra_graph(self, order: Sequence[str] | None = None) -> InfraGraph:
+        """The graph of the stack, with the stack as an input the analysis reads."""
         addresses = list(order) if order is not None else list(self._resources)
         resources = [self._resources[address] for address in addresses]
-        return InfraGraph.from_parsed(ParsedOutput(resources=resources, format_type="test"))
+        return resolved_graph(resources)
+
+    def graph(self, order: Sequence[str] | None = None) -> AccessScope:
+        """The stack as the analysis reads it: the scope of its one input."""
+        return only_scope(self.infra_graph(order))
 
     def roles(self) -> RoleAssembly:
         models = []
@@ -811,7 +820,7 @@ def run(stack: Stack, catalog: CapabilityCatalog = CATALOG) -> AccessAnalysis:
     return access.analyze(stack.graph(), stack.roles(), catalog, arns=stack.arns())
 
 
-def path_key(path: AttackPath) -> PathKey:
+def path_key(path: AgentPath) -> PathKey:
     """What the plan stores per expected path: rule id, entry, target, hops, certainty."""
     hops = tuple((hop.source, hop.destination, hop.kind.value, hop.capability) for hop in path.hops)
     rule_id = path_rule_id(PathClass.PATH, path.capability)

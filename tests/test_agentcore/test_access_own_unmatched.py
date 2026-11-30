@@ -38,6 +38,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import (
     TOKEN,
     allow,
@@ -151,7 +152,7 @@ def rows(report: ThreatReport, target: str, agent: str = "Agent") -> list[Reach]
 def doubts(threat: Any) -> list[PathAssumption]:
     return [
         assumption
-        for hop in threat.path.hops
+        for hop in threat.agent_path.hops
         for assumption in hop.assumptions
         if assumption.kind is AssumptionKind.NOT_OWN
     ]
@@ -161,7 +162,9 @@ def path_threats(report: ThreatReport, target: str, agent: str = "Agent") -> lis
     return [
         threat
         for threat in report.threats
-        if threat.path is not None and threat.path.entry == agent and threat.path.target == target
+        if threat.agent_path is not None
+        and threat.agent_path.entry == agent
+        and threat.agent_path.target == target
     ]
 
 
@@ -173,11 +176,13 @@ def assert_undetermined(report: ThreatReport, target: str, text: str, agent: str
     found = path_threats(report, target, agent)
     assert found, target
     for threat in found:
-        assert threat.path.certainty is ReachCertainty.CONDITIONAL, threat.path.capability
+        assert threat.agent_path.certainty is ReachCertainty.CONDITIONAL, (
+            threat.agent_path.capability
+        )
         assert threat.confidence == 0.6
         (doubt,) = doubts(threat)
         assert (doubt.subject, doubt.text) == (target, text)
-        assert doubt in threat.path.hops[-1].assumptions
+        assert doubt in threat.agent_path.hops[-1].assumptions
         assert "may not be its own" in threat.title
     for row in rows(report, target, agent):
         assert (row.own, row.certainty) == (False, ReachCertainty.CONDITIONAL), row.capability
@@ -190,7 +195,7 @@ def assert_definite_not_own(report: ThreatReport, target: str, agent: str = "Age
     found = path_threats(report, target, agent)
     assert found, target
     for threat in found:
-        assert threat.path.certainty is ReachCertainty.DEFINITE, threat.path.capability
+        assert threat.agent_path.certainty is ReachCertainty.DEFINITE, threat.agent_path.capability
         assert threat.confidence == 1.0
         assert not doubts(threat)
         assert "is not its own" in threat.title
@@ -351,7 +356,7 @@ def test_where_a_resource_states_the_text_the_rule_of_the_match_decides() -> Non
     assert {row.own_undetermined for row in rows(report, other, BILLING)} == {""}
     assert {row.certainty for row in rows(report, other, BILLING)} == {ReachCertainty.DEFINITE}
     # Its name could be that text by the predicate alone: the match is what decides
-    names = access.StatedNames(graph_of(plan))
+    names = access.StatedNames(only_scope(graph_of(plan)))
     assert names.could_have_as_name(other, arn) is True
     assert SECRET in dict.fromkeys(address for address, _ in names.named_with(arn))
 
@@ -505,8 +510,8 @@ def test_a_role_of_undetermined_owner_keeps_what_goes_on_from_it(engine: HybridE
     )
     assert assume.own_undetermined == sentence("Admin", NOT_SET)
     (read,) = path_threats(report, "Vault")
-    assert [hop.destination for hop in read.path.hops] == ["Admin", "Vault"]
-    assert read.path.certainty is ReachCertainty.DEFINITE
+    assert [hop.destination for hop in read.agent_path.hops] == ["Admin", "Vault"]
+    assert read.agent_path.certainty is ReachCertainty.DEFINITE
     assert not doubts(read)
 
 

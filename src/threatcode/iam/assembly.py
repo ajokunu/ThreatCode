@@ -54,7 +54,7 @@ the second and the fourth each name the one case they give up, and why:
   resolved does. A policy that only allows adds nothing that is reported for certain,
   and is left with the role outside the input that it names.
 
-What the input holds beyond the graph (``InfraGraph.gaps``) can apply to any role of it.
+What the input holds beyond the graph (``AccessScope.gaps``) can apply to any role of it.
 A transform, a macro or ``Fn::ForEach`` generates resources when the template is
 processed, and a module that is nested too deeply is not read; each such resource can be
 a policy or an attachment that names a role of the input. Every role then holds one
@@ -76,7 +76,7 @@ whose value a read of the account did not return (``UnknownReason.NOT_COLLECTED`
 filed as ``NOT_COLLECTED`` with what was not collected (``opaque_gap``), so that such a
 role has that reason and no second one that places its policies outside the input.
 
-A resource that exists only under a condition (``InfraNode.existence``, the ``Condition``
+A resource that exists only under a condition (``ScopeNode.existence``, the ``Condition``
 of a CloudFormation resource) says what it says only while it is there. The policy such a
 resource attaches to a role, and that such a resource runs as a role, are conditional,
 with an assumption that names the condition. A role that is created under the very same
@@ -99,7 +99,6 @@ from threatcode.agentcore import snapshots, tc_facts
 from threatcode.agentcore.normalize import KIND_FACT, TC_KEY, UNKNOWN, FactValue
 from threatcode.iam import documents
 from threatcode.iam.evaluate import (
-    AnonymousCaller,
     Binding,
     Certainty,
     Premises,
@@ -118,16 +117,11 @@ from threatcode.iam.policy import (
     Policy,
     PolicyDocument,
     PolicyValue,
-    Principal,
-    PrincipalKind,
     Segment,
-    Statement,
     Unresolved,
     load_policy,
 )
 from threatcode.iam.roles import (
-    ALL_ACTIONS_FACT,
-    OPEN_TRUST_FACT,
     PARTITION_REFERENCE,
     AttributePath,
     BoundResource,
@@ -160,10 +154,10 @@ from threatcode.models.threat import (
 )
 
 if TYPE_CHECKING:
-    from threatcode.ir.graph import InfraGraph
-    from threatcode.ir.nodes import InfraNode
+    from threatcode.agentcore.access_scope import AccessScope, ScopeNode
 
 __all__ = [
+    "PRODUCED",
     "AGENTCORE_SERVICE_PRINCIPAL",
     "EXECUTION_ROLE_PROPERTIES",
     "FULL_ACCESS_MANAGED_POLICIES",
@@ -203,8 +197,15 @@ FULL_ACCESS_MANAGED_POLICIES: Final = frozenset(typed_model.FULL_ACCESS_MANAGED_
 # The facts of an IAM role the typed model reads back, in its order
 ROLE_FACTS: Final = tuple(typed_model.field_types(typed_model.IamRoleFacts))
 # Every fact this pass writes. No other writer gives a node a fact of one of these names
-PASS_FACTS: Final = frozenset({*ROLE_FACTS, ALL_ACTIONS_FACT, OPEN_TRUST_FACT})
-_USER_ID_TOKEN_ACTION: Final = "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
+PASS_FACTS: Final = frozenset(ROLE_FACTS)
+PRODUCED: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {"aws_iam_role": frozenset({TC_KEY})}
+)
+"""What the role pass writes, by resource type, for the provenance gate
+(``tests/helpers/provenance.py``): the facts of an IAM role under ``_tc``
+(``PASS_FACTS``), on the roles of an input that holds an AgentCore resource."""
+# An IAM action, not a credential
+_USER_ID_TOKEN_ACTION: Final = "bedrock-agentcore:GetWorkloadAccessTokenForUserId"  # noqa: S105
 _SOURCE_KEYS: Final = ("aws:SourceAccount", "aws:SourceArn")
 
 
@@ -218,7 +219,7 @@ class Dialect(str, Enum):
     PLAN = "plan"
 
 
-def dialect_of(graph: InfraGraph) -> Dialect:
+def dialect_of(graph: AccessScope) -> Dialect:
     """The dialect of a graph: a template for CloudFormation, a plan for everything else.
 
     Resource types are Terraform types throughout ThreatCode, so a graph that does not
@@ -447,13 +448,13 @@ def _for_certain(named: _Named, always: frozenset[str]) -> _Named:
 class _Assembler:
     """The pass over one graph. Everything it keeps is indexed once, up front."""
 
-    def __init__(self, graph: InfraGraph) -> None:
+    def __init__(self, graph: AccessScope) -> None:
         self.graph = graph
         self.dialect = dialect_of(graph)
         self.shape = _SHAPES[self.dialect]
         nodes = graph.nodes
-        self.nodes: list[InfraNode] = [nodes[address] for address in sorted(nodes)]
-        self.roles: list[InfraNode] = [n for n in self.nodes if n.resource_type == _ROLE]
+        self.nodes: list[ScopeNode] = [nodes[address] for address in sorted(nodes)]
+        self.roles: list[ScopeNode] = [n for n in self.nodes if n.resource_type == _ROLE]
         self.role_addresses = frozenset(node.id for node in self.roles)
         self.role_names = self._index(self.roles, self.shape.name)
         # Roles whose name the input does not state as text, by the name as a value:
@@ -518,7 +519,7 @@ class _Assembler:
         return self.role_name_values.get(converted.value, [])
 
     @staticmethod
-    def _index(nodes: Iterable[InfraNode], attribute: str) -> dict[str, list[str]]:
+    def _index(nodes: Iterable[ScopeNode], attribute: str) -> dict[str, list[str]]:
         """Nodes by the text of one of their attributes, where the input states it.
 
         Blank text, empty or white space alone, is no name or ARN: equal blank text says
@@ -536,7 +537,7 @@ class _Assembler:
 
     # -- reading ---------------------------------------------------------------------------
 
-    def policy(self, node: InfraNode, path: AttributePath) -> RolePolicy:
+    def policy(self, node: ScopeNode, path: AttributePath) -> RolePolicy:
         """The policy at ``path`` of ``node``, read once however often it is attached."""
         key = (node.id, path)
         found = self._policies.get(key)
@@ -583,7 +584,7 @@ class _Assembler:
 
     def named(
         self,
-        node: InfraNode,
+        node: ScopeNode,
         path: AttributePath,
         value: ir.Value | None,
         *,
@@ -656,7 +657,7 @@ class _Assembler:
             supplied_from=entry.source,
         )
 
-    def _while_it_exists(self, node: InfraNode, named: _Named) -> _Named:
+    def _while_it_exists(self, node: ScopeNode, named: _Named) -> _Named:
         """What ``node`` says of the roles it names, where ``node`` is not always there.
 
         See the module docstring: every link holds only while ``node`` exists, except
@@ -685,7 +686,7 @@ class _Assembler:
         return replace(named, links=tuple(links))
 
     def _scalar(
-        self, node: InfraNode, path: AttributePath, value: ir.Scalar, *, policy: bool, by_arn: bool
+        self, node: ScopeNode, path: AttributePath, value: ir.Scalar, *, policy: bool, by_arn: bool
     ) -> _Named:
         targets = self.managed_addresses if policy else self.role_addresses
         position = ValuePosition.ARN if (policy or by_arn) else ValuePosition.OTHER
@@ -773,7 +774,7 @@ class _Assembler:
 
     def _composed(
         self,
-        node: InfraNode,
+        node: ScopeNode,
         path: AttributePath,
         value: ir.Scalar,
         converted: PolicyValue,
@@ -820,7 +821,7 @@ class _Assembler:
         return _Named((_Link(address, (assumption,)),), text=text)
 
     def _text(
-        self, node: InfraNode, path: AttributePath, text: str, *, policy: bool, by_arn: bool
+        self, node: ScopeNode, path: AttributePath, text: str, *, policy: bool, by_arn: bool
     ) -> _Named:
         """What known text names: a node by its ARN or name, or something outside."""
         arns = self.managed_arns if policy else self.role_arns
@@ -857,7 +858,7 @@ class _Assembler:
         return _Named(tuple(_Link(address, (assumption,)) for address in matches), text=text)
 
     def _same_text(
-        self, node: InfraNode, path: AttributePath, matches: Sequence[str], text: str, what: str
+        self, node: ScopeNode, path: AttributePath, matches: Sequence[str], text: str, what: str
     ) -> _Named:
         if len(matches) == 1:
             return _Named((_Link(matches[0]),), text=text)
@@ -885,7 +886,7 @@ class _Assembler:
             self._managed(role)
         self._strays()
         self._unseen()
-        if self.graph.metadata.get("resolution_truncated"):
+        if self.graph.resolution_truncated:
             for role in self.roles:
                 self.gap(
                     role.id,
@@ -894,14 +895,14 @@ class _Assembler:
                     "those that were not followed",
                 )
 
-    def _cut_short(self, node: InfraNode) -> str:
+    def _cut_short(self, node: ScopeNode) -> str:
         """Why a node cannot be read as stating what it states; empty when it can."""
         if node.truncated:
             return ir.UnknownReason.BUDGET.explanation
         unresolved = node.unresolved
         return unresolved.explanation if unresolved is not None else ""
 
-    def _holder(self, node: InfraNode, holder: _Holder) -> None:
+    def _holder(self, node: ScopeNode, holder: _Holder) -> None:
         """A policy resource: read its documents and apply them to the roles it names."""
         cut = self._cut_short(node)
         if cut:
@@ -948,7 +949,7 @@ class _Assembler:
             return
         self.stray.append((policy.label, policy, f"{what} that cannot be resolved ({named.text})"))
 
-    def _blocks(self, node: InfraNode, inline: str, key: str) -> list[RolePolicy]:
+    def _blocks(self, node: ScopeNode, inline: str, key: str) -> list[RolePolicy]:
         """The documents of a list of inline policy blocks; marks the holder if open."""
         value = node.attribute((inline,))
         if value is None:
@@ -989,7 +990,7 @@ class _Assembler:
             and not segment.reads
         )
 
-    def _not_set_by_the_role(self, role: InfraNode, value: ir.Scalar) -> bool:
+    def _not_set_by_the_role(self, role: ScopeNode, value: ir.Scalar) -> bool:
         """A plan value the provider computes because the configuration leaves it out.
 
         That is how a role the plan creates looks when it sets neither list. A role
@@ -999,7 +1000,7 @@ class _Assembler:
         """
         return self._left_to_the_provider(value) and not node_arn(role).is_known
 
-    def _unread(self, node: InfraNode, path: AttributePath, reason: str) -> RolePolicy:
+    def _unread(self, node: ScopeNode, path: AttributePath, reason: str) -> RolePolicy:
         """An opaque policy for policies of ``node`` that the input does not show."""
         label = policy_label(node.id, path)
         why = reason or "the input does not show what is set here"
@@ -1012,7 +1013,7 @@ class _Assembler:
             not_collected=self.not_collected(node.id, path),
         )
 
-    def _inline(self, role: InfraNode) -> None:
+    def _inline(self, role: ScopeNode) -> None:
         """The role itself: trust, inline policies and what a cut-short node hides."""
         cut = self._cut_short(role)
         if cut:
@@ -1028,7 +1029,7 @@ class _Assembler:
         for policy in self._blocks(role, self.shape.inline, self.shape.block_document):
             self.attach(role.id, policy)
 
-    def _managed(self, role: InfraNode) -> None:
+    def _managed(self, role: ScopeNode) -> None:
         """The managed policy ARNs a role lists itself."""
         if self._cut_short(role):
             return
@@ -1094,7 +1095,7 @@ class _Assembler:
         known = value.text
         return known if known is not None else self._with_the_partition(value)
 
-    def _more_managed(self, role: InfraNode, path: AttributePath, reason: str) -> None:
+    def _more_managed(self, role: ScopeNode, path: AttributePath, reason: str) -> None:
         policy = self._unread(role, path, reason or "the list is not known in full")
         self.identity[role.id][policy.label] = policy
         self.capping[role.id].add(policy.label)
@@ -1103,7 +1104,7 @@ class _Assembler:
     def _managed_policy(
         self,
         role: str,
-        holder: InfraNode,
+        holder: ScopeNode,
         path: AttributePath,
         named: _Named,
         assumptions: Sequence[PathAssumption] = (),
@@ -1190,7 +1191,7 @@ class _Assembler:
         self.capping[role].add(arn)
         self.gap(role, NotEvaluableReason.MANAGED_POLICY_UNKNOWN, f"{arn}: {reason}")
 
-    def _attachment(self, node: InfraNode, attachment: _Attachment) -> None:
+    def _attachment(self, node: ScopeNode, attachment: _Attachment) -> None:
         """A resource that attaches managed policies to roles."""
         cut = self._cut_short(node)
         if cut:
@@ -1231,7 +1232,7 @@ class _Assembler:
                     self._more_attached(address, node, policies_path, rest)
 
     def _more_attached(
-        self, role: str, node: InfraNode, path: AttributePath, rest: ir.Scalar
+        self, role: str, node: ScopeNode, path: AttributePath, rest: ir.Scalar
     ) -> None:
         """What a list of policies may hold past its items (``rest``), as one policy.
 
@@ -1331,7 +1332,7 @@ class _Assembler:
         for detail in details:
             self.gap(role, NotEvaluableReason.NOT_COLLECTED, detail)
 
-    def _binding(self, node: InfraNode) -> None:
+    def _binding(self, node: ScopeNode) -> None:
         """A resource that runs as a role: bind it, or list it as unresolved."""
         property_name = self._role_property(node)
         if not property_name:
@@ -1363,7 +1364,7 @@ class _Assembler:
             text = f"a value that was not collected ({missing})" if missing else named.text
             self.unresolved.append(UnresolvedRole(node.id, path, reason, text, named.candidates))
 
-    def _role_property(self, node: InfraNode) -> str:
+    def _role_property(self, node: ScopeNode) -> str:
         """The property of a node that names the role it runs as; empty when it has none."""
         if node.resource_type == _LAMBDA:
             return self.shape.lambda_role
@@ -1372,7 +1373,7 @@ class _Assembler:
 
     # -- the result --------------------------------------------------------------------------
 
-    def model(self, role: InfraNode) -> RoleModel:
+    def model(self, role: ScopeNode) -> RoleModel:
         cut = self._cut_short(role)
         trust_path: AttributePath = (self.shape.trust,)
         if cut:
@@ -1416,7 +1417,7 @@ class _Assembler:
             not_evaluable=tuple(gaps),
         )
 
-    def _boundary(self, role: InfraNode) -> RolePolicy | None:
+    def _boundary(self, role: ScopeNode) -> RolePolicy | None:
         """The permissions boundary of a role, under the role's own label; None if unset."""
         path: AttributePath = (self.shape.boundary,)
         value = role.attribute(path)
@@ -1554,7 +1555,7 @@ def _stated_text(value: ir.Value | None) -> str:
     return (value.text or "") if isinstance(value, ir.Scalar) else ""
 
 
-def _kind(node: InfraNode) -> str:
+def _kind(node: ScopeNode) -> str:
     """The AgentCore kind a node carries as a derived fact; empty when it carries none."""
     properties: object = node.properties
     facts = properties.get(TC_KEY) if isinstance(properties, Mapping) else None
@@ -1562,7 +1563,7 @@ def _kind(node: InfraNode) -> str:
     return kind if isinstance(kind, str) else ""
 
 
-# The gaps of a graph (``InfraGraph.gaps``) that say resources exist which the graph does
+# The gaps of a graph (``AccessScope.gaps``) that say resources exist which the graph does
 # not hold, each with the reason it gives a role. What a transform generates is outside
 # the input: no scan of the template can read it. A module that was not read is input
 # that is there and was not analyzed. A read of what IAM holds about a role that did
@@ -1650,7 +1651,7 @@ def why_opaque(policy: RolePolicy, otherwise: NotEvaluableReason) -> NotEvaluabl
     return otherwise
 
 
-def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) -> RolePolicy:
+def read_policy(node: ScopeNode, attribute: AttributePath, graph: AccessScope) -> RolePolicy:
     """The policy at ``attribute`` of ``node``, with whether the input holds its document.
 
     It is read as ``threatcode.iam.roles.role_policy`` reads it. When it cannot be read
@@ -1774,62 +1775,6 @@ def _whole_reason(unresolved: ir.Unknown | None) -> NotEvaluableReason:
 _Met = list[str]
 
 
-def _all_actions(policies: Sequence[RolePolicy], *, complete: bool, met: _Met) -> FactValue:
-    """``ALL_ACTIONS_FACT`` for the documents one resource holds; see ``roles``.
-
-    True when one of them allows every action in each way the conditions of the
-    template can fall, false when none does in any way, and unknown otherwise. The
-    documents are separate policies, so the conditions inside one are taken to be
-    independent of those inside another, also where one condition is named in both.
-    """
-    unknown = not complete
-    try:
-        for policy in policies:
-            ways = policy.each_way()
-            if ways is None:
-                # Too many ways to list: a statement that is not marked is in each of them
-                found = _allows_every_action(policy.document, marked_is_open=True)
-            else:
-                found = _in_every_way(_allows_every_action(way) for way in ways)
-            if found is True:
-                return True
-            if found is not False:
-                unknown = True
-    except MatchLimitError as limit:
-        met.append(str(limit))
-        return UNKNOWN
-    return UNKNOWN if unknown else False
-
-
-def _allows_every_action(document: PolicyDocument, *, marked_is_open: bool = False) -> FactValue:
-    """Whether an Allow statement of one document has the action ``*``; see ``roles``.
-
-    ``marked_is_open`` reads a statement marked with ``assumed`` as one whose wildcard
-    a condition of the template may leave out; without it a mark (a computed read, a
-    recovered document) says nothing about the actions.
-    """
-    if isinstance(document, OpaquePolicy):
-        return UNKNOWN
-    unknown = False
-    for statement in document.statements:
-        if statement.effect is not Effect.ALLOW:
-            continue
-        everything = [action for action in statement.actions if action_covers(action, "*")]
-        if statement.not_action:
-            # Every action but the listed ones: nothing at all when one of them is
-            # every action, and otherwise not judged here
-            if not everything:
-                unknown = True
-            continue
-        if everything and not (marked_is_open and statement.assumed):
-            return True
-        if everything or not all(action.is_known for action in statement.actions):
-            # A wildcard that a condition of the template may leave out, or an action
-            # that is not known and may be one
-            unknown = True
-    return UNKNOWN if unknown else False
-
-
 def _in_every_way(values: Iterable[FactValue]) -> FactValue:
     """A fact over the ways the conditions of the template can fall.
 
@@ -1842,76 +1787,6 @@ def _in_every_way(values: Iterable[FactValue]) -> FactValue:
 
 def _tri(value: bool | None) -> FactValue:
     return UNKNOWN if value is None else value
-
-
-# The actions by which a role is assumed, each with the kinds of principal whose wildcard
-# lets in everyone who can call it, beside "*" and {"AWS": "*"}, which let in everyone
-# for each of the three. A federated identity assumes a role with one of the two
-# federated actions ("Requesting temporary security credentials", IAM User Guide), and
-# nothing AWS documents says that IAM refuses {"Federated": "*"}, so it is taken to let
-# in every federated identity. A service assumes a role with sts:AssumeRole, but
-# {"Service": "*"} lets nobody in: "The service principal in an IAM policy can't be
-# "Service": "*"" ("AWS JSON policy elements: Principal", AWS service principals, IAM
-# User Guide), so a trust policy that holds it names no service.
-_ASSUME_ACTIONS: Final[tuple[tuple[str, frozenset[PrincipalKind]], ...]] = (
-    ("sts:AssumeRole", frozenset()),
-    ("sts:AssumeRoleWithWebIdentity", frozenset({PrincipalKind.FEDERATED})),
-    ("sts:AssumeRoleWithSAML", frozenset({PrincipalKind.FEDERATED})),
-)
-_ANYONE: Final = "*"
-
-
-def _may_be_anyone(value: PolicyValue) -> bool:
-    """Whether the text of a principal is ``*``, or is not known and can be ``*``.
-
-    It can be when nothing of it is written out but that wildcard, and every other part
-    is text a person sets (a parameter, an import), which can be anything. A part that
-    AWS generates or constrains (a pseudo parameter, the ARN of a node) is never a
-    wildcard, and neither is text written around a parameter.
-    """
-    if value.text is not None:
-        return value.text == _ANYONE
-    written = "".join(part.text for part in value.segments if isinstance(part, Known))
-    return written in ("", _ANYONE) and not any(
-        isinstance(part, Unresolved) and part.literal for part in value.segments
-    )
-
-
-def _wildcards_as_anyone(
-    document: PolicyDocument, kinds: frozenset[PrincipalKind]
-) -> PolicyDocument:
-    """``document`` with a wildcard principal of one of ``kinds`` written as anyone.
-
-    The evaluator knows one principal that is everyone: ``"*"``, which is
-    ``{"AWS": "*"}``. ``{"Federated": "*"}`` is everyone of its kind, which is everyone
-    that a federated action lets in that way, so for that action it is asked about as
-    the same thing (``_ASSUME_ACTIONS`` says which kinds count for which action). A
-    principal of such a kind whose text is not known and may be that wildcard
-    (``_may_be_anyone``) is asked about as an ``AWS`` principal that is not known,
-    which the evaluator takes as one that may be ``"*"``. The statement is otherwise
-    what it was: its effect, its actions and its conditions decide as before.
-    """
-    if not isinstance(document, Policy):
-        return document
-
-    def may_be_everyone(principal: Principal) -> bool:
-        return principal.kind in kinds and _may_be_anyone(principal.value)
-
-    statements: list[Statement] = []
-    changed = False
-    for statement in document.statements:
-        principals = statement.principals
-        if principals is not None and any(map(may_be_everyone, principals)):
-            principals = tuple(
-                Principal(PrincipalKind.AWS, principal.value)
-                if may_be_everyone(principal)
-                else principal
-                for principal in principals
-            )
-            statement = replace(statement, principals=principals)
-            changed = True
-        statements.append(statement)
-    return replace(document, statements=tuple(statements)) if changed else document
 
 
 def _without_allow_conditions(document: PolicyDocument) -> PolicyDocument:
@@ -1931,43 +1806,6 @@ def _without_allow_conditions(document: PolicyDocument) -> PolicyDocument:
         for statement in document.statements
     )
     return replace(document, statements=statements)
-
-
-def _open_trust(role: RoleModel, met: _Met) -> FactValue:
-    """``OPEN_TRUST_FACT``: whether anyone can assume the role whatever the request.
-
-    Worked out for the trust policy in each way the conditions of the template can
-    fall (``_in_every_way``); where those are too many, for the one policy that says
-    what may and what must hold over them, on which a statement under a condition lets
-    nobody in for certain.
-    """
-    try:
-        ways = role.trust.each_way()
-        if ways is None:
-            return _lets_anyone_in(role.trust.document)
-        return _in_every_way(_lets_anyone_in(way) for way in ways)
-    except MatchLimitError as limit:
-        met.append(str(limit))
-        return UNKNOWN
-
-
-def _lets_anyone_in(document: PolicyDocument) -> FactValue:
-    """Whether one trust policy lets anyone assume the role whatever the request.
-
-    Asked once for each action that assumes a role, so that a trust policy written for
-    web identity or SAML federation, or with a wildcard over the actions, is read like
-    one written for ``sts:AssumeRole``. True when one answer is certain; false when the
-    trust policy was read and every answer is that nobody is let in; unknown otherwise.
-    """
-    unknown = not isinstance(document, Policy)
-    for action, kinds in _ASSUME_ACTIONS:
-        asked = _wildcards_as_anyone(document, kinds)
-        decision = trust(asked, AnonymousCaller(), action=action)
-        if decision.certainty is Certainty.DEFINITE:
-            return True
-        if decision.certainty is not None:
-            unknown = True
-    return UNKNOWN if unknown else False
 
 
 def _for_the_service(document: PolicyDocument, met: _Met) -> tuple[TrustDecision | None, bool]:
@@ -2034,7 +1872,7 @@ def _pins(trusted: TrustDecision | None, names_service: bool) -> bool | None:
     return pinned
 
 
-def _agentcore_bindings(role: RoleModel, graph: InfraGraph) -> list[BoundResource]:
+def _agentcore_bindings(role: RoleModel, graph: AccessScope) -> list[BoundResource]:
     """The bindings of a role to resources of an AgentCore kind that names a role."""
     found = []
     for binding in role.bound:
@@ -2059,7 +1897,7 @@ class _Unbound:
         return self.anyone or role in self.candidates
 
 
-def _unbound(assembly: RoleAssembly, graph: InfraGraph) -> _Unbound:
+def _unbound(assembly: RoleAssembly, graph: AccessScope) -> _Unbound:
     """Read ``RoleAssembly.unresolved`` once, for the facts of every role."""
     anyone = False
     candidates: set[str] = set()
@@ -2076,7 +1914,7 @@ def _unbound(assembly: RoleAssembly, graph: InfraGraph) -> _Unbound:
     return _Unbound(anyone, frozenset(candidates))
 
 
-def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> dict[str, FactValue]:
+def role_facts(role: RoleModel, assembly: RoleAssembly, graph: AccessScope) -> dict[str, FactValue]:
     """The derived facts of a role; see ``threatcode.iam.roles.role_facts``."""
     unbound = _unbound(assembly, graph)
     return _role_facts(role, assembly, graph, unbound, [], _partition_of(graph))
@@ -2085,12 +1923,12 @@ def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> di
 def _role_facts(
     role: RoleModel,
     assembly: RoleAssembly,
-    graph: InfraGraph,
+    graph: AccessScope,
     unbound: _Unbound,
     met: _Met,
     partition: Callable[[], str | None],
 ) -> dict[str, FactValue]:
-    facts: dict[str, FactValue] = {OPEN_TRUST_FACT: _open_trust(role, met)}
+    facts: dict[str, FactValue] = {}
     bindings = _agentcore_bindings(role, graph)
     undecided = unbound.may_be(role.address)
     trusted, names_service = _for_the_service(role.trust.document, met)
@@ -2177,7 +2015,7 @@ def _grants_all_agentcore(role: RoleModel, met: _Met) -> FactValue:
     return UNKNOWN if unknown else False
 
 
-def _partition_of(graph: InfraGraph) -> Callable[[], str | None]:
+def _partition_of(graph: AccessScope) -> Callable[[], str | None]:
     """``deployment_partition`` of ``graph``, worked out when first asked for and once.
 
     It reads every property of the graph, so a graph whose facts never need it is
@@ -2267,7 +2105,7 @@ class Assembled:
     supplied: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
-def assemble(graph: InfraGraph) -> Assembled:
+def assemble(graph: AccessScope) -> Assembled:
     """Assemble the roles of ``graph`` and work out the facts of its IAM nodes."""
     assembler = _Assembler(graph)
     if not assembler.roles and not any(
@@ -2285,29 +2123,13 @@ def assemble(graph: InfraGraph) -> Assembled:
     facts: dict[str, dict[str, FactValue]] = {}
     unbound = _unbound(assembly, graph)
     partition = _partition_of(graph)
-    # The limits of the evaluator that working out the facts ran into: by role, and by
-    # the resource that holds the document a question was about
+    # The limits of the evaluator that working out the facts ran into, by role
     limited: dict[str, _Met] = {}
     for model in models:
         met: _Met = []
         facts[model.address] = _role_facts(model, assembly, graph, unbound, met, partition)
         if met:
             limited[model.address] = met
-    for node in assembler.nodes:
-        holder = assembler.shape.holders.get(node.resource_type)
-        inline_role = node.resource_type == _ROLE
-        if holder is None and not inline_role:
-            continue
-        held = [policy for policy in assembler.held.get(node.id, ()) if policy.holder == node.id]
-        complete = node.id not in assembler.incomplete
-        if inline_role and not held and complete:
-            continue  # a role without inline policies holds no identity policy document
-        met = []
-        facts.setdefault(node.id, {})[ALL_ACTIONS_FACT] = _all_actions(
-            held, complete=complete, met=met
-        )
-        if met:
-            limited.setdefault(node.id, []).extend(met)
     if limited:
         models = tuple(_limited(model, limited) for model in models)
         assembly = RoleAssembly(roles=models, unresolved=assembly.unresolved)

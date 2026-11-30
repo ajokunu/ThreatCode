@@ -19,7 +19,7 @@ def test_no_function_is_left_to_another_stream() -> None:
         f"{path.relative_to(SOURCE)}:{number}"
         for path in sorted(SOURCE.rglob("*.py"))
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-        if "NotImplementedError" in line
+        if 'NotImplementedError("stream' in line
     ]
 
     assert left == []

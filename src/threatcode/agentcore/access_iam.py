@@ -139,7 +139,7 @@ _WITH_THE_TRUST_POLICY: Final = frozenset(
 )
 
 # The action that hands a role to a service, or to a resource that runs as it
-PASS_ROLE: Final = "iam:PassRole"
+PASS_ROLE: Final = "iam:PassRole"  # noqa: S105 - an IAM action, not a credential
 
 # The resource of an action that takes no resource type: only `*` grants it
 EVERY_RESOURCE: Final = PolicyValue.known("*")
@@ -987,7 +987,7 @@ class _RoleView:
             return document
         statements: list[Statement] = []
         original: list[int] = []
-        for index, (statement, names) in enumerate(zip(document.statements, anchors)):
+        for index, (statement, names) in enumerate(zip(document.statements, anchors, strict=False)):
             narrowed = statement if names is None else _without_others(statement, names, asked)
             if narrowed is not None and asked.suffix is not None:
                 narrowed = _with_the_suffix(narrowed, asked.suffix, written)
@@ -999,7 +999,7 @@ class _RoleView:
                 statements.append(narrowed)
                 original.append(index)
         if len(statements) == len(document.statements) and all(
-            new is old for new, old in zip(statements, document.statements)
+            new is old for new, old in zip(statements, document.statements, strict=False)
         ):
             return document
         if len(statements) != len(document.statements):
@@ -1018,7 +1018,7 @@ def _without_others(
     resources = statement.resources or ()
     left = tuple(
         pattern
-        for pattern, anchor in zip(resources, anchors)
+        for pattern, anchor in zip(resources, anchors, strict=False)
         if anchor is None or asked.keeps(anchor)
     )
     if len(left) == len(resources):
@@ -1275,9 +1275,12 @@ def _limiting(decision: iam.Decision | None, positions: Sequence[int]) -> tuple[
     found: list[int] = []
     for grant in decision.grants if decision is not None else ():
         for ref in grant.limited_by:
-            if ref.slot is iam.PolicySlot.RESOURCE and ref.index is not None:
-                if ref.index < len(positions):
-                    found.append(positions[ref.index])
+            if (
+                ref.slot is iam.PolicySlot.RESOURCE
+                and ref.index is not None
+                and ref.index < len(positions)
+            ):
+                found.append(positions[ref.index])
     return tuple(dict.fromkeys(found))
 
 
@@ -1388,11 +1391,14 @@ def _lists(
     if iam.texts_equal(pattern, caller, budget=budget) is iam.Tri.YES:
         return iam.Tri.YES
     colons = _colons_of(pattern)
-    if colons is not None and colons >= _ARN_FIELD_COLONS:
-        # Read as the Resource of a Deny, a wildcard is not taken to match a colon
-        # unless it ends the pattern, which is then in the resource part
-        if iam.match_arn(pattern, caller, deny=True, budget=budget) is iam.Tri.YES:
-            return iam.Tri.YES
+    # Read as the Resource of a Deny, a wildcard is not taken to match a colon unless it
+    # ends the pattern, which is then in the resource part
+    if (
+        colons is not None
+        and colons >= _ARN_FIELD_COLONS
+        and iam.match_arn(pattern, caller, deny=True, budget=budget) is iam.Tri.YES
+    ):
+        return iam.Tri.YES
     return iam.Tri.MAYBE
 
 
@@ -1634,9 +1640,12 @@ def _denied(decision: iam.Decision | None, positions: Sequence[int]) -> tuple[in
     """The statements of a resource policy that deny a request, by their position."""
     found: list[int] = []
     for ref in decision.denied_by if decision is not None else ():
-        if ref.slot is iam.PolicySlot.RESOURCE and ref.index is not None:
-            if ref.index < len(positions):
-                found.append(positions[ref.index])
+        if (
+            ref.slot is iam.PolicySlot.RESOURCE
+            and ref.index is not None
+            and ref.index < len(positions)
+        ):
+            found.append(positions[ref.index])
     return tuple(dict.fromkeys(found))
 
 

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from threatcode.agentcore import access_adapters, tc_facts
 from threatcode.ir import resolved as ir
 from threatcode.ir.graph import InfraGraph
@@ -38,7 +39,9 @@ def _not_written(value: ir.Value | None) -> bool:
 
 @pytest.mark.parametrize("snapshot", SNAPSHOTS, ids=[path.parent.name for path in SNAPSHOTS])
 def test_no_name_of_a_snapshot_is_read_from_a_property_it_never_writes(snapshot: Path) -> None:
-    graph = InfraGraph.from_parsed(AgentCoreSnapshotParser().parse(snapshot.read_text()))
+    graph = only_scope(
+        InfraGraph.from_parsed(AgentCoreSnapshotParser().parse(snapshot.read_text()))
+    )
     read = 0
     for node in graph.nodes.values():
         values = access_adapters.name_values_of(node, graph)
@@ -68,7 +71,7 @@ def test_a_template_reads_the_template_spelling_only() -> None:
             "Data": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "data"}},
         }
     }
-    graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
+    graph = only_scope(InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data)))
     found = {
         address: access_adapters.name_values_of(node, graph)
         for address, node in graph.nodes.items()

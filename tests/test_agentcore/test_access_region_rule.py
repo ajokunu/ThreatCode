@@ -370,7 +370,7 @@ def plan(instances: list[Json], configuration: Json | None = None) -> Json:
 
 
 def analyze_plan(engine: HybridEngine, data: Json) -> ThreatReport:
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(data))
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(data))
     return engine.analyze(graph, input_file="plan.json")
 
 

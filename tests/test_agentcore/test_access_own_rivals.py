@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.test_agentcore.scope_support import only_scope
 from threatcode.agentcore import access_adapters, snapshots
 from threatcode.agentcore.access import OpenNames, StatedNames
 from threatcode.cli import cli
@@ -94,14 +95,14 @@ def paths(report: Json) -> set[Path_]:
     """Every path finding with its certainty and severity."""
     return {
         (
-            threat["path"]["entry"],
-            threat["path"]["target"],
-            threat["path"]["capability"],
-            threat["path"]["certainty"],
+            threat["agent_path"]["entry"],
+            threat["agent_path"]["target"],
+            threat["agent_path"]["capability"],
+            threat["agent_path"]["certainty"],
             threat["severity"],
         )
         for threat in report["threats"]
-        if threat.get("path")
+        if threat.get("agent_path")
     }
 
 
@@ -188,7 +189,9 @@ def _unknown(plan: Json, address: str, attribute: str) -> None:
 
 
 def _names(plan: Json) -> StatedNames:
-    return StatedNames(InfraGraph.from_parsed(TerraformPlanParser().parse(plan)))
+    return StatedNames(
+        only_scope(InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan)))
+    )
 
 
 def test_a_node_is_never_a_rival_to_its_own_match() -> None:
@@ -300,13 +303,13 @@ def _interpreters(
     if not own_name_known:
         _unknown(plan, INTERPRETER, "name")
         planned.pop("name")
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
     interpreters = frozenset(
         address
         for address, node in graph.nodes.items()
         if access_adapters.kind_of(node) == "code_interpreter"
     )
-    return StatedNames(graph), interpreters
+    return StatedNames(only_scope(graph)), interpreters
 
 
 def test_without_a_vendored_form_another_unknown_name_could_be_the_id() -> None:

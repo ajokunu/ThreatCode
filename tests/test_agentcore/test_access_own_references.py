@@ -31,6 +31,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import (
     PULL,
     STACK,
@@ -284,8 +285,8 @@ def test_past_the_number_compared_a_rival_is_taken_to_be_there() -> None:
         data = template(
             Role=role(READ, TOKEN), Agent=runtime("Role", MEMORY_NAME=name), **resources
         )
-        graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
-        found = access.ownership(access.EntryPoint("Agent", EntryKind.RUNTIME), graph)
+        graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
+        found = access.ownership(access.EntryPoint("Agent", EntryKind.RUNTIME), only_scope(graph))
         assert ("Notes0000" in found.nodes) is owned, count
         if not owned:
             assert (
@@ -321,12 +322,15 @@ def test_a_plan_whose_values_read_the_same_attribute_proves_nothing() -> None:
             resource["values"].pop("name")
         if resource["address"] == runtime_address:
             resource["values"]["environment_variables"] = {}
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
-    node = graph.nodes[runtime_address]
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
+    node = only_scope(graph).nodes[runtime_address]
 
-    assert access_adapters.configured_forms(node, graph) == {}
+    assert access_adapters.configured_forms(node, only_scope(graph)) == {}
     assert (
-        access_adapters.reference_form(graph.nodes[memory_address].attribute("name"), graph) is None
+        access_adapters.reference_form(
+            only_scope(graph).nodes[memory_address].attribute("name"), only_scope(graph)
+        )
+        is None
     )
     report = HybridEngine().analyze(graph, input_file="plan.json")
     assert own(report, memory_address, runtime_address) is False
@@ -340,13 +344,13 @@ def test_values_not_collected_never_have_a_form() -> None:
     )
     whole = ir.Scalar((ir.Unknown(ir.UnknownReason.NOT_COLLECTED, "withheld"),))
     for value in (withheld, whole):
-        assert access_adapters.reference_form(value, graph) is None
+        assert access_adapters.reference_form(value, only_scope(graph)) is None
     parameter = ir.Scalar((ir.Unknown(ir.UnknownReason.PARAMETER, "P"),))
-    assert access_adapters.reference_form(parameter, graph) is not None
+    assert access_adapters.reference_form(parameter, only_scope(graph)) is not None
     assert access_adapters.reference_form(ir.Scalar((ir.Literal("text"),)), graph) is None
     # A reference to a node the graph does not hold is no text that can be compared
     missing = ir.Scalar((ir.NodeAttribute("Missing", "Arn"),))
-    assert access_adapters.reference_form(missing, graph) is None
+    assert access_adapters.reference_form(missing, only_scope(graph)) is None
 
 
 # -- A rival of a match is of undetermined owner too ---------------------------------------------
@@ -367,7 +371,7 @@ def test_a_rival_whose_name_is_a_parameter_is_conditional(engine: HybridEngine) 
         f"could have that text as its name, which is not known ({PARAMETER} (Q)), so whether "
         "Other is the agent's own cannot be told, and it is taken not to be."
     )
-    titles = {threat.title for threat in report.threats if threat.path is not None}
+    titles = {threat.title for threat in report.threats if threat.agent_path is not None}
     assert all("may not be its own" in title for title in titles if "Other" in title)
 
 
@@ -456,11 +460,14 @@ def test_a_rival_in_a_plan_is_conditional() -> None:
         f"and {SUPPORT_MEMORY} could have that text as its name, which is not known"
     )
     for threat in report.threats:
-        if threat.path is not None and (threat.path.entry, threat.path.target) == (
+        if threat.agent_path is not None and (
+            threat.agent_path.entry,
+            threat.agent_path.target,
+        ) == (
             BILLING,
             SUPPORT_MEMORY,
         ):
-            assert threat.path.certainty is ReachCertainty.CONDITIONAL
+            assert threat.agent_path.certainty is ReachCertainty.CONDITIONAL
 
 
 def _snapshot_scan(tmp_path: Path, data: Json) -> Json:
@@ -570,8 +577,8 @@ def test_the_name_of_a_secret_names_it_in_a_plan() -> None:
             resource["values"]["environment_variables"]["WAREHOUSE"] = (
                 "analytics/warehouse-credentials"
             )
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
-    names = StatedNames(graph)
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
+    names = StatedNames(only_scope(graph))
 
     assert names.named_with("analytics/warehouse-credentials") == ((SECRET, OwnNamedWith.NAME),)
     report = HybridEngine().analyze(graph, input_file="plan.json")
@@ -602,10 +609,10 @@ def test_the_name_of_a_secret_names_it_in_a_snapshot(tmp_path: Path) -> None:
 
 def test_a_secret_name_is_a_name_the_analysis_reads() -> None:
     data = template(Vault=secret())
-    graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
-    node = graph.nodes["Vault"]
+    graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
+    node = only_scope(graph).nodes["Vault"]
 
-    assert access_adapters.stated_name_of(node, graph) == "service/credentials"
+    assert access_adapters.stated_name_of(node, only_scope(graph)) == "service/credentials"
     # The vendored schema gives a secret's Name no pattern: any text may be one
     assert access_adapters.name_pattern("aws_secretsmanager_secret") is None
 
@@ -765,7 +772,7 @@ def test_matching_by_a_reference_costs_the_same_for_each_agent(
             resources[f"Agent{index:04d}"] = runtime(f"Role{index:04d}", MEMORY_NAME=name)
         data = template(**resources)
         data["Parameters"] = parameters
-        graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
+        graph = only_scope(InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data)))
         names = StatedNames(graph)
         owned = [
             access.ownership(

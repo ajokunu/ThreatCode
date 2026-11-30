@@ -119,12 +119,12 @@ def _report(name: str, form: str) -> ThreatReport:
 
 
 def _path_threats(name: str, form: str) -> list[Threat]:
-    return [threat for threat in _report(name, form).threats if threat.path is not None]
+    return [threat for threat in _report(name, form).threats if threat.agent_path is not None]
 
 
 def _recorded(threat: Threat) -> dict[str, Any]:
     """A path finding as ``expected.json`` holds it."""
-    path = threat.path
+    path = threat.agent_path
     assert path is not None
     return {
         "rule_id": threat.rule_id,
@@ -161,7 +161,7 @@ def _under_the_address_map(name: str, form: str) -> set[Path_]:
     names = support.names_by_address(name, form)
     found: set[Path_] = set()
     for threat in _path_threats(name, form):
-        path = threat.path
+        path = threat.agent_path
         assert path is not None
         hops = tuple(
             (
@@ -315,9 +315,9 @@ def _known_only_after_apply(plan: dict[str, Any], address: str, attribute: str) 
 
 
 def _scanned_plan(plan: dict[str, Any]) -> list[Threat]:
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
     report = _engine().analyze(graph, input_file="plan.json")
-    return [threat for threat in report.threats if threat.path is not None]
+    return [threat for threat in report.threats if threat.agent_path is not None]
 
 
 @functools.cache
@@ -333,14 +333,14 @@ def test_a_plan_that_creates_its_resources_proves_no_path() -> None:
     assert sorted(set(NAMES) - set(creating)) == [DEPLOYED]
     for name in creating:
         for threat in _path_threats(name, "terraform"):
-            assert threat.path is not None
-            assert threat.path.certainty is ReachCertainty.CONDITIONAL, (name, threat.id)
+            assert threat.agent_path is not None
+            assert threat.agent_path.certainty is ReachCertainty.CONDITIONAL, (name, threat.id)
 
 
 def test_a_plan_over_deployed_infrastructure_proves_a_path_whose_values_are_known_text() -> None:
     """The path is definite, assumes nothing, and cites every resource by its text."""
     (threat,) = _path_threats(DEPLOYED, "terraform")
-    path = threat.path
+    path = threat.agent_path
 
     assert path is not None and path.certainty is ReachCertainty.DEFINITE
     cited = [grant for hop in path.hops for grant in hop.evidence]
@@ -360,7 +360,7 @@ def test_a_path_is_not_definite_once_a_value_it_rests_on_is_known_only_after_app
     """Each value the path rests on, in turn: without its text nothing is proven."""
     plan = support.loaded(DEPLOYED, FORMS["terraform"])
     # The path is there and definite before the value is taken away
-    assert [t.path.certainty for t in _scanned_plan(plan) if t.path is not None] == [
+    assert [t.agent_path.certainty for t in _scanned_plan(plan) if t.agent_path is not None] == [
         ReachCertainty.DEFINITE
     ]
 
@@ -368,17 +368,17 @@ def test_a_path_is_not_definite_once_a_value_it_rests_on_is_known_only_after_app
         plan = _known_only_after_apply(plan, address, attribute)
 
     for threat in _scanned_plan(plan):
-        assert threat.path is not None
-        assert threat.path.certainty is ReachCertainty.CONDITIONAL, threat.description
+        assert threat.agent_path is not None
+        assert threat.agent_path.certainty is ReachCertainty.CONDITIONAL, threat.description
 
 
 @pytest.mark.parametrize(("name", "form"), CASES, ids=CASE_IDS)
 def test_a_path_finding_is_shaped_as_its_path_says(name: str, form: str) -> None:
     catalog = {item.family_id: item for item in capabilities.CAPABILITIES}
     for threat in _path_threats(name, form):
-        path = threat.path
+        path = threat.agent_path
         assert path is not None
-        assert threat.source is ThreatSource.PATH
+        assert threat.source is ThreatSource.AGENT_PATH
         assert threat.rule_id == path_rule_id(PathClass.PATH, path.capability)
         assert threat.rule_id.startswith(PATH_RULE_PREFIX)
         assert threat.resource_address == path.entry

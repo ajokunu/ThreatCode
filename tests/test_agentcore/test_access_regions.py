@@ -33,6 +33,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_findings import scan, sub
 from tests.test_agentcore.test_access_own_unmatched import (
     NOT_SET,
@@ -86,7 +87,9 @@ def test_the_index_of_names_matches_a_region_code_as_any_text() -> None:
     from threatcode.parsers.cloudformation import CloudFormationParser
 
     data = stack({}, Data=resource("bucket", "us-east-1"), Logs=resource("bucket", "logs"))
-    names = StatedNames(InfraGraph.from_parsed(CloudFormationParser().parse(data)))
+    names = StatedNames(
+        only_scope(InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data)))
+    )
     assert names.named_with("us-east-1") == (("Data", OwnNamedWith.NAME),)
     assert names.named("logs") == ("Logs",)
     assert names.states_text("us-east-1") and not names.states_text("eu-west-1")

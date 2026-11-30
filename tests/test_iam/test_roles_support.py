@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from threatcode.ir._build import Unknowns
+from tests.test_agentcore.scope_support import only_scope, resolved_output
+from threatcode.agentcore.access_scope import AccessScope
+from threatcode.ir._build import Unknowns, budget_for, literal_value
+from threatcode.ir.attributes import Resolution
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.resolved import MapValue, Occurrence, Scalar, Unknown, UnknownReason
 from threatcode.parsers.base import ParsedOutput, ParsedResource
@@ -33,9 +36,24 @@ def resource(
         name=address.rsplit(".", 1)[-1],
         provider="aws",
         properties=properties if properties is not None else {},
-        resolved=resolved,
-        truncated=truncated,
+        resolution=(
+            None
+            if resolved is None and not truncated
+            else Resolution(
+                address=address,
+                resolved=resolved if resolved is not None else stated(address, properties),
+                truncated=truncated,
+            )
+        ),
     )
+
+
+def stated(address: str, properties: dict[str, Any] | None) -> MapValue:
+    """The resolved properties of a resource whose parser resolves nothing: all that is set."""
+    data = properties if properties is not None else {}
+    value = literal_value(data, budget_for(data), Unknowns(address))
+    assert isinstance(value, MapValue)
+    return value
 
 
 def over_budget(address: str = "P", serial: int = 0) -> Scalar:
@@ -53,11 +71,17 @@ def unknown_as_a_whole(address: str, reason: UnknownReason, detail: str = "") ->
 
 
 def graph_of(
-    *resources: ParsedResource, format_type: str = CLOUDFORMATION, **metadata: Any
-) -> InfraGraph:
-    """A graph of resources built by hand, as ``InfraGraph.from_parsed`` builds it."""
-    return InfraGraph.from_parsed(
-        ParsedOutput(resources=list(resources), format_type=format_type, metadata=dict(metadata))
+    *resources: ParsedResource,
+    format_type: str = CLOUDFORMATION,
+    resolution_truncated: bool = False,
+) -> AccessScope:
+    """An input of resources built by hand, as the role pass of ``InfraGraph.from_units``
+    reads it: its ``AccessScope``. ``resolution_truncated`` says that the resolution budget
+    of the input ran out."""
+    return only_scope(
+        InfraGraph.from_parsed(
+            resolved_output(resources, format_type, truncated=resolution_truncated)
+        )
     )
 
 
@@ -74,17 +98,27 @@ def with_kinds(parsed: ParsedOutput, kinds: dict[str, str] | None) -> ParsedOutp
     return parsed
 
 
+def template_parsed(
+    resources: dict[str, Any], kinds: dict[str, str] | None = None, **sections: Any
+) -> ParsedOutput:
+    """A CloudFormation template with these ``Resources``, parsed and resolved."""
+    template = {"AWSTemplateFormatVersion": "2010-09-09", "Resources": resources, **sections}
+    return with_kinds(CloudFormationParser(resolve=True).parse(template), kinds)
+
+
 def template_graph(
     resources: dict[str, Any], kinds: dict[str, str] | None = None, **sections: Any
-) -> InfraGraph:
-    """The graph of a CloudFormation template with these ``Resources``."""
-    template = {"AWSTemplateFormatVersion": "2010-09-09", "Resources": resources, **sections}
-    return InfraGraph.from_parsed(with_kinds(CloudFormationParser().parse(template), kinds))
+) -> AccessScope:
+    """The input of a CloudFormation template with these ``Resources``, as the role pass
+    reads it."""
+    return only_scope(InfraGraph.from_parsed(template_parsed(resources, kinds, **sections)))
 
 
-def plan_graph(plan: dict[str, Any], kinds: dict[str, str] | None = None) -> InfraGraph:
-    """The graph of a Terraform plan given as the JSON of ``terraform show -json``."""
-    return InfraGraph.from_parsed(with_kinds(TerraformPlanParser().parse(plan), kinds))
+def plan_graph(plan: dict[str, Any], kinds: dict[str, str] | None = None) -> AccessScope:
+    """The input of a Terraform plan given as the JSON of ``terraform show -json``, as the
+    role pass reads it."""
+    parsed = with_kinds(TerraformPlanParser(resolve=True).parse(plan), kinds)
+    return only_scope(InfraGraph.from_parsed(parsed))
 
 
 def trust(service: str = "bedrock-agentcore.amazonaws.com") -> dict[str, Any]:

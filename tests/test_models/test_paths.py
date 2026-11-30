@@ -32,14 +32,14 @@ from threatcode.models.threat import (
     DEFINITE_CONFIDENCE,
     NO_TARGET,
     ROLE_NOT_EVALUABLE_RULE_ID,
+    AgentHop,
+    AgentPath,
     AssumptionKind,
-    AttackPath,
     BoundaryEvidence,
     GrantEvidence,
     HopKind,
     PathAssumption,
     PathClass,
-    PathHop,
     PolicyProvenance,
     ReachCertainty,
     Severity,
@@ -78,7 +78,7 @@ def evidence(**overrides: Any) -> GrantEvidence:
     return GrantEvidence(**values)
 
 
-def hop(source: str, destination: str, **overrides: Any) -> PathHop:
+def hop(source: str, destination: str, **overrides: Any) -> AgentHop:
     values: dict[str, Any] = {
         "source": source,
         "destination": destination,
@@ -88,10 +88,10 @@ def hop(source: str, destination: str, **overrides: Any) -> PathHop:
         "evidence": (evidence(),),
     }
     values.update(overrides)
-    return PathHop(**values)
+    return AgentHop(**values)
 
 
-def direct_path(**overrides: Any) -> AttackPath:
+def direct_path(**overrides: Any) -> AgentPath:
     values: dict[str, Any] = {
         "entry": "RuntimeA",
         "target": "MemoryB",
@@ -99,10 +99,10 @@ def direct_path(**overrides: Any) -> AttackPath:
         "hops": (hop("RuntimeA", "MemoryB"),),
     }
     values.update(overrides)
-    return AttackPath(**values)
+    return AgentPath(**values)
 
 
-def escalation_path() -> AttackPath:
+def escalation_path() -> AgentPath:
     """A runtime gains the role of a code interpreter and reads a secret with it."""
     first = hop(
         "RuntimeA",
@@ -131,7 +131,7 @@ def escalation_path() -> AttackPath:
             ),
         ),
     )
-    return AttackPath("RuntimeA", "Secret", "secrets.read", (first, second))
+    return AgentPath("RuntimeA", "Secret", "secrets.read", (first, second))
 
 
 def threat(**overrides: Any) -> Threat:
@@ -141,7 +141,7 @@ def threat(**overrides: Any) -> Threat:
         "description": "RuntimeA can read MemoryB.",
         "stride_category": "information_disclosure",
         "severity": Severity.HIGH,
-        "source": ThreatSource.PATH,
+        "source": ThreatSource.AGENT_PATH,
         "resource_type": "aws_bedrockagentcore_agent_runtime",
         "resource_address": "RuntimeA",
     }
@@ -383,19 +383,19 @@ class TestAttackPath:
         second = hop("RuntimeB", "MemoryB")
 
         with pytest.raises(ValueError, match="only an assume hop"):
-            AttackPath("RuntimeA", "MemoryB", "memory.read", (first, second))
+            AgentPath("RuntimeA", "MemoryB", "memory.read", (first, second))
 
     def test_hops_have_to_join(self) -> None:
         first = hop("RuntimeA", "Interpreter", kind=HopKind.ASSUME, capability="interpreter.invoke")
         second = hop("OtherInterpreter", "MemoryB")
 
         with pytest.raises(ValueError, match="starts where the hop before it ended"):
-            AttackPath("RuntimeA", "MemoryB", "memory.read", (first, second))
+            AgentPath("RuntimeA", "MemoryB", "memory.read", (first, second))
 
     def test_the_last_hop_may_be_an_assume_hop(self) -> None:
         only = hop("RuntimeA", "AdminRole", kind=HopKind.ASSUME, capability="sts.assume")
 
-        assert AttackPath("RuntimeA", "AdminRole", "sts.assume", (only,)).certainty is DEFINITE
+        assert AgentPath("RuntimeA", "AdminRole", "sts.assume", (only,)).certainty is DEFINITE
 
     def test_candidates_order_by_certainty_then_hop_count(self) -> None:
         sure_and_short = direct_path()
@@ -406,12 +406,12 @@ class TestAttackPath:
         first_assume = hop(
             "RuntimeA", "Interpreter", kind=HopKind.ASSUME, capability="interpreter.invoke"
         )
-        sure_and_long = AttackPath(
+        sure_and_long = AgentPath(
             "RuntimeA", "Secret", "memory.read", (first_assume, hop("Interpreter", "Secret"))
         )
         candidates = [conditional_and_long, conditional_and_short, sure_and_long, sure_and_short]
 
-        assert sorted(candidates, key=AttackPath.order_key) == [
+        assert sorted(candidates, key=AgentPath.order_key) == [
             sure_and_short,
             sure_and_long,
             conditional_and_short,
@@ -424,7 +424,7 @@ class TestAttackPath:
         from_b = direct_path(entry="RuntimeB", hops=(hop("RuntimeB", "MemoryB"),))
 
         for shuffled in ([to_c, from_b, to_b], [from_b, to_b, to_c]):
-            assert sorted(shuffled, key=AttackPath.order_key) == [to_b, to_c, from_b]
+            assert sorted(shuffled, key=AgentPath.order_key) == [to_b, to_c, from_b]
 
 
 class TestRuleIds:
@@ -520,9 +520,16 @@ class TestThreatIds:
 
 
 class TestThreat:
-    def test_path_is_a_source(self) -> None:
-        assert ThreatSource.PATH.value == "path"
-        assert [source.value for source in ThreatSource] == ["rule", "llm", "boundary", "path"]
+    def test_an_agent_path_is_a_source(self) -> None:
+        assert ThreatSource.AGENT_PATH.value == "agent_path"
+        assert [source.value for source in ThreatSource] == [
+            "rule",
+            "llm",
+            "boundary",
+            "secret",
+            "scanner",
+            "agent_path",
+        ]
 
     def test_a_threat_without_a_path_serializes_as_before(self) -> None:
         serialized = threat(source=ThreatSource.RULE).to_dict()
@@ -547,16 +554,16 @@ class TestThreat:
     def test_a_path_threat_carries_its_path_last(self) -> None:
         path = escalation_path()
         made = threat(
-            path=path,
+            agent_path=path,
             rule_id=path_rule_id(PathClass.PATH, path.capability),
             severity=path_severity(Severity.HIGH, path.certainty),
             confidence=path_confidence(path.certainty),
         )
         serialized = made.to_dict()
 
-        assert list(serialized)[-1] == "path"
-        assert serialized["path"] == path.to_dict()
-        assert serialized["source"] == "path"
+        assert list(serialized)[-1] == "agent_path"
+        assert serialized["agent_path"] == path.to_dict()
+        assert serialized["source"] == "agent_path"
         assert serialized["severity"] == "medium"
         assert serialized["confidence"] == 0.6
         assert serialized["rule_id"] == "AGENTCORE_PATH_SECRETS_READ"
@@ -687,6 +694,7 @@ class TestReport:
         serialized = report.to_dict()
 
         assert list(serialized) == [
+            "schema_version",
             "version",
             "timestamp",
             "input_file",
@@ -694,6 +702,8 @@ class TestReport:
             "summary",
             "total_threats",
             "threats",
+            "attack_paths",
+            "coverage",
         ]
         assert not report.incomplete
 
@@ -730,14 +740,14 @@ class TestReport:
         ]
         assert "agent_blast_radius" not in serialized
 
-    def test_both_come_after_the_threats_in_a_fixed_order(self) -> None:
+    def test_both_come_after_the_coverage_in_a_fixed_order(self) -> None:
         report = self.report()
         report.not_evaluable.append(
             NotEvaluable("Role", NotEvaluableKind.ROLE, NotEvaluableReason.POLICY_OPAQUE)
         )
         report.agent_blast_radius.append(AgentBlastRadius("RuntimeA", EntryKind.RUNTIME))
 
-        assert list(report.to_dict())[-3:] == ["threats", "agent_blast_radius", "not_evaluable"]
+        assert list(report.to_dict())[-3:] == ["coverage", "agent_blast_radius", "not_evaluable"]
 
     def test_a_report_that_lists_input_that_was_not_analyzed_is_incomplete(self) -> None:
         report = self.report()

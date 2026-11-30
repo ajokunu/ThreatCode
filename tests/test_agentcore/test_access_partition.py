@@ -15,16 +15,19 @@ from __future__ import annotations
 import copy
 import json
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from threatcode.agentcore.access import analysis_premises
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.roles import PARTITION_REFERENCE, deployment_partition
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import ThreatSource
+from threatcode.parsers import detect_and_parse
 from threatcode.parsers.cloudformation import CloudFormationParser
 
 GRANT = "arn:aws-cn:bedrock-agentcore:*"
@@ -93,7 +96,7 @@ def _with_topic(partition: str | None) -> dict[str, Any]:
 
 
 def _graph(data: dict[str, Any]) -> InfraGraph:
-    return InfraGraph.from_parsed(CloudFormationParser().parse(data))
+    return InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
 
 
 def _report(data: dict[str, Any]) -> ThreatReport:
@@ -101,15 +104,15 @@ def _report(data: dict[str, Any]) -> ThreatReport:
 
 
 def _access_findings(report: ThreatReport) -> list[Any]:
-    return [threat for threat in report.threats if threat.source is ThreatSource.PATH]
+    return [threat for threat in report.threats if threat.source is ThreatSource.AGENT_PATH]
 
 
 class TestTheLadder:
     def test_a_partition_only_the_grant_names_is_an_assumption(self) -> None:
         graph = _graph(_with_topic(None))
-        assert deployment_partition(graph) is None
+        assert deployment_partition(only_scope(graph)) is None
         assert PARTITION_REFERENCE not in {
-            binding.ref for binding in analysis_premises(graph).bindings
+            binding.ref for binding in analysis_premises(only_scope(graph)).bindings
         }
 
         found = _access_findings(_report(_with_topic(None)))
@@ -152,4 +155,30 @@ def test_what_a_grant_alone_says_of_the_partition(grant: str, expected: str | No
         "Resource"
     ] = grant
 
-    assert deployment_partition(_graph(data)) == expected
+    assert deployment_partition(only_scope(_graph(data))) == expected
+
+
+# -- A raw Terraform file: a variable default names no partition ----------------------------
+
+_HCL_TOPIC = (
+    'variable "topic_key" {\n  default = "arn:aws-cn:kms:r:123456789012:key/k"\n}\n'
+    'resource "aws_sns_topic" "t" {\n  name = "t"\n  kms_master_key_id = KEY\n}\n'
+    'resource "aws_bedrockagentcore_memory" "m" {\n  name = "m"\n'
+    "  event_expiry_duration = 7\n}\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [("var.topic_key", "aws"), ('"arn:aws-cn:kms:r:123456789012:key/k"', "aws-cn")],
+    ids=["variable-default", "literal"],
+)
+def test_a_raw_terraform_file_names_a_partition_only_by_a_literal(
+    tmp_path: Path, key: str, expected: str
+) -> None:
+    """1.0.0 evaluates a variable to its default; the analysis reads what the file states."""
+    (tmp_path / "main.tf").write_text(_HCL_TOPIC.replace("KEY", key), encoding="utf-8")
+
+    scope = only_scope(InfraGraph.from_parsed(detect_and_parse(tmp_path)))
+
+    assert deployment_partition(scope) == expected

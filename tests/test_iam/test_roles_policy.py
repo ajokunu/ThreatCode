@@ -10,6 +10,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from tests.test_agentcore.scope_support import only_scope, scope_of
 from tests.test_iam.test_roles_support import (
     TERRAFORM_PLAN,
     allow,
@@ -21,14 +22,15 @@ from tests.test_iam.test_roles_support import (
     resource,
     template_graph,
 )
+from tests.values_support import parse_resolved
 from threatcode import iam
 from threatcode.iam.policy import OpaquePolicy, Policy
 from threatcode.iam.roles import RolePolicy, assumed, node_arn, role_policy
 from threatcode.ir import resolved as ir
 from threatcode.ir._build import text_scalar
+from threatcode.ir.attributes import Resolution
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.threat import AssumptionKind, PolicyProvenance, ReachCertainty
-from threatcode.parsers import detect_and_parse
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 INLINE = ("Policies", 0, "PolicyDocument")
@@ -378,7 +380,7 @@ class TestChoices:
         """No dialect writes this today; if one does, a rebuilt document proves nothing."""
         from threatcode.ir._build import Unknowns, parse_policy_json
         from threatcode.ir.policy_documents import RecoveredDocument
-        from threatcode.parsers.base import ParsedOutput, ParsedResource
+        from threatcode.parsers.base import ParsedResource
 
         stated = parse_policy_json(json.dumps(document(allow("s3:GetObject", "*"))))
         assert stated is not None
@@ -389,12 +391,15 @@ class TestChoices:
             name="P",
             provider="aws",
             properties={},
-            resolved=ir.MapValue((("policy", ir.Choice((unknown, stated))),)),
-            recovered_policies={
-                ("policy",): RecoveredDocument(stated, "data.aws_iam_policy_document.d", "why")
-            },
+            resolution=Resolution(
+                address="P",
+                resolved=ir.MapValue((("policy", ir.Choice((unknown, stated))),)),
+                recovered_policies={
+                    ("policy",): RecoveredDocument(stated, "data.aws_iam_policy_document.d", "why")
+                },
+            ),
         )
-        graph = InfraGraph.from_parsed(ParsedOutput(resources=[holder], format_type=TERRAFORM_PLAN))
+        graph = scope_of([holder], TERRAFORM_PLAN)
         node = graph.get_node("P")
         assert node is not None
 
@@ -696,8 +701,10 @@ class TestPlanDocument:
         assert reason(policy)
 
     def test_a_document_recovered_from_a_data_source_is_assumed_as_a_whole(self) -> None:
-        graph = InfraGraph.from_parsed(
-            detect_and_parse(FIXTURES / "terraform_refs" / "policies" / "plan.json")
+        graph = only_scope(
+            InfraGraph.from_parsed(
+                parse_resolved(FIXTURES / "terraform_refs" / "policies" / "plan.json")
+            )
         )
         node = graph.get_node("aws_iam_role_policy.read")
         assert node is not None
@@ -725,8 +732,10 @@ class TestPlanDocument:
         "address", ["aws_iam_role_policy.encoded", "aws_iam_role_policy.through_local"]
     )
     def test_a_policy_computed_at_plan_time_is_opaque(self, address: str) -> None:
-        graph = InfraGraph.from_parsed(
-            detect_and_parse(FIXTURES / "terraform_refs" / "policies" / "plan.json")
+        graph = only_scope(
+            InfraGraph.from_parsed(
+                parse_resolved(FIXTURES / "terraform_refs" / "policies" / "plan.json")
+            )
         )
         node = graph.get_node(address)
         assert node is not None
@@ -735,7 +744,7 @@ class TestPlanDocument:
 
     def test_a_raw_terraform_expression_is_opaque(self) -> None:
         source = FIXTURES / "terraform_refs" / "policies" / "main.tf"
-        graph = InfraGraph.from_parsed(detect_and_parse(source))
+        graph = only_scope(InfraGraph.from_parsed(parse_resolved(source)))
         node = graph.get_node("aws_iam_role_policy.encoded")
         assert node is not None
 

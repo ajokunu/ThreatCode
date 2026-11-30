@@ -64,13 +64,13 @@ class TestOrderAndIds:
         assert len(analysis.paths) == 12
         classes = [threat.metadata[METADATA_CLASS] for threat in threats]
         assert classes == ["path"] * 12 + ["unscoped_grant"] * 5 + ["role_not_evaluable"]
-        assert [threat.path for threat in threats[:12]] == list(analysis.paths)
-        assert all(threat.path is None for threat in threats[12:])
+        assert [threat.agent_path for threat in threats[:12]] == list(analysis.paths)
+        assert all(threat.agent_path is None for threat in threats[12:])
 
     def test_every_threat_is_found_by_the_access_analysis(self) -> None:
         _, threats = threats_of(shared_wildcard_role())
 
-        assert {threat.source for threat in threats} == {ThreatSource.PATH}
+        assert {threat.source for threat in threats} == {ThreatSource.AGENT_PATH}
         assert len({threat.id for threat in threats}) == len(threats) == 15
 
     def test_the_id_of_a_path_is_the_recipe_of_the_model(self) -> None:
@@ -98,7 +98,7 @@ class TestOrderAndIds:
             if row.threat_id
         }
 
-        assert named == {threat.id for threat in threats if threat.path is not None}
+        assert named == {threat.id for threat in threats if threat.agent_path is not None}
 
     def test_the_title_of_a_rule_names_no_resource(self) -> None:
         _, threats = threats_of(shared_wildcard_role())
@@ -117,7 +117,7 @@ class TestOrderAndIds:
 
         text = json.dumps([threat.to_dict() for threat in threats])
 
-        assert json.loads(text)[0]["path"]["hops"][0]["kind"] == "access"
+        assert json.loads(text)[0]["agent_path"]["hops"][0]["kind"] == "access"
 
 
 class TestPathThreat:
@@ -151,6 +151,7 @@ class TestPathThreat:
             METADATA_CLASS: "path",
             METADATA_CAPABILITY: "runtime.invoke",
             METADATA_CERTAINTY: "definite",
+            "fingerprint_hint": f"{threat.agent_path.entry} -> {threat.agent_path.target}",
         }
         assert threat.mitre_techniques == ["T1078.004"]
         assert threat.mitre_tactics == ["TA0001", "TA0003", "TA0004", "TA0005"]
@@ -173,7 +174,7 @@ class TestPathThreat:
         threat = self.path_threat(runtime_exec(wildcard=True), "runtime.exec")
 
         assert threat.stride_category == "elevation_of_privilege"
-        assert threat.path is not None and threat.path.hops[-1].kind is HopKind.ASSUME
+        assert threat.agent_path is not None and threat.agent_path.hops[-1].kind is HopKind.ASSUME
 
     def test_a_gateway_is_called_by_anyone(self) -> None:
         stack = Stack()

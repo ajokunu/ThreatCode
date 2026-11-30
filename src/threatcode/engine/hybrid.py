@@ -8,7 +8,9 @@ later work fills a module instead of editing this file:
 3. boundaries: ``engine.boundaries.analyze(graph)``
 4. severity: ``engine.severity.apply(report, graph)``
 5. paths: ``engine.paths.find(graph, threats)``
-6. LLM: ``engine.llm.phase.run_llm_phase(graph, threats, client, config)``
+6. agent paths: ``agentcore.access_phase.run(graph, report)``, the AgentCore access
+   analysis of each input that holds an AgentCore resource
+7. LLM: ``engine.llm.phase.run_llm_phase(graph, threats, client, config)``
 
 The signatures of the phase functions are contracts.
 """
@@ -20,6 +22,7 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
+from threatcode.agentcore import access_phase
 from threatcode.engine import boundaries, paths, severity
 from threatcode.engine.context import AnalysisContext
 from threatcode.engine.llm.phase import run_llm_phase
@@ -108,7 +111,11 @@ class HybridEngine:
         # Phase 5: attack paths
         report.attack_paths = paths.find(graph, report.threats)
 
-        # Phase 6: LLM-augmented analysis
+        # Phase 6: the AgentCore access analysis, after the passes above so that none of
+        # them rescales its severities or tags its findings as enabling an attack path
+        agent_threats = access_phase.run(graph, report)
+
+        # Phase 7: LLM-augmented analysis
         llm_threats, llm_status = run_llm_phase(
             graph, list(report.threats), self._llm_client, self._config
         )
@@ -117,11 +124,13 @@ class HybridEngine:
         report.llm = llm_status
 
         logger.info(
-            "Analysis complete: total_threats=%d (rule=%d, context=%d, boundary=%d, llm=%d)",
+            "Analysis complete: total_threats=%d (rule=%d, context=%d, boundary=%d, "
+            "agent path=%d, llm=%d)",
             len(report.threats),
             len(rule_threats),
             len(context_threats),
             len(boundary_threats),
+            len(agent_threats),
             len(llm_threats),
         )
 

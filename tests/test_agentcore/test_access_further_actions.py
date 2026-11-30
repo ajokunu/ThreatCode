@@ -172,22 +172,22 @@ def tampering(report: ThreatReport) -> dict[str, Threat]:
     for threat in report.threats:
         if threat.metadata.get("capability") != "control.tamper":
             continue
-        if threat.path is not None:
-            found[f"{threat.path.entry}->{threat.path.target}"] = threat
+        if threat.agent_path is not None:
+            found[f"{threat.agent_path.entry}->{threat.agent_path.target}"] = threat
         elif threat.rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX):
             found[threat.resource_address] = threat
     return found
 
 
 def open_points(threat: Threat) -> list[str]:
-    if threat.path is not None:
-        return [a.subject for hop in threat.path.hops for a in hop.assumptions]
+    if threat.agent_path is not None:
+        return [a.subject for hop in threat.agent_path.hops for a in hop.assumptions]
     return [entry["subject"] for entry in threat.metadata.get("assumptions", [])]
 
 
 def cited(threat: Threat) -> list[str]:
-    if threat.path is not None:
-        return [e.action for hop in threat.path.hops for e in hop.evidence]
+    if threat.agent_path is not None:
+        return [e.action for hop in threat.agent_path.hops for e in hop.evidence]
     return [entry["action"] for entry in threat.metadata["evidence"]]
 
 
@@ -295,8 +295,8 @@ def assumed(report: ThreatReport) -> Any:
     (found,) = [
         hop
         for threat in report.threats
-        if threat.path is not None and threat.path.target == "Vault"
-        for hop in threat.path.hops
+        if threat.agent_path is not None and threat.agent_path.target == "Vault"
+        for hop in threat.agent_path.hops
         if hop.capability == "sts.assume" and hop.destination == "Admin"
     ]
     return found
@@ -379,7 +379,7 @@ class TestTheFurtherActionsOfAssumeRole:
         (threat,) = [
             threat
             for threat in report.threats
-            if threat.path is None and threat.metadata.get("capability") == "sts.assume"
+            if threat.agent_path is None and threat.metadata.get("capability") == "sts.assume"
         ]
         assert caveat in threat.metadata["caveats"]
 
@@ -708,9 +708,9 @@ def data_stack(*statements: dict[str, Any]) -> dict[str, Any]:
 
 def found_paths(report: ThreatReport) -> dict[tuple[str, str], Threat]:
     return {
-        (threat.path.target, threat.path.capability): threat
+        (threat.agent_path.target, threat.agent_path.capability): threat
         for threat in report.threats
-        if threat.path is not None
+        if threat.agent_path is not None
     }
 
 
@@ -809,7 +809,7 @@ def writes(report: ThreatReport) -> dict[str, Threat]:
     for threat in report.threats:
         if threat.metadata.get("capability") != "data.write":
             continue
-        found[threat.path.target if threat.path is not None else "role"] = threat
+        found[threat.agent_path.target if threat.agent_path is not None else "role"] = threat
     return found
 
 
@@ -1011,10 +1011,10 @@ def plan_writes(engine: HybridEngine, *bucket_statements: dict[str, Any]) -> dic
     }
     report = scan_plan(engine, edited_plan(edits))
     return {
-        threat.path.target: threat
+        threat.agent_path.target: threat
         for threat in report.threats
-        if threat.path is not None
-        and threat.path.entry == PLAN_ENTRY
+        if threat.agent_path is not None
+        and threat.agent_path.entry == PLAN_ENTRY
         and threat.metadata.get("capability") == "data.write"
     }
 
@@ -1079,7 +1079,7 @@ def creating(*actions: str) -> Threat:
     (found,) = [
         threat
         for threat in report.threats
-        if threat.path is None and threat.metadata.get("capability") == "iam.pass_role_create"
+        if threat.agent_path is None and threat.metadata.get("capability") == "iam.pass_role_create"
     ]
     return found
 
@@ -1216,7 +1216,7 @@ class TestEverySecondPermissionIsAsked:
         (threat,) = [
             t
             for t in report.threats
-            if t.path is None and t.metadata.get("capability") == "iam.pass_role_create"
+            if t.agent_path is None and t.metadata.get("capability") == "iam.pass_role_create"
         ]
         assert AC + "TagResource" in cited(threat)
 

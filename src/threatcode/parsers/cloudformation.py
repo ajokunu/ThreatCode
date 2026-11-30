@@ -548,6 +548,11 @@ def _attach_resolution(
     }
     gaps = normalize_unit(Dialect.CLOUDFORMATION, output.resources, stated)
     resolution.unit.gaps[:0] = gaps
+    resolution.unit.input_types = {
+        address: stated_type
+        for address, stated_type in stated.items()
+        if isinstance(stated_type, str)
+    }
     output.resolution = resolution.unit
 
 

@@ -27,14 +27,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_agentcore.scope_support import scope_of
 from tests.test_iam.test_roles_support import TERRAFORM_PLAN, cfn_role, resource
 from tests.test_iam.test_why_opaque_not_collected import ALLOW, role_of, withheld
+from threatcode.agentcore.access_scope import AccessScope
 from threatcode.iam import assembly
 from threatcode.iam.roles import RoleModel
 from threatcode.ir import resolved as ir
-from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableReason
-from threatcode.parsers.base import ParsedOutput, ParsedResource
+from threatcode.parsers.base import ParsedResource
 
 WHY = NotEvaluableReason
 MISSING = "the policy of the role, which was not collected: it was denied"
@@ -123,7 +124,7 @@ ROLE = "aws_iam_role.agent"
 EXCLUSIVE = "aws_iam_role_policy_attachments_exclusive.only"
 
 
-def plan_graph(*resources: ParsedResource, gaps: tuple[ir.Gap, ...] = ()) -> InfraGraph:
+def plan_graph(*resources: ParsedResource, gaps: tuple[ir.Gap, ...] = ()) -> AccessScope:
     role = resource(
         "aws_iam_role",
         ROLE,
@@ -132,12 +133,7 @@ def plan_graph(*resources: ParsedResource, gaps: tuple[ir.Gap, ...] = ()) -> Inf
             (("name", text("agent")), ("arn", text("arn:aws:iam::123456789012:role/agent")))
         ),
     )
-    parsed = ParsedOutput(
-        resources=[role, *resources],
-        format_type=TERRAFORM_PLAN,
-        gaps=list(gaps),
-    )
-    return InfraGraph.from_parsed(parsed)
+    return scope_of([role, *resources], TERRAFORM_PLAN, gaps=gaps)
 
 
 def test_the_policy_that_stands_for_a_read_of_a_role_not_collected_says_so() -> None:

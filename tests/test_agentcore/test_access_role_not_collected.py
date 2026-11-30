@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.test_agentcore.scope_support import only_scope
 from threatcode.agentcore.access_paths import _unresolved_gap
 from threatcode.cli import cli
 from threatcode.iam.roles import UnresolvedRole, assemble_roles
@@ -57,20 +58,22 @@ def test_the_assembly_files_a_role_that_was_not_collected_as_not_collected(
     tmp_path: Path,
 ) -> None:
     graph = InfraGraph.from_parsed(detect_and_parse(role_withheld(tmp_path)))
-    (unresolved,) = (item for item in assemble_roles(graph).unresolved if item.resource == BILLING)
+    (unresolved,) = (
+        item for item in assemble_roles(only_scope(graph)).unresolved if item.resource == BILLING
+    )
     assert unresolved.reason is NotEvaluableReason.NOT_COLLECTED
     assert unresolved.text.startswith("a value that was not collected (")
     # The other runtime's role is collected and bound
     assert not [
         item
-        for item in assemble_roles(graph).unresolved
+        for item in assemble_roles(only_scope(graph)).unresolved
         if item.resource == "aws_bedrockagentcore_agent_runtime.support_agent"
     ]
 
 
 def test_a_complete_snapshot_has_no_role_it_cannot_name() -> None:
     graph = InfraGraph.from_parsed(detect_and_parse(SNAPSHOT))
-    assert assemble_roles(graph).unresolved == ()
+    assert assemble_roles(only_scope(graph)).unresolved == ()
 
 
 @pytest.mark.parametrize(

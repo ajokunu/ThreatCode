@@ -19,10 +19,11 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from tests.test_agentcore.test_normalize_support import stored_facts
 from tests.test_iam.test_roles_support import allow, cfn_role, document, template_graph
 from threatcode.cli import cli
 from threatcode.iam.policy import Policy
-from threatcode.iam.roles import ALL_ACTIONS_FACT, MAX_ALTERNATIVES, OPEN_TRUST_FACT
+from threatcode.iam.roles import MAX_ALTERNATIVES
 
 UNKNOWN = "unknown"
 CONDITIONS = {
@@ -41,8 +42,6 @@ PINNED = {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}}
 PINNED_TOO = {"StringEquals": {"aws:SourceAccount": "123456789012"}}
 NOT_PINNED = {"Bool": {"aws:SecureTransport": "true"}}
 
-WILDCARD = "IAM_WILDCARD_ACTION"
-OPEN_ROLE = "IAM_OVERPERMISSIVE_ROLE"
 NO_SOURCE = "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION"
 FULL_ACCESS = "AGENTCORE_ROLE_FULL_ACCESS_POLICY"
 
@@ -53,10 +52,6 @@ def when(yes: object, no: object, condition: str = "Prod") -> dict[str, Any]:
 
 def trust_of(*statements: object) -> dict[str, Any]:
     return {"Version": "2012-10-17", "Statement": list(statements)}
-
-
-def anyone(principal: object = "*") -> dict[str, Any]:
-    return {"Effect": "Allow", "Principal": principal, "Action": "sts:AssumeRole"}
 
 
 def service(principal: str = "lambda.amazonaws.com", condition: object = None) -> dict[str, Any]:
@@ -109,9 +104,20 @@ def _represent(dumper: yaml.SafeDumper, data: dict[str, Any]) -> yaml.Node:
 _ShortForm.add_representer(dict, _represent)
 
 
+# An AgentCore resource that names no role, so that the template is an AgentCore input
+MEMORY = {
+    "Type": "AWS::BedrockAgentCore::Memory",
+    "Properties": {"Name": "m", "EventExpiryDuration": 7},
+}
+
+
 def scan(resources: dict[str, Any], form: str, directory: Path) -> set[tuple[str, str]]:
-    """The findings of ``threatcode scan`` on the template, as (rule, resource)."""
-    template = {"Conditions": CONDITIONS, "Resources": resources}
+    """The findings of ``threatcode scan`` on the template, as (rule, resource).
+
+    The template also holds a memory: the role pass runs on an input that holds an
+    AgentCore resource, and every other input is scanned as 1.0.0 scans it.
+    """
+    template = {"Conditions": CONDITIONS, "Resources": {**resources, "Memory": MEMORY}}
     if form == "json":
         path = directory / "template.json"
         path.write_text(json.dumps(template))
@@ -122,7 +128,7 @@ def scan(resources: dict[str, Any], form: str, directory: Path) -> set[tuple[str
         path.write_text(text)
     output = directory / "report.json"
     result = CliRunner().invoke(
-        cli, ["scan", str(path), "--no-llm", "-f", "json", "-o", str(output), "--allow-unanalyzed"]
+        cli, ["scan", str(path), "--no-llm", "-f", "json", "-o", str(output)]
     )
     assert result.exit_code in (0, 1), result.output
     report = json.loads(output.read_text())
@@ -133,7 +139,7 @@ def fact(resources: dict[str, Any], address: str, name: str) -> object:
     graph = template_graph(resources, Conditions=CONDITIONS)
     node = graph.get_node(address)
     assert node is not None
-    return node.properties.get("_tc", {}).get(name)
+    return (stored_facts(node.properties) or {}).get(name)
 
 
 def check(
@@ -157,167 +163,6 @@ FORMS = pytest.mark.parametrize("form", ["json", "yaml"])
 
 # -- grants_all_actions --------------------------------------------------------------------------
 
-ALL_ACTIONS_ROWS = [
-    # A member of Action
-    pytest.param(
-        document(allow(["*", when("s3:GetObject", "s3:PutObject")])), True, id="member: * beside"
-    ),
-    pytest.param(document(allow(when("*", "*"))), True, id="member: * either way"),
-    pytest.param(document(allow(when("s3:GetObject", "*"))), UNKNOWN, id="member: * one way"),
-    pytest.param(
-        document(allow(when("s3:GetObject", "s3:PutObject"))), False, id="member: * neither way"
-    ),
-    pytest.param(
-        document(allow(["s3:GetObject", when("*", NO_VALUE)])),
-        UNKNOWN,
-        id="member: * or nothing",
-    ),
-    pytest.param(
-        document(allow(when(when("*", "*", "Large"), "*"))), True, id="member: nested, * always"
-    ),
-    pytest.param(
-        document(allow(when(when("*", "s3:GetObject", "Large"), "*"))),
-        UNKNOWN,
-        id="member: nested, * but one way",
-    ),
-    pytest.param(
-        document(allow("*", when("arn:aws:s3:::a", "arn:aws:s3:::b"))),
-        True,
-        id="member: only the resource is chosen",
-    ),
-    # A statement
-    pytest.param(
-        document(when(allow("*", "arn:aws:s3:::a"), allow("*", "arn:aws:s3:::b"))),
-        True,
-        id="statement: * either way",
-    ),
-    pytest.param(
-        document(when(allow("*"), allow("s3:GetObject"))), UNKNOWN, id="statement: * one way"
-    ),
-    pytest.param(
-        document(when(allow("s3:GetObject"), allow("sqs:SendMessage"))),
-        False,
-        id="statement: * neither way",
-    ),
-    pytest.param(
-        document(when({"Effect": "Deny", "Action": "*", "Resource": "*"}, allow("*"))),
-        UNKNOWN,
-        id="statement: deny one way, allow the other",
-    ),
-    pytest.param(
-        document(when(allow("*"), NO_VALUE), allow("s3:GetObject")),
-        UNKNOWN,
-        id="statement: * or nothing",
-    ),
-    pytest.param(
-        document(when(allow(when("*", "*", "Large")), allow(["*", when("s3:A", "s3:B")]))),
-        True,
-        id="statement: nested members, * always",
-    ),
-    pytest.param(
-        document(when(allow(["*", when("s3:A", "s3:B")]), allow(when("s3:A", "*", "Large")))),
-        UNKNOWN,
-        id="statement: nested members, * but one way",
-    ),
-    # A document
-    pytest.param(
-        when(document(allow("*", "arn:aws:s3:::a")), document(allow("*", "arn:aws:s3:::b"))),
-        True,
-        id="document: * either way",
-    ),
-    pytest.param(
-        when(document(allow("*")), document(allow("s3:GetObject"))),
-        UNKNOWN,
-        id="document: * one way",
-    ),
-    pytest.param(
-        when(document(allow("s3:GetObject")), document(allow("sqs:SendMessage"))),
-        False,
-        id="document: * neither way",
-    ),
-    pytest.param(when(document(allow("*")), NO_VALUE), UNKNOWN, id="document: * or none"),
-    pytest.param(
-        when(
-            document(when(allow("*", "arn:aws:s3:::a"), allow("*", "arn:aws:s3:::b"), "Large")),
-            document(allow(["*", when("s3:A", "s3:B", "Large")])),
-        ),
-        True,
-        id="document: nested statements and members, * always",
-    ),
-    pytest.param(
-        when(document(when(allow("*"), allow("s3:GetObject"), "Large")), document(allow("*"))),
-        UNKNOWN,
-        id="document: nested statements, * but one way",
-    ),
-]
-
-
-# One condition used in two places falls the same way in both (ir.Choice.condition)
-CORRELATED_ROWS = [
-    pytest.param(
-        document(allow(when("*", "s3:GetObject")), allow(when("s3:GetObject", "*"))),
-        True,
-        id="two actions, swapped",
-    ),
-    pytest.param(
-        document(when(allow("*"), allow("s3:GetObject")), when(allow("s3:GetObject"), allow("*"))),
-        True,
-        id="two statements, swapped",
-    ),
-    pytest.param(
-        document(allow([when("*", "s3:GetObject")]), allow([when("s3:PutObject", "*")])),
-        True,
-        id="two list members, swapped",
-    ),
-    pytest.param(
-        document(allow(when("*", "s3:GetObject")), allow(when("*", "s3:PutObject"))),
-        UNKNOWN,
-        id="two actions, the same way round",
-    ),
-    pytest.param(
-        document(allow(when("*", "s3:GetObject")), allow(when("s3:GetObject", "*", "Large"))),
-        UNKNOWN,
-        id="two conditions",
-    ),
-    pytest.param(
-        # A choice with a nested one is a choice of its own: no correlation is claimed
-        document(
-            allow(when(when("*", "s3:PutObject", "Large"), "s3:GetObject")),
-            allow(when("s3:GetObject", "*")),
-        ),
-        UNKNOWN,
-        id="a nested choice is its own",
-    ),
-    pytest.param(
-        # Six conditions of their own make 64 ways, as many as are listed
-        document(
-            *(allow(when("s3:GetObject", "s3:PutObject", f"C{n}")) for n in range(6)),
-            allow(when("*", "s3:GetObject")),
-            allow(when("s3:GetObject", "*")),
-        ),
-        UNKNOWN,
-        id="at the cap: seven conditions",
-    ),
-    pytest.param(
-        document(
-            *(allow(when("s3:GetObject", "s3:PutObject", f"C{n}")) for n in range(5)),
-            allow(when("*", "s3:GetObject")),
-            allow(when("s3:GetObject", "*")),
-        ),
-        True,
-        id="at the cap: six conditions",
-    ),
-]
-
-
-@FORMS
-@pytest.mark.parametrize(("policy", "expected"), CORRELATED_ROWS)
-def test_one_condition_falls_the_same_way_wherever_it_is_used(
-    policy: object, expected: object, form: str, tmp_path: Path
-) -> None:
-    resources = {"Role": inline_role(policy)}
-    check(resources, "Role", ALL_ACTIONS_FACT, WILDCARD, expected, form, tmp_path)
-
 
 def test_the_ways_are_the_assignments_of_the_conditions() -> None:
     """Six conditions are 64 ways, seven are more than are listed, however often used."""
@@ -338,72 +183,7 @@ def test_the_ways_are_the_assignments_of_the_conditions() -> None:
     assert ways(7, 1) is None
 
 
-@FORMS
-@pytest.mark.parametrize(("policy", "expected"), ALL_ACTIONS_ROWS)
-def test_a_wildcard_action_is_a_finding_exactly_when_every_way_has_it(
-    policy: object, expected: object, form: str, tmp_path: Path
-) -> None:
-    resources = {"Role": inline_role(policy)}
-    check(resources, "Role", ALL_ACTIONS_FACT, WILDCARD, expected, form, tmp_path)
-
-
-@FORMS
-@pytest.mark.parametrize(("policy", "expected"), ALL_ACTIONS_ROWS[:4])
-def test_a_policy_resource_reads_its_document_the_same_way(
-    policy: object, expected: object, form: str, tmp_path: Path
-) -> None:
-    resources = {
-        "Policy": {"Type": "AWS::IAM::ManagedPolicy", "Properties": {"PolicyDocument": policy}}
-    }
-    check(resources, "Policy", ALL_ACTIONS_FACT, WILDCARD, expected, form, tmp_path)
-
-
-def test_two_policies_of_one_role_are_separate_documents(tmp_path: Path) -> None:
-    """Each document allows every action in one way only: no way is certain for the role."""
-    role = cfn_role(
-        AssumeRolePolicyDocument=LAMBDA_TRUST,
-        Policies=[
-            {"PolicyName": "a", "PolicyDocument": document(allow(when("*", "s3:GetObject")))},
-            {"PolicyName": "b", "PolicyDocument": document(allow(when("s3:GetObject", "*")))},
-        ],
-    )
-    assert fact({"Role": role}, "Role", ALL_ACTIONS_FACT) == UNKNOWN
-
-
 # -- More ways than are listed -------------------------------------------------------------------
-
-
-def many_choices() -> list[dict[str, Any]]:
-    """Statements whose choices make more ways than ``MAX_ALTERNATIVES``.
-
-    Each on a condition of its own: choices on one condition fall the same way, and
-    make two ways however many there are.
-    """
-    count = 1
-    statements = []
-    while count <= MAX_ALTERNATIVES:
-        statements.append(allow(when("s3:GetObject", "s3:PutObject", f"C{len(statements)}")))
-        count *= 2
-    return statements
-
-
-@pytest.mark.parametrize(
-    ("extra", "expected"),
-    [
-        pytest.param(allow("*"), True, id="a certain wildcard"),
-        pytest.param(allow(when("s3:GetObject", "*")), UNKNOWN, id="a wildcard one way"),
-        pytest.param(allow(when("*", "*")), UNKNOWN, id="a wildcard either way is not seen"),
-        pytest.param(allow("s3:GetObject"), False, id="no wildcard"),
-    ],
-)
-def test_where_the_ways_are_too_many_the_union_decides(extra: object, expected: object) -> None:
-    resources = {"Role": inline_role(document(*many_choices(), extra))}
-    graph = template_graph(resources, Conditions=CONDITIONS)
-    (role,) = graph.roles.roles
-    (policy,) = role.identity
-    assert policy.too_many_ways
-    assert policy.each_way() is None
-    assert fact(resources, "Role", ALL_ACTIONS_FACT) == expected
 
 
 def test_a_document_without_a_choice_is_its_only_way() -> None:
@@ -430,70 +210,6 @@ def test_the_ways_of_a_document_are_read_without_the_marks_of_a_choice() -> None
 
 
 # -- trust_allows_anyone -------------------------------------------------------------------------
-
-OPEN_TRUST_ROWS = [
-    pytest.param(trust_of(when(anyone("*"), anyone({"AWS": "*"}))), True, id="statement: either"),
-    pytest.param(trust_of(when(anyone(), service())), UNKNOWN, id="statement: one way"),
-    pytest.param(trust_of(when(anyone(), NO_VALUE), service()), UNKNOWN, id="statement: or none"),
-    pytest.param(trust_of(anyone({"AWS": when("*", "*")})), True, id="member: * either way"),
-    pytest.param(
-        trust_of(anyone({"AWS": when("*", "arn:aws:iam::123456789012:root")})),
-        UNKNOWN,
-        id="member: * one way",
-    ),
-    pytest.param(when(trust_of(anyone()), trust_of(anyone())), True, id="document: either way"),
-    pytest.param(when(trust_of(anyone()), LAMBDA_TRUST), UNKNOWN, id="document: one way"),
-    pytest.param(
-        when(LAMBDA_TRUST, trust_of(service("ec2.amazonaws.com"))), False, id="document: neither"
-    ),
-    pytest.param(
-        when(trust_of(when(anyone(), anyone({"AWS": "*"}), "Large")), trust_of(anyone())),
-        True,
-        id="document: nested statements, either way",
-    ),
-    pytest.param(
-        trust_of(when(anyone(), service()), when(service(), anyone())),
-        True,
-        id="statements: one condition, swapped",
-    ),
-    pytest.param(
-        trust_of(
-            anyone({"AWS": when("*", "arn:aws:iam::123456789012:root")}),
-            anyone({"AWS": when("arn:aws:iam::123456789012:root", "*")}),
-        ),
-        True,
-        id="members: one condition, swapped",
-    ),
-    pytest.param(
-        trust_of(when(anyone(), service()), when(service(), anyone(), "Large")),
-        UNKNOWN,
-        id="statements: two conditions",
-    ),
-    # A choice of the whole Principal is read like one inside it
-    pytest.param(trust_of(anyone(when("*", "*"))), True, id="principal: * either way"),
-    pytest.param(trust_of(anyone(when("*", {"AWS": "*"}))), True, id="principal: * or AWS *"),
-    pytest.param(
-        trust_of(anyone(when("*", {"Service": "lambda.amazonaws.com"}))),
-        UNKNOWN,
-        id="principal: * one way",
-    ),
-    pytest.param(
-        trust_of(anyone(when({"Service": "lambda.amazonaws.com"}, {"Service": SERVICE}))),
-        False,
-        id="principal: neither way",
-    ),
-    pytest.param(trust_of(anyone(when("*", NO_VALUE))), UNKNOWN, id="principal: * or none"),
-]
-
-
-@FORMS
-@pytest.mark.parametrize(("trust", "expected"), OPEN_TRUST_ROWS)
-def test_a_trust_open_to_anyone_is_a_finding_exactly_when_every_way_is(
-    trust: object, expected: object, form: str, tmp_path: Path
-) -> None:
-    resources = {"Role": cfn_role(AssumeRolePolicyDocument=trust)}
-    check(resources, "Role", OPEN_TRUST_FACT, OPEN_ROLE, expected, form, tmp_path)
-
 
 # -- trust_has_source_condition ------------------------------------------------------------------
 

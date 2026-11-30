@@ -71,7 +71,7 @@ from threatcode.models.threat import Severity
 _ID_RE = re.compile(r"[a-z][a-z_]*(?:\.[a-z][a-z_]*)+")
 _ASI_RE = re.compile(r"ASI(0[1-9]|10)")
 _AC = "bedrock-agentcore"
-PASS_ROLE = "iam:PassRole"
+PASS_ROLE = "iam:PassRole"  # noqa: S105 - an IAM action, not a credential
 
 
 def _ac(*names: str) -> tuple[str, ...]:
@@ -1256,7 +1256,7 @@ _PASS_ROLE_FACTS = (
     "iam.escalation-actions",
 )
 _PASS_ROLE_CAVEAT = (
-    "The action set is the one the BeyondTrust write-up found necessary. AWS's service "
+    "The action set is the one the BeyondTrust write-up found necessary. AWS's service "  # noqa: S105
     "reference agrees on iam:PassRole and the create action and lists fewer of the others, "
     "so a role may succeed with less than the catalog asks for. The condition key "
     "iam:PassedToService is not evaluated."
@@ -1269,7 +1269,7 @@ _CREATE_CAVEAT = (
 )
 
 
-PASS_ROLE_CREATE = "iam.pass_role_create"
+PASS_ROLE_CREATE = "iam.pass_role_create"  # noqa: S105 - a capability id
 """The family of the capabilities that create a resource with a role the caller may pass."""
 
 
@@ -1911,7 +1911,7 @@ def _has_resource_type(name: str) -> bool:
     return snapshots.iam_resource_type(service, short) is not None
 
 
-def _requirement_problems(item: Capability, requirement: Requirement) -> list[str]:
+def _requirement_problems(item: Capability, requirement: Requirement) -> list[str]:  # noqa: C901 - one check per field of a requirement
     problems: list[str] = []
     where = f"{item.id}: {' or '.join(requirement.any_of)}"
     if not requirement.any_of:
@@ -2012,7 +2012,7 @@ def _target_problems(item: Capability, target: Target) -> list[str]:
     return problems
 
 
-def _gate_problems() -> list[str]:
+def _gate_problems() -> list[str]:  # noqa: C901 - one check per gate of the catalog
     problems: list[str] = []
     for gate in Gate:
         info = GATES.get(gate)
@@ -2145,7 +2145,7 @@ def _marks(found: facts.Fact, entry: FurtherAction) -> bool:
     )
 
 
-def further_action_problems() -> list[str]:
+def further_action_problems() -> list[str]:  # noqa: C901 - one check per field of a further action
     """Problems with ``FURTHER_ACTIONS`` against the vendored service reference.
 
     Every further action the reference lists for the operation of a counted action is
@@ -2233,7 +2233,7 @@ def further_action_problems() -> list[str]:
     return problems
 
 
-def check_catalog() -> list[str]:
+def check_catalog() -> list[str]:  # noqa: C901 - one check per table of the catalog
     """Problems with the catalog; an empty list means it agrees with the vendored data.
 
     For every capability: its id, its family and its mappings are well formed; an

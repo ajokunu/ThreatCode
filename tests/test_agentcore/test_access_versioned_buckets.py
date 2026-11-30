@@ -240,9 +240,9 @@ def plan(where: str | None, *actions: str) -> dict[str, Any]:
 def archive_write(engine: HybridEngine, data: dict[str, Any]) -> Threat | None:
     for threat in scan_plan(engine, data).threats:
         if (
-            threat.path is not None
-            and threat.path.entry == ANALYST
-            and threat.path.target == ARCHIVE
+            threat.agent_path is not None
+            and threat.agent_path.entry == ANALYST
+            and threat.agent_path.target == ARCHIVE
             and threat.metadata.get("capability") == "data.write"
         ):
             return threat

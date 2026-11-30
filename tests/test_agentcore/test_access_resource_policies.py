@@ -29,6 +29,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_access_unread import (
     PLAN,
     TEMPLATE,
@@ -40,12 +41,17 @@ from tests.test_agentcore.test_access_unread import (
 )
 from tests.test_agentcore.test_normalize_support import FIXTURES
 from threatcode.agentcore import access_adapters, capabilities
-from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
+from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableKind, NotEvaluableReason, ThreatReport
-from threatcode.models.threat import AssumptionKind, AttackPath, ReachCertainty
+from threatcode.models.threat import AgentPath, AssumptionKind, ReachCertainty
 from threatcode.parsers import detect_and_parse
+from threatcode.pipeline import EXIT_USAGE
+
+# 1.0.0 exits 2 for an input error; step 10 makes a scan the analysis left incomplete
+# exit with it
+EXIT_INCOMPLETE_SCAN = EXIT_USAGE
 
 FIXTURE = "resource_policy_deny"
 YAML = "template.yml"
@@ -91,15 +97,15 @@ def as_it_stands(engine: HybridEngine) -> ThreatReport:
     return scan(engine, load(FIXTURE, TEMPLATE), TEMPLATE)
 
 
-def paths(report: ThreatReport) -> dict[tuple[str, str], AttackPath]:
+def paths(report: ThreatReport) -> dict[tuple[str, str], AgentPath]:
     return {
-        (threat.path.entry, threat.path.target): threat.path
+        (threat.agent_path.entry, threat.agent_path.target): threat.agent_path
         for threat in report.threats
-        if threat.path is not None
+        if threat.agent_path is not None
     }
 
 
-def rests_on(path: AttackPath) -> set[tuple[AssumptionKind, str]]:
+def rests_on(path: AgentPath) -> set[tuple[AssumptionKind, str]]:
     return {(entry.kind, entry.subject) for hop in path.hops for entry in hop.assumptions}
 
 
@@ -179,9 +185,9 @@ class TestARepositoryPolicyThatCannotBeRead:
         _, label = FORMS[form]
 
         pulls = [
-            threat["path"]
+            threat["agent_path"]
             for threat in report["threats"]
-            if threat.get("path") and threat["path"]["capability"] == "image.pull"
+            if threat.get("agent_path") and threat["agent_path"]["capability"] == "image.pull"
         ]
         assert len(pulls) == 2
         for path in pulls:
@@ -217,7 +223,7 @@ def test_a_secret_policy_that_cannot_be_read_leaves_the_path_and_lists_the_role(
 # -- What a Deny is about ----------------------------------------------------------------------
 
 
-def _policy_reasons(path: AttackPath) -> set[tuple[AssumptionKind, str]]:
+def _policy_reasons(path: AgentPath) -> set[tuple[AssumptionKind, str]]:
     """What a path rests on beyond the further actions, which a Deny of them reaches too.
 
     A Deny that may apply to every action of the bucket may take the further actions
@@ -252,7 +258,7 @@ def _deny(**statement: Any) -> dict[str, Any]:
     }
 
 
-def _archive(engine: HybridEngine, document: dict[str, Any]) -> dict[tuple[str, str], AttackPath]:
+def _archive(engine: HybridEngine, document: dict[str, Any]) -> dict[tuple[str, str], AgentPath]:
     edit = prop(ARCHIVE_POLICY, "PolicyDocument", value=document)
     return paths(scan(engine, changed(FIXTURE, TEMPLATE, _with_further, edit), TEMPLATE))
 
@@ -344,7 +350,7 @@ def _policy(*statements: dict[str, Any]) -> dict[str, Any]:
 WITHOUT_TLS = "applies only to requests that are not sent over TLS, which the caller avoids"
 
 
-def _set_aside(path: AttackPath) -> list[tuple[str, int, str]]:
+def _set_aside(path: AgentPath) -> list[tuple[str, int, str]]:
     return [
         (entry.policy, entry.statement_index, entry.text)
         for hop in path.hops
@@ -503,8 +509,8 @@ class TestADenyThatAppliesOnlyWithoutTls:
         hops = [
             hop
             for threat in report["threats"]
-            if threat.get("path") and threat["path"]["target"] == ARCHIVE
-            for hop in threat["path"]["hops"]
+            if threat.get("agent_path") and threat["agent_path"]["target"] == ARCHIVE
+            for hop in threat["agent_path"]["hops"]
         ]
         assert len(hops) == 2
         for hop in hops:
@@ -609,10 +615,10 @@ class TestAPolicyOnTheTargetInAPlan:
 
     def test_one_the_provider_computes_is_no_policy_of_the_input(self) -> None:
         graph = InfraGraph.from_parsed(detect_and_parse(FIXTURES / FIXTURE / PLAN))
-        secret = graph.nodes[SECRET]
+        secret = only_scope(graph).nodes[SECRET]
         assert secret.attribute(("policy",)) is not None  # unknown until apply
 
-        attached = access_adapters.resource_policies(graph)
+        attached = access_adapters.resource_policies(only_scope(graph))
 
         labels = {policy.label for policy in attached.of(secret.id)}
         assert labels == {"aws_secretsmanager_secret_policy.payroll#policy"}
@@ -712,7 +718,7 @@ def test_every_kind_of_target_in_the_fixture_carries_the_policy_the_input_attach
     """The reading of the graph, in each form: what each policy is attached to."""
     for file in (TEMPLATE, YAML, PLAN):
         graph = InfraGraph.from_parsed(detect_and_parse(FIXTURES / FIXTURE / file))
-        attached = access_adapters.resource_policies(graph)
+        attached = access_adapters.resource_policies(only_scope(graph))
         held = {
             address: sorted(policy.label.split("#")[0] for policy in found)
             for address, found in attached.by_target.items()

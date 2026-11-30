@@ -6,7 +6,7 @@ roles it gains through ``ASSUME`` hops, and decides for everything it reaches wh
 it is a finding or inventory.
 
 The walk of one entry settles each role once, by the best path that leads to it
-(``AttackPath.order_key``: the surest, then the shortest). Extending a path never
+(``AgentPath.order_key``: the surest, then the shortest). Extending a path never
 makes it surer or shorter, so the roles can be taken in the order of their best paths
 from a queue, and what is settled stays settled.
 
@@ -87,10 +87,10 @@ from threatcode.agentcore.access import (
 from threatcode.agentcore.access_adapters import NodeArns
 from threatcode.agentcore.access_iam import Questions
 from threatcode.agentcore.access_reach import Held, RoleReaches, UnreadKind
+from threatcode.agentcore.access_scope import AccessScope
 from threatcode.iam import assembly as iam_assembly
 from threatcode.iam.policy import OpaquePolicy, PolicyValue
 from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy, UnresolvedRole
-from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import (
     AgentBlastRadius,
     AggregatedReach,
@@ -102,13 +102,13 @@ from threatcode.models.report import (
     Reach,
 )
 from threatcode.models.threat import (
+    AgentHop,
+    AgentPath,
     AssumptionKind,
-    AttackPath,
     HopKind,
     OpenAccess,
     PathAssumption,
     PathClass,
-    PathHop,
     ReachCertainty,
     path_rule_id,
     path_threat_id,
@@ -119,7 +119,7 @@ __all__ = ["merge_gaps", "run"]
 
 _DETAIL_LENGTH: Final = 200
 
-# What orders candidate paths: the fields of AttackPath.order_key
+# What orders candidate paths: the fields of AgentPath.order_key
 _OrderKey = tuple[int, int, str, str, str, tuple[str, ...]]
 # What orders the states of one entry: the same without the entry, and the role
 _StateKey = tuple[int, int, str, str, tuple[str, ...], str]
@@ -136,7 +136,7 @@ class _State:
 
     role: RoleModel
     source: str
-    prefix: tuple[PathHop, ...] = ()
+    prefix: tuple[AgentHop, ...] = ()
     certainty: ReachCertainty = ReachCertainty.DEFINITE
     assumptions: tuple[PathAssumption, ...] = ()
     # The hops of ``prefix`` as the role-level finding names them: each with what it uses
@@ -359,7 +359,7 @@ class _EntryResult:
     """
 
     radius: AgentBlastRadius
-    paths: list[AttackPath] = field(default_factory=list)
+    paths: list[AgentPath] = field(default_factory=list)
     roles: list[str] = field(default_factory=list)
     # The roles the entry acts with only through hops: the hops, in order
     gained: dict[str, tuple[ThroughHop, ...]] = field(default_factory=dict)
@@ -432,7 +432,7 @@ class _Walker:
 
     def __init__(
         self,
-        graph: InfraGraph,
+        graph: AccessScope,
         roles: RoleAssembly,
         entries: Sequence[EntryPoint],
         reaches: RoleReaches,
@@ -552,7 +552,7 @@ class _Walker:
         stated = parts.get(f"{_TRUST} {role.trust.label}")
         return stated if stated is not None else _own_part(role, _TRUST, role.trust)
 
-    def _forwarded(self, entry: EntryPoint) -> list[AttackPath]:
+    def _forwarded(self, entry: EntryPoint) -> list[AgentPath]:
         """The paths an open gateway gives whoever calls it: one to each of its targets.
 
         The hop needs no grant, so it cites none: it rests on the gateway taking
@@ -574,7 +574,7 @@ class _Walker:
                 "to its targets, and no credentials are needed."
             ),
         )
-        paths: list[AttackPath] = []
+        paths: list[AgentPath] = []
         gateway = self._graph.get_node(entry.address)
         engine = self._reaches.engine_assumption(entry.address) if gateway is not None else None
         for forwarded in adapters.open_gateway_targets(self._graph, entry.address):
@@ -589,7 +589,7 @@ class _Walker:
             if there is not None:
                 assumptions.append(there)
             certainty = ReachCertainty.CONDITIONAL if assumptions else ReachCertainty.DEFINITE
-            hop = PathHop(
+            hop = AgentHop(
                 source=entry.address,
                 destination=forwarded.address,
                 kind=capability.hop,
@@ -599,7 +599,7 @@ class _Walker:
                 assumptions=tuple(dict.fromkeys(assumptions)),
                 open_access=opened,
             )
-            paths.append(AttackPath(entry.address, forwarded.address, capability.id, (hop,)))
+            paths.append(AgentPath(entry.address, forwarded.address, capability.id, (hop,)))
         return paths
 
     def _maybe_forwarded(self, entry: EntryPoint) -> list[str]:
@@ -637,7 +637,7 @@ class _Walker:
             )
         try:
             return self._walk(entry)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - a failure is a gap of its entry
             # A defect must be a gap that every report shows, not an entry without findings
             detail = f"{type(error).__name__}: {error}"
             if len(detail) > _DETAIL_LENGTH:
@@ -650,7 +650,7 @@ class _Walker:
         radius = AgentBlastRadius(entry.address, entry.kind, truncated=True, not_evaluable=(gap,))
         return _EntryResult(radius, gaps=[gap])
 
-    def _hop(self, entry: EntryPoint, candidate: _Candidate, *, last: bool = True) -> PathHop:
+    def _hop(self, entry: EntryPoint, candidate: _Candidate, *, last: bool = True) -> AgentHop:
         """The hop of a candidate, with everything its certainty rests on.
 
         ``last`` for the hop a path ends with, which whose the target is bounds
@@ -665,7 +665,7 @@ class _Walker:
             assumptions.extend(held.assumptions)
             if last and candidate.doubt is not None:
                 assumptions.append(candidate.doubt)
-        return PathHop(
+        return AgentHop(
             source=state.source,
             destination=held.target.address,
             kind=held.capability.hop,
@@ -676,7 +676,7 @@ class _Walker:
             set_aside=held.set_aside,
         )
 
-    def _walk(self, entry: EntryPoint) -> _EntryResult:
+    def _walk(self, entry: EntryPoint) -> _EntryResult:  # noqa: C901 - the walk of the hops, one branch per kind of hop and gap
         own = ownership(entry, self._graph, self._names)
         # Why each own target the walk meets is the entry's own, by target address
         own_named_by: dict[str, tuple[OwnNamedBy, ...]] = {}
@@ -882,11 +882,11 @@ class _Walker:
         # the ones that rest on nothing but its being open. Each with the row of the
         # blast radius it is listed in: capability, target and role.
         # The last entry of each is how severe the capability is, for the cap below
-        found: list[tuple[_OrderKey, AttackPath, tuple[str, str, str], int]] = []
+        found: list[tuple[_OrderKey, AgentPath, tuple[str, str, str], int]] = []
         for candidate in findings:
             held = candidate.held
             hops = (*candidate.state.prefix, self._hop(entry, candidate))
-            path = AttackPath(entry.address, held.target.address, held.capability.id, hops)
+            path = AgentPath(entry.address, held.target.address, held.capability.id, hops)
             found.append((candidate.key, path, candidate.row, held.capability.severity.rank))
         opened = self._forwarded(entry)
         for path in opened:
@@ -911,7 +911,7 @@ class _Walker:
         first = sorted(index for _, index in sorted(weighed)[:MAX_PATH_THREATS_PER_ENTRY])
         kept = [found[index] for index in first]
 
-        paths: list[AttackPath] = []
+        paths: list[AgentPath] = []
         threat_ids: dict[tuple[str, str, str], str] = {}
         for _, path, listed_as, _ in kept:
             paths.append(path)
@@ -1037,7 +1037,7 @@ class _Walker:
         )
 
 
-def _written_out(graph: InfraGraph, arns: NodeArns) -> dict[str, PolicyValue]:
+def _written_out(graph: AccessScope, arns: NodeArns) -> dict[str, PolicyValue]:
     """The ARN of every node, written out, for telling which nodes are one resource.
 
     Nodes for which the input states one and the same ARN are one resource under
@@ -1049,13 +1049,13 @@ def _written_out(graph: InfraGraph, arns: NodeArns) -> dict[str, PolicyValue]:
     for address, node in graph.nodes.items():
         try:
             found[address] = arns.spelled(node)
-        except Exception:
+        except Exception:  # noqa: BLE001, S112 - a node that cannot be read is not listed
             continue
     return found
 
 
 def run(
-    graph: InfraGraph,
+    graph: AccessScope,
     roles: RoleAssembly,
     catalog: CapabilityCatalog,
     arns: NodeArns | None = None,
@@ -1082,7 +1082,7 @@ def run(
     reaches = RoleReaches(graph, roles, catalog, source, questions, policies)
     walker = _Walker(graph, roles, entries, reaches, catalog.get(OPEN_GATEWAY_CAPABILITY))
 
-    paths: list[AttackPath] = []
+    paths: list[AgentPath] = []
     radii: list[AgentBlastRadius] = []
     gaps: list[NotEvaluable] = []
     unread: dict[_Part, list[str]] = {}

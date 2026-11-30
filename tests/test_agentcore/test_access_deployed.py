@@ -33,6 +33,7 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_agentcore.test_normalize_deployed import derive_deployed_plan
 from threatcode.agentcore import access_adapters
 from threatcode.agentcore.normalize import TC_KEY
@@ -67,17 +68,17 @@ def engine() -> HybridEngine:
 
 
 def scan_plan(engine: HybridEngine, plan: dict[str, Any]) -> ThreatReport:
-    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+    graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
     return engine.analyze(graph, input_file="plan.json")
 
 
 def scan_template(engine: HybridEngine, template: dict[str, Any]) -> ThreatReport:
-    graph = InfraGraph.from_parsed(CloudFormationParser().parse(template))
+    graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(template))
     return engine.analyze(graph, input_file="template.json")
 
 
 def path_threats(report: ThreatReport) -> list[Threat]:
-    return [threat for threat in report.threats if threat.path is not None]
+    return [threat for threat in report.threats if threat.agent_path is not None]
 
 
 def rows(report: ThreatReport, names: dict[str, str] | None = None) -> set[Row]:
@@ -103,9 +104,9 @@ def findings(report: ThreatReport, names: dict[str, str] | None = None) -> set[t
     found: set[tuple[str, ...]] = set()
     for threat in report.threats:
         resource = known.get(threat.resource_address, threat.resource_address)
-        if threat.path is not None:
-            target = known.get(threat.path.target, threat.path.target)
-            found.add((threat.rule_id, resource, target, threat.path.certainty.value))
+        if threat.agent_path is not None:
+            target = known.get(threat.agent_path.target, threat.agent_path.target)
+            found.add((threat.rule_id, resource, target, threat.agent_path.certainty.value))
         elif threat.rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX):
             found.add((threat.rule_id, resource, "", str(threat.metadata["certainty"])))
     return found
@@ -175,7 +176,7 @@ def _gateway_report() -> ThreatReport:
 
 def _recorded(threat: Threat) -> dict[str, Any]:
     """A path finding as an ``expected.json`` holds it."""
-    path = threat.path
+    path = threat.agent_path
     assert path is not None
     return {
         "rule_id": threat.rule_id,
@@ -224,8 +225,8 @@ class TestTheDeployedGateway:
     def test_the_target_names_its_gateway_by_text_and_the_fact_says_which(self) -> None:
         graph = support.graph("deployed_gateway", PLAN.name)
 
-        assert graph.nodes[TARGET].properties[TC_KEY]["gateway"] == GATEWAY
-        assert graph.nodes[TARGET].attribute("gateway_identifier").text == (  # type: ignore[union-attr]
+        assert only_scope(graph).nodes[TARGET].properties[TC_KEY]["gateway"] == GATEWAY
+        assert only_scope(graph).nodes[TARGET].attribute("gateway_identifier").text == (  # type: ignore[union-attr]
             "tools-gateway-0a1b2c3d4e"
         )
 
@@ -242,7 +243,7 @@ class TestTheDeployedGateway:
 
         found = set()
         for threat in path_threats(_gateway_report()):
-            path = threat.path
+            path = threat.agent_path
             assert path is not None
             hops = tuple(
                 (names[hop.source], names[hop.destination], hop.kind.value, hop.capability)
@@ -257,8 +258,8 @@ class TestTheDeployedGateway:
 
     def test_the_path_rests_on_the_open_gateway_and_on_nothing_else(self) -> None:
         (threat,) = path_threats(_gateway_report())
-        assert threat.path is not None
-        (hop,) = threat.path.hops
+        assert threat.agent_path is not None
+        (hop,) = threat.agent_path.hops
 
         assert threat.rule_id == f"{PATH_RULE_PREFIX}GATEWAY_INVOKE"
         assert hop.certainty is ReachCertainty.DEFINITE
@@ -276,7 +277,7 @@ class TestTheDeployedGateway:
             return sorted(
                 (threat.rule_id, threat.resource_address)
                 for threat in report.threats
-                if threat.path is None
+                if threat.agent_path is None
             )
 
         assert others(deployed) == others(created)
@@ -306,7 +307,7 @@ class TestTheDeployedGateway:
         assert exit_.value.code == 1
         assert "1 agent, 1 attack path (1 definite), 0 roles not evaluable" in captured.err
         report = json.loads(captured.out)
-        assert [t["rule_id"] for t in report["threats"] if t.get("path")] == [
+        assert [t["rule_id"] for t in report["threats"] if t.get("agent_path")] == [
             f"{PATH_RULE_PREFIX}GATEWAY_INVOKE"
         ]
 
@@ -319,8 +320,8 @@ class TestTheGatewayATargetNames:
 
     @staticmethod
     def _forwarded(plan: dict[str, Any]) -> tuple[access_adapters.ForwardedTo, ...]:
-        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
-        return access_adapters.open_gateway_targets(graph, GATEWAY)
+        graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
+        return access_adapters.open_gateway_targets(only_scope(graph), GATEWAY)
 
     @staticmethod
     def _with_identifier(text: str) -> dict[str, Any]:
@@ -350,46 +351,48 @@ class TestTheGatewayATargetNames:
     def test_the_text_decides_and_not_the_fact_alone(self) -> None:
         """A fact that names the gateway beside text the gateway does not state: no target."""
         graph = InfraGraph.from_parsed(
-            TerraformPlanParser().parse(self._with_identifier("other-gateway-9z8y7x6w5v"))
+            TerraformPlanParser(resolve=True).parse(
+                self._with_identifier("other-gateway-9z8y7x6w5v")
+            )
         )
-        graph.nodes[TARGET].properties[TC_KEY]["gateway"] = GATEWAY
+        only_scope(graph).nodes[TARGET].properties[TC_KEY]["gateway"] = GATEWAY
 
-        assert access_adapters.open_gateway_targets(graph, GATEWAY) == ()
+        assert access_adapters.open_gateway_targets(only_scope(graph), GATEWAY) == ()
 
     def test_a_reference_to_another_gateway_than_the_fact_names_is_no_target(self) -> None:
         """Two readers of one property: where they disagree, nothing is said."""
         template = support.loaded(SOURCE, "template.yml")
         gateway = template["Resources"]["ToolsGateway"]
         template["Resources"]["SecondGateway"] = copy.deepcopy(gateway)
-        graph = InfraGraph.from_parsed(CloudFormationParser().parse(template))
-        target = graph.nodes["PartnerToolsTarget"]
+        graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(template))
+        target = only_scope(graph).nodes["PartnerToolsTarget"]
         assert target.properties[TC_KEY]["gateway"] == "ToolsGateway"
-        assert access_adapters.open_gateway_targets(graph, "ToolsGateway") == (
+        assert access_adapters.open_gateway_targets(only_scope(graph), "ToolsGateway") == (
             access_adapters.ForwardedTo("PartnerToolsTarget"),
         )
 
         target.properties[TC_KEY]["gateway"] = "SecondGateway"
 
-        assert access_adapters.open_gateway_targets(graph, "SecondGateway") == ()
-        assert access_adapters.open_gateway_targets(graph, "ToolsGateway") == ()
-        assert access_adapters.open_gateway_targets(graph, "NoSuchGateway") == ()
+        assert access_adapters.open_gateway_targets(only_scope(graph), "SecondGateway") == ()
+        assert access_adapters.open_gateway_targets(only_scope(graph), "ToolsGateway") == ()
+        assert access_adapters.open_gateway_targets(only_scope(graph), "NoSuchGateway") == ()
 
     def test_what_a_node_states_for_its_identity(self) -> None:
         graph = support.graph("deployed_gateway", PLAN.name)
 
         # The ARN and the id AWS made. The name somebody chose for a gateway is no
         # identifier of it: the identity table lists none
-        assert access_adapters.stated_identity(graph.nodes[GATEWAY]) == {
+        assert access_adapters.stated_identity(only_scope(graph).nodes[GATEWAY]) == {
             f"{AGENTCORE}gateway/tools-gateway-0a1b2c3d4e",
             "tools-gateway-0a1b2c3d4e",
         }
         # A gateway the change creates states nothing AWS computes
         created = support.graph(SOURCE, "plan.json")
-        assert access_adapters.stated_identity(created.nodes[GATEWAY]) == frozenset()
+        assert access_adapters.stated_identity(only_scope(created).nodes[GATEWAY]) == frozenset()
         # A role is named by the name the input gives it, deployed or not
-        assert access_adapters.stated_identity(created.nodes["aws_iam_role.gateway"]) == {
-            "tools-gateway"
-        }
+        assert access_adapters.stated_identity(
+            only_scope(created).nodes["aws_iam_role.gateway"]
+        ) == {"tools-gateway"}
 
 
 # -- One stack, as a template and as a plan over it: the same rows ------------------------------
@@ -531,7 +534,9 @@ class TestOneStackAsATemplateAndAsAPlanOverIt:
         counts = []
         for form in ("plan.json", "template.yml"):
             graph = support.graph(STACK, form)
-            analysis = access.analyze(graph, graph.roles, access_adapters.default_catalog())
+            analysis = access.analyze(
+                only_scope(graph), only_scope(graph).roles, access_adapters.default_catalog()
+            )
             counts.append(analysis.operations)
 
         assert counts[0] <= counts[1]
@@ -698,12 +703,14 @@ class TestAPolicyUnderItsEngine:
     """
 
     def test_the_plan_states_both_arns_and_the_policy_names_its_engine(self) -> None:
-        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(stack()))
+        graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(stack()))
 
-        assert graph.nodes[RULE].properties[TC_KEY]["policy_engine"] == GUARD
+        assert only_scope(graph).nodes[RULE].properties[TC_KEY]["policy_engine"] == GUARD
         arns = access_adapters.RoleArns()
-        assert str(arns.arn(graph.nodes[RULE])) == f"{ENGINE_ARN}/policy/rule-0123456789"
-        assert str(arns.arn(graph.nodes[GUARD])) == ENGINE_ARN
+        assert (
+            str(arns.arn(only_scope(graph).nodes[RULE])) == f"{ENGINE_ARN}/policy/rule-0123456789"
+        )
+        assert str(arns.arn(only_scope(graph).nodes[GUARD])) == ENGINE_ARN
 
     def test_a_grant_on_what_lies_under_the_engine_reaches_its_policy(
         self, engine: HybridEngine
@@ -791,13 +798,19 @@ class TestAPolicyAddedToADeployedEngine:
     """
 
     def test_its_arn_is_the_stated_arn_of_the_engine_and_its_own_id(self) -> None:
-        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(stack_that_adds_a_rule()))
+        graph = InfraGraph.from_parsed(
+            TerraformPlanParser(resolve=True).parse(stack_that_adds_a_rule())
+        )
 
-        assert graph.nodes[RULE].properties[TC_KEY]["policy_engine"] == GUARD
-        written = access_adapters.RoleArns(graph.nodes).spelled(graph.nodes[RULE])
+        assert only_scope(graph).nodes[RULE].properties[TC_KEY]["policy_engine"] == GUARD
+        written = access_adapters.RoleArns(only_scope(graph).nodes).spelled(
+            only_scope(graph).nodes[RULE]
+        )
         assert str(written) == f"{ENGINE_ARN}/policy/<node:{RULE}#id>"
         # Without the nodes nothing says what the engine's ARN is: a reference stands for its id
-        assert f"<node:{GUARD}#id>" in str(access_adapters.RoleArns().spelled(graph.nodes[RULE]))
+        assert f"<node:{GUARD}#id>" in str(
+            access_adapters.RoleArns().spelled(only_scope(graph).nodes[RULE])
+        )
 
     @pytest.mark.parametrize("under", ["/policy/*", "/*", "*"])
     def test_a_grant_on_what_lies_under_the_engine_reaches_it_as_it_reaches_one_that_exists(
@@ -917,7 +930,7 @@ class TestASecretThatExistsNamedByItsName:
 
     def test_how_the_arn_of_a_secret_that_exists_is_written_out(self) -> None:
         graph = support.graph(STACK, "plan.json")
-        node = graph.nodes[SECRET]
+        node = only_scope(graph).nodes[SECRET]
         arns = access_adapters.RoleArns()
 
         assert str(arns.arn(node)) == f"{SECRET_STEM}-Q2v8Lm"
@@ -938,8 +951,10 @@ class TestASecretThatExistsNamedByItsName:
     )
     def test_nothing_is_cut_from_an_arn_of_another_shape(self, name: str, arn: str) -> None:
         plan = plan_over({SECRET: deployed({"name": name, "arn": arn, "id": arn})})
-        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+        graph = InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
         arns = access_adapters.RoleArns()
 
-        assert str(arns.spelled(graph.nodes[SECRET])) == arn
-        assert not [b for b in arns.bindings([graph.nodes[SECRET]]) if "suffix" in b.ref]
+        assert str(arns.spelled(only_scope(graph).nodes[SECRET])) == arn
+        assert not [
+            b for b in arns.bindings([only_scope(graph).nodes[SECRET]]) if "suffix" in b.ref
+        ]

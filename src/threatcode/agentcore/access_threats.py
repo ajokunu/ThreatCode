@@ -4,7 +4,7 @@
 says what each class of finding carries. This module holds the wording. The title of a
 threat is the same for every finding of one rule id, so that a format that groups by
 rule (SARIF) has one title per rule; the entry, the target and the hops are in the
-description and, for a path, in ``Threat.path``.
+description and, for a path, in ``Threat.agent_path``.
 
 ``render`` raises when a finding cannot be written, which is a defect. The engine
 writes the findings with ``render_each``: there a finding that cannot be written is
@@ -30,10 +30,9 @@ from threatcode.agentcore.access import (
     UnscopedGrant,
 )
 from threatcode.agentcore.access_paths import merge_gaps
+from threatcode.agentcore.access_scope import ScopeNode
 from threatcode.constants import VALID_STRIDE_CATEGORIES
 from threatcode.engine.mitre import tactics_for_techniques
-from threatcode.ir.graph import InfraGraph
-from threatcode.ir.nodes import InfraNode
 from threatcode.models.report import (
     EntryKind,
     NotEvaluable,
@@ -43,8 +42,8 @@ from threatcode.models.report import (
 from threatcode.models.threat import (
     NO_TARGET,
     ROLE_NOT_EVALUABLE_RULE_ID,
+    AgentPath,
     AssumptionKind,
-    AttackPath,
     GrantEvidence,
     HopKind,
     PathAssumption,
@@ -60,6 +59,9 @@ from threatcode.models.threat import (
 )
 
 __all__ = ["failure", "render", "render_each"]
+
+# The metadata key 1.0.0's fingerprint reads in place of the resource address
+_FINGERPRINT_HINT: Final = "fingerprint_hint"
 
 _DETAIL_LENGTH: Final = 200
 
@@ -124,9 +126,10 @@ def _summary(metadata: Mapping[str, Any]) -> str:
     return f" {summary.strip()}" if isinstance(summary, str) and summary.strip() else ""
 
 
-def _resource_type(nodes: Mapping[str, InfraNode], address: str) -> str:
+def _resource_type(nodes: Mapping[str, ScopeNode], address: str) -> str:
+    """The type a finding on ``address`` names: the graph's type of the resource."""
     node = nodes.get(address)
-    return node.resource_type if node is not None else ""
+    return node.report_type if node is not None else ""
 
 
 def _cited(evidence: tuple[GrantEvidence, ...]) -> str:
@@ -159,10 +162,10 @@ def _conditions(assumptions: list[PathAssumption]) -> str:
 
 
 def _path_threat(
-    path: AttackPath,
+    path: AgentPath,
     capability: Capability | None,
     kinds: Mapping[str, EntryKind],
-    nodes: Mapping[str, InfraNode],
+    nodes: Mapping[str, ScopeNode],
 ) -> Threat:
     metadata = _catalog_metadata(capability)
     certainty = path.certainty
@@ -210,6 +213,9 @@ def _path_threat(
             METADATA_CLASS: PathClass.PATH.value,
             METADATA_CAPABILITY: path.capability,
             METADATA_CERTAINTY: certainty.value,
+            # Two paths of one entry with one capability to two targets share the rule id
+            # and the entry, so the fingerprint needs the target as well
+            _FINGERPRINT_HINT: f"{path.entry} -> {path.target}",
         }
     )
     return Threat(
@@ -218,7 +224,7 @@ def _path_threat(
         description=description,
         stride_category=_stride(metadata, path.hops[-1].kind),
         severity=path_severity(base, certainty),
-        source=ThreatSource.PATH,
+        source=ThreatSource.AGENT_PATH,
         resource_type=_resource_type(nodes, path.entry),
         resource_address=path.entry,
         mitigation=(
@@ -232,7 +238,8 @@ def _path_threat(
         metadata=metadata,
         mitre_techniques=techniques,
         mitre_tactics=tactics,
-        path=path,
+        target_address=path.target,
+        agent_path=path,
     )
 
 
@@ -259,7 +266,7 @@ def _who_acts(grant: UnscopedGrant) -> str:
 
 
 def _unscoped_threat(
-    grant: UnscopedGrant, capability: Capability | None, nodes: Mapping[str, InfraNode]
+    grant: UnscopedGrant, capability: Capability | None, nodes: Mapping[str, ScopeNode]
 ) -> Threat:
     metadata = _catalog_metadata(capability)
     base = capability.severity if capability is not None else _FALLBACK_SEVERITY
@@ -281,7 +288,7 @@ def _unscoped_threat(
         description=description,
         stride_category=_stride(metadata, None),
         severity=path_severity(base, grant.certainty),
-        source=ThreatSource.PATH,
+        source=ThreatSource.AGENT_PATH,
         resource_type=_resource_type(nodes, grant.role),
         resource_address=grant.role,
         mitigation=(
@@ -297,10 +304,12 @@ def _unscoped_threat(
 
 
 def _not_evaluable_threat(
-    address: str, gaps: list[NotEvaluable], nodes: Mapping[str, InfraNode]
+    address: str, gaps: list[NotEvaluable], nodes: Mapping[str, ScopeNode]
 ) -> Threat:
     resource_type = _resource_type(nodes, address)
-    whose = f"the role {address}" if resource_type == _ROLE_TYPE else f"the role of {address}"
+    node = nodes.get(address)
+    is_role = node is not None and node.resource_type == _ROLE_TYPE
+    whose = f"the role {address}" if is_role else f"the role of {address}"
     reasons = []
     for gap in gaps:
         reason = gap.reason.value.replace("_", " ")
@@ -315,7 +324,7 @@ def _not_evaluable_threat(
         ),
         stride_category="information_disclosure",
         severity=Severity.INFO,
-        source=ThreatSource.PATH,
+        source=ThreatSource.AGENT_PATH,
         resource_type=resource_type,
         resource_address=address,
         mitigation=(
@@ -332,9 +341,13 @@ def _not_evaluable_threat(
     )
 
 
-def render(analysis: AccessAnalysis, catalog: CapabilityCatalog, graph: InfraGraph) -> list[Threat]:
-    """The threats of an analysis: paths, then unscoped grants, then roles not evaluable."""
-    nodes = graph.nodes
+def render(
+    analysis: AccessAnalysis, catalog: CapabilityCatalog, nodes: Mapping[str, ScopeNode]
+) -> list[Threat]:
+    """The threats of an analysis: paths, then unscoped grants, then roles not evaluable.
+
+    ``nodes`` are the resources of the input by the address the analysis names them.
+    """
     kinds = {entry.address: entry.kind for entry in analysis.entries}
     found = [
         _path_threat(path, catalog.get(path.capability), kinds, nodes) for path in analysis.paths
@@ -374,7 +387,7 @@ def failure(address: str, what: str, error: BaseException) -> NotEvaluable:
 
 
 def render_each(
-    analysis: AccessAnalysis, catalog: CapabilityCatalog, graph: InfraGraph
+    analysis: AccessAnalysis, catalog: CapabilityCatalog, nodes: Mapping[str, ScopeNode]
 ) -> tuple[list[Threat], tuple[NotEvaluable, ...]]:
     """The threats of an analysis, each written by itself, and everything not evaluated.
 
@@ -390,12 +403,10 @@ def render_each(
     """
     found: list[Threat] = []
     gaps: list[NotEvaluable] = list(analysis.not_evaluable)
-    nodes: Mapping[str, InfraNode] = {}
     kinds: dict[str, EntryKind] = {}
     try:
-        nodes = graph.nodes
         kinds = {entry.address: entry.kind for entry in analysis.entries}
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - each entry is listed as not analyzed
         gaps.extend(
             failure(entry.address, "reading the graph for the findings", error)
             for entry in analysis.entries
@@ -403,20 +414,20 @@ def render_each(
     for path in analysis.paths:
         try:
             found.append(_path_threat(path, catalog.get(path.capability), kinds, nodes))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - a finding not written is a gap of its entry
             what = f"writing the finding for {path.capability} on {path.target}"
             gaps.append(failure(path.entry, what, error))
     for grant in analysis.unscoped:
         try:
             found.append(_unscoped_threat(grant, catalog.get(grant.capability), nodes))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - a finding not written is a gap of its role
             what = f"writing the finding for the unscoped grant of {grant.capability}"
             gaps.append(failure(grant.role, what, error))
     listed = merge_gaps(gaps)
     for address, about in _by_address(listed):
         try:
             found.append(_not_evaluable_threat(address, about, nodes))
-        except Exception:
+        except Exception:  # noqa: BLE001, S112 - the entry stays listed, which the scan reads
             # The entry is in the list of what was not evaluated, which decides whether
             # the scan is complete; the finding of severity info only repeats it
             continue

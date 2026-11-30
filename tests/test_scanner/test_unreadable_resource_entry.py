@@ -46,8 +46,9 @@ ENTRIES: dict[str, Any] = {
     "properties_text": {"Type": "AWS::IAM::Role", "Properties": "not a mapping"},
     "properties_number": {"Type": "AWS::IAM::Role", "Properties": 7},
     "properties_list": {"Type": "AWS::IAM::Role", "Properties": ["a"]},
-    # A type that is not text: a number, none at all, blank, and a Rain module
+    # A type that is not text: a number, a list, none at all, blank, and a Rain module
     "type_number": {"Type": 7, "Properties": {}},
+    "type_list": {"Type": ["a", "b"], "Properties": {}},
     "type_missing": {"Properties": {}},
     "type_blank": {"Type": "  ", "Properties": {}},
     "rain_module": {"Type": {"Fn::Rain::Module": "modules/queue.yaml"}, "Properties": {}},
@@ -87,21 +88,53 @@ def _rule_ids(report: dict[str, Any], address: str) -> list[str]:
 SHAPES = [(kind, fmt) for kind in ENTRIES for fmt in ("json", "yaml")]
 
 
+def _named_as_unreadable(report: dict[str, Any], address: str) -> None:
+    """The report lists ``address`` as a resource that cannot be read, never as missing.
+
+    A role of that type is also listed with its opaque policies, as any role whose
+    documents cannot be read.
+    """
+    listed = report.get("not_evaluable", [])
+    found = {(entry["address"], entry["kind"], entry["reason"]) for entry in listed}
+    assert (address, "resource", "properties_unreadable") in found, listed
+    assert not [entry for entry in listed if entry["reason"] == "role_not_in_input"], listed
+
+
 class TestThroughScan:
     @pytest.mark.parametrize(("kind", "fmt"), SHAPES)
-    @pytest.mark.parametrize("agent", [False, True], ids=["plain", "agentcore"])
     def test_the_entry_is_a_skipped_resource_and_the_exit_code_is_1_0_0s(
-        self, tmp_path: Path, kind: str, fmt: str, agent: bool
+        self, tmp_path: Path, kind: str, fmt: str
     ) -> None:
-        path = _write(tmp_path, kind, fmt, agent=agent)
+        path = _write(tmp_path, kind, fmt, agent=False)
         result, report = _scan(path)
-        # The public bucket is a high finding: exit 1, whether or not the unit is resolved
+        # The public bucket is a high finding: exit 1
         assert result.exit_code == 1, result.output
         codes = [gap["code"] for gap in report["coverage"]["gaps"]]
         assert "cfn.skipped_resource" in codes
         assert report["coverage"]["errors"] == []
+        assert "not_evaluable" not in report
         strict, _ = _scan(path, "--strict")
         assert strict.exit_code == 2
+
+    @pytest.mark.parametrize(("kind", "fmt"), SHAPES)
+    def test_an_agent_that_names_it_as_its_role_reads_it_as_unreadable(
+        self, tmp_path: Path, kind: str, fmt: str
+    ) -> None:
+        """The entry is in the input and cannot be read: it is no role the input lacks."""
+        result, report = _scan(_write(tmp_path, kind, fmt, agent=True))
+        codes = [gap["code"] for gap in report["coverage"]["gaps"]]
+        assert "cfn.skipped_resource" in codes
+        _named_as_unreadable(report, "Queue")
+        (radius,) = report["agent_blast_radius"]
+        assert radius["agent"] == "Runtime"
+
+    @pytest.mark.parametrize(("kind", "fmt"), SHAPES)
+    def test_a_scan_whose_agent_names_it_is_an_input_error(
+        self, tmp_path: Path, kind: str, fmt: str
+    ) -> None:
+        """What the agent can reach was not worked out: the scan is incomplete (exit 2)."""
+        result, _ = _scan(_write(tmp_path, kind, fmt, agent=True))
+        assert result.exit_code == 2, result.output
 
     @pytest.mark.parametrize(("kind", "fmt"), SHAPES)
     def test_the_valid_resources_are_scanned_as_without_the_agent(
@@ -200,13 +233,26 @@ def _write_tf(directory: Path, body: Any, *, agent: bool) -> Path:
 
 class TestATerraformBodyThatIsNotAnObject:
     @pytest.mark.parametrize("kind", sorted(TF_BODIES))
-    def test_the_scan_is_as_without_the_agent(self, tmp_path: Path, kind: str) -> None:
+    def test_the_other_resources_are_scanned_as_without_the_agent(
+        self, tmp_path: Path, kind: str
+    ) -> None:
         plain, plain_report = _scan(_write_tf(tmp_path / "plain", TF_BODIES[kind], agent=False))
-        agentcore, report = _scan(_write_tf(tmp_path / "agentcore", TF_BODIES[kind], agent=True))
-        assert agentcore.exit_code == plain.exit_code, agentcore.output
+        _, report = _scan(_write_tf(tmp_path / "agentcore", TF_BODIES[kind], agent=True))
+        assert plain.exit_code == 1, plain.output
         bucket = "aws_s3_bucket.logs"
         assert _rule_ids(report, bucket) == _rule_ids(plain_report, bucket)
-        assert report["coverage"]["errors"] == []
+
+    @pytest.mark.parametrize("kind", sorted(TF_BODIES))
+    def test_an_agent_that_names_it_as_its_role_reads_it_as_unreadable(
+        self, tmp_path: Path, kind: str
+    ) -> None:
+        _, report = _scan(_write_tf(tmp_path, TF_BODIES[kind], agent=True))
+        _named_as_unreadable(report, "aws_iam_role.queue")
+
+    @pytest.mark.parametrize("kind", sorted(TF_BODIES))
+    def test_a_scan_whose_agent_names_it_is_an_input_error(self, tmp_path: Path, kind: str) -> None:
+        result, _ = _scan(_write_tf(tmp_path, TF_BODIES[kind], agent=True))
+        assert result.exit_code == 2, result.output
 
     @pytest.mark.parametrize("kind", sorted(TF_BODIES))
     def test_the_resource_gets_a_stand_in(self, tmp_path: Path, kind: str) -> None:

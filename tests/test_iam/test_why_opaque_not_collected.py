@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_iam.test_roles_support import cfn_role
 from threatcode.agentcore import access_paths
 from threatcode.iam import assembly
@@ -43,9 +44,9 @@ def withheld(
 ) -> InfraGraph:
     """The graph of a template in which the value at ``path`` of a resource was not collected."""
     template = {"AWSTemplateFormatVersion": "2010-09-09", "Resources": resources}
-    parsed = CloudFormationParser().parse(template)
+    parsed = CloudFormationParser(resolve=True).parse(template)
     (found,) = [item for item in parsed.resources if item.address == address]
-    assert isinstance(found.resolved, ir.MapValue)
+    assert isinstance(found.resolution.resolved, ir.MapValue)
 
     def put(into: ir.Value, rest: tuple[str | int, ...]) -> ir.Value:
         if not rest:
@@ -58,8 +59,8 @@ def withheld(
         items = tuple(put(v, tail) if i == head else v for i, v in enumerate(into.items))
         return replace(into, items=items)
 
-    found.resolved = put(found.resolved, path)  # type: ignore[assignment]
-    return InfraGraph.from_parsed(parsed)
+    found.resolution.resolved = put(found.resolution.resolved, path)  # type: ignore[assignment]
+    return only_scope(InfraGraph.from_parsed(parsed))
 
 
 def role_of(graph: InfraGraph, address: str = "Role") -> RoleModel:
@@ -207,13 +208,15 @@ def test_the_record_built_for_a_policy_that_was_read_says_nothing_was_not_collec
     graph = withheld({"Role": cfn_role()}, "Role", ("AssumeRolePolicyDocument",), not_collected())
     role = role_of(graph)
     assert role.trust.not_collected == MISSING
-    other = InfraGraph.from_parsed(
-        CloudFormationParser().parse(
-            {
-                "Resources": {
-                    "Role": cfn_role(Policies=[{"PolicyName": "p", "PolicyDocument": ALLOW}])
+    other = only_scope(
+        InfraGraph.from_parsed(
+            CloudFormationParser(resolve=True).parse(
+                {
+                    "Resources": {
+                        "Role": cfn_role(Policies=[{"PolicyName": "p", "PolicyDocument": ALLOW}])
+                    }
                 }
-            }
+            )
         )
     )
     assert not role_of(other).trust.not_collected
