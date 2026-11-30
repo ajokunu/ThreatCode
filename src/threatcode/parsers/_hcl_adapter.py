@@ -100,6 +100,9 @@ class HclBlock:
     body: dict[str, Any]
     start_line: int | None = None
     end_line: int | None = None
+    # Written in Terraform's JSON syntax, where an object key is a template: text as it is
+    # written unless it holds an interpolation or a directive
+    json_syntax: bool = False
 
 
 @dataclass
@@ -906,13 +909,13 @@ def _json_syntax_document(data: dict[str, Any], text: str | None) -> HclDocument
             prefix = (kind,) if isinstance(content, dict) else (kind, str(position))
             if count == 0:
                 document.blocks.append(
-                    HclBlock(kind, (), _strip_meta(entry), line_for(*prefix), None)
+                    HclBlock(kind, (), _strip_meta(entry), line_for(*prefix), None, True)
                 )
             elif count == 1:
                 for label, body in entry.items():
                     for parsed in _bodies(body):
                         document.blocks.append(
-                            HclBlock(kind, (label,), parsed, line_for(*prefix, label), None)
+                            HclBlock(kind, (label,), parsed, line_for(*prefix, label), None, True)
                         )
             else:
                 for first, seconds in entry.items():
@@ -929,6 +932,7 @@ def _json_syntax_document(data: dict[str, Any], text: str | None) -> HclDocument
                                     parsed,
                                     line_for(*prefix, first, second),
                                     None,
+                                    True,
                                 )
                             )
     return document

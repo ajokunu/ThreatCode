@@ -31,15 +31,7 @@ tests/test_parsers/test_loading.py::TestRuleAndConfigFiles::test_discovered_conf
 
 # Step 7: none left
 
-# Step 8: none left. The ids below fail on a finding of step 8 that waits for the
-# orchestrator's decision: 1.0.0's matcher reads a condition key _tc.<fact> as a literal
-# top-level key of the input first, and normalize.without_facts drops only "_tc", so an
-# input can state a fact (and, in a .tf.json, any dotted attribute name makes every fact
-# of the resource unknown). Owner to be named by the orchestrator.
-tests/test_agentcore/test_agentcore_rules.py::TestPlantedFactsThroughAScan::test_a_template_states_no_fact_of_a_gateway
-tests/test_agentcore/test_agentcore_rules.py::TestPlantedFactsThroughAScan::test_a_template_without_agentcore_states_no_fact_of_a_role
-tests/test_agentcore/test_agentcore_rules.py::TestPlantedFactsThroughAScan::test_terraform_json_states_no_fact_of_a_gateway[tf-json]
-tests/test_agentcore/test_agentcore_rules.py::TestPlantedFactsThroughAScan::test_terraform_json_states_no_fact_of_a_gateway[plan]
+# Step 8: none left.
 
 # Step 9
 # Moved here by step 8: the role rules' cases and engine checks read the role pass, and one

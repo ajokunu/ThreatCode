@@ -13,10 +13,12 @@ that support it.
 
 The reserved key
     ``_tc`` is always computed and never read from the input. A property named
-    ``_tc`` that a template or a plan itself holds is not a fact: it is dropped,
+    ``_tc``, or with a name that starts with ``_tc.``, that a template or a plan
+    itself holds is not a fact (``normalize.is_reserved``): it is dropped,
     for every resource of every type, AgentCore or not, before any fact is
     written (``threatcode.agentcore.normalize.without_facts``), so an input
-    cannot state its own facts to raise or to silence a finding. Facts are
+    cannot state its own facts to raise or to silence a finding (1.0.0's
+    reference extraction is unchanged: an edge is not a fact). Facts are
     written in one place only, the top-level ``_tc`` mapping of a node's
     properties, by ``normalize.with_facts``, and the rules and the analysis read
     them nowhere else. ``FACTS`` are the facts of the typed model;

@@ -42,9 +42,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from threatcode.agentcore.model import RESERVED_KEY as TC_KEY
 from threatcode.agentcore.model import TERRAFORM_PREFIX
-from threatcode.agentcore.normalize import Dialect, KnownText, drop_planted_facts, normalize_unit
+from threatcode.agentcore.normalize import (
+    Dialect,
+    KnownText,
+    drop_planted_facts,
+    is_reserved,
+    normalize_unit,
+)
 from threatcode.diagnostics import Diagnostic, register_code
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import budget_for
@@ -930,16 +935,19 @@ def _planned_text(instances: list[PlannedInstance]) -> KnownText:
 
 
 def _without_planted_arguments(data: dict[str, Any]) -> dict[str, Any]:
-    """The plan without what its configuration assigns to the reserved key ``_tc``.
+    """The plan without what its configuration assigns to a reserved key.
 
-    ``_tc`` holds the facts this tool derives; no resource of a provider has such an
-    argument, and one in the input is dropped wherever it is read
+    ``_tc`` holds the facts this tool derives; no resource of a provider has an argument
+    of that name or one that starts with ``_tc.`` (``normalize.is_reserved``), and one in
+    the input is dropped wherever it is read
     (``threatcode.agentcore.normalize.without_facts``). The values and what was
     resolved from them are cleaned after the resolver. What the configuration assigns
-    is cleaned here, before it: the resolver works the dependencies of a resource out
-    from everything its configuration reads, so an expression under ``_tc`` that is
-    left in adds a dependency, the graph an edge for it, and the engine a boundary
-    finding for the edge, all from an argument that does not exist.
+    is cleaned here, before it, for the resolver only: it works the dependencies of a
+    resource's resolution out from everything its configuration reads, so an expression
+    under such a key that is left in would add a dependency to the resolution from an
+    argument that does not exist. 1.0.0's reference extraction reads the plan as it is:
+    such an expression stays in ``ParsedResource.references`` and makes 1.0.0's edge, as
+    on 1.0.0, because an edge is not a fact.
 
     The plan itself is not changed. It is returned as it is when no resource of its
     configuration has the key, which is every plan Terraform writes; otherwise the
@@ -990,9 +998,9 @@ def _module_without_planted_arguments(module: Any, depth: int, done: dict[int, A
 
 def _resource_without_planted_arguments(resource: Any) -> Any:
     expressions = resource.get("expressions") if isinstance(resource, dict) else None
-    if not isinstance(expressions, dict) or TC_KEY not in expressions:
+    if not isinstance(expressions, dict) or not any(is_reserved(name) for name in expressions):
         return resource
-    kept = {name: value for name, value in expressions.items() if name != TC_KEY}
+    kept = {name: value for name, value in expressions.items() if not is_reserved(name)}
     return {**resource, "expressions": kept}
 
 
@@ -1011,8 +1019,8 @@ def _attach_resolution(
     """
     instances = [planned_instance(p.resource) for p in planned]
     budget = budget_for(data, budget_limit)
-    # A _tc that the configuration assigns is no argument, so the resolver does not see
-    # it: what it reads is no reference and no dependency
+    # A reserved key (_tc, _tc.<fact>) that the configuration assigns is no argument, so
+    # the resolver does not see it: what it reads is no reference and no dependency
     resolver = PlanResolver(_without_planted_arguments(data), instances, budget)
     managed = 0
     for resource, instance in zip(resources, instances, strict=True):

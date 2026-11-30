@@ -113,6 +113,11 @@ register_code(
     "hcl.default_disabled",
     "Terraform resources were left out because a variable default sets their count to 0",
 )
+register_code(
+    "hcl.key_not_a_name",
+    "A value in a Terraform resource is treated as unknown because an object in it has a key "
+    "that the parsed file may show for an expression",
+)
 
 # Followed modules: nesting depth and the total number of module instances read
 MAX_MODULE_DEPTH = 8
@@ -671,7 +676,8 @@ class TerraformHCLParser(BaseParser):
             output.diagnostics.extend(
                 diagnostic
                 for diagnostic in strict.session.diagnostics
-                if diagnostic.level == "error" and diagnostic.code == "parse.failed"
+                if (diagnostic.level == "error" and diagnostic.code == "parse.failed")
+                or diagnostic.code == _KEY_NOT_A_NAME
             )
         else:
             drop_planted_facts(output.resources)
@@ -1393,8 +1399,13 @@ def _infer_provider(resource_type: str) -> str:
 #
 # - a heredoc: the file's text is what Terraform deploys with a line end that the parsed
 #   value does not keep, so an attribute assigned a heredoc is unknown;
-# - an object whose keys are not all plain names: python-hcl2 writes a key that is an
-#   expression, ``(var.key) = 1``, as if it were the name ``var.key``;
+# - an object with a key that may be an expression: python-hcl2 4.x writes the key
+#   ``(var.key) = 1`` as if it were the name ``var.key``, so in a ``.tf`` file a key that
+#   is not a plain name may be one, and in a ``.tf.json`` file a key that holds an
+#   interpolation or a directive is one. A literal ``"a.b"`` key of a ``.tf.json``, of an
+#   object or of the block body itself, is that text and makes nothing unknown. Each
+#   value this rule makes unknown is said in a ``hcl.key_not_a_name`` warning, because a
+#   rule is silent on what it reads as unknown;
 # - a number whose text cannot be told for certain (``_number_text``);
 # - what a ``dynamic`` block generates: the blocks written out are the first items of an
 #   open list.
@@ -1407,6 +1418,7 @@ _HEREDOC_HEADER = re.compile(r"<<-?[ \t]*[A-Za-z_][\w-]*[ \t]*\r?$", re.MULTILIN
 # A line that assigns a heredoc to an attribute and does nothing else
 _ASSIGNED = re.compile(r"[ \t]*([A-Za-z_][\w-]*)[ \t]*=[ \t]*")
 _PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_KEY_NOT_A_NAME: Final = "hcl.key_not_a_name"
 _DYNAMIC = "dynamic"
 _EVERY_STRING = "*"
 
@@ -1604,7 +1616,7 @@ def _resolve_block(
     """The resolution of one resource block, read in the mode that resolves no variable."""
     body = {key: value for key, value in block.body.items() if key not in _META_ARGUMENTS}
     unknowns = Unknowns(address)
-    resolver = _BodyResolver(scope, budget, unknowns, heredocs)
+    resolver = _BodyResolver(scope, budget, unknowns, heredocs, json_syntax=block.json_syntax)
     resolved = unknowns.whole(UnknownReason.BUDGET) if budget.exhausted else resolver.body(body)
     return Resolution(
         address=address,
@@ -1635,9 +1647,16 @@ class _BodyResolver:
     """Resolves the body of one block: what the file shows exactly is known."""
 
     def __init__(
-        self, scope: _Scope, budget: ResolutionBudget, unknowns: Unknowns, heredocs: frozenset[str]
+        self,
+        scope: _Scope,
+        budget: ResolutionBudget,
+        unknowns: Unknowns,
+        heredocs: frozenset[str],
+        *,
+        json_syntax: bool = False,
     ) -> None:
         self._scope = scope
+        self._json_syntax = json_syntax
         self._budget = budget
         self._unknowns = unknowns
         # The names a heredoc is assigned to, unknown wherever they stand
@@ -1688,9 +1707,14 @@ class _BodyResolver:
         return self._evaluated(evaluated, depth)
 
     def _mapping(self, raw: Mapping[Any, Any], depth: int) -> MapValue | Scalar:
-        if not all(isinstance(key, str) and _PLAIN_NAME.fullmatch(key) for key in raw):
-            # A key may be an expression, which the parsed file shows as if it were a name
-            return self._not_evaluated("an object whose keys are not all plain names")
+        if not all(self._key_as_written(key) for key in raw):
+            self._scope.session.diagnose(
+                "warning",
+                _KEY_NOT_A_NAME,
+                f"a value of {self._unknowns.resource} is treated as unknown: an object in it "
+                "has a key that may be an expression",
+            )
+            return self._not_evaluated("an object with a key that may be an expression")
         generated = _generated_names(raw.get(_DYNAMIC))
         entries: list[tuple[str, Value]] = []
         for key, child in raw.items():
@@ -1715,6 +1739,14 @@ class _BodyResolver:
                 return open_map(entries, self._unknowns.over_budget())
             entries.append((name, open_list((), self._generated(name))))
         return closed_map(entries, Complete.READ_WHOLE)
+
+    def _key_as_written(self, key: object) -> bool:
+        """Whether an object key is the text the parsed file shows, never an expression."""
+        if not isinstance(key, str):
+            return False
+        if self._json_syntax:
+            return "${" not in key and "%{" not in key
+        return _PLAIN_NAME.fullmatch(key) is not None
 
     def _list(self, raw: list[Any], depth: int) -> ListValue:
         items: list[Value] = []

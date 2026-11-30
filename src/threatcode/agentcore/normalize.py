@@ -48,11 +48,17 @@ All of them store facts with ``with_facts`` and never touch the key any other wa
 properties a parser was given are never changed: a resource that gets facts gets a
 copy of its properties.
 
-``_tc`` is reserved. A property of that name in the input is not a fact: it is dropped
-before any fact is written (``without_facts``), so a template cannot state its own
-facts to silence a rule. It is dropped from what the parser resolved as well
-(``resolved_without_facts``), and nothing it reads is kept among the references or the
-recovered policies (``paths_without_facts``), so no consumer of a resource sees it.
+``_tc`` is reserved. A property of that name in the input is not a fact, and neither is
+one whose name starts with ``_tc.``: 1.0.0's matcher reads a condition key
+``_tc.inbound_auth`` as the longest literal dotted key first, so a top-level property of
+that name would be read as the fact (``is_reserved``). Both are dropped before any fact
+is written (``without_facts``), so a template cannot state its own facts to raise or to
+silence a rule. It is dropped from the resolution as well: from what the parser
+resolved (``resolved_without_facts``) and from what each attribute of the resolution
+reads or holds as a recovered policy (``paths_without_facts``). So no fact can be stated
+by the input. 1.0.0's reference extraction is unchanged: an expression under such a key
+stays in ``ParsedResource.references`` and makes 1.0.0's edge as it does on 1.0.0,
+because an edge is not a fact.
 
 Where the parsers call the hook
 ===============================
@@ -167,6 +173,7 @@ __all__ = [
     "cedar_permits_everything",
     "derivation_plan",
     "drop_planted_facts",
+    "is_reserved",
     "link_facts",
     "normalize",
     "normalize_unit",
@@ -202,7 +209,7 @@ class Normalized:
 
     ``properties`` are the properties the parser stores: the mapping it passed in when
     there is nothing to add or drop, otherwise a copy with the facts under ``_tc``.
-    They never hold a ``_tc`` that came from the input.
+    They never hold a reserved key (``is_reserved``) that came from the input.
     """
 
     resource_type: str | None
@@ -282,16 +289,28 @@ def normalize(
     return Normalized(model.resource_type(kind).terraform if listed else None, stored)
 
 
+def is_reserved(key: object) -> bool:
+    """Whether a top-level property name is the reserved key or a fact's name in it.
+
+    ``_tc`` and every name that starts with ``_tc.``: a rule addresses a fact as
+    ``_tc.<fact>``, and 1.0.0's matcher tries that whole text as a literal key before it
+    descends into ``_tc`` (``threatcode.engine.rules.matcher.resolve_path``). No provider
+    argument and no CloudFormation property has such a name, so dropping one from the
+    input drops nothing a resource deploys.
+    """
+    return isinstance(key, str) and (key == TC_KEY or key.startswith(f"{TC_KEY}."))
+
+
 def without_facts(properties: dict[str, Any]) -> dict[str, Any]:
-    """``properties`` without a ``_tc`` key that came from the input.
+    """``properties`` without a reserved key that came from the input (``is_reserved``).
 
     The mapping itself when it has no such key, otherwise a copy without it. Call it on
     the properties of the input, before any fact is written; never on properties that
     already carry facts.
     """
-    if TC_KEY not in properties:
+    if not any(is_reserved(key) for key in properties):
         return properties
-    return {key: value for key, value in properties.items() if key != TC_KEY}
+    return {key: value for key, value in properties.items() if not is_reserved(key)}
 
 
 @overload
@@ -301,17 +320,17 @@ def resolved_without_facts(resolved: None) -> None: ...
 @overload
 def resolved_without_facts(resolved: MapValue | None) -> MapValue | None: ...
 def resolved_without_facts(resolved: MapValue | None) -> MapValue | None:
-    """The resolved properties without a ``_tc`` entry that came from the input.
+    """The resolved properties without a reserved entry that came from the input.
 
     The counterpart of ``without_facts`` for what a parser resolved: the value itself
     when it has no such entry, otherwise a copy without it. An open mapping stays open,
-    so a ``_tc`` it no longer lists reads as unknown, never as a value of the input.
+    so an entry it no longer lists reads as unknown, never as a value of the input.
     Call it on what the resolver returns, before ``normalize`` and before the
     references are collected from it.
     """
-    if resolved is None or all(key != TC_KEY for key, _ in resolved.entries):
+    if resolved is None or not any(is_reserved(key) for key, _ in resolved.entries):
         return resolved
-    kept = tuple((key, value) for key, value in resolved.entries if key != TC_KEY)
+    kept = tuple((key, value) for key, value in resolved.entries if not is_reserved(key))
     return replace(resolved, entries=kept)
 
 
@@ -320,12 +339,13 @@ _Answer = TypeVar("_Answer")
 
 
 def paths_without_facts(by_path: Mapping[AttributePath, _ByPath]) -> dict[AttributePath, _ByPath]:
-    """What a parser records per attribute path, without the paths under ``_tc``.
+    """What a parser records per attribute path, without the paths under a reserved key.
 
-    For ``ParsedResource.references`` and ``ParsedResource.recovered_policies``: a
-    ``_tc`` of the input is not an attribute, so nothing it reads or holds is kept.
+    For ``Resolution.reads`` and ``Resolution.recovered_policies``: a reserved key of
+    the input (``is_reserved``) is not an attribute, so nothing it reads or holds is kept
+    in the resolution. 1.0.0's ``ParsedResource.references`` are not changed.
     """
-    return {path: found for path, found in by_path.items() if not path or path[0] != TC_KEY}
+    return {path: found for path, found in by_path.items() if not path or not is_reserved(path[0])}
 
 
 def with_facts(properties: dict[str, Any], facts: Mapping[str, FactValue]) -> dict[str, Any]:
@@ -1889,9 +1909,9 @@ def normalize_unit(
     The parsers call it once per input whose resources carry a resolution
     (``threatcode.ir.attributes``), after the resolution is attached. For each resource:
 
-    - a ``_tc`` of the input is dropped from its properties, from what was resolved and
-      from what each attribute reads or holds as a recovered policy, so that no consumer
-      sees it;
+    - a reserved key of the input (``is_reserved``) is dropped from its properties, from
+      what was resolved and from what each attribute reads or holds as a recovered
+      policy, so that the input states no fact; 1.0.0's references are left as they are;
     - a resource with a resolution goes through ``normalize``, which reads that
       resolution only, never the properties 1.0.0 translated for its rules (a parameter
       default or a variable default is no proof); its properties get the facts and its
@@ -1937,13 +1957,13 @@ the tests of the rules hold the rules to. The facts of an IAM role are the role 
 
 
 def drop_planted_facts(resources: Iterable[_Parsed]) -> None:
-    """Drop a ``_tc`` of the input from every resource of an input that is not resolved.
+    """Drop a reserved key of the input from every resource of an input that is not resolved.
 
     The CloudFormation, plan and raw Terraform parsers call it, so that ``_tc`` is
     reserved in every input they read, AgentCore or not, and no input can state a fact, of
     an IAM role for one, that a rule would read; ``normalize_unit`` does the same for a
-    resolved input. No other parser of 1.0.0 takes the properties of an AWS resource from
-    its input as they are.
+    resolved input. 1.0.0's references of the resource are left as they are. No other
+    parser of 1.0.0 takes the properties of an AWS resource from its input as they are.
     """
     for resource in resources:
         resource.properties = without_facts(resource.properties)
