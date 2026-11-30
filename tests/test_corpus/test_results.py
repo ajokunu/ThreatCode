@@ -189,6 +189,32 @@ class TestConsistency:
         assert corpus["repositories"] == len(manifest["repositories"])
         assert corpus["units"] == sum(len(r["units"]) for r in manifest["repositories"])
 
+    def test_the_later_scans_have_the_families_of_the_second_scan(self) -> None:
+        data = _results()
+        assert [scan["commit"] for scan in data["later_scans"]] == ["7356e59", "89ebd94"]
+        for scan in data["later_scans"]:
+            assert scan["families"] == data["second_scan"]["families"]
+            assert scan["findings"] == data["second_scan"]["findings"]
+            assert sum(scan["families"][name]["findings"] for name in FAMILIES) == scan["findings"]
+            assert scan["gone"] == 0
+            assert scan["new"] == 0
+
+    def test_carried_plus_labelled_again_is_the_findings_of_a_later_scan(self) -> None:
+        for scan in _results()["later_scans"]:
+            again = scan["labelled_again"]
+            assert scan["carried_labels"] + again["attack_paths"] == scan["findings"]
+            assert again["true"] == again["attack_paths"]
+            assert again["readers"] == 2
+
+    def test_definite_plus_conditional_is_the_attack_paths(self) -> None:
+        data = _results()
+        paths = data["second_scan"]["families"]["attack_paths"]["findings"]
+        before = data["second_scan"]["definite_attack_paths"]
+        for scan in data["later_scans"]:
+            assert scan["definite_attack_paths"] + scan["conditional_attack_paths"] == paths
+            assert before - scan["definite_attack_paths"] == scan["became_conditional"]
+            before = scan["definite_attack_paths"]
+
     def test_the_file_validates_against_its_schema(self) -> None:
         jsonschema = pytest.importorskip("jsonschema")
         schema = json.loads((CORPUS_DIR / "results.schema.json").read_text(encoding="utf-8"))
@@ -381,6 +407,48 @@ class TestThePageStatesTheFile:
         assert _stated(
             r"is the first one: (\d\.\d{3}) for attack paths and (\d\.\d{3}) for wildcard grants"
         ) == (_ratio(first["attack_paths"]["precision"]), _ratio(first["unscoped"]["precision"]))
+
+    def test_the_sentences_of_the_later_scans(self) -> None:
+        data = _results()
+        second = data["second_scan"]
+        first_later, last_later = data["later_scans"]
+        assert _stated(
+            r"The scan was repeated twice after later changes to how the analysis decides "
+            r"whether a target is the agent's own: with the scanner at commit `(\w+)` on "
+            r"(\S+), and at commit `(\w+)` on (\S+)\."
+        ) == (
+            first_later["commit"],
+            first_later["date"],
+            last_later["commit"],
+            last_later["date"],
+        )
+        assert len(data["later_scans"]) == 2
+        assert _stated(
+            r"Both gave the same (\d+) findings as the second scan, none gone and none new\."
+        ) == (str(second["findings"]),)
+        assert first_later["findings"] == last_later["findings"] == second["findings"]
+        assert _stated(
+            r"labelled again, (\d+) and then (\d+), each by two readers working blind, and all "
+            r"came out true, so the counts of the table above hold for both\."
+        ) == (
+            str(first_later["labelled_again"]["attack_paths"]),
+            str(last_later["labelled_again"]["attack_paths"]),
+        )
+        assert _stated(
+            r"What moved is the certainty of the attack paths: (\d+) of the (\d+) were definite "
+            r"in the second scan, (\d+) at `\w+` and (\d+) at `\w+`\."
+        ) == (
+            str(second["definite_attack_paths"]),
+            str(second["families"]["attack_paths"]["findings"]),
+            str(first_later["definite_attack_paths"]),
+            str(last_later["definite_attack_paths"]),
+        )
+        assert _stated(
+            r"Each of the (\d+) that became conditional rests on a value of the agent that the "
+            r"input does not state, a value imported from another stack or an attribute of a "
+            r"custom resource, which could be the name of the target, so whether the target is "
+            r"the agent's own is left open\."
+        ) == (str(first_later["became_conditional"] + last_later["became_conditional"]),)
 
     def test_the_page_gives_no_precision_for_the_second_scan(self) -> None:
         second = _subsection("The second scan")

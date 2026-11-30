@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/threatcode/threatcode/corpus/agentcore/results.schema.json",
   "title": "AgentCore sample corpus results",
-  "description": "Counts from the two scans of the sample corpus and the labels of their findings. Counts and figures only: no label, no finding and no name of a sample's resource.",
+  "description": "Counts from the scans of the sample corpus, the two measured ones and the later ones, and the labels of their findings. Counts and figures only: no label, no finding and no name of a sample's resource.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,6 +10,7 @@
     "corpus",
     "first_scan",
     "second_scan",
+    "later_scans",
     "between_scans"
   ],
   "properties": {
@@ -249,7 +250,8 @@
         "families",
         "all_rules_findings",
         "not_evaluable_notes",
-        "relabelled"
+        "relabelled",
+        "definite_attack_paths"
       ],
       "properties": {
         "commit": {
@@ -354,6 +356,10 @@
               }
             }
           }
+        },
+        "definite_attack_paths": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -466,6 +472,13 @@
           }
         }
       }
+    },
+    "later_scans": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/later_scan"
+      }
     }
   },
   "$defs": {
@@ -559,6 +572,106 @@
           "minimum": 0
         },
         "cannot_tell": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "later_scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "date",
+        "findings",
+        "gone",
+        "new",
+        "families",
+        "carried_labels",
+        "labelled_again",
+        "definite_attack_paths",
+        "conditional_attack_paths",
+        "became_conditional"
+      ],
+      "properties": {
+        "commit": {
+          "$ref": "#/$defs/commit"
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gone": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "families": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attack_paths",
+            "unscoped",
+            "role",
+            "resource"
+          ],
+          "properties": {
+            "attack_paths": {
+              "$ref": "#/$defs/family_second"
+            },
+            "unscoped": {
+              "$ref": "#/$defs/family_second"
+            },
+            "role": {
+              "$ref": "#/$defs/family_second"
+            },
+            "resource": {
+              "$ref": "#/$defs/family_second"
+            }
+          }
+        },
+        "carried_labels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "labelled_again": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attack_paths",
+            "true",
+            "readers"
+          ],
+          "properties": {
+            "attack_paths": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "true": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "readers": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "definite_attack_paths": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conditional_attack_paths": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "became_conditional": {
           "type": "integer",
           "minimum": 0
         }

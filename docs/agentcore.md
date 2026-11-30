@@ -745,6 +745,14 @@ No finding labelled true or undecided is gone, and none is new.
 142 were labelled again and all came out true: 23 that had been false (22 wildcard grants and 1 attack path) and 119 that had been true.
 The totals of the second scan are 4025 findings of all rules of the scanner, of which 41 are attack paths and 15 are notes that a role could not be evaluated.
 
+### Later scans
+
+The scan was repeated twice after later changes to how the analysis decides whether a target is the agent's own: with the scanner at commit `7356e59` on 2026-11-26, and at commit `89ebd94` on 2026-11-29.
+Both gave the same 792 findings as the second scan, none gone and none new.
+The attack paths whose claim changed were labelled again, 3 and then 12, each by two readers working blind, and all came out true, so the counts of the table above hold for both.
+What moved is the certainty of the attack paths: 23 of the 41 were definite in the second scan, 21 at `7356e59` and 16 at `89ebd94`.
+Each of the 7 that became conditional rests on a value of the agent that the input does not state, a value imported from another stack or an attribute of a custom resource, which could be the name of the target, so whether the target is the agent's own is left open.
+
 ### What the figures do not show
 
 - The second scan is not a second measurement of precision.

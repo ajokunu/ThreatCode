@@ -173,7 +173,8 @@
         "read": 32,
         "agreed": 32
       }
-    }
+    },
+    "definite_attack_paths": 23
   },
   "between_scans": {
     "first": 809,
@@ -197,5 +198,99 @@
       "true_after": 142,
       "total": 142
     }
-  }
+  },
+  "later_scans": [
+    {
+      "commit": "7356e59",
+      "date": "2026-11-26",
+      "findings": 792,
+      "gone": 0,
+      "new": 0,
+      "families": {
+        "attack_paths": {
+          "findings": 41,
+          "repositories": 6,
+          "true": 41,
+          "false": 0,
+          "cannot_tell": 0
+        },
+        "unscoped": {
+          "findings": 407,
+          "repositories": 22,
+          "true": 407,
+          "false": 0,
+          "cannot_tell": 0
+        },
+        "role": {
+          "findings": 173,
+          "repositories": 30,
+          "true": 173,
+          "false": 0,
+          "cannot_tell": 0
+        },
+        "resource": {
+          "findings": 171,
+          "repositories": 31,
+          "true": 170,
+          "false": 0,
+          "cannot_tell": 1
+        }
+      },
+      "carried_labels": 789,
+      "labelled_again": {
+        "attack_paths": 3,
+        "true": 3,
+        "readers": 2
+      },
+      "definite_attack_paths": 21,
+      "conditional_attack_paths": 20,
+      "became_conditional": 2
+    },
+    {
+      "commit": "89ebd94",
+      "date": "2026-11-29",
+      "findings": 792,
+      "gone": 0,
+      "new": 0,
+      "families": {
+        "attack_paths": {
+          "findings": 41,
+          "repositories": 6,
+          "true": 41,
+          "false": 0,
+          "cannot_tell": 0
+        },
+        "unscoped": {
+          "findings": 407,
+          "repositories": 22,
+          "true": 407,
+          "false": 0,
+          "cannot_tell": 0
+        },
+        "role": {
+          "findings": 173,
+          "repositories": 30,
+          "true": 173,
+          "false": 0,
+          "cannot_tell": 0
+        },
+        "resource": {
+          "findings": 171,
+          "repositories": 31,
+          "true": 170,
+          "false": 0,
+          "cannot_tell": 1
+        }
+      },
+      "carried_labels": 780,
+      "labelled_again": {
+        "attack_paths": 12,
+        "true": 12,
+        "readers": 2
+      },
+      "definite_attack_paths": 16,
+      "conditional_attack_paths": 25,
+      "became_conditional": 5
+    }
+  ]
 }
