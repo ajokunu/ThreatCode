@@ -1,8 +1,11 @@
-"""The sentences about gaps and agents, and how Bitbucket and the matrix carry them.
+"""The sentences about gaps and agents, and how Bitbucket, the layer and the diagram carry them.
 
 ``test_every_format_shows_gaps.py`` holds every format to the rule end to end; these
 tests pin the parts: the wording, the counts, the annotations Bitbucket adds, and that
-a report with nothing of this is written exactly as before.
+a report with nothing of this is written exactly as before. The sentences live in
+``formatters._utils`` since the port; Markdown, SARIF and text name each entry through
+1.0.0's coverage, which the scan fills, and the agents' line of the command is
+``pipeline.AgentSummary``.
 """
 
 from __future__ import annotations
@@ -12,18 +15,9 @@ from dataclasses import replace
 from xml.etree import ElementTree
 
 from tests.test_formatters import agent_reports
-from threatcode.engine.hybrid import NOT_EVALUABLE_RULE_ID
+from threatcode.formatters._utils import gap_label, gap_sentence, kind_word, listed
 from threatcode.formatters.attack_navigator import format_attack_navigator
 from threatcode.formatters.bitbucket import format_bitbucket
-from threatcode.formatters.coverage import (
-    GAP_RULE_IDS,
-    RESOURCE_NOT_EVALUABLE_RULE_ID,
-    AgentCounts,
-    gap_label,
-    gap_sentence,
-    kind_word,
-    listed,
-)
 from threatcode.formatters.diagram import format_diagram
 from threatcode.formatters.markdown import format_markdown
 from threatcode.formatters.sarif import format_sarif
@@ -33,7 +27,8 @@ from threatcode.models.report import (
     NotEvaluableReason,
     ThreatReport,
 )
-from threatcode.models.threat import Severity, Threat, ThreatSource
+from threatcode.models.threat import ROLE_NOT_EVALUABLE_RULE_ID, Severity, Threat, ThreatSource
+from threatcode.pipeline import AgentSummary
 
 
 def _rule_threat(severity: Severity = Severity.MEDIUM) -> Threat:
@@ -57,10 +52,6 @@ def _plain_report() -> ThreatReport:
     )
     report.add(_rule_threat())
     return report
-
-
-def test_the_rule_id_is_the_engines() -> None:
-    assert RESOURCE_NOT_EVALUABLE_RULE_ID == NOT_EVALUABLE_RULE_ID
 
 
 class TestGapSentence:
@@ -168,10 +159,9 @@ class TestKindsAreNotResources:
         assert data["Not Evaluated"] == 1
         assert _ONE_KIND in payload["details"]
 
-    def test_markdown_matrix_and_diagram_carry_the_sentence(self) -> None:
+    def test_the_layer_and_the_diagram_carry_the_sentence(self) -> None:
         report = ThreatReport(scanned_resources=1, timestamp="t")
         report.not_evaluable = [_kind("Lambda functions"), _kind("Secrets Manager secrets")]
-        assert _TWO_KINDS.replace("(", "\\(").replace(")", "\\)") in format_markdown(report)
         assert _TWO_KINDS in json.loads(format_attack_navigator(report))["description"]
         root = ElementTree.fromstring(format_diagram(report, agent_reports.agent_graph()))
         ns = "{http://www.w3.org/2000/svg}"
@@ -210,7 +200,7 @@ class TestAKindIsNoResource:
         assert listed(report) == "1"
         assert kind_word(report.not_evaluable[0]) == "resource"
 
-    def test_bitbucket_and_the_matrix_label_a_kind_with_its_own_word(self) -> None:
+    def test_bitbucket_and_the_layer_label_a_kind_with_its_own_word(self) -> None:
         report = ThreatReport(scanned_resources=1, timestamp="t")
         report.not_evaluable = [_kind("S3 buckets")]
         bitbucket = format_bitbucket(report)
@@ -220,41 +210,19 @@ class TestAKindIsNoResource:
             assert "S3 buckets (resource," not in text
         annotation = json.loads(bitbucket)["annotations"][0]
         assert annotation["details"].startswith("S3 buckets (resource kind) was not evaluated: ")
-
-    def test_markdown_and_sarif_name_a_kind_as_one(self) -> None:
-        report = ThreatReport(scanned_resources=1, timestamp="t")
-        report.not_evaluable = [_kind("S3 buckets")]
-        assert "| `S3 buckets` | resource kind | settings not collected |" in format_markdown(
-            report
+        assert annotation["summary"] == (
+            "Not evaluated: S3 buckets (resource kind, settings not collected)"
         )
-        (notification,) = json.loads(format_sarif(report))["runs"][0]["invocations"][0][
-            "toolExecutionNotifications"
-        ]
-        assert notification["message"]["text"].startswith("S3 buckets (resource kind) was not")
-        assert notification["properties"]["kind"] == "resource_kind"
-        (location,) = notification["locations"][0]["logicalLocations"]
-        assert location == {"fullyQualifiedName": "S3 buckets", "kind": "type"}
 
-    def test_the_headings_name_kinds_only_where_a_kind_is_listed(self) -> None:
+    def test_markdown_and_sarif_list_no_entry_of_their_own(self) -> None:
+        """They name each entry through 1.0.0's coverage, which the scan fills; on their own
+        they add no section and no notification (``test_every_format_shows_gaps``)."""
         report = ThreatReport(scanned_resources=1, timestamp="t")
-        report.not_evaluable = [agent_reports.ROLE_GAP]
-        plain_markdown = format_markdown(report)
-        plain_sarif = json.loads(format_sarif(report))["runs"][0]["tool"]["driver"]
         report.not_evaluable = [agent_reports.ROLE_GAP, _kind("S3 buckets")]
-        markdown = format_markdown(report)
-        sarif = json.loads(format_sarif(report))["runs"][0]["tool"]["driver"]
-
-        assert "These resources and roles were not evaluated" in plain_markdown
-        assert "| Resource or role | Kind | Reason | Detail |" in plain_markdown
-        assert "These resources, roles and kinds of resource were not evaluated" in markdown
-        assert "| Resource, role or kind | Kind | Reason | Detail |" in markdown
-        (plain,) = plain_sarif["notifications"]
-        (descriptor,) = sarif["notifications"]
-        assert plain["shortDescription"]["text"] == "A resource or a role was not evaluated"
-        assert descriptor["id"] == plain["id"]
-        assert descriptor["shortDescription"]["text"] == (
-            "A resource, a role or a kind of resource was not evaluated"
-        )
+        assert "S3 buckets" not in format_markdown(report)
+        run = json.loads(format_sarif(report))["runs"][0]
+        assert run["invocations"][0]["toolExecutionNotifications"] == []
+        assert "notifications" not in run["tool"]["driver"]
 
     def test_what_is_listed_counts_resources_and_roles_once_and_kinds_apart(self) -> None:
         report = ThreatReport(scanned_resources=1)
@@ -309,39 +277,26 @@ class TestAKindIsNoResource:
         assert rows == ["role"]
 
 
-class TestAgentCounts:
-    def test_none_without_agents(self) -> None:
-        assert AgentCounts.of(_plain_report()) is None
-
-    def test_the_counts_of_a_report(self) -> None:
-        counts = AgentCounts.of(agent_reports.agent_report())
-        assert counts == AgentCounts(agents=2, attack_paths=2, definite=1, roles_not_evaluable=1)
+class TestAgentSummary:
+    """The agents' line of the command (``pipeline.AgentSummary``, which replaces the branch's
+    ``AgentCounts``)."""
 
     def test_the_line_names_what_a_filter_left_out(self) -> None:
-        counts = AgentCounts(agents=3, attack_paths=10, definite=6, roles_not_evaluable=1)
-        assert counts.line(shown=10) == (
-            "3 agents, 10 attack paths (6 definite), 1 role not evaluable"
+        counts = AgentSummary(agents=3, paths=10, definite=6, roles_not_evaluable=1, shown=10)
+        assert counts.line() == "3 agents, 10 agent paths (6 definite), 1 role not evaluable"
+        assert replace(counts, shown=9).line() == (
+            "3 agents, 10 agent paths (6 definite), 1 role not evaluable; "
+            "1 of the agent paths is left out of the output by a filter"
         )
-        assert counts.line(shown=9) == (
-            "3 agents, 10 attack paths (6 definite), 1 role not evaluable; "
-            "1 of the attack paths is left out of the output by a filter"
-        )
-        assert counts.line(shown=0).endswith(
-            "; 10 of the attack paths are left out of the output by a filter"
+        assert (
+            replace(counts, shown=0)
+            .line()
+            .endswith("; 10 of the agent paths are left out of the output by a filter")
         )
 
-    def test_sums_and_round_trips(self) -> None:
-        one = AgentCounts(agents=1, attack_paths=2, definite=1, roles_not_evaluable=0)
-        two = AgentCounts(agents=2, attack_paths=3, definite=0, roles_not_evaluable=1)
-        assert one.plus(two) == AgentCounts(
-            agents=3, attack_paths=5, definite=1, roles_not_evaluable=1
-        )
-        assert AgentCounts.from_dict(one.to_dict()) == one
-
-    def test_from_dict_reads_junk_as_zero(self) -> None:
-        assert AgentCounts.from_dict({"agents": "3", "definite": True}) == AgentCounts(
-            agents=0, attack_paths=0, definite=0, roles_not_evaluable=0
-        )
+    def test_no_path_has_no_count_of_definite_ones(self) -> None:
+        counts = AgentSummary(agents=1, paths=0, definite=0, roles_not_evaluable=0)
+        assert counts.line() == "1 agent, 0 agent paths, 0 roles not evaluable"
 
 
 class TestBitbucket:
@@ -362,15 +317,18 @@ class TestBitbucket:
 
     def test_a_gap_whose_finding_is_shown_gets_no_second_annotation(self) -> None:
         report = agent_reports.agent_report()
-        paths = [a["path"] for a in json.loads(format_bitbucket(report))["annotations"]]
-        assert paths.count("InterpreterRole") == 1
+        summaries = [a["summary"] for a in json.loads(format_bitbucket(report))["annotations"]]
+        assert not [summary for summary in summaries if summary.startswith("Not evaluated")]
 
     def test_a_gap_whose_finding_a_filter_dropped_gets_its_own_annotation(self) -> None:
         report = agent_reports.agent_report(resource_gap=True)
         report.threats = report.filter_by_severity(Severity.HIGH)
         annotations = json.loads(format_bitbucket(report))["annotations"]
         gaps = [a for a in annotations if a["external_id"].startswith("not-evaluated-")]
-        assert [a["path"] for a in gaps] == ["InterpreterRole", "Queue"]
+        assert [a["summary"].split(" (")[0] for a in gaps] == [
+            "Not evaluated: InterpreterRole",
+            "Not evaluated: Queue",
+        ]
         assert len({a["external_id"] for a in annotations}) == len(annotations)
         again = json.loads(format_bitbucket(report))["annotations"]
         assert again == annotations
@@ -386,12 +344,16 @@ class TestBitbucket:
         """
         report = agent_reports.agent_report(resource_gap=True)
         # The role's gap has its finding; the queue's finding is not in the report
-        shown = {t.resource_address for t in report.threats if t.rule_id in GAP_RULE_IDS}
+        shown = {
+            t.resource_address for t in report.threats if t.rule_id == ROLE_NOT_EVALUABLE_RULE_ID
+        }
         assert shown == {"InterpreterRole"}
         assert {entry.address for entry in report.not_evaluable} == {"InterpreterRole", "Queue"}
         annotations = json.loads(format_bitbucket(report))["annotations"]
         gaps = [a for a in annotations if a["external_id"].startswith("not-evaluated-")]
-        assert [a["path"] for a in gaps] == ["Queue"]
+        assert [a["summary"] for a in gaps] == [
+            "Not evaluated: Queue (resource, properties unreadable)"
+        ]
 
     def test_the_details_stay_within_the_limit(self) -> None:
         report = ThreatReport(scanned_resources=1)
@@ -403,7 +365,7 @@ class TestBitbucket:
         assert len(payload["report"]["details"]) <= 2000
 
 
-class TestMatrix:
+class TestNavigator:
     def test_names_each_gap_and_says_the_scan_is_incomplete(self) -> None:
         layer = json.loads(format_attack_navigator(agent_reports.agent_report(resource_gap=True)))
         assert "The scan is incomplete" in layer["description"]
@@ -411,34 +373,43 @@ class TestMatrix:
             {"name": "scan_complete", "value": "false"},
             {
                 "name": "not_evaluated",
-                "value": "InterpreterRole (role, managed policy not vendored)",
+                "value": "InterpreterRole (role, managed policy not vendored): "
+                "arn:aws:iam::aws:policy/SomeNewPolicy is not vendored",
             },
-            {"name": "not_evaluated", "value": "Queue (resource, properties unreadable)"},
+            {
+                "name": "not_evaluated",
+                "value": "Queue (resource, properties unreadable): Properties is not a mapping",
+            },
         ]
 
 
 class TestReportWithoutGapsOrAgents:
-    """A report with neither is written exactly as before this work."""
+    """A report with neither is written exactly as 1.0.0 writes it."""
 
     def test_bitbucket(self) -> None:
         payload = json.loads(format_bitbucket(_plain_report()))
-        assert payload["report"]["details"] == "Scanned 4 resources, found 1 threats."
+        assert payload["report"]["details"] == (
+            "Scanned 4 resources, found 1 threat and 0 attack paths."
+        )
         assert [item["title"] for item in payload["report"]["data"]] == [
             "Total Threats",
             "Critical",
             "High",
             "Medium",
+            "Low",
+            "Info",
+            "Attack Paths",
             "Resources Scanned",
         ]
         assert payload["report"]["result"] == "PASSED"
         assert len(payload["annotations"]) == 1
 
-    def test_matrix(self) -> None:
+    def test_navigator(self) -> None:
         layer = json.loads(format_attack_navigator(_plain_report()))
         assert "metadata" not in layer
         assert layer["description"] == (
             "Auto-generated from ThreatCode scan of main.tf. "
-            "1 threats mapped to 0 ATT&CK techniques."
+            "0 threats mapped to 0 ATT&CK techniques."
         )
 
     def test_markdown(self) -> None:
@@ -481,7 +452,7 @@ class TestDiagramSection:
         root = ElementTree.fromstring(format_diagram(report, two_nodes))
         ns = "{http://www.w3.org/2000/svg}"
         section = next(g for g in root.iter(f"{ns}g") if g.get("class") == "not-evaluated")
-        assert root.get("width") == "900"
+        assert root.get("width") == "968"
         sentence = [
             text.text or ""
             for text in section

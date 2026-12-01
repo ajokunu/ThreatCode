@@ -8,8 +8,10 @@ The report reads in the order a reviewer needs it:
 3. the attack paths, each as ordered hops, with a Mermaid flowchart of the hops;
 4. a table of the top risks across all categories;
 5. the findings, one section per STRIDE category with the category that holds the worst finding
-   first, and findings that share a root cause on one resource collapsed into one entry;
-6. what the scan could not analyse, and the state of the LLM phase.
+   first, and findings that share a root cause on one resource collapsed into one entry; a finding
+   of the AgentCore access analysis shows its agent path hop by hop, or the grants of its role;
+6. the blast radius of every agent, when the input holds one (at most a third of the budget);
+7. what the scan could not analyse, and the state of the LLM phase.
 
 An attack path says what each hop does in words (``sends traffic on HTTPS 443``, ``assumes the
 role``), lists the findings that enable it once (a finding that enabled the hop before is not
@@ -31,9 +33,9 @@ Severities are plain text labels such as ``[HIGH]``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
 
 from threatcode.engine.mitre import TECHNIQUE_DB
 from threatcode.formatters._utils import (
@@ -58,8 +60,24 @@ from threatcode.formatters.diagram_labels import (
 )
 from threatcode.formatters.mermaid import attack_path_flowchart
 from threatcode.models.attack_path import AttackPath
-from threatcode.models.report import ThreatReport, threat_severity
-from threatcode.models.threat import Severity, Threat, ThreatSource
+from threatcode.models.report import (
+    AgentBlastRadius,
+    OwnNamedByKind,
+    OwnNamedWith,
+    Reach,
+    ThreatReport,
+    threat_severity,
+)
+from threatcode.models.threat import (
+    AgentHop,
+    AgentPath,
+    GrantEvidence,
+    PathAssumption,
+    ReachCertainty,
+    Severity,
+    Threat,
+    ThreatSource,
+)
 
 if TYPE_CHECKING:
     from threatcode.ir.graph import InfraGraph
@@ -82,6 +100,16 @@ _REASON_LIMIT = 600
 _RESERVE = 200
 # Fewer leading hops than this are not worth collapsing into a reference to an earlier path
 _MIN_SHARED_HOPS = 2
+# The agent blast radius takes at most this share (one in three) of ``max_chars``, and an agent
+# lists at most this many rows of reach; the JSON report has every one
+_AGENT_SHARE = 3
+MAX_REACH_ROWS = 40
+# The keys of Threat.metadata that carry the data of a finding about a role as a whole
+# (threatcode.agentcore.access: METADATA_AGENTS, METADATA_EVIDENCE, METADATA_REASONS). The
+# formatters read the output model only, so the names are repeated here; a test holds them equal.
+_METADATA_AGENTS: Final = "agents"
+_METADATA_EVIDENCE: Final = "evidence"
+_METADATA_REASONS: Final = "reasons"
 
 
 # Where each finding sits: threat id -> (file, start line); "" when nothing knows.
@@ -133,7 +161,7 @@ def format_markdown(
         places[threat.id] = (file, line)
     entries = _entries(report.threats, places)
     head = _head(report, entries, top_risks)
-    tail = _coverage(report)
+    tail = _agent_section(report, max_chars // _AGENT_SHARE) + _coverage(report)
     budget = max_chars - len(head) - len(tail) - _RESERVE
     chosen, omitted = _select(entries, budget)
     body = _sections(chosen)
@@ -221,7 +249,15 @@ def _head(report: ThreatReport, entries: list[_Entry], top_risks: int) -> str:
         lines.append("")
 
     lines += _attack_path_section(report)
-    if not report.threats:
+    if not report.threats and _cites_left_out(report):
+        lines += [
+            "No threats are shown: the findings the agent blast radius below cites are left out "
+            "of this report.",
+            "",
+        ]
+    elif not report.threats and report.incomplete:
+        lines += ["No threats are shown, and the scan is incomplete: see Coverage.", ""]
+    elif not report.threats:
         lines += ["No threats detected.", ""]
     elif entries:
         lines += _top_risks(entries[:top_risks])
@@ -398,6 +434,8 @@ def _entry_lines(entry: _Entry) -> list[str]:
         lines += [f"**MITRE ATT&CK:** {_technique_links(techniques)}", ""]
     if first.description.strip():
         lines += [_prose(first.description, limit=_DESCRIPTION_LIMIT), ""]
+    if first.source is ThreatSource.AGENT_PATH:
+        lines += _agent_evidence(first)
     if first.mitigation.strip():
         mitigation = _prose(first.mitigation, limit=_MITIGATION_LIMIT)
         lines += [f"> **Mitigation:** {mitigation}", ""]
@@ -478,6 +516,326 @@ def _technique_links(technique_ids: Sequence[str]) -> str:
         else:
             links.append(md_inline(technique, limit=40))
     return ", ".join(links)
+
+
+# ── agents ────────────────────────────────────────────────────────────
+#
+# What the AgentCore access analysis found: the hops of an agent path and the grants of a role
+# under each of its findings, and the blast radius of every agent in a section of its own.
+# Every value comes from the scanned input or from text written about it, so each goes through
+# ``md_code`` (what is quoted exactly) or ``md_inline`` (prose); a table cell gets the code span
+# made for a table. A report without an agent has none of it.
+
+
+def _code(value: object, *, table: bool = False) -> str:
+    """``value`` as inline code; a dash when there is nothing to show."""
+    return md_code(str(value), table=table) or "-"
+
+
+def _row(cells: Iterable[str]) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _table(header: tuple[str, ...], rows: Iterable[Iterable[str]]) -> list[str]:
+    """A table and the empty line after it; the cells are already escaped."""
+    return [_row(header), _row("---" for _ in header), *(_row(row) for row in rows), ""]
+
+
+def _agent_evidence(threat: Threat) -> list[str]:
+    """What a finding of the access analysis rests on, under its description.
+
+    For an agent path: the hops, the Deny statements set aside and what the path assumes. For
+    a finding about a role as a whole: the agents that act with the role and its grants, or
+    what kept the role from being evaluated.
+    """
+    lines: list[str] = []
+    if threat.agent_path is not None:
+        lines += _agent_path_lines(threat.id, threat.agent_path)
+    agents = _strings(threat.metadata.get(_METADATA_AGENTS))
+    if agents:
+        lines += [f"**Agents that act with this role:** {', '.join(map(_code, agents))}", ""]
+    grants = _mappings(threat.metadata.get(_METADATA_EVIDENCE))
+    if grants:
+        lines += _table(
+            ("Action", "Resource", "Role", "Policy", "Statement"),
+            (_grant_cells(grant) for grant in grants),
+        )
+    gaps = _mappings(threat.metadata.get(_METADATA_REASONS))
+    if gaps:
+        lines += _table(
+            ("Not evaluated", "Reason", "Detail"),
+            (
+                (
+                    _code(gap.get("address", ""), table=True),
+                    md_inline(_words(gap.get("reason", ""))),
+                    md_inline(str(gap.get("detail", ""))),
+                )
+                for gap in gaps
+            ),
+        )
+    return lines
+
+
+def _agent_path_lines(threat_id: str, path: AgentPath) -> list[str]:
+    stops = (path.entry, *(hop.destination for hop in path.hops))
+    lines = [
+        f"**Agent path** {_code(threat_id)} ({path.certainty.value}, "
+        f"{plural(len(path.hops), 'hop')}): {' -> '.join(map(_code, stops))}",
+        "",
+    ]
+    lines += _table(
+        ("Hop", "From", "To", "Kind", "Capability", "Certainty", "Allowed by"),
+        (
+            (
+                str(number),
+                _code(hop.source, table=True),
+                _code(hop.destination, table=True),
+                md_inline(hop.kind.value),
+                _code(hop.capability, table=True),
+                hop.certainty.value,
+                _allowed_by(hop),
+            )
+            for number, hop in enumerate(path.hops, start=1)
+        ),
+    )
+    lines += _denies_set_aside(path)
+    assumptions = _assumptions(path)
+    if assumptions:
+        lines += ["The path holds when all of this is true:", ""]
+        lines += [f"- {md_inline(item.text)} ({_code(item.subject)})" for item in assumptions]
+        lines.append("")
+    return lines
+
+
+def _denies_set_aside(path: AgentPath) -> list[str]:
+    """The Deny statements a hop passes because they take nothing away, one line each."""
+    lines = [
+        f"- Hop {number}: statement {entry.statement_index}"
+        f"{f' {_code(entry.sid)}' if entry.sid else ''} of {_code(entry.policy)} "
+        f"was set aside. {md_inline(entry.text)}"
+        for number, hop in enumerate(path.hops, start=1)
+        for entry in hop.set_aside
+    ]
+    return [*lines, ""] if lines else []
+
+
+def _assumptions(path: AgentPath) -> list[PathAssumption]:
+    """What a conditional path rests on, each assumption once, in the order of the hops."""
+    found: dict[PathAssumption, None] = {}
+    for hop in path.hops:
+        for assumption in hop.assumptions:
+            found.setdefault(assumption)
+        for grant in hop.evidence:
+            for assumption in grant.assumptions:
+                found.setdefault(assumption)
+    return list(found)
+
+
+def _allowed_by(hop: AgentHop) -> str:
+    """What a hop rests on, in a table cell: its grants, or that it needs none."""
+    if hop.open_access is not None:
+        return f"No grant is needed: {md_inline(hop.open_access.text)}"
+    return "; ".join(_grant_sentence(grant) for grant in hop.evidence)
+
+
+def _grant_sentence(grant: GrantEvidence) -> str:
+    """One grant in a table cell: the action, what it is allowed on, and by which statement."""
+    on = f" on {_code(grant.resource, table=True)}" if grant.resource else ""
+    sid = f" {_code(grant.sid, table=True)}" if grant.sid else ""
+    return (
+        f"{_code(grant.action, table=True)}{on}, statement {grant.statement_index}{sid} of "
+        f"{_code(grant.policy, table=True)}"
+    )
+
+
+def _grant_cells(grant: dict[str, Any]) -> tuple[str, ...]:
+    """The cells of one grant of a finding about a role (``GrantEvidence.to_dict()``)."""
+    statement = md_inline(str(grant.get("statement_index", "")))
+    if grant.get("sid"):
+        statement += f" {_code(grant['sid'], table=True)}"
+    return (
+        _code(grant.get("action", ""), table=True),
+        _code(grant.get("resource", ""), table=True),
+        _code(grant.get("role", ""), table=True),
+        _code(grant.get("policy", ""), table=True),
+        statement,
+    )
+
+
+def _strings(value: object) -> list[str]:
+    """``value`` when it is a list of text, as the metadata of a finding should hold."""
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _mappings(value: object) -> list[dict[str, Any]]:
+    """``value`` when it is a list of mappings, as the metadata of a finding should hold."""
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _words(value: object) -> str:
+    """An enum value as words: ``managed_policy_not_vendored`` reads better with spaces."""
+    return str(value).replace("_", " ")
+
+
+def _cites_left_out(report: ThreatReport) -> bool:
+    """True when a row of the blast radius cites a finding the report does not hold."""
+    shown = {threat.id for threat in report.threats}
+    return any(
+        reach.threat_id and reach.threat_id not in shown
+        for agent in report.agent_blast_radius
+        for reach in agent.reach
+    )
+
+
+def _agent_section(report: ThreatReport, budget: int) -> str:
+    """The blast radius of each agent, in at most ``budget`` characters; empty without agents.
+
+    The agents are listed in the order of the report; one that does not fit is counted in a
+    last line, and the JSON report has every one.
+    """
+    agents = report.agent_blast_radius
+    if not agents:
+        return ""
+    shown = {threat.id for threat in report.threats}
+    lines = [
+        "## Agent blast radius",
+        "",
+        "What each agent can reach if it is prompt-injected, or called by anyone when it is a "
+        "gateway without inbound auth. A row with a finding is an agent path, reported above "
+        "unless the row says it is left out of this report; every other row is inventory.",
+        "",
+    ]
+    used = sum(len(line) + 1 for line in lines)
+    for number, agent in enumerate(agents):
+        block = _agent_block(agent, shown)
+        cost = sum(len(line) + 1 for line in block)
+        if number and used + cost > budget:
+            more = len(agents) - number
+            lines += [f"_{plural(more, 'more agent')} in the JSON report._", ""]
+            break
+        lines += block
+        used += cost
+    return "\n".join(lines) + "\n"
+
+
+def _agent_block(agent: AgentBlastRadius, shown: set[str]) -> list[str]:
+    lines = [f"### {_code(agent.agent)} ({md_inline(agent.kind.value)})", ""]
+    if agent.roles:
+        lines += [f"**Roles:** {', '.join(map(_code, agent.roles))}", ""]
+    if agent.reach:
+        lines += _table(
+            ("Capability", "Target", "Certainty", "Role", "Hops", "Finding"),
+            (_reach_cells(reach, shown) for reach in agent.reach[:MAX_REACH_ROWS]),
+        )
+        if len(agent.reach) > MAX_REACH_ROWS:
+            more = len(agent.reach) - MAX_REACH_ROWS
+            lines += [f"_{plural(more, 'more row')} in the JSON report._", ""]
+    else:
+        lines += ["Nothing this agent can reach is listed.", ""]
+    if agent.truncated:
+        lines += [
+            "**The listing is cut short.** A cap on depth or on the number of entries was "
+            "reached, so this agent reaches more than the table shows.",
+            "",
+        ]
+    if agent.aggregated:
+        lines += _table(
+            ("Role", "Capability", "Further targets", "Surest"),
+            (
+                (
+                    _code(entry.role, table=True),
+                    _code(entry.capability, table=True),
+                    str(entry.targets),
+                    entry.certainty.value,
+                )
+                for entry in agent.aggregated
+            ),
+        )
+    lines += _grants_set_aside(agent)
+    if agent.not_evaluable:
+        lines += ["**Not evaluated in full.** What is listed for this agent is a lower bound.", ""]
+        lines += _table(
+            ("Resource or role", "Kind", "Reason", "Detail"),
+            (
+                (
+                    _code(entry.address, table=True),
+                    _words(entry.kind.value),
+                    _words(entry.reason.value),
+                    md_inline(entry.detail),
+                )
+                for entry in agent.not_evaluable
+            ),
+        )
+    return lines
+
+
+def _grants_set_aside(agent: AgentBlastRadius) -> list[str]:
+    """The grants of the agent's roles that only a service can use, one line each.
+
+    They are no reach and no finding (``AgentBlastRadius.set_aside``); a block without one gets
+    no line.
+    """
+    if not agent.set_aside:
+        return []
+    lines = [
+        "**Not counted.** These statements allow a call only when the named service makes it. "
+        "A call the agent makes directly gets nothing from them; a service the agent can drive "
+        "may use them on the agent's behalf, and the scanner lists them and does not follow "
+        "that route. Each names actions that count for the capabilities shown:",
+        "",
+    ]
+    for entry in agent.set_aside:
+        sid = f" {_code(entry.sid)}" if entry.sid else ""
+        lines.append(
+            f"- Role {_code(entry.role)}, statement {entry.statement_index}{sid} of "
+            f"{_code(entry.policy)}: only through {_code(entry.service)}; it names actions "
+            f"that count for {', '.join(map(_code, entry.capabilities))}."
+        )
+    lines.append("")
+    return lines
+
+
+def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
+    if reach.threat_id:
+        finding = _code(reach.threat_id, table=True)
+        if reach.threat_id not in shown:
+            finding += " (left out of this report)"
+    elif reach.own:
+        finding = "own resource" + _own_named_by(reach)
+    elif reach.certainty is ReachCertainty.UNKNOWN:
+        finding = "unknown reach"
+    else:
+        finding = "-"
+    if reach.own_undetermined:
+        finding += f"; {md_inline(reach.own_undetermined)}"
+    return (
+        _code(reach.capability, table=True),
+        _code(reach.target, table=True),
+        reach.certainty.value,
+        _code(reach.role, table=True),
+        str(reach.hops),
+        finding,
+    )
+
+
+# What a variable that names a target by more than its name holds (``OwnNamedBy.holds``)
+_HOLDS: Final[Mapping[OwnNamedWith, str]] = {
+    OwnNamedWith.NAME: "",
+    OwnNamedWith.ID: ", which holds its id",
+    OwnNamedWith.ARN: ", which holds its ARN",
+}
+
+
+def _own_named_by(reach: Reach) -> str:
+    """Why an own target is the agent's own where only a literal value makes it so: empty for
+    a target the agent refers to (``Reach.own_named_by``)."""
+    reasons = [
+        f"environment variable {_code(named.name, table=True)}{_HOLDS[named.holds]}"
+        if named.by is OwnNamedByKind.ENVIRONMENT_VARIABLE
+        else "the container URI"
+        for named in reach.own_named_by
+    ]
+    return f", named by {' and '.join(reasons)}" if reasons else ""
 
 
 # ── coverage ──────────────────────────────────────────────────────────

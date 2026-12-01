@@ -16,48 +16,7 @@
 
 # Step 10: none left
 
-# Step 11
-# Moved here by stream 10C: the entry of a kind of resource whose settings a snapshot does not
-# hold is on the JSON report; 1.0.0's Markdown, SARIF, Bitbucket, ATT&CK and Mermaid formats do
-# not render what was not evaluated yet
-tests/test_agentcore/test_unread_settings.py::test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires
-tests/test_collector/test_rule_attributes.py::test_no_format_calls_a_kind_a_resource[buckets_not_read]
-tests/test_collector/test_rule_attributes.py::test_no_format_calls_a_kind_a_resource[lambda_target_modify]
-tests/test_collector/test_rule_attributes.py::test_the_entry_in_json_and_in_markdown
-# Moved here by step 10: the ATT&CK layer and the Mermaid graph do not list what was not
-# evaluated (1.0.0 renders no coverage error in either); the exit contract part passes
-tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[navigator]
-tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[mermaid]
-# Moved here by stream 10B: the JSON half of each passes; 1.0.0's Markdown has no reach row of
-# an agent's blast radius, and its Bitbucket, ATT&CK and SVG formats list no not-evaluable entry
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[bitbucket]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[diagram]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[matrix]
-tests/test_collector/test_own_by_identifier.py::test_markdown_escapes_the_name_of_a_variable_that_holds_an_id
-tests/test_collector/test_own_by_identifier.py::test_markdown_says_what_each_of_two_variables_holds
-tests/test_collector/test_own_by_identifier.py::test_the_reach_row_of_a_snapshot_says_what_the_value_holds[arn]
-tests/test_collector/test_own_by_identifier.py::test_the_reach_row_of_a_snapshot_says_what_the_value_holds[id]
-tests/test_collector/test_own_by_identifier.py::test_the_reach_row_of_a_snapshot_says_what_the_value_holds[name]
-# Moved here by step 9: the agent paths in the Markdown, SARIF and the other formats
-tests/test_agentcore/test_access_own_literal.py::TestTheReasonIsShown::test_markdown_says_why_where_the_notes_go
-tests/test_agentcore/test_access_own_literal.py::TestTheReasonIsShown::test_markdown_names_the_container_uri
-tests/test_agentcore/test_access_own_undetermined.py::test_the_markdown_and_sarif_state_the_assumption
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_sarif
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_markdown
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_bitbucket
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_matrix
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_diagram
-tests/test_agentcore/test_reach_own_undetermined.py
-tests/test_formatters/test_agent_formats.py
-tests/test_formatters/test_coverage.py
-tests/test_formatters/test_diagram_agents.py
-tests/test_formatters/test_every_format_shows_gaps.py
-tests/test_formatters/test_grants_set_aside.py
-tests/test_formatters/test_markdown_agents.py
-tests/test_formatters/test_mentions.py
-tests/test_formatters/test_report_text.py
-tests/test_formatters/test_sarif_agents.py
-tests/test_formatters/test_set_aside.py
+# Step 11: none left
 
 # Step 12: none left
 

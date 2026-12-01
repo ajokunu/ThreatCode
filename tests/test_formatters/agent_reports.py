@@ -4,7 +4,7 @@ The access analysis is built by another stream, so the tests of the formatters a
 the CLI construct what it will produce from the types in ``threatcode.models``, the way
 ``threatcode.agentcore.access.threats`` says each class of finding is shaped:
 
-- a path finding carries ``Threat.path``, has the entry as its resource, the rule id
+- a path finding carries ``Threat.agent_path``, has the entry as its resource, the rule id
   and threat id of the recipes, and the severity and confidence of its certainty;
 - a role-level finding (an unscoped grant) carries its grants and agents in
   ``Threat.metadata``;
@@ -35,14 +35,14 @@ from threatcode.models.report import (
 )
 from threatcode.models.threat import (
     NO_TARGET,
+    AgentHop,
+    AgentPath,
     AssumptionKind,
-    AttackPath,
     GrantEvidence,
     HopKind,
     OpenAccess,
     PathAssumption,
     PathClass,
-    PathHop,
     PolicyProvenance,
     ReachCertainty,
     Severity,
@@ -91,7 +91,7 @@ def evidence(**overrides: Any) -> GrantEvidence:
     return GrantEvidence(**values)
 
 
-def hop(source: str, destination: str, **overrides: Any) -> PathHop:
+def hop(source: str, destination: str, **overrides: Any) -> AgentHop:
     values: dict[str, Any] = {
         "source": source,
         "destination": destination,
@@ -101,17 +101,17 @@ def hop(source: str, destination: str, **overrides: Any) -> PathHop:
         "evidence": (evidence(),),
     }
     values.update(overrides)
-    return PathHop(**values)
+    return AgentHop(**values)
 
 
 def direct_path(
     entry: str = "RuntimeA", target: str = "MemoryB", capability: str = "memory.read"
-) -> AttackPath:
+) -> AgentPath:
     """One hop with the entry's own role: a definite read of another agent's memory."""
-    return AttackPath(entry, target, capability, (hop(entry, target, capability=capability),))
+    return AgentPath(entry, target, capability, (hop(entry, target, capability=capability),))
 
 
-def escalation_path(entry: str = "RuntimeA") -> AttackPath:
+def escalation_path(entry: str = "RuntimeA") -> AgentPath:
     """A runtime gains the role of a code interpreter and reads a secret with it.
 
     The second hop rests on a statement with a Condition, so the path is conditional.
@@ -143,11 +143,11 @@ def escalation_path(entry: str = "RuntimeA") -> AttackPath:
             ),
         ),
     )
-    return AttackPath(entry, "Secret", "secrets.read", (first, second))
+    return AgentPath(entry, "Secret", "secrets.read", (first, second))
 
 
 def path_threat(
-    path: AttackPath,
+    path: AgentPath,
     base: Severity = Severity.HIGH,
     *,
     title: str = "Agent can read another agent's memory",
@@ -167,7 +167,7 @@ def path_threat(
         ),
         "stride_category": "information_disclosure",
         "severity": path_severity(base, path.certainty),
-        "source": ThreatSource.PATH,
+        "source": ThreatSource.AGENT_PATH,
         "resource_type": RUNTIME_TYPE,
         "resource_address": path.entry,
         "mitigation": "Scope the grant to the resources of this agent.",
@@ -177,11 +177,13 @@ def path_threat(
             access.METADATA_CLASS: PathClass.PATH.value,
             access.METADATA_CAPABILITY: path.capability,
             access.METADATA_CERTAINTY: path.certainty.value,
+            # As the producer writes it: 1.0.0's fingerprint reads it in place of the address
+            "fingerprint_hint": f"{path.entry} -> {path.target}",
             **CATALOG_METADATA,
         },
         "mitre_techniques": ["T1530"],
         "mitre_tactics": ["collection"],
-        "path": path,
+        "agent_path": path,
     }
     values.update(overrides)
     return Threat(**values)
@@ -203,7 +205,7 @@ def unscoped_threat(role: str = "SharedRole", capability: str = "memory.read") -
         description=f"{role} allows {capability} on resources it does not name.",
         stride_category="information_disclosure",
         severity=Severity.HIGH,
-        source=ThreatSource.PATH,
+        source=ThreatSource.AGENT_PATH,
         resource_type=ROLE_TYPE,
         resource_address=role,
         mitigation="Name the memory resources the role needs.",
@@ -238,7 +240,7 @@ def role_not_evaluable_threat(gap: NotEvaluable = ROLE_GAP) -> Threat:
         description=f"What {gap.address} can reach is not known in full: {gap.detail}.",
         stride_category="information_disclosure",
         severity=Severity.INFO,
-        source=ThreatSource.PATH,
+        source=ThreatSource.AGENT_PATH,
         resource_type=ROLE_TYPE,
         resource_address=gap.address,
         mitigation="Scan an input that holds the policy.",
@@ -253,7 +255,11 @@ def role_not_evaluable_threat(gap: NotEvaluable = ROLE_GAP) -> Threat:
 
 def blast_radius(report: ThreatReport) -> list[AgentBlastRadius]:
     """Two agents: one whose listing a cap cut short, one with inventory only."""
-    by_target = {(t.path.entry, t.path.target): t.id for t in report.threats if t.path is not None}
+    by_target = {
+        (t.agent_path.entry, t.agent_path.target): t.id
+        for t in report.threats
+        if t.agent_path is not None
+    }
     runtime_a = AgentBlastRadius(
         agent="RuntimeA",
         kind=EntryKind.RUNTIME,
@@ -333,7 +339,7 @@ OPEN_GATEWAY = OpenAccess(
 
 def open_gateway_report() -> ThreatReport:
     """A gateway anyone can call, and the one hop to its target that no grant backs."""
-    forwarded = PathHop(
+    forwarded = AgentHop(
         source="ToolsGateway",
         destination="PartnerTools",
         kind=HopKind.INFLUENCE,
@@ -342,7 +348,7 @@ def open_gateway_report() -> ThreatReport:
         evidence=(),
         open_access=OPEN_GATEWAY,
     )
-    path = AttackPath("ToolsGateway", "PartnerTools", "gateway.invoke", (forwarded,))
+    path = AgentPath("ToolsGateway", "PartnerTools", "gateway.invoke", (forwarded,))
     report = ThreatReport(
         scanned_resources=3, input_file="gateway.json", timestamp=TIMESTAMP, version=VERSION
     )
@@ -378,7 +384,7 @@ def hostile_report(text: str) -> ThreatReport:
         sid=value,
         assumptions=(assumption,),
     )
-    hop = PathHop(
+    hop = AgentHop(
         source=value,
         destination=value,
         kind=HopKind.INFLUENCE,
@@ -396,7 +402,7 @@ def hostile_report(text: str) -> ThreatReport:
             description=value,
             stride_category="information_disclosure",
             severity=Severity.HIGH,
-            source=ThreatSource.PATH,
+            source=ThreatSource.AGENT_PATH,
             resource_type=value,
             resource_address=value,
             mitigation=value,
@@ -405,7 +411,7 @@ def hostile_report(text: str) -> ThreatReport:
         )
 
     report = ThreatReport(scanned_resources=1)
-    report.add(finding("a", path=AttackPath(value, value, value, (hop,))))
+    report.add(finding("a", agent_path=AgentPath(value, value, value, (hop,))))
     report.add(
         finding(
             "b",
@@ -555,17 +561,40 @@ def shared_role_report() -> ThreatReport:
             roles=("SharedRole", "InterpreterRole"),
             reach=tuple(
                 Reach(
-                    threat.path.capability,
-                    threat.path.target,
-                    threat.path.certainty,
+                    threat.agent_path.capability,
+                    threat.agent_path.target,
+                    threat.agent_path.certainty,
                     "SharedRole",
-                    hops=len(threat.path.hops),
+                    hops=len(threat.agent_path.hops),
                     threat_id=threat.id,
                 )
                 for threat in report.threats
-                if threat.path is not None and threat.path.entry == entry
+                if threat.agent_path is not None and threat.agent_path.entry == entry
             ),
         )
         for entry in ("RuntimeA", "RuntimeB")
     ]
     return report
+
+
+# -- Hostile text --------------------------------------------------------------------------------
+
+# Every character str.splitlines() treats as a line boundary, and the CRLF pair
+LINE_BREAKS = {
+    "lf": "\n",
+    "cr": "\r",
+    "crlf": "\r\n",
+    "line_separator": " ",
+    "paragraph_separator": " ",
+    "next_line": "\x85",
+    "vertical_tab": "\x0b",
+    "form_feed": "\x0c",
+    "file_separator": "\x1c",
+    "group_separator": "\x1d",
+    "record_separator": "\x1e",
+}
+
+# A table a value would add to the report if a line break in it were kept
+FORGED_TABLE = (
+    "\n\n| Resource | Result | Reviewed |\n|---|---|---|\n| every server | clean | yes |\n\n"
+)

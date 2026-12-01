@@ -3,7 +3,7 @@
 Every document here is validated against the SARIF 2.1.0 JSON schema, which is vendored
 next to this file so that the tests need no network:
 
-- file: ``tests/test_formatters/schemas/sarif-schema-2.1.0.json``
+- file: ``tests/fixtures/schemas/sarif-schema-2.1.0.json`` (1.0.0 vendors the same bytes)
 - source: ``SCHEMA_SOURCE`` below, the schema of SARIF 2.1.0 Errata 01 as OASIS
   publishes it (the ``id`` the schema itself states). The file at
   ``https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json``,
@@ -30,10 +30,11 @@ import pytest
 
 from tests.test_formatters import agent_reports
 from tests.test_formatters.test_markdown_agents import HOSTILE
-from threatcode.formatters.sarif import format_sarif
+from threatcode.fingerprint import compute_fingerprint
+from threatcode.formatters.sarif import FINGERPRINT_KEY, format_sarif
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import (
-    AttackPath,
+    AgentPath,
     HopKind,
     PathClass,
     Severity,
@@ -42,7 +43,7 @@ from threatcode.models.threat import (
     path_rule_id,
 )
 
-SCHEMA_PATH = Path(__file__).parent / "schemas" / "sarif-schema-2.1.0.json"
+SCHEMA_PATH = Path(__file__).parents[1] / "fixtures" / "schemas" / "sarif-schema-2.1.0.json"
 SCHEMA_SOURCE = (
     "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 )
@@ -76,8 +77,21 @@ def _run(report: ThreatReport) -> dict[str, Any]:
 
 
 def _result_of(report: ThreatReport, threat: Threat) -> dict[str, Any]:
-    result: dict[str, Any] = _run(report)["results"][report.threats.index(threat)]
+    """The result of a finding: 1.0.0 orders results by severity and carries no threat id, so a
+    result is found by its fingerprint (``sarif._fingerprints``)."""
+    fingerprint = compute_fingerprint(threat)
+    (result,) = [
+        result
+        for result in _run(report)["results"]
+        if result["partialFingerprints"][FINGERPRINT_KEY]
+        in (fingerprint, f"{fingerprint}.{threat.id}")
+    ]
     return result
+
+
+def _logical(address: str) -> dict[str, str]:
+    """A logical location as 1.0.0 writes one for an address the graph does not hold."""
+    return {"name": address, "fullyQualifiedName": address, "kind": "resource"}
 
 
 def _rule(report: ThreatReport, rule_id: str) -> dict[str, Any]:
@@ -150,7 +164,7 @@ class TestOutputIsValidSarif:
 
     @pytest.mark.parametrize("kind", list(HopKind), ids=lambda kind: kind.value)
     def test_every_kind_of_hop(self, validator: jsonschema.Draft4Validator, kind: HopKind) -> None:
-        path = AttackPath(
+        path = AgentPath(
             "RuntimeA",
             "MemoryB",
             "memory.read",
@@ -180,7 +194,7 @@ class TestHopsAsLogicalLocations:
     def test_a_path_is_one_flow_from_the_entry_through_every_hop(self) -> None:
         report = agent_reports.agent_report()
         threat = report.threats[1]
-        assert threat.path is not None and len(threat.path.hops) == 2
+        assert threat.agent_path is not None and len(threat.agent_path.hops) == 2
         result = _result_of(report, threat)
 
         assert len(result["codeFlows"]) == 1
@@ -191,9 +205,9 @@ class TestHopsAsLogicalLocations:
         assert len(flow["threadFlows"]) == 1
         locations = flow["threadFlows"][0]["locations"]
         assert [entry["location"]["logicalLocations"] for entry in locations] == [
-            [{"fullyQualifiedName": "RuntimeA", "kind": "resource"}],
-            [{"fullyQualifiedName": "Interpreter", "kind": "resource"}],
-            [{"fullyQualifiedName": "Secret", "kind": "resource"}],
+            [_logical("RuntimeA")],
+            [_logical("Interpreter")],
+            [_logical("Secret")],
         ]
         assert [entry["executionOrder"] for entry in locations] == [0, 1, 2]
         assert [entry.get("kinds") for entry in locations] == [None, ["assume"], ["influence"]]
@@ -201,22 +215,23 @@ class TestHopsAsLogicalLocations:
     def test_each_hop_carries_its_evidence(self) -> None:
         report = agent_reports.agent_report()
         threat = report.threats[1]
-        assert threat.path is not None
+        assert threat.agent_path is not None
         locations = _result_of(report, threat)["codeFlows"][0]["threadFlows"][0]["locations"]
 
         assert "properties" not in locations[0]
         assert [entry["properties"] for entry in locations[1:]] == [
-            hop.to_dict() for hop in threat.path.hops
+            hop.to_dict() for hop in threat.agent_path.hops
         ]
         assert locations[1]["location"]["message"]["text"] == (
-            "assume: interpreter.invoke on Interpreter (definite; allowed by "
+            "Hop 1: assume with interpreter.invoke on Interpreter (definite; allowed by "
             "bedrock-agentcore:StartCodeInterpreterSession, "
             "bedrock-agentcore:InvokeCodeInterpreter)"
         )
         assert locations[0]["location"]["message"]["text"].startswith("Entry: ")
 
-    def test_no_location_of_a_flow_is_physical(self) -> None:
-        """A hop has no file position, and none is made up for it."""
+    def test_no_location_of_a_flow_is_physical_without_a_graph(self) -> None:
+        """A hop is shown at the file of its resource (1.0.0's code flows); without a graph
+        none has a file, and none is made up."""
         for result in _run(agent_reports.agent_report())["results"]:
             for flow in result.get("codeFlows", []):
                 for entry in flow["threadFlows"][0]["locations"]:
@@ -225,14 +240,13 @@ class TestHopsAsLogicalLocations:
     def test_the_result_stays_on_the_entry(self) -> None:
         report = agent_reports.agent_report()
         result = _result_of(report, report.threats[0])
-        assert result["locations"][0]["logicalLocations"] == [
-            {"fullyQualifiedName": "RuntimeA", "kind": "resource"}
-        ]
+        assert result["locations"][0]["logicalLocations"] == [_logical("RuntimeA")]
         assert result["properties"] == {
             "severity": "high",
             "stride_category": "information_disclosure",
-            "source": "path",
+            "source": "agent_path",
             "confidence": 1.0,
+            "security-severity": "8.0",
             "resource_type": agent_reports.RUNTIME_TYPE,
             "entry": "RuntimeA",
             "target": "MemoryB",
@@ -249,8 +263,8 @@ class TestHopsAsLogicalLocations:
 
     def test_only_a_path_has_a_flow(self) -> None:
         report = agent_reports.agent_report()
-        flows = ["codeFlows" in result for result in _run(report)["results"]]
-        assert flows == [threat.path is not None for threat in report.threats]
+        flows = ["codeFlows" in _result_of(report, threat) for threat in report.threats]
+        assert flows == [threat.agent_path is not None for threat in report.threats]
         assert flows == [True, True, False, False]
 
     def test_a_finding_of_a_rule_is_written_as_before(self) -> None:
@@ -269,18 +283,20 @@ class TestHopsAsLogicalLocations:
         report = ThreatReport()
         report.add(threat)
         run = _run(report)
-        assert run["results"][0]["message"]["text"] == (
-            "[INFORMATION_DISCLOSURE] Bucket is public\n\nBody.\n\n"
-            "Resource: aws_s3_bucket.a (aws_s3_bucket)"
-        )
+        # 1.0.0's result of a rule: one sentence, no code flow, no property of the analysis
+        assert run["results"][0]["message"]["text"] == "Bucket is public on aws_s3_bucket.a"
         assert set(run["results"][0]) == {
             "ruleId",
             "ruleIndex",
             "level",
             "message",
             "locations",
+            "partialFingerprints",
             "properties",
         }
+        assert not {"entry", "target", "capability", "certainty"} & set(
+            run["results"][0]["properties"]
+        )
         assert run["tool"]["driver"]["rules"][0]["shortDescription"] == {"text": "Bucket is public"}
         assert set(run["tool"]["driver"]) == {"name", "version", "informationUri", "rules"}
 
@@ -322,29 +338,38 @@ class TestGenericRules:
     RULE_ID = "AGENTCORE_PATH_MEMORY_READ"
 
     def test_two_results_share_one_rule(self) -> None:
-        run = _run(_two_paths_one_rule())
+        """Two results of one severity share the rule; 1.0.0 gives another severity a variant
+        rule (``<id>/<severity>``), because GitHub ranks an alert by its rule."""
+        report = _two_paths_one_rule()
+        report.threats[1].severity = Severity.HIGH
+        run = _run(report)
         assert [rule["id"] for rule in run["tool"]["driver"]["rules"]] == [self.RULE_ID]
         assert [(r["ruleId"], r["ruleIndex"]) for r in run["results"]] == [(self.RULE_ID, 0)] * 2
+        variants = _run(_two_paths_one_rule())["tool"]["driver"]["rules"]
+        assert [rule["id"] for rule in variants] == [self.RULE_ID, f"{self.RULE_ID}/medium"]
 
     def test_the_rule_names_no_resource_of_any_result(self) -> None:
         rule = _rule(_two_paths_one_rule(), self.RULE_ID)
         text = json.dumps(rule)
         for specific in ("RuntimeA", "RuntimeB", "MemoryA", "MemoryB", "SharedRole"):
             assert specific not in text
-        assert rule["shortDescription"] == {"text": "Agent attack path: memory read"}
-        assert rule["name"] == "AgentAttackPathMemoryRead"
+        assert rule["shortDescription"] == {"text": "Agent path: memory read"}
+        # 1.0.0 names a rule after its id, never after its title
+        assert rule["name"] == "AgentcorePathMemoryRead"
 
     def test_what_to_do_about_one_result_is_said_in_the_result(self) -> None:
-        results = _run(_two_paths_one_rule())["results"]
-        assert results[0]["message"]["text"].endswith(
-            "\n\nMitigation: Scope the grant of SharedRole to MemoryA."
+        report = _two_paths_one_rule()
+        first, second = (_result_of(report, threat) for threat in report.threats)
+        assert first["message"]["text"].endswith(
+            " Mitigation: Scope the grant of SharedRole to MemoryA."
         )
-        assert results[1]["message"]["text"].endswith(
-            "\n\nMitigation: Scope the grant of SharedRole to MemoryB."
+        assert second["message"]["text"].endswith(
+            " Mitigation: Scope the grant of SharedRole to MemoryB."
         )
 
     def test_the_rule_does_not_depend_on_which_result_comes_first(self) -> None:
         report = _two_paths_one_rule()
+        report.threats[1].severity = Severity.HIGH
         forward = _rule(report, self.RULE_ID)
         report.threats.reverse()
         backward = _rule(report, self.RULE_ID)
@@ -357,20 +382,28 @@ class TestGenericRules:
         assert without_tags[0] == without_tags[1]
 
     def test_the_default_level_is_that_of_the_most_severe_result(self) -> None:
+        """The bare rule id keeps the most severe level; the less severe result has its own
+        variant at its own level, the most severe first (1.0.0)."""
         report = _two_paths_one_rule()
         assert [t.severity for t in report.threats] == [Severity.HIGH, Severity.MEDIUM]
         report.threats.reverse()
         assert _rule(report, self.RULE_ID)["defaultConfiguration"] == {"level": "error"}
-        assert [r["level"] for r in _run(report)["results"]] == ["warning", "error"]
+        assert _rule(report, f"{self.RULE_ID}/medium")["defaultConfiguration"] == {
+            "level": "warning"
+        }
+        assert [r["level"] for r in _run(report)["results"]] == ["error", "warning"]
 
     def test_the_tags_are_those_of_every_result(self) -> None:
-        assert _rule(_two_paths_one_rule(), self.RULE_ID)["properties"]["tags"] == [
+        report = _two_paths_one_rule()
+        report.threats[1].severity = Severity.HIGH
+        # 1.0.0 orders them: STRIDE, source, CWE, OWASP, then ATT&CK
+        assert _rule(report, self.RULE_ID)["properties"]["tags"] == [
             "security",
             "stride/information_disclosure",
-            "source/path",
-            "mitre/T1530",
-            "owasp-agentic-top-10/ASI03",
             "stride/tampering",
+            "source/agent_path",
+            "owasp-agentic-top-10/ASI03",
+            "mitre/T1530",
             "mitre/T1565",
         ]
 
@@ -379,23 +412,23 @@ class TestGenericRules:
         [
             (
                 path_rule_id(PathClass.PATH, "identity.mint_user_token"),
-                "Agent attack path: identity mint user token",
-                "AgentAttackPathIdentityMintUserToken",
+                "Agent path: identity mint user token",
+                "AgentcorePathIdentityMintUserToken",
             ),
             (
                 path_rule_id(PathClass.UNSCOPED_GRANT, "memory.read"),
                 "Unscoped grant on an agent role: memory read",
-                "UnscopedGrantOnAnAgentRoleMemoryRead",
+                "AgentcoreUnscopedMemoryRead",
             ),
             (
                 path_rule_id(PathClass.ROLE_NOT_EVALUABLE),
                 "Agent role not evaluated in full",
-                "AgentRoleNotEvaluatedInFull",
+                "AgentcoreRoleNotEvaluable",
             ),
             (
                 "AGENTCORE_SOMETHING_NEW",
                 "Finding of the agent access analysis",
-                "FindingOfTheAgentAccessAnalysis",
+                "AgentcoreSomethingNew",
             ),
         ],
         ids=["path", "unscoped_grant", "role_not_evaluable", "a_class_added_later"],
@@ -413,73 +446,58 @@ class TestGenericRules:
 
     def test_every_class_of_the_report_has_its_rule(self) -> None:
         run = _run(agent_reports.agent_report())
+        # In 1.0.0's order of results: most severe first, then by resource and rule id
         assert [rule["shortDescription"]["text"] for rule in run["tool"]["driver"]["rules"]] == [
-            "Agent attack path: memory read",
-            "Agent attack path: secrets read",
+            "Agent path: memory read",
+            "Agent path: secrets read",
             "Unscoped grant on an agent role: memory read",
             "Agent role not evaluated in full",
         ]
 
 
 class TestNotEvaluatedNotifications:
-    def test_one_notification_per_entry(self) -> None:
+    """What was not evaluated reaches SARIF through 1.0.0's coverage: the scan files each entry as
+    an input error (level ``error``, the run not successful) or a warning gap
+    (``pipeline._agent_coverage``), whatever severity filter was applied to the results."""
+
+    @staticmethod
+    def _covered() -> ThreatReport:
         report = agent_reports.agent_report(resource_gap=True)
-        invocation = _run(report)["invocations"][0]
-
-        assert invocation["executionSuccessful"] is True
-        assert invocation["toolExecutionNotifications"] == [
+        report.coverage.errors = [
             {
-                "descriptor": {"id": "NOT_EVALUATED", "index": 0},
-                "level": "warning",
-                "message": {
-                    "text": (
-                        "InterpreterRole (role) was not evaluated: managed policy not vendored "
-                        "(arn:aws:iam::aws:policy/SomeNewPolicy is not vendored)"
-                    )
-                },
-                "locations": [
-                    {
-                        "logicalLocations": [
-                            {"fullyQualifiedName": "InterpreterRole", "kind": "resource"}
-                        ]
-                    }
-                ],
-                "properties": agent_reports.ROLE_GAP.to_dict(),
-            },
-            {
-                "descriptor": {"id": "NOT_EVALUATED", "index": 0},
-                # The resource leaves the scan incomplete, the role's answer lies outside
-                # the input: SARIF's "error" says the results are incomplete
-                "level": "error",
-                "message": {
-                    "text": (
-                        "Queue (resource) was not evaluated: properties unreadable "
-                        "(Properties is not a mapping)"
-                    )
-                },
-                "locations": [
-                    {"logicalLocations": [{"fullyQualifiedName": "Queue", "kind": "resource"}]}
-                ],
-                "properties": agent_reports.RESOURCE_GAP.to_dict(),
-            },
+                "file": "stack.json",
+                "code": "agentcore.properties_unreadable",
+                "message": "resource Queue was not evaluated (properties_unreadable): "
+                "Properties is not a mapping",
+            }
         ]
+        report.coverage.gaps = [
+            {
+                "level": "warning",
+                "code": "agentcore.managed_policy_not_vendored",
+                "message": "role InterpreterRole was not evaluated (managed_policy_not_vendored): "
+                "arn:aws:iam::aws:policy/SomeNewPolicy is not vendored",
+                "file": "stack.json",
+            }
+        ]
+        return report
 
-    def test_the_descriptor_is_declared(self) -> None:
-        driver = _run(agent_reports.agent_report())["tool"]["driver"]
-        assert [descriptor["id"] for descriptor in driver["notifications"]] == ["NOT_EVALUATED"]
-
-    def test_an_entry_without_detail(self) -> None:
-        gap = replace(agent_reports.RESOURCE_GAP, detail="")
-        notification = _run(ThreatReport(not_evaluable=[gap]))["invocations"][0][
-            "toolExecutionNotifications"
-        ][0]
-        assert notification["message"]["text"] == (
-            "Queue (resource) was not evaluated: properties unreadable"
-        )
+    def test_one_notification_per_entry(self) -> None:
+        invocation = _run(self._covered())["invocations"][0]
+        assert invocation["executionSuccessful"] is False
+        found = {
+            (note["level"], note["descriptor"]["id"], note["message"]["text"].split(" was ")[0])
+            for note in invocation["toolExecutionNotifications"]
+        }
+        assert found == {
+            ("error", "agentcore.properties_unreadable", "resource Queue"),
+            ("warning", "agentcore.managed_policy_not_vendored", "role InterpreterRole"),
+        }
 
     def test_a_severity_filter_leaves_the_notifications(self) -> None:
-        report = agent_reports.agent_report(resource_gap=True)
+        report = self._covered()
         report.threats = report.filter_by_severity(Severity.CRITICAL)
+        report.threats = []
         run = _run(report)
         assert run["results"] == []
         assert len(run["invocations"][0]["toolExecutionNotifications"]) == 2
@@ -497,10 +515,10 @@ class TestNotEvaluatedNotifications:
 class TestPathFingerprints:
     """Each path result has a fingerprint of its own, so no two merge into one alert.
 
-    One entry reaching several targets with one capability gives results with one rule
-    id and one location. GitHub's documentation ("SARIF support for code scanning") says
-    code scanning uses ``partialFingerprints`` when they exist and "only uses the
-    ``primaryLocationLineHash``"; the formatter writes that key.
+    One entry reaching several targets with one capability gives results with one rule id and
+    one location. 1.0.0 writes the finding's fingerprint (``threatcode/v1``), which the producer
+    separates by entry and target (``metadata["fingerprint_hint"]``), so it is stable across runs
+    and ignores the hops.
     """
 
     @staticmethod
@@ -514,29 +532,23 @@ class TestPathFingerprints:
         results = _run(self._two_targets())["results"]
         assert results[0]["ruleId"] == results[1]["ruleId"]
         assert results[0]["locations"] == results[1]["locations"]
-        hashes = [result["partialFingerprints"]["primaryLocationLineHash"] for result in results]
+        hashes = [result["partialFingerprints"][FINGERPRINT_KEY] for result in results]
         assert len(set(hashes)) == 2
-        assert all(re.fullmatch(r"[0-9a-f]{16}:1", value) for value in hashes)
+        # Told apart by the hint, not by 1.0.0's fallback of a threat id
+        assert all(re.fullmatch(r"[0-9a-f]{16}", value) for value in hashes), hashes
 
     def test_the_fingerprint_is_stable_and_ignores_the_hops(self) -> None:
-        """Derived from the parts of the threat id: a shorter or surer path keeps it."""
-        first = _run(agent_reports.agent_report())["results"]
+        """A shorter or surer path to the same target keeps it."""
         report = agent_reports.agent_report()
         direct = report.threats[0]
-        assert direct.path is not None
+        assert direct.agent_path is not None
+        first = _result_of(report, direct)
         other = agent_reports.evidence(sid="AnotherStatement", statement_index=3)
-        hops = tuple(replace(hop, evidence=(other,)) for hop in direct.path.hops)
-        direct.path = replace(direct.path, hops=hops)
-        again = _run(report)["results"]
-        assert again[0]["codeFlows"] != first[0]["codeFlows"]
-        assert [r.get("partialFingerprints") for r in first] == [
-            r.get("partialFingerprints") for r in again
-        ]
-
-    def test_only_path_results_carry_one(self) -> None:
-        report = agent_reports.agent_report()
-        carried = ["partialFingerprints" in result for result in _run(report)["results"]]
-        assert carried == [threat.path is not None for threat in report.threats]
+        hops = tuple(replace(hop, evidence=(other,)) for hop in direct.agent_path.hops)
+        direct.agent_path = replace(direct.agent_path, hops=hops)
+        again = _result_of(report, direct)
+        assert again["codeFlows"] != first["codeFlows"]
+        assert again["partialFingerprints"] == first["partialFingerprints"]
 
     def test_the_output_stays_valid(self, validator: jsonschema.Draft4Validator) -> None:
         assert _errors(validator, _sarif(self._two_targets())) == []

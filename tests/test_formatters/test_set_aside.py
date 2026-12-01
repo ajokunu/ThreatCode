@@ -2,7 +2,7 @@
 
 The analysis sets one statement shape of a resource policy aside: a Deny that applies
 only to requests not sent over TLS, which is what CDK's ``enforceSSL`` writes. The hop
-that passes such a policy names the statement in ``PathHop.set_aside``, and the JSON
+that passes such a policy names the statement in ``AgentHop.set_aside``, and the JSON
 report shows it. These tests scan a copy of the fixture ``resource_policy_deny`` with
 that statement as the bucket policy (the fixture itself is not touched), through the
 real engine, and hold the other two formats to the same information:
@@ -32,7 +32,7 @@ from threatcode.engine.hybrid import HybridEngine
 from threatcode.formatters.markdown import format_markdown
 from threatcode.formatters.sarif import format_sarif
 from threatcode.models.report import ThreatReport
-from threatcode.models.threat import PathHop
+from threatcode.models.threat import AgentHop
 
 FIXTURE = "resource_policy_deny"
 ARCHIVE = "ArchiveBucket5C9D1E27"
@@ -94,13 +94,13 @@ def plain_report(engine: HybridEngine) -> ThreatReport:
     return scan(engine, changed(FIXTURE, TEMPLATE), TEMPLATE)
 
 
-def _set_aside_hops(report: ThreatReport) -> list[tuple[str, PathHop]]:
+def _set_aside_hops(report: ThreatReport) -> list[tuple[str, AgentHop]]:
     """Each hop with a set-aside statement, with the entry of its path."""
     return [
-        (threat.path.entry, hop)
+        (threat.agent_path.entry, hop)
         for threat in report.threats
-        if threat.path is not None
-        for hop in threat.path.hops
+        if threat.agent_path is not None
+        for hop in threat.agent_path.hops
         if hop.set_aside
     ]
 
@@ -109,9 +109,9 @@ def _without_set_aside(report: ThreatReport) -> ThreatReport:
     """The same report with no hop naming a set-aside statement."""
     threats = []
     for threat in report.threats:
-        if threat.path is not None:
-            hops = tuple(replace(hop, set_aside=()) for hop in threat.path.hops)
-            threat = replace(threat, path=replace(threat.path, hops=hops))
+        if threat.agent_path is not None:
+            hops = tuple(replace(hop, set_aside=()) for hop in threat.agent_path.hops)
+            threat = replace(threat, agent_path=replace(threat.agent_path, hops=hops))
         threats.append(threat)
     return replace(report, threats=threats)
 

@@ -729,7 +729,7 @@ class TestScanInEveryFormat:
     def test_markdown(self, capsys: pytest.CaptureFixture[str]) -> None:
         text = self.scan(capsys, "markdown")
 
-        assert text.count("**Attack path** `") == 10
+        assert text.count("**Agent path** `") == 10
         assert f"(definite, 2 hops): `{BILLING}` -> `{INTERPRETER}` -> `{WAREHOUSE}`" in text
         assert f"(definite, 1 hop): `{SUPPORT}` -> `{BILLING}`" in text
         assert "## Agent blast radius" in text
@@ -746,7 +746,16 @@ class TestScanInEveryFormat:
             if "is taken to be prompt-injected" in annotation["details"]
         ]
         assert len(about_paths) == 10
-        assert {annotation["path"] for annotation in about_paths} == {BILLING, SUPPORT}
+        # 1.0.0 places an annotation at the file and line of its resource, the entry of the path
+        # (relative to the repository root, which a copy outside a checkout does not have)
+        assert all(
+            annotation["path"].endswith("shared_wildcard_role/template.json")
+            for annotation in about_paths
+        )
+        assert {annotation["details"].split(".", 1)[0] for annotation in about_paths} == {
+            f"Resource: {BILLING}",
+            f"Resource: {SUPPORT}",
+        }
         assert any(WAREHOUSE in annotation["details"] for annotation in about_paths)
 
     def test_matrix(self, capsys: pytest.CaptureFixture[str]) -> None:
@@ -754,21 +763,25 @@ class TestScanInEveryFormat:
 
         by_technique = {entry["techniqueID"]: entry["comment"] for entry in layer["techniques"]}
         path = "Agent reaches a resource that is not its own"
-        # Each capability maps its paths to the technique the catalog gives it
-        assert by_technique["T1213"].count(f"{path} (memory.read)") == 2
-        assert by_technique["T1555.006"] == (
-            f"2 finding(s): {path} (secrets.read); {path} (secrets.read)"
-        )
-        assert by_technique["T1565.001"].count(f"{path} (memory.write)") == 2
-        assert by_technique["T1078.004"].count(f"{path} (runtime.invoke)") == 2
-        assert by_technique["T1530"].count(f"{path} (image.pull)") == 2
+        # Each capability maps its paths to the technique the catalog gives it; 1.0.0's layer
+        # counts the findings of a technique and names each title once
+        for technique, capability in (
+            ("T1213", "memory.read"),
+            ("T1555.006", "secrets.read"),
+            ("T1565.001", "memory.write"),
+            ("T1078.004", "runtime.invoke"),
+            ("T1530", "image.pull"),
+        ):
+            assert f"{path} ({capability})" in by_technique[technique], technique
 
     def test_diagram(self, capsys: pytest.CaptureFixture[str]) -> None:
         svg = self.scan(capsys, "diagram")
 
         assert svg.startswith("<svg") or svg.lstrip().startswith("<?xml")
         assert 'class="attack-paths"' in svg
-        assert svg.count('class="edge agent-reach-edge"') == 8
+        # The agent path panel beside 1.0.0's attack path panel shows the five most severe
+        assert svg.count('<g class="agent-path" ') == 5
+        assert "Agent Paths (5 of 10 shown)" in svg
         for address in (BILLING, SUPPORT, WAREHOUSE, INTERPRETER):
             assert address in svg
 

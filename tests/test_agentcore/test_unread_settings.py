@@ -20,10 +20,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from click.testing import CliRunner
+
 from threatcode.agentcore import unread_settings as access_phase
 from threatcode.agentcore.unread_settings import UnreadSettings
+from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
-from threatcode.formatters.markdown import format_markdown
+from threatcode.formatters._utils import md_inline
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableReason
 from threatcode.parsers import detect_and_parse
@@ -164,6 +167,9 @@ def test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires(
         and entry["address"] == "S3 buckets"
     ]
     assert entry["detail"] == S3
-    escaped = S3.replace("(", "\\(").replace(")", "\\)")
-    (row,) = [line for line in format_markdown(report).splitlines() if "| `S3 buckets` |" in line]
-    assert row.endswith(f"| settings not collected | {escaped} |")
+    # Markdown names it through the coverage of the scan, as every format does (port step 11)
+    result = CliRunner().invoke(cli, ["scan", "--no-llm", "-q", "-f", "markdown", str(path)])
+    message = f"resource_kind S3 buckets was not evaluated (settings_not_collected): {S3}"
+    (row,) = [line for line in result.stdout.splitlines() if "S3 buckets was not" in line]
+    assert row.startswith("  - `agentcore.settings_not_collected` ")
+    assert md_inline(message, limit=300) in row

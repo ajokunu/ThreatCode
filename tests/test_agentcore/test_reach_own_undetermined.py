@@ -23,8 +23,7 @@ from tests.test_agentcore.test_access_own_undetermined import (
     rows_to,
     twin,
 )
-from threatcode.formatters._utils import escape_md
-from threatcode.formatters.json_out import report_dict
+from threatcode.formatters._utils import md_inline
 from threatcode.formatters.markdown import format_markdown
 from threatcode.models.report import ThreatReport
 
@@ -54,7 +53,7 @@ def test_the_sentence_is_in_the_json_and_the_markdown_of_the_report() -> None:
     report = _undetermined()
     (threat, *_) = paths_to(report, BILLING_MEMORY).values()
     (doubt,) = doubts(threat)
-    data = report_dict(report, None)
+    data = report.to_dict()
     written = [
         row
         for radius in data["agent_blast_radius"]
@@ -77,9 +76,9 @@ def test_the_sentence_is_in_the_json_and_the_markdown_of_the_report() -> None:
     table_rows = [
         line for line in markdown.splitlines() if line.startswith("|") and BILLING_MEMORY in line
     ]
-    with_sentence = [line for line in table_rows if escape_md(doubt.text) in line]
+    with_sentence = [line for line in table_rows if md_inline(doubt.text) in line]
     assert len(with_sentence) == 2, table_rows
-    assert all(f"; {escape_md(doubt.text)} |" in line for line in with_sentence)
+    assert all(f"; {md_inline(doubt.text)} |" in line for line in with_sentence)
 
 
 def test_a_row_without_it_serializes_as_before() -> None:
@@ -89,5 +88,5 @@ def test_a_row_without_it_serializes_as_before() -> None:
     for row in rows:
         assert row.own_undetermined == ""
         assert set(row.to_dict()) - {"own_named_by"} == ROW_KEYS
-    assert "own_undetermined" not in json.dumps(report_dict(report, None))
+    assert "own_undetermined" not in json.dumps(report.to_dict())
     assert "it is taken not to be" not in format_markdown(report)

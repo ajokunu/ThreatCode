@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import pytest
 from click.testing import CliRunner
@@ -42,7 +43,6 @@ from threatcode.agentcore.unread_settings import paths_read
 from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.engine.rules.loader import Rule, load_builtin_rules
-from threatcode.formatters.markdown import format_markdown
 from threatcode.ir.enrich import DERIVED, unknown_facts
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableClass, NotEvaluableReason, ThreatReport
@@ -480,11 +480,29 @@ def test_the_entry_in_json_and_in_markdown() -> None:
     for entry in tables:
         assert entry["kind"] == "resource_kind"
         assert entry["reason_class"] == "outside_the_input"
-    text = format_markdown(report)
-    assert "| `DynamoDB tables` | resource kind | settings not collected | the settings of " in text
+    # Markdown names it through the coverage of the scan, as every format does (port step 11)
+    text = (
+        CliRunner()
+        .invoke(
+            cli,
+            [
+                "scan",
+                "--no-llm",
+                "-q",
+                "-f",
+                "markdown",
+                str(cases.path_of("resource_policy_deny")),
+            ],
+        )
+        .stdout
+    )
+    assert (
+        "`: resource_kind DynamoDB tables was not evaluated (settings_not_collected): "
+        "the settings of " in text
+    )
 
 
-_FORMATS = ("json", "sarif", "markdown", "bitbucket", "matrix", "diagram")
+_FORMATS = ("json", "sarif", "markdown", "bitbucket", "navigator", "mermaid", "diagram", "text")
 
 
 @pytest.mark.parametrize("case", ["buckets_not_read", "lambda_target_modify"])
@@ -501,27 +519,45 @@ def test_no_format_calls_a_kind_a_resource(case: str) -> None:
         said[fmt] = result.stdout
         for words in kinds:
             assert words in result.stdout, (fmt, words)
-            for wrong in (f"{words} (resource)", f"{words} (resource,", f"`{words}` | resource |"):
+            for wrong in (
+                f"{words} (resource)",
+                f"{words} (resource,",
+                f"`{words}` | resource |",
+                f"resource {words}",
+            ):
                 assert wrong not in result.stdout, (fmt, wrong)
     entries = [
         entry for entry in json.loads(said["json"])["not_evaluable"] if entry["address"] in kinds
     ]
     assert {entry["kind"] for entry in entries} == {"resource_kind"}
+    # SARIF, Markdown and text name each kind through the coverage of the scan, with the JSON
+    # kind; the other formats with its words (port step 11)
     run = json.loads(said["sarif"])["runs"][0]
     notifications = [
         notification
         for notification in run["invocations"][0]["toolExecutionNotifications"]
-        if notification["properties"]["address"] in kinds
+        if notification["descriptor"]["id"] == "agentcore.settings_not_collected"
     ]
     assert len(notifications) == len(kinds)
-    for notification in notifications:
-        assert notification["properties"]["kind"] == "resource_kind"
-        assert notification["locations"][0]["logicalLocations"][0]["kind"] == "type"
-    for fmt in ("markdown", "sarif", "bitbucket", "matrix", "diagram"):
+    for words in kinds:
+        assert any(
+            n["message"]["text"].startswith(f"resource_kind {words} was not evaluated")
+            for n in notifications
+        ), words
+        # The text format wraps its lines at the width of the terminal
+        assert f"resource_kind {words} was not evaluated" in " ".join(said["text"].split()), words
+        assert f"resource_kind {words} was not evaluated" in said["markdown"], words
+    for fmt in ("bitbucket", "navigator", "mermaid"):
         for words in kinds:
-            assert f"{words} (resource kind" in said[fmt] or (
-                f"`{words}` | resource kind |" in said[fmt]
-            ), (fmt, words)
+            assert f"{words} (resource kind" in said[fmt], (fmt, words)
+    root = ElementTree.fromstring(said["diagram"])
+    rows = [
+        [text.text for text in row.iter("{http://www.w3.org/2000/svg}text")]
+        for row in root.iter("{http://www.w3.org/2000/svg}g")
+        if row.get("class") == "not-evaluated-row"
+    ]
+    for words in kinds:
+        assert [words, "resource kind"] in [row[:2] for row in rows], words
 
 
 def _plan_and_template_inputs() -> Iterator[Path]:

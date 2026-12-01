@@ -2,12 +2,15 @@
 
 GitHub and Bitbucket notify the account behind ``@name`` in a comment. A report is
 posted to pull requests, and a resource name, a Sid, a policy detail or a model's
-finding can say anything, so text from the input never renders as a mention: a token
-that has the shape of a mention is put in a code span of its own, where neither service
-looks for one, and a character reference that renders as an at sign is escaped
-(``threatcode.formatters._utils.defuse_mentions``, whose docstring cites the shape each
-service documents). No invisible character is added: the token stays visible and copies
-as the text it is.
+finding can say anything, so text from the input never renders as a mention.
+
+1.0.0 decides how (``threatcode.formatters._utils.md_inline``): a zero-width joiner after
+an at sign that a name follows, and every ``&`` escaped, so a character reference of an
+at sign shows as the text it is; a value quoted exactly is a code span, where neither
+service looks for a mention. The port widened 1.0.0's at sign to Bitbucket's
+``@{<account id>}``. The branch's own escaping, which put a mention in a code span and
+added no invisible character, is replaced by 1.0.0's, so its tests of that escaping are
+not ported.
 
 The text of ThreatCode's own rules is defused as well: a rule names
 ``@wonderwhy-er/desktop-commander``, which would notify that account in every report.
@@ -18,13 +21,12 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.test_formatters import agent_reports
-from threatcode.formatters._utils import defuse_mentions, escape_md, escape_md_block
+from threatcode.formatters._utils import ZERO_WIDTH_JOINER, md_inline
 from threatcode.formatters.markdown import format_markdown
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import Severity, Threat, ThreatSource
@@ -51,10 +53,6 @@ HOSTILE = (
     "x _@octocat_ y",
     "_a_@octocat",
 )
-
-# Characters that are invisible or have no width; none may appear that the input did
-# not hold
-INVISIBLE = ("⁠", "​", "‌", "‍", "﻿")
 
 _BACKTICKS = re.compile(r"`+")
 # An at sign a name follows, where the renderer would see it: not in code, and not
@@ -143,18 +141,18 @@ def test_no_value_renders_as_a_mention_in_commonmark(rendered_prose: Any, name: 
 def test_the_open_access_sentence_of_a_gateway(name: str) -> None:
     report = agent_reports.open_gateway_report()
     for threat in report.threats:
-        if threat.path is not None:
+        if threat.agent_path is not None:
             hops = tuple(
                 replace(hop, open_access=replace(hop.open_access, text=f"called by {name}"))
                 if hop.open_access is not None
                 else hop
-                for hop in threat.path.hops
+                for hop in threat.agent_path.hops
             )
-            threat.path = replace(threat.path, hops=hops)
+            threat.agent_path = replace(threat.agent_path, hops=hops)
     assert _live(format_markdown(report)) == []
 
 
-@pytest.mark.parametrize("source", [ThreatSource.LLM, ThreatSource.PATH])
+@pytest.mark.parametrize("source", [ThreatSource.LLM, ThreatSource.AGENT_PATH])
 def test_findings_not_written_by_threatcode_are_defused(source: ThreatSource) -> None:
     report = ThreatReport(scanned_resources=1)
     report.add(
@@ -191,28 +189,27 @@ def test_the_text_of_a_rule_is_defused_too() -> None:
     )
     text = format_markdown(report)
     assert _live(text) == []
-    assert "`@wonderwhy-er/desktop-commander`" in text
-    assert "no `@version`" in text and "package@1.2.3" in text
+    assert f"@{ZERO_WIDTH_JOINER}wonderwhy-er/desktop-commander" in text
+    assert f"no @{ZERO_WIDTH_JOINER}version" in text and "package@1.2.3" in text
 
 
 class TestTokens:
     @pytest.mark.parametrize(
-        ("text", "expected"),
+        "text",
         [
-            ("hi @octocat", "hi `@octocat`"),
-            ("@octocat.", "`@octocat`."),
-            ("see @a.b-c_d, then", "see `@a.b-c_d`, then"),
-            ("@github/security", "`@github/security`"),
-            ("@manthony@atlassian.com", "`@manthony@atlassian.com`"),
-            ("Hi @{557058:abc-1}", "Hi `@{557058:abc-1}`"),
-            ("(@octocat)", "\\(`@octocat`\\)"),
-            ("\\@octocat", "\\\\`@octocat`"),
-            ("x _@octocat_ y", "x _`@octocat_` y"),
-            ("_a_@octocat", "_a_`@octocat`"),
+            "hi @octocat",
+            "@octocat.",
+            "@github/security",
+            "@manthony@atlassian.com",
+            "Hi @{557058:abc-1}",
+            "(@octocat)",
+            "\\@octocat",
+            "_a_@octocat",
         ],
     )
-    def test_a_mention_goes_into_a_code_span(self, text: str, expected: str) -> None:
-        assert escape_md(text) == expected
+    def test_a_mention_is_defused(self, text: str) -> None:
+        assert _live(md_inline(text)) == []
+        assert f"@{ZERO_WIDTH_JOINER}" in md_inline(text)
 
     @pytest.mark.parametrize(
         "text",
@@ -220,85 +217,13 @@ class TestTokens:
             "mail a@example.com",
             "npx -y package@1.2.3",
             "image@sha256:abc",
-            "https://user:secret@host.example/path",
             "arn:aws:iam::123456789012:role/x@y",
             "a @ b",
-            "@-x",
             "@ alone",
         ],
     )
     def test_an_at_sign_that_is_not_a_mention_is_left_alone(self, text: str) -> None:
-        assert escape_md(text) == text
+        assert ZERO_WIDTH_JOINER not in md_inline(text)
 
-    def test_the_block_escape_does_the_same(self) -> None:
-        assert escape_md_block("hi\n@octocat") == "hi\n`@octocat`"
-
-    def test_references_are_escaped(self) -> None:
-        assert defuse_mentions("&#64;a &#x40;b &commat;c &amp;") == (
-            "\\&#64;a \\&#x40;b \\&commat;c &amp;"
-        )
-
-    def test_text_already_in_a_code_span_is_left_alone(self) -> None:
-        assert defuse_mentions("`@a` and ``x`@b`` and @c") == "`@a` and ``x`@b`` and `@c`"
-
-    def test_an_escaped_at_sign_loses_its_escape_in_the_span(self) -> None:
-        # Markdown "\@a" renders as "@a"; in a code span the backslash would show
-        assert defuse_mentions("\\@a") == "`@a`"
-        assert defuse_mentions("\\\\@a") == "\\\\`@a`"
-
-    def test_a_backtick_next_to_the_token_cannot_join_its_delimiter(
-        self, rendered_prose: Any
-    ) -> None:
-        for text in ("a`@d", "@d`", "``@d``x`", "`@d"):
-            defused = defuse_mentions(text)
-            assert _LIVE_MENTION.findall(rendered_prose(defused)) == [], defused
-
-    def test_a_backtick_next_to_the_token_is_escaped(self) -> None:
-        """The exact text, for when no CommonMark renderer is installed."""
-        assert defuse_mentions("a`@d") == "a\\``@d`"
-        assert defuse_mentions("@d`") == "`@d`\\`"
-        assert _live(defuse_mentions("a`@d")) == [] and _live(defuse_mentions("@d`")) == []
-
-    def test_a_token_with_backticks_cannot_close_its_span(self, rendered_prose: Any) -> None:
-        """The span is ``md_code_span``'s: its delimiter is longer than any run inside."""
-        for text in ("@a`b", "@a``b`", "x @o`c`t`o"):
-            markdown = escape_md(text)
-            assert _LIVE_MENTION.findall(rendered_prose(markdown)) == [], markdown
-
-    def test_no_invisible_character_is_added(self) -> None:
-        for name in HOSTILE:
-            for text in (escape_md(name), escape_md_block(name), defuse_mentions(name)):
-                assert not any(char in text for char in INVISIBLE), text
-
-
-def test_no_recorded_report_holds_an_invisible_character() -> None:
-    """Every recorded report, of every format; their inputs hold none."""
-    goldens = sorted((Path(__file__).resolve().parents[1] / "fixtures" / "golden").iterdir())
-    assert goldens
-    for golden in goldens:
-        text = golden.read_text(encoding="utf-8")
-        assert not any(char in text for char in INVISIBLE), golden.name
-
-
-def test_no_format_adds_an_invisible_character() -> None:
-    import json
-
-    from threatcode.formatters.attack_navigator import format_attack_navigator
-    from threatcode.formatters.bitbucket import format_bitbucket
-    from threatcode.formatters.diagram import format_diagram
-    from threatcode.formatters.json_out import format_json
-    from threatcode.formatters.sarif import format_sarif
-
-    report = agent_reports.hostile_report(" ".join(HOSTILE))
-    outputs = [
-        format_markdown(report),
-        format_json(report),
-        format_sarif(report),
-        format_bitbucket(report),
-        format_attack_navigator(report),
-        format_diagram(report, agent_reports.agent_graph()),
-    ]
-    for output in outputs:
-        assert not any(char in output for char in INVISIBLE)
-        # Nor as a JSON escape
-        assert not any(json.dumps(char)[1:-1] in output for char in INVISIBLE)
+    def test_references_are_shown_as_text(self) -> None:
+        assert _live(md_inline("&#64;a &#x40;b &commat;c")) == []

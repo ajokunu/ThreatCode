@@ -4,6 +4,10 @@ The reports are built by hand from the output model (``agent_reports``). The fir
 pins what the sections say; the second half fills every value that comes from a scanned
 file with hostile text and checks that the report keeps its shape: the same headings,
 tables of the same width, nothing forged.
+
+What the analysis did not evaluate reaches the report through 1.0.0's coverage, as an input
+error or a gap that the scan projects (``pipeline._agent_coverage``); the blast radius of an
+agent still lists the roles it could not evaluate in full.
 """
 
 from __future__ import annotations
@@ -15,22 +19,19 @@ from typing import Any
 import pytest
 
 from tests.test_formatters import agent_reports
-from tests.test_formatters.test_markdown import FORGED_TABLE, LINE_BREAKS
+from tests.test_formatters.agent_reports import FORGED_TABLE, LINE_BREAKS
 from threatcode.agentcore import access
 from threatcode.formatters import markdown
 from threatcode.formatters.markdown import format_markdown
 from threatcode.models.report import (
     AgentBlastRadius,
     EntryKind,
-    NotEvaluable,
-    NotEvaluableKind,
-    NotEvaluableReason,
     Reach,
     ThreatReport,
 )
 from threatcode.models.threat import (
+    AgentPath,
     AssumptionKind,
-    AttackPath,
     HopKind,
     PathAssumption,
     ReachCertainty,
@@ -41,6 +42,8 @@ from threatcode.models.threat import (
 
 SECTION = "## Agent blast radius"
 NOT_EVALUATED = "## Not evaluated"
+SUMMARY_HEADER = ("Severity", "Count")
+TOP_RISKS_HEADER = ("#", "Severity", "Finding", "Resource", "ATT&CK")
 
 
 def _gfm_cells(row: str) -> list[str]:
@@ -114,9 +117,8 @@ class TestReportWithoutAgents:
                 metadata={"agents": ["x"], "evidence": [{"action": "a"}], "reasons": [{}]},
             )
         )
-        assert _tables(format_markdown(report)) == [
-            [["Severity", "Count"], ["----------", "-------"], [":orange_circle: High", "1"]]
-        ]
+        headers = [tuple(table[0]) for table in _tables(format_markdown(report))]
+        assert headers == [SUMMARY_HEADER, TOP_RISKS_HEADER]
 
     def test_the_metadata_keys_are_those_of_the_analysis(self) -> None:
         assert markdown._METADATA_AGENTS == access.METADATA_AGENTS
@@ -128,24 +130,27 @@ class TestPathEvidence:
     def test_a_path_shows_its_hops_in_order(self) -> None:
         text = format_markdown(agent_reports.agent_report())
         escalation = agent_reports.escalation_path()
-        threat_id = next(t.id for t in agent_reports.agent_report().threats if t.path == escalation)
+        threat_id = next(
+            t.id for t in agent_reports.agent_report().threats if t.agent_path == escalation
+        )
 
         assert (
-            f"**Attack path** `{threat_id}` (conditional, 2 hops): "
+            f"**Agent path** `{threat_id}` (conditional, 2 hops): "
             "`RuntimeA` -> `Interpreter` -> `Secret`"
         ) in text.splitlines()
         hop_tables = [table for table in _tables(text) if tuple(table[0]) == HOP_HEADER]
+        # The findings are most severe first: the critical escalation, then the direct read
         assert [[row[:6] for row in table[2:]] for table in hop_tables] == [
-            [["1", "`RuntimeA`", "`MemoryB`", "influence", "`memory.read`", "definite"]],
             [
                 ["1", "`RuntimeA`", "`Interpreter`", "assume", "`interpreter.invoke`", "definite"],
                 ["2", "`Interpreter`", "`Secret`", "influence", "`secrets.read`", "conditional"],
             ],
+            [["1", "`RuntimeA`", "`MemoryB`", "influence", "`memory.read`", "definite"]],
         ]
 
     def test_a_hop_names_every_grant_it_rests_on(self) -> None:
         text = format_markdown(agent_reports.agent_report())
-        hops = [table for table in _tables(text) if tuple(table[0]) == HOP_HEADER][1][2:]
+        hops = [table for table in _tables(text) if tuple(table[0]) == HOP_HEADER][0][2:]
         assert hops[0][6] == (
             "`bedrock-agentcore:StartCodeInterpreterSession` on `*`, statement 1 `Memory` of "
             "`SharedRole#Policies.0.PolicyDocument`; "
@@ -160,7 +165,7 @@ class TestPathEvidence:
 
     def test_a_statement_without_a_resource_names_none(self) -> None:
         trust = agent_reports.evidence(action="sts:AssumeRole", resource="", sid=None)
-        path = AttackPath(
+        path = AgentPath(
             "RuntimeA",
             "AdminRole",
             "sts.assume",
@@ -208,7 +213,7 @@ class TestPathEvidence:
     @pytest.mark.parametrize("kind", list(HopKind), ids=lambda kind: kind.value)
     def test_every_kind_of_hop_is_named_by_its_value(self, kind: HopKind) -> None:
         """The analysis may add kinds of hop; the report shows whichever it is given."""
-        path = AttackPath(
+        path = AgentPath(
             "RuntimeA",
             "MemoryB",
             "memory.read",
@@ -270,7 +275,13 @@ class TestBlastRadiusSection:
     def test_the_section_follows_the_findings(self) -> None:
         text = format_markdown(agent_reports.agent_report(resource_gap=True))
         headings = [line for line in text.splitlines() if line.startswith("## ")]
-        assert headings == ["## Summary", "## Information Disclosure", SECTION, NOT_EVALUATED]
+        assert headings == [
+            "## Summary",
+            "## Top risks (4)",
+            "## Information Disclosure",
+            SECTION,
+            "## Coverage",
+        ]
 
     def test_each_reach_is_a_row(self) -> None:
         report = agent_reports.agent_report()
@@ -355,10 +366,10 @@ class TestBlastRadiusSection:
         assert len(cells) == 2
         for cell in cells:
             threat_id = cell.split("`")[1].strip()
-            assert cell.endswith(" (left out by a filter)") is (threat_id not in shown)
-        assert any(cell.endswith("(left out by a filter)") for cell in cells)
-        assert any(not cell.endswith("(left out by a filter)") for cell in cells)
-        assert "unless it is marked as left out by a filter" in format_markdown(report)
+            assert cell.endswith(" (left out of this report)") is (threat_id not in shown)
+        assert any(cell.endswith("(left out of this report)") for cell in cells)
+        assert any(not cell.endswith("(left out of this report)") for cell in cells)
+        assert "unless the row says it is left out of this report" in format_markdown(report)
 
     def test_a_filter_that_leaves_no_threat_leaves_the_section(self) -> None:
         """The section stays, and the report does not call itself clean beside it."""
@@ -367,32 +378,31 @@ class TestBlastRadiusSection:
         text = format_markdown(report)
         assert SECTION in text
         assert "No threats detected." not in text
-        assert "A filter left out the findings the agent blast radius below cites." in text
+        assert "the findings the agent blast radius below cites are left out of this report" in text
 
 
-class TestNotEvaluatedSection:
-    def test_every_entry_is_a_row(self) -> None:
-        text = format_markdown(agent_reports.agent_report(resource_gap=True))
-        assert _table_with(_section(text, NOT_EVALUATED), GAP_HEADER) == [
-            [
-                "`InterpreterRole`",
-                "role",
-                "managed policy not vendored",
-                "arn:aws:iam::aws:policy/SomeNewPolicy is not vendored",
-            ],
-            ["`Queue`", "resource", "properties unreadable", "Properties is not a mapping"],
+class TestNotEvaluatedThroughCoverage:
+    """An entry of what was not evaluated is listed by 1.0.0's coverage block, which the scan
+    fills (``pipeline._agent_coverage``); a report without one has no section of its own."""
+
+    def test_an_input_error_of_the_analysis_is_listed_and_the_verdict_says_incomplete(self) -> None:
+        report = agent_reports.agent_report(resource_gap=True)
+        report.coverage.units_parsed = 1
+        report.coverage.errors = [
+            {
+                "file": "stack.json",
+                "code": "agentcore.properties_unreadable",
+                "message": "resource Queue was not evaluated (properties_unreadable): "
+                "Properties is not a mapping",
+            }
         ]
-
-    def test_the_section_needs_no_agent(self) -> None:
-        report = ThreatReport(scanned_resources=1, not_evaluable=[agent_reports.RESOURCE_GAP])
         text = format_markdown(report)
-        assert NOT_EVALUATED in text and SECTION not in text
-
-    @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
-    def test_every_reason_is_shown_in_words(self, reason: NotEvaluableReason) -> None:
-        gap = NotEvaluable("Thing", NotEvaluableKind.ROLE, reason)
-        row = _table_with(format_markdown(ThreatReport(not_evaluable=[gap])), GAP_HEADER)[0]
-        assert row == ["`Thing`", "role", reason.value.replace("_", " "), ""]
+        assert NOT_EVALUATED not in text
+        assert "- **Verdict:** incomplete (1 input error); in the rest:" in text
+        assert (
+            "  - `stack.json`: resource Queue was not evaluated (properties_unreadable): "
+            "Properties is not a mapping" in text.splitlines()
+        )
 
 
 # -- Hostile text ------------------------------------------------------------------------------
@@ -457,13 +467,13 @@ class TestHostileNames:
         """The control of the tests below: each kind of table is there to be attacked."""
         headers = [tuple(table[0]) for table in _tables(BENIGN)]
         assert headers == [
-            ("Severity", "Count"),
+            SUMMARY_HEADER,
+            TOP_RISKS_HEADER,
             HOP_HEADER,
             ("Action", "Resource", "Role", "Policy", "Statement"),
             ("Not evaluated", "Reason", "Detail"),
             REACH_HEADER,
             ("Role", "Capability", "Further targets", "Surest"),
-            GAP_HEADER,
             GAP_HEADER,
         ]
 
@@ -520,7 +530,7 @@ class TestRenderedAgentReport:
         hostile = parse(format_markdown(agent_reports.hostile_report(HOSTILE[name])))
         benign = parse(BENIGN)
         assert self._blocks(hostile) == self._blocks(benign)
-        # Emphasis is the one kind of markup escape_md leaves to prose (a title, a
+        # Emphasis is the one kind of markup md_inline leaves to prose (a title, a
         # description, a detail): it changes how a word looks and nothing else.
         allowed = self._inline_kinds(benign) | {"softbreak", "em_open", "em_close"}
         assert self._inline_kinds(hostile) <= allowed
@@ -547,3 +557,36 @@ class TestRenderedAgentReport:
         ]
         assert spans == ["Runtime", "memory.read", address, "Role"]
         assert [token.type for token in tokens].count("td_open") == len(REACH_HEADER)
+
+
+class TestBudget:
+    """The blast radius takes at most a third of the comment, and the findings keep the rest."""
+
+    def test_an_agent_with_a_long_reach_keeps_the_report_under_its_limit(self) -> None:
+        report = agent_reports.agent_report()
+        many = tuple(
+            Reach("memory.read", f"Memory{index:04d}" + "x" * 60, ReachCertainty.DEFINITE, "Role")
+            for index in range(800)
+        )
+        report.agent_blast_radius = [replace(report.agent_blast_radius[0], reach=many)]
+        text = format_markdown(report)
+        assert len(text) <= markdown.MAX_CHARS
+        assert "## Top risks (4)" in text
+        assert text.count("| `memory.read` | `Memory") == markdown.MAX_REACH_ROWS
+        assert f"_{800 - markdown.MAX_REACH_ROWS} more rows in the JSON report._" in text
+
+    def test_agents_past_the_budget_are_counted(self) -> None:
+        report = agent_reports.agent_report()
+        rows = tuple(
+            Reach("memory.read", f"Memory{index:04d}" + "x" * 60, ReachCertainty.DEFINITE, "Role")
+            for index in range(markdown.MAX_REACH_ROWS)
+        )
+        report.agent_blast_radius = [
+            AgentBlastRadius(f"Runtime{index}", EntryKind.RUNTIME, reach=rows)
+            for index in range(30)
+        ]
+        text = format_markdown(report)
+        assert len(text) <= markdown.MAX_CHARS
+        shown = text.count("### `Runtime")
+        assert 0 < shown < 30
+        assert f"_{30 - shown} more agents in the JSON report._" in text

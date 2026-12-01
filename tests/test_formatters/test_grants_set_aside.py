@@ -15,7 +15,7 @@ from dataclasses import replace
 
 import pytest
 
-from threatcode.formatters._utils import md_code_span
+from threatcode.formatters._utils import md_code
 from threatcode.formatters.json_out import format_json
 from threatcode.formatters.markdown import format_markdown
 from threatcode.models.report import (
@@ -136,8 +136,8 @@ class TestMarkdown:
 
         (line,) = [entry for entry in lines if entry.startswith("- Role ")]
         assert line == (
-            f"- Role {md_code_span(HOSTILE_ROLE)}, statement 0 {md_code_span(HOSTILE_SID)} of "
-            f"{md_code_span(HOSTILE_POLICY)}: only through {md_code_span(SERVICE)}; it names "
+            f"- Role {md_code(HOSTILE_ROLE)}, statement 0 {md_code(HOSTILE_SID)} of "
+            f"{md_code(HOSTILE_POLICY)}: only through {md_code(SERVICE)}; it names "
             "actions that count for `data.read`."
         )
         # No line of the section was forged by a name

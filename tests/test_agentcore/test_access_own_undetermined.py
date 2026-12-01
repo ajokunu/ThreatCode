@@ -571,11 +571,15 @@ def test_the_markdown_and_sarif_state_the_assumption(undetermined_plan: Path) ->
     assert SENTENCE.replace("_", "\\_") in markdown or SENTENCE in markdown
     assert "may not be its own" in markdown
     sarif = json.loads(_run(undetermined_plan, "--format", "sarif")[0])
+    # A conditional hop states what it assumes in its step of the code flow (port step 11)
     texts = [
-        result["message"]["text"]
+        step["location"]["message"]["text"]
         for run in sarif["runs"]
         for result in run["results"]
         if BILLING_MEMORY in json.dumps(result)
+        for flow in result.get("codeFlows", [])
+        for thread in flow["threadFlows"]
+        for step in thread["locations"]
     ]
     assert any(SENTENCE in text for text in texts), texts
 
