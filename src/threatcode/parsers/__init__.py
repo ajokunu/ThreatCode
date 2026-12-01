@@ -37,6 +37,7 @@ __all__ = [
     "ParseFileParser",
     "ParserEntry",
     "ParserPriority",
+    "SnapshotOverLimitError",
     "begins_as_a_snapshot",
     "detect_and_parse",
     "is_dockerfile_name",
@@ -140,17 +141,26 @@ _SUPPORTED_INPUTS = (
 _AMBIGUOUS_SUFFIXES = frozenset({".template", ".cfn"})
 
 
-def detect_and_parse(path: str | Path) -> ParsedOutput:
+def detect_and_parse(path: str | Path, *, snapshot_limit: int | None = None) -> ParsedOutput:
     """Auto-detect the input format and parse it.
 
     A file goes to the first parser whose detector claims it. A directory is read as one
     Terraform module when it holds .tf, .tofu or .tf.json files.
+
+    ``snapshot_limit`` bounds the read of an AgentCore snapshot, in bytes: the scan passes the
+    cap of one file for a file it found by walking a directory, so that a walk never reads
+    more than that cap, also of a file that grew after the walk measured it. The default,
+    None, reads a snapshot up to the collector's own limit (256 MiB), because a caller that
+    hands this function a path has named that file, as a user names a path to the scan.
+    Every other input keeps its own limit (``MAX_INPUT_SIZE_BYTES``) whatever this says.
 
     Raises:
         FileNotFoundError: The path does not exist.
         UnsupportedFormatError: No parser claims the input, or the JSON or YAML is invalid.
         ParseError: The input is empty, not valid text, too large, or a parser that claimed
             it failed.
+        SnapshotOverLimitError: A snapshot is larger than ``snapshot_limit`` (a
+            ``ParseError``).
     """
     path = Path(path)
 
@@ -159,7 +169,7 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
     if path.is_dir():
         return _parse_directory(path)
     if path.suffix.lower() == ".json" and begins_as_a_snapshot(path):
-        return _parse_snapshot(path)
+        return _parse_snapshot(path, limit=snapshot_limit)
 
     text = decode_input(path)
     data = _preparse(path, text)
@@ -541,23 +551,39 @@ def begins_as_a_snapshot(path: Path) -> bool:
     return found.group(1) == FORMAT.encode()
 
 
-def _parse_snapshot(path: Path) -> ParsedOutput:
+class SnapshotOverLimitError(ParseError):
+    """A snapshot larger than the limit its caller set (``detect_and_parse(snapshot_limit=)``).
+
+    Raised only for a limit below the collector's own: the scan reports a walked snapshot so
+    refused as the coverage gap ``discovery.snapshot_too_large``, as when the walk itself
+    found it too large, and not as an input error.
+    """
+
+
+def _parse_snapshot(path: Path, *, limit: int | None = None) -> ParsedOutput:
     """A snapshot, read from the bytes of its file by the snapshot's own loader.
 
     Up to the collector's limit, 256 MiB, and not the 50 MiB of every other input: the
-    collector writes snapshots up to it, and a scan reads every snapshot it writes. A byte
-    order mark is dropped, as for any other input.
+    collector writes snapshots up to it, and a scan reads every snapshot it writes. A
+    ``limit`` below that bounds the read itself, so no more than ``limit + 1`` bytes are
+    read. A byte order mark is dropped, as for any other input.
     """
     from threatcode.agentcore.collector.snapshot import MAX_SNAPSHOT_BYTES, beyond_the_limit
 
+    bound = MAX_SNAPSHOT_BYTES if limit is None else min(limit, MAX_SNAPSHOT_BYTES)
     try:
         with path.open("rb") as handle:
-            raw = handle.read(MAX_SNAPSHOT_BYTES + 1)
+            raw = handle.read(bound + 1)
             # The message states the size of the file, not the bytes read to find it too
             # large; a file whose size the system does not say is at least what was read
             size = max(len(raw), os.fstat(handle.fileno()).st_size)
     except OSError as exc:
         raise ParseError(f"Cannot read {path.name}: {exc.strerror or exc}") from exc
+    if len(raw) > bound and bound < MAX_SNAPSHOT_BYTES:
+        raise SnapshotOverLimitError(
+            f"Input file {path.name} is {size} bytes, more than the limit of {bound} bytes "
+            "set for it."
+        )
     beyond = beyond_the_limit(size) if len(raw) > MAX_SNAPSHOT_BYTES else None
     if beyond is not None:
         raise ParseError(f"Input file {path.name} is {beyond}.")

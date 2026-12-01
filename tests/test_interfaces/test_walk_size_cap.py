@@ -7,23 +7,30 @@ file over the cap that begins as a snapshot is not read and is the coverage gap
 file a unit (``discovery.classify_name``). A walked file of such a name over the cap that is
 no snapshot stays a unit, and its read refuses it as 1.0.0 does (plan amendment A23, item 1).
 
-Both caps of a walked file, the walk's (``discover(max_file_bytes=...)``) and the read's
-(``parsers._text.MAX_INPUT_SIZE_BYTES``), are lowered to the size of a small snapshot, so a
-large file is that snapshot with trailing white space, one byte over the cap. What is tested
-is unchanged: which files the walk reads, and what it reports of the others.
+The bound is the read's too, not only the walk's ``stat``: the scan passes the cap to the
+read of a walked file (``detect_and_parse(snapshot_limit=...)``), so a walked snapshot that
+grew past the cap after the walk measured it is read no further than the cap and is the same
+gap; a named one is read up to the snapshot's own limit (stream PORT-FIX-10B).
+
+Every cap of a walked file, the walk's (``discover(max_file_bytes=...)``), the read's
+(``parsers._text.MAX_INPUT_SIZE_BYTES``) and the one the scan passes to the read of a snapshot
+(``pipeline.MAX_INPUT_SIZE_BYTES``), is lowered to the size of a small snapshot, so a large
+file is that snapshot with trailing white space, one byte over the cap. What is tested is
+unchanged: which files the walk reads, and what it reports of the others.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import pytest
 from click.testing import CliRunner
 
 from tests.test_collector import snapshot_cases as cases
 from threatcode import discovery, parsers
+from threatcode import pipeline as pipeline_module
 from threatcode.agentcore.collector import snapshot as snapshot_module
 from threatcode.cli import cli
 from threatcode.exceptions import ParseError
@@ -45,8 +52,14 @@ WALKED_NAMES = (*PLAN_NAMES, "mcp.json", "a.json")
 
 
 @pytest.fixture
-def read(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
-    """Both caps of a walked file lowered to ``CAP``; the list of every file the scan parsed."""
+def limits() -> dict[Path, int | None]:
+    """The ``snapshot_limit`` the scan passed to the read of each file it parsed."""
+    return {}
+
+
+@pytest.fixture
+def read(monkeypatch: pytest.MonkeyPatch, limits: dict[Path, int | None]) -> list[Path]:
+    """Every cap of a walked file lowered to ``CAP``; the list of every file the scan parsed."""
     original = discovery.discover
 
     def capped(*args: Any, **kwargs: Any) -> Any:
@@ -54,12 +67,14 @@ def read(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
 
     monkeypatch.setattr("threatcode.pipeline.discover", capped)
     monkeypatch.setattr(text_module, "MAX_INPUT_SIZE_BYTES", CAP)
+    monkeypatch.setattr("threatcode.pipeline.MAX_INPUT_SIZE_BYTES", CAP)
     parsed: list[Path] = []
     detect = parsers.detect_and_parse
 
-    def recorded(path: str | Path) -> Any:
+    def recorded(path: str | Path, **kwargs: Any) -> Any:
         parsed.append(Path(path))
-        return detect(path)
+        limits[Path(path)] = kwargs.get("snapshot_limit")
+        return detect(path, **kwargs)
 
     # The pipeline imports it at the call, so the module's name is the one it calls
     monkeypatch.setattr(parsers, "detect_and_parse", recorded)
@@ -120,8 +135,57 @@ def test_a_walked_snapshot_within_the_cap_is_read_whatever_its_name(
     assert coverage["files_discovered"] == 1
 
 
+@pytest.mark.parametrize("name", WALKED_NAMES)
+def test_a_walked_snapshot_that_grew_past_the_cap_after_the_walk_is_the_same_gap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    read: list[Path],
+    limits: dict[Path, int | None],
+    name: str,
+) -> None:
+    """Within the cap when the walk measures it, over it when the scan reads it: the read
+    stops at the cap, and the scan reports the file exactly as when the walk finds it over the
+    cap (the same gap, the same coverage), never an input error and never "not
+    infrastructure". The file grows between the two in a wrapper of the walk, which rewrites
+    it after the walk returned its units."""
+    path = tmp_path / name
+    (tmp_path / "Dockerfile").write_bytes(DOCKERFILE)
+    path.write_bytes(LARGE)
+    found_at_the_walk = json.loads(_scan(str(tmp_path)).stdout)["coverage"]
+    path.write_bytes(SNAPSHOT)
+    read.clear()
+    walk = pipeline_module.discover
+
+    def grows(*args: Any, **kwargs: Any) -> Any:
+        found = walk(*args, **kwargs)
+        path.write_bytes(LARGE)
+        return found
+
+    monkeypatch.setattr("threatcode.pipeline.discover", grows)
+    done = _scan(str(tmp_path))
+    assert done.exit_code == 0, done.output
+    coverage = json.loads(done.stdout)["coverage"]
+    # The walk took it for a unit, and the scan passed the cap to its read
+    assert sorted(read) == sorted([path, tmp_path / "Dockerfile"])
+    assert limits[path] == CAP
+    assert [g for g in coverage["gaps"] if g["code"] == "discovery.snapshot_too_large"] == [
+        g for g in found_at_the_walk["gaps"] if g["code"] == "discovery.snapshot_too_large"
+    ]
+    assert _gaps({"coverage": coverage}, "discovery.snapshot_too_large") == [name]
+    assert coverage["errors"] == []
+    assert coverage["units_parsed"] == 1
+    assert coverage["files_discovered"] == 2
+    assert coverage["not_iac"]["count"] == 0
+    path.write_bytes(SNAPSHOT)
+    strict = _scan(str(tmp_path), "--strict")
+    assert strict.exit_code == 2, strict.output
+    assert _gaps(json.loads(strict.stdout), "discovery.snapshot_too_large") == [name]
+
+
 @pytest.mark.parametrize("name", PLAN_NAMES)
-def test_a_named_snapshot_over_the_cap_is_read(tmp_path: Path, read: list[Path], name: str) -> None:
+def test_a_named_snapshot_over_the_cap_is_read(
+    tmp_path: Path, read: list[Path], limits: dict[Path, int | None], name: str
+) -> None:
     """Only a path the user names is read past the cap, by any name."""
     path = tmp_path / name
     path.write_bytes(LARGE)
@@ -130,6 +194,7 @@ def test_a_named_snapshot_over_the_cap_is_read(tmp_path: Path, read: list[Path],
     report = json.loads(done.stdout)
     coverage = report["coverage"]
     assert read == [path]
+    assert limits[path] is None
     assert coverage["errors"] == []
     assert _gaps(report, "discovery.snapshot_too_large") == []
     assert coverage["units_parsed"] == 1
@@ -210,3 +275,67 @@ def test_a_named_snapshot_over_its_limit_is_refused_with_the_size_of_the_file(
     assert done.exit_code == 2, done.output
     (error,) = json.loads(done.stdout)["coverage"]["errors"]
     assert words in error["message"], error
+
+
+class _CountedReads:
+    """A file handle that records the size of every read asked of it."""
+
+    def __init__(self, handle: IO[bytes], sizes: list[int]) -> None:
+        self._handle = handle
+        self._sizes = sizes
+
+    def __enter__(self) -> _CountedReads:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._handle.close()
+
+    def read(self, size: int = -1) -> bytes:
+        self._sizes.append(size)
+        return self._handle.read(size)
+
+    def fileno(self) -> int:
+        return self._handle.fileno()
+
+
+@pytest.fixture
+def read_sizes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The size of every read of a file opened in binary mode through ``Path.open``."""
+    sizes: list[int] = []
+    opened = Path.open
+
+    def counted(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        handle = opened(self, mode, *args, **kwargs)
+        return _CountedReads(handle, sizes) if mode == "rb" else handle
+
+    monkeypatch.setattr(Path, "open", counted)
+    return sizes
+
+
+def test_a_limit_bounds_the_read_itself(tmp_path: Path, read_sizes: list[int]) -> None:
+    """With a limit, no more than the limit and one byte is asked of the file, and the
+    refusal is its own error, a ``ParseError`` that states the size of the file."""
+    path = tmp_path / "a.json"
+    path.write_bytes(LARGE)
+    with pytest.raises(parsers.SnapshotOverLimitError) as refused:
+        parsers.detect_and_parse(path, snapshot_limit=CAP)
+    assert isinstance(refused.value, ParseError)
+    assert f"is {len(LARGE)} bytes" in str(refused.value)
+    assert max(read_sizes) == CAP + 1
+    within = tmp_path / "b.json"
+    within.write_bytes(SNAPSHOT)
+    assert parsers.detect_and_parse(within, snapshot_limit=CAP).resources
+
+
+def test_the_default_reads_a_snapshot_up_to_its_own_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_sizes: list[int]
+) -> None:
+    """A caller that passes no limit, as every caller but the scan's walk does, reads a
+    snapshot over the cap of one file, up to the collector's limit."""
+    monkeypatch.setattr(text_module, "MAX_INPUT_SIZE_BYTES", CAP)
+    path = tmp_path / "a.json"
+    path.write_bytes(LARGE)
+    assert parsers.detect_and_parse(path).resources
+    assert max(read_sizes) == snapshot_module.MAX_SNAPSHOT_BYTES + 1
+    # A limit at or over the collector's own changes nothing: the collector's still refuses
+    assert parsers.detect_and_parse(path, snapshot_limit=2**40).resources

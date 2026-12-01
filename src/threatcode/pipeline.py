@@ -59,6 +59,7 @@ from threatcode.config import (
 )
 from threatcode.diagnostics import Diagnostic
 from threatcode.discovery import (
+    FILE,
     HCL_MODULE,
     STDIN_PATH,
     Discovery,
@@ -434,10 +435,12 @@ def run_scan(request: ScanRequest) -> ScanResult:
         errors: list[dict[str, str]] = list(discovery.errors)
         for relpath in discovery.oversized:
             coverage.note_not_iac(relpath)
-        snapshot_gaps = _oversized_snapshots(discovery)
 
         label = _input_label(request, stdin_name, root)
-        covered = _parse_units(discovery, coverage, errors, label)
+        # Walked snapshots that the read found over the cap, after the walk found them within it
+        grown: list[str] = []
+        covered = _parse_units(discovery, coverage, errors, label, grown)
+        snapshot_gaps = _oversized_snapshots([*discovery.oversized_snapshots, *grown])
         # A module directory read through the call that uses it is in the graph once, as that
         # call; its files are still scanned for secrets, so its parse output is kept on the unit
         outputs = [
@@ -503,11 +506,12 @@ def run_scan(request: ScanRequest) -> ScanResult:
         )
 
 
-def _oversized_snapshots(discovery: Discovery) -> list[dict[str, Any]]:
+def _oversized_snapshots(relpaths: Iterable[str]) -> list[dict[str, Any]]:
     """A warning gap for each AgentCore snapshot a directory walk found over the size cap.
 
-    Such a file is not read (``discovery.Discovery.oversized_snapshots``); the gap names it
-    and says how to scan it, so a walk never reads a snapshot in silence or skips one so.
+    Such a file is not read (``discovery.Discovery.oversized_snapshots``), or not past the cap
+    when it grew after the walk measured it (``parsers.SnapshotOverLimitError``); the gap names
+    it and says how to scan it, so a walk never reads a snapshot in silence or skips one so.
     """
     cap = MAX_INPUT_SIZE_BYTES // 1024 // 1024
     return [
@@ -518,7 +522,7 @@ def _oversized_snapshots(discovery: Discovery) -> list[dict[str, Any]]:
             "directory; name it as a path to scan it (up to 256 MiB)",
             relpath,
         ).to_dict()
-        for relpath in discovery.oversized_snapshots
+        for relpath in relpaths
     ]
 
 
@@ -597,8 +601,11 @@ def _parse_units(
     coverage: Coverage,
     errors: list[dict[str, str]],
     label: str = "",
+    oversized_snapshots: list[str] | None = None,
 ) -> set[str]:
     """Parse every unit, setting ``unit.parsed``. A bad file is recorded and skipped.
+
+    A walked snapshot read over the cap of one file is appended to ``oversized_snapshots``.
 
     A Terraform plan in the same directory as a module replaces the module: the plan is the
     resolved truth and the ``.tf`` files would model the same resources twice.
@@ -608,7 +615,9 @@ def _parse_units(
     units = discovery.units
     for unit in units:
         if unit.kind != HCL_MODULE:
-            unit.parsed = _parse_unit(unit, discovery.paths, coverage, errors, label)
+            unit.parsed = _parse_unit(
+                unit, discovery.paths, coverage, errors, label, oversized_snapshots
+            )
     plans: dict[Path, ScanUnit] = {
         unit.path.parent: unit
         for unit in units
@@ -722,11 +731,32 @@ def _parse_unit(
     coverage: Coverage,
     errors: list[dict[str, str]],
     label: str = "",
+    oversized_snapshots: list[str] | None = None,
 ) -> ParsedOutput | None:
-    from threatcode.parsers import detect_and_parse, looks_like_infrastructure
+    from threatcode.parsers import (
+        SnapshotOverLimitError,
+        detect_and_parse,
+        looks_like_infrastructure,
+    )
 
     try:
-        parsed = detect_and_parse(unit.path)
+        # A walk never reads a snapshot past the cap of one file, also one that grew after the
+        # walk measured it; only a path the user names is read up to the snapshot's own limit.
+        # A walked file, the only unit that can be a snapshot the user did not name, is the only
+        # one given a limit: every other keeps 1.0.0's one-argument call, so that code standing
+        # in for detect_and_parse with 1.0.0's signature keeps working
+        if unit.kind == FILE and not unit.explicit:
+            parsed = detect_and_parse(unit.path, snapshot_limit=MAX_INPUT_SIZE_BYTES)
+        else:
+            parsed = detect_and_parse(unit.path)
+    except SnapshotOverLimitError as exc:
+        # The same gap as for a snapshot the walk found over the cap, never "not
+        # infrastructure"; a caller with no list for the gap gets an input error, not silence
+        if oversized_snapshots is None:
+            errors.append(_parse_error(unit, exc, label))
+        else:
+            oversized_snapshots.append(unit.relpath)
+        return None
     except UnsupportedFormatError as exc:
         # Nothing claimed the file. For a file found by walking that is "not infrastructure",
         # unless its name says it should be (Chart.yaml, an MCP config, plan.json) or the start
