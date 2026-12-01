@@ -42,8 +42,11 @@ Issues = "https://github.com/ajokunu/ThreatCode/issues"
 llm = [
     "anthropic>=0.39,<2",
 ]
+# Every optional runtime feature: the llm extra and the aws extra of the AgentCore collector
 all = [
     "anthropic>=0.39,<2",
+    "boto3>=1.44.9,<2",
+    "botocore>=1.44.9,<2",
 ]
 dev = [
     "pytest>=7.0",
@@ -138,12 +141,3 @@ python_version = "3.10"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
-
-# Port ledger (temporary, plans/port-1.0.0.md step 2): branch modules that fail strict
-# typing until their port step brings them in. Step 14 removes this override.
-[[tool.mypy.overrides]]
-module = [
-    "threatcode.formatters.coverage",
-    "threatcode.formatters.severity_filter",
-]
-ignore_errors = true

@@ -163,7 +163,7 @@ def test_the_runbook_gives_the_scan_the_boundary_document() -> None:
     assert Path(BOUNDARY_FILE).is_file()
 
 
-SNAPSHOT_SCAN = "threatcode scan ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json "
+SNAPSHOT_SCAN = 'threatcode scan "${RUN_DIR:?}/collector/snapshot.json" '
 """The scan of the snapshot of step 4, which holds the boundary as the collector read it."""
 
 # Every place where the kit writes a scan command, and what a command of it looks like

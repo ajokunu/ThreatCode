@@ -33,12 +33,11 @@ docs-check:
 	pip install -e ".[docs]"
 	mkdocs build --strict
 
-# Build the sdist and wheel, then install the wheel without extras in a clean virtualenv and
-# scan examples with it. PYTHON selects the interpreter (default python3).
+# Build the sdist from a copy of the checkout and the wheel from that sdist, check that the sdist
+# carries what the tests read, then install the wheel without extras in a clean virtualenv and
+# scan examples with it. Nothing is written to dist/. PYTHON selects the interpreter (default python3).
 smoke:
-	rm -rf dist
-	$${PYTHON:-python3} -m build
-	PYTHON=$${PYTHON:-python3} bash scripts/smoke_test_wheel.sh dist/*.whl
+	PYTHON=$${PYTHON:-python3} bash scripts/smoke_test_wheel.sh
 
 # Compare the committed ATT&CK tables with the release they pin (needs the network).
 mitre-check:

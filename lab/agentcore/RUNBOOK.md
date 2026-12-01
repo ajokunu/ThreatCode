@@ -129,10 +129,10 @@ Use `--no-run-record` only when the record is lost, and then look in the Region 
 
 The time the run is to be torn down by is fixed at the first deploy of a run id; applying the fixed stack does not move it.
 Once it has passed, every lab script, whatever run it was started for, prints lines that begin with `OVERDUE` until a teardown or an inventory finds nothing left.
-`bin/overdue.sh` lists every run this machine has a record of that is not recorded as torn down; it takes no profile and asks AWS nothing, so it can be run at any time.
+`bin/overdue.sh` lists every run this machine has a record of that is not recorded as torn down; it takes no profile and asks AWS nothing, so it can be run at any time, from any directory; from the repository root:
 
 ```bash
-bin/overdue.sh; echo "exit code: $?"
+lab/agentcore/bin/overdue.sh; echo "exit code: $?"
 ```
 
 Exit code 0 means no recorded run is still deployed, 3 means at least one is, 1 means a record could not be read.
@@ -150,11 +150,22 @@ The one line that tells you which account you are in is the first one of a deplo
 ## The commands, in order
 
 Run the scripts from `lab/agentcore`, and ThreatCode, the scans and the check of step 4, from the repository root with `.venv/bin/threatcode` and `.venv/bin/pytest` (prerequisite 10).
-Set the three values once; the examples use a bash array.
+Type the run id, the profile and the Region once, in the first three lines of the block below, and run the whole block from inside the repository; it ends in `lab/agentcore`, where step 0 starts.
+Every command after it reads these values, and none of them holds a run id, a profile or a Region of its own.
+The run id is a lowercase letter followed by two to nine lowercase letters or digits, and a new one for each run: `r1a` was the first run's, and `r2a` below is an example.
+The profile is the one of prerequisite 4, and the Region the one of decision 2; `tc-lab` and `us-west-2` below are examples too.
+Run the whole block again in every new terminal, after you `cd` into the repository, and after you change one of the three values: `LAB` and `RUN_DIR` are made from them when the block runs, and do not follow a later change.
+The examples use a bash array, which zsh reads the same way; write no comment after a value, because an interactive zsh does not read `#` as a comment.
+A command whose variable is not set runs nothing: the shell names the variable, says it is not set, and prints no exit code; run the block, then the command again.
 
 ```bash
-LAB=(--profile tc-lab --region us-west-2 --run-id r1a)
+RUN_ID=r2a
+PROFILE=tc-lab
+REGION=us-west-2
+LAB=(--profile "${PROFILE:?}" --region "${REGION:?}" --run-id "${RUN_ID:?}")
+RUN_DIR="$HOME/threatcode-lab-runs/agentcore/${RUN_ID:?}"
 ACK=--i-understand-this-creates-billable-resources
+cd "$(git rev-parse --show-toplevel)/lab/agentcore"
 ```
 
 ### 0. See what this machine and the account already hold
@@ -165,7 +176,7 @@ bin/inventory.sh "${LAB[@]}"; echo "exit code: $?"
 ```
 
 Before the first deploy of a run id there is no run record, so the inventory must end with exit code 5: nothing found, and nothing confirmed.
-Exit code 3 means the run id is already in use; choose another, or tear it down first.
+Exit code 3 means the run id is already in use; choose another, change `RUN_ID` and run the block of variables again, or tear the run down first.
 
 ### 1. Deploy the vulnerable stack with CloudFormation
 
@@ -186,15 +197,17 @@ A reason that holds "Contact customer support" is the account's answer, not the 
 From the repository root, scan the template the stack was made from and keep the report with the transcripts.
 The scan is given the document of the permissions boundary, which is not in the template, with `--managed-policy`.
 It runs with `--no-llm`, so that it reads the files on this machine and sends nothing to a language model, whatever API key the environment holds.
+It runs with `--fail-on high` and `--min-severity info`, the defaults, written out so that a gate or a filter set in your shell (`THREATCODE_FAIL_ON`, `THREATCODE_MIN_SEVERITY`) or in a configuration file cannot change the exit code or the line this step tells you to check; every scan of this runbook carries both.
 
 ```bash
 cd ../..
-.venv/bin/threatcode scan lab/agentcore/cloudformation/vulnerable.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json; echo "exit code: $?"
+.venv/bin/threatcode scan lab/agentcore/cloudformation/vulnerable.yml --no-llm --fail-on high --min-severity info --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output "${RUN_DIR:?}/scan-vulnerable-cloudformation.json"; echo "exit code: $?"
 cd lab/agentcore
 ```
 
-It writes the report and then exits 0, because nothing it finds in the lab template is at or above `high`, the level a scan fails on by default.
+It writes the report and then exits 0, because nothing it finds in the lab template is at or above `high`: its agent paths are all conditional, and a conditional path is rated one level below its capability.
 The line just above `exit code: 0` must read `2 agents, 14 agent paths (0 definite), 0 roles not evaluable`.
+Only that line with exit code 0 is a pass.
 Exit code 1 or a different count means the scan does not report what this kit was measured with: keep the report and do not go on to step 3.
 Exit code 2 means the scan is incomplete, and the lines above it say what it could not read: do not go on to step 3.
 The paths the scan reports are the ones the proofs in step 3 must reproduce.
@@ -225,21 +238,24 @@ From `lab/agentcore`, record; then, from the repository root and with the same p
 ```bash
 bin/record-collector.sh "${LAB[@]}"; echo "exit code: $?"
 cd ../..
-.venv/bin/threatcode agentcore snapshot --profile tc-lab --region us-west-2 --output ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json; echo "exit code: $?"
-.venv/bin/threatcode scan ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json --no-llm --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-snapshot.json; echo "exit code: $?"
-THREATCODE_LAB_RECORDING=~/threatcode-lab-runs/agentcore/r1a/collector .venv/bin/pytest -q -p no:cacheprovider tests/test_lab/test_recorder_collector.py -k recorded_run; echo "exit code: $?"
+.venv/bin/threatcode agentcore snapshot --profile "${PROFILE:?}" --region "${REGION:?}" --output "${RUN_DIR:?}/collector/snapshot.json"; echo "exit code: $?"
+.venv/bin/threatcode scan "${RUN_DIR:?}/collector/snapshot.json" --no-llm --fail-on high --min-severity info --format json --output "${RUN_DIR:?}/scan-vulnerable-snapshot.json"; echo "exit code: $?"
+THREATCODE_LAB_RECORDING="${RUN_DIR:?}/collector" .venv/bin/pytest -q -p no:cacheprovider tests/test_lab/test_recorder_collector.py -k recorded_run; echo "exit code: $?"
+.venv/bin/python -c 'import json, sys; [print(e["kind"], e["address"], "-", e["detail"]) for e in json.load(open(sys.argv[1]))["not_evaluable"] if e["reason"] == "not_collected"]' "${RUN_DIR:?}/scan-vulnerable-snapshot.json"
 cd lab/agentcore
 ```
 
-All four only read.
+All five only read; the fifth prints, from the report of the scan, every role and resource that the scan could not evaluate because the snapshot does not hold it.
 The recorder makes the calls `threatcode agentcore snapshot` makes, in its order, through the AWS CLI, about the resources of this run only, and writes them scrubbed to `collector/account.json`, in the format of the collector's test fixture, with `collector/index.json`, which also names the version of the AWS CLI.
 Beside them, and not in them, it keeps the record of the run's stack and, after a Terraform deploy, the run's Terraform state, both scrubbed (see "What is recorded, and where").
 The snapshot is what the collector itself reads from the whole account; the scan reads the boundary from it, so it needs no `--managed-policy`.
-The snapshot command exits 0 when every call was answered, and 2 when it wrote a snapshot that is incomplete; in both cases it prints the path of the file it wrote, and only then.
-Exit code 2 with nothing printed means it wrote nothing, because it refused to start or failed; the lines it printed say why.
-The scan of the snapshot writes its report in every case.
-It exits 2 when the snapshot was incomplete, as in an account with a role outside the lab, and otherwise 0 or 1.
-The last command replays the recording through the collector offline, with botocore's Stubber and no edit, compares the replay with the snapshot call by call, and reads the gaps of the snapshot; it fails, and does not skip, where botocore is missing.
+The snapshot command exits 0 when every call was answered, and 2 when it wrote a snapshot that is incomplete.
+In both cases it prints a line that starts with `Wrote` and names the file, and then, as the line just above `exit code:`, the path of `snapshot.json` by itself; after an incomplete snapshot the gap lines stand between the two.
+Exit code 2 without the `Wrote` line means it wrote nothing, because it refused to start or failed; the line that starts with `Error:` says why.
+The scan of the snapshot writes its report in every case, and says so in a line that starts with `Report written to`.
+It exits 2 whenever the snapshot was incomplete, as in an account with a role outside the lab, whatever paths it found: an exit code 2 hides the 1 that a path at or above `high` would give, so its paths are checked in the report, below, and not by its exit code.
+It exits 0 or 1 only after a complete snapshot.
+The fourth command replays the recording through the collector offline, with botocore's Stubber and no edit, compares the replay with the snapshot call by call, and reads the gaps of the snapshot; it fails, and does not skip, where botocore is missing.
 `NOT_COMPARED` in `tests/test_lab/test_recorder_collector.py` lists what the comparison leaves out, and why.
 
 What counts as a pass, all of it:
@@ -247,15 +263,24 @@ What counts as a pass, all of it:
 - The recorder exits 0, and `index.json` lists no problem.
   A problem names the call: an `AccessDeniedException` means a statement is missing from the lab identity, and "the scrubber changed a value", "withheld the name of a member" or "a key of" means that the recording cannot stand for that answer; keep the files and report it.
 - `threatcode agentcore snapshot` exits 0, or exits 2 and prints the path of `snapshot.json`, and every gap it lists is a denial of a read about something that is not the lab's.
-  Exit code 2 with no path printed is a failure: no snapshot was written.
+  Exit code 2 with no path printed is a failure: no snapshot was written; keep what it printed and do not go on to step 5.
   In an account that holds nothing but the lab, every gap line reads `iam GetPolicy: denied (AccessDenied)`: one for each AWS managed policy that a role outside the lab attaches and ThreatCode does not ship, such as those of the service-linked roles AWS makes and of the lab identity's own role, which the lab identity may not read.
   A bucket, a table, a secret or a repository of the account that is not the lab's adds a `denied` line of its own, of `s3 GetBucketPolicy`, `dynamodb GetResourcePolicy`, `secretsmanager GetResourcePolicy` or `ecr GetRepositoryPolicy`.
-  A gap line names no resource, so the last command reads the snapshot itself, call by call, and fails on a gap of any other kind (`failed`, `throttled`, `truncated`, `not_made`, `withheld`, `left out`) and on a denial of a read about the run's own resources, with the line as the snapshot command printed it.
+  A gap line names no resource, so the check of the fourth command reads the snapshot itself, call by call, and fails on a gap of any other kind (`failed`, `throttled`, `truncated`, `not_made`, `withheld`, `left out`) and on a denial of a read about the run's own resources, with the line as the snapshot command printed it.
   When the gaps differ: keep the files and do not go on to step 5.
   A `throttled` line is the service's and says nothing of the kit: move `snapshot.json` away, take the snapshot again and run the check again.
   Any other line is a finding: report it with the files.
+- The check of the fourth command exits 0, and its last line starts with `1 passed`; the `deselected` count after it is the other tests of the file, which `-k recorded_run` leaves out.
+  Any other exit code is a failure, and so is a last line that starts otherwise, such as `1 skipped`: the check did not run, which cannot happen while `RUN_DIR` is set and botocore is installed; keep the files and do not go on to step 5.
 - The replay passes: every recorded call is asked by the collector with the same parameters and nothing else, the replay is complete, every call of the replay was made live with the same outcome and the same content, after the same scrubbing on both sides, and every live call that names a resource of the run is in the recording.
   A difference names the call and says what each side holds, with the versions of the AWS CLI and of botocore: an AWS CLI older than the botocore of `.venv` does not print a member that botocore reads, and a newer one prints members that botocore does not know, which the replay names; upgrade botocore in `.venv` and run the check again, the recording stays as it is.
+- The scan of the snapshot exits with the code that its snapshot calls for, and lists only the input errors of the gaps above.
+  After a snapshot that exited 0 the scan exits 0 or 1, and passes on its exit code.
+  After a snapshot that exited 2 the scan exits 2, and passes on its exit code only when every role and resource that the fifth command prints is outside the lab, and was not collected because of a denial the snapshot listed: no address holds `tc_aclab_<run id>_`, and every detail says `was denied`.
+  In an account that holds nothing but the lab, the fifth command prints only roles (`role aws_iam_role.<name>`), one for each role that attaches an AWS managed policy the lab identity may not read; each of their `Error:` lines on the terminal holds `was not evaluated (not_collected)`.
+  The terminal shows ten input errors and then `... and <n> more input errors`: the fifth command prints all of them.
+  The `Coverage gaps` lines of `agentcore.settings_not_collected` are expected on every snapshot, because a snapshot does not hold those settings by design.
+  Anything else stops the run: exit code 2 after a complete snapshot, exit code 0 or 1 after an incomplete one, an input error about the lab or of another kind, or no `Report written to` line; keep the files and do not go on to step 5.
 - The scan of the snapshot reports, for `agent_a` and `agent_b`, every path that the scan of the template in step 2 reports, with the same capability and target.
   It may report a path as less certain where the snapshot says what it could not read; a path it reports that the template scan does not, or one it leaves out, is a finding to report.
 
@@ -264,7 +289,7 @@ The collector reads `ResourceNotFoundException` as no policy.
 If AgentCore answers another code, the recorder prints `PROBLEM: bedrock-agentcore-control get-resource-policy:` with that code and the words "which is not a code the collector reads as the thing not existing", the recording holds the code, the snapshot lists `bedrock-agentcore-control GetResourcePolicy: failed (<code>)` for each read, and the check fails.
 Note the code and report it: the collector's allowlist has to take it as absent before a recording of the lab can pass.
 
-If any of the four fails, do not go on to step 5: the recording is of the vulnerable stack, and it can be made again, read-only, only while that stack stands.
+If any of these fails, do not go on to step 5: the recording is of the vulnerable stack, and it can be made again, read-only, only while that stack stands.
 Then the recording can replace or extend `tests/fixtures/agentcore_collector/account.json`, after it is read once in full.
 
 ### 5. Apply the fixed stack
@@ -275,11 +300,12 @@ bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed $ACK
 
 The stack is updated in place: the two per-agent roles replace the shared role and nothing else is replaced.
 Scan `cloudformation/fixed.yml` from the repository root as in step 2, with the same `--managed-policy`; it must report no path.
-It exits 0, and the line just above `exit code: 0` must read `2 agents, 0 agent paths, 0 roles not evaluable`; any other line or exit code is a finding to report.
+It exits 0, and the line just above `exit code: 0` must read `2 agents, 0 agent paths, 0 roles not evaluable`; only that line with exit code 0 is a pass.
+Any other line or exit code is a finding to report: keep the report, and do not go on to step 6.
 
 ```bash
 cd ../..
-.venv/bin/threatcode scan lab/agentcore/cloudformation/fixed.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-fixed-cloudformation.json; echo "exit code: $?"
+.venv/bin/threatcode scan lab/agentcore/cloudformation/fixed.yml --no-llm --fail-on high --min-severity info --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output "${RUN_DIR:?}/scan-fixed-cloudformation.json"; echo "exit code: $?"
 cd lab/agentcore
 ```
 
@@ -318,18 +344,21 @@ Look at the bill of the account the next day.
 ### 9. The Terraform half
 
 Repeat steps 0 to 8 with `bin/deploy-terraform.sh` and `bin/teardown-terraform.sh`, with a new run id or the same one after step 8 passed.
+For a new run id, change `RUN_ID` in the block of variables and run the whole block again.
 The deploy shows the output of `terraform plan`, scrubbed, before it asks for the confirmation, and writes a scrubbed copy of the plan as JSON to `scan-inputs/terraform-plan.<stack>.json` in the run directory.
 Scan that file in step 2 instead of the template, with the same `--managed-policy`.
 
 ```bash
 cd ../..
-.venv/bin/threatcode scan ~/threatcode-lab-runs/agentcore/r1a/scan-inputs/terraform-plan.vulnerable.json --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-terraform.json; echo "exit code: $?"
+STACK=vulnerable
+.venv/bin/threatcode scan "${RUN_DIR:?}/scan-inputs/terraform-plan.${STACK:?}.json" --no-llm --fail-on high --min-severity info --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output "${RUN_DIR:?}/scan-${STACK:?}-terraform.json"; echo "exit code: $?"
 cd lab/agentcore
 ```
 
-The scan writes its report and exits 0 or 1; exit code 2 means it is incomplete, and the lines above it say why.
-It must report, for `agent_a` and `agent_b`, the agent paths of step 2, with the same capability and target; a path it reports that step 2 does not, or one it leaves out, is a finding to report.
-For the fixed stack, scan `terraform-plan.fixed.json` the same way; it must report no agent path.
+The scan writes its report and exits 0 or 1, both a pass on the exit code: what it reports for the plan was not measured here, and a definite path is rated at its capability's level, which can be `high`.
+Exit code 2 means it is incomplete, and the lines above it say why: keep the report and do not go on to step 3.
+It must report, for `agent_a` and `agent_b`, the agent paths of step 2, with the same capability and target; a path it reports that step 2 does not, or one it leaves out, is a finding to report, and you do not go on to step 3.
+For the fixed stack, in step 5, run the same block with `STACK=fixed` in place of `STACK=vulnerable`: it scans `terraform-plan.fixed.json`, must report no agent path, and exit code 2 or any agent path is a finding to report.
 Run step 4 before the teardown: `bin/record-collector.sh` also keeps a scrubbed copy of the Terraform state.
 Use a new run id, or move the directory `collector` of the run away first: neither the recorder nor `threatcode agentcore snapshot` writes over what it wrote before.
 
@@ -517,7 +546,7 @@ Settled since the kit was written: the security review of 2026-11-22 compared th
 - A deploy fails: it prints the error, scrubbed, and what to run; the stack may be half created and what exists costs money, so run the inventory and then a teardown.
   With CloudFormation it also prints the resources that failed and why; a reason with "Contact customer support" means the account is not enabled for that service yet.
   The run record then says `deploying`, and `bin/overdue.sh` lists the run.
-- A script refuses because of the Region or the account: it names the Region of the run record; start it again with that Region and the profile the run was deployed with.
+- A script refuses because of the Region or the account: it names the Region of the run record; set `REGION` to that Region and `PROFILE` to the profile the run was deployed with in the block of variables, run the whole block again, and start the script again.
 - A proof exits 1: it could not run, or a call ended in an error that is neither success nor denial, for example because the lab is not completely deployed, the profile may not invoke the runtime, the service throttled, or the permissions boundary stopped the call; nothing about the path is shown, and the transcript's verdict is "inconclusive".
 - A proof says the deployed roles are not those of the stack you named: you passed `--stack` for the other stack; nothing was run.
 - A line on the terminal reads `[a line was withheld: ...]`: the scrubber found something identifying in it after scrubbing and showed nothing of it.

@@ -333,6 +333,31 @@ class TestExitCodes:
         found = scan(3, self.report(1, []))
         assert found["status"] == "error" and "report" not in found
 
+    @pytest.mark.parametrize("code", [0, 1, 2])
+    def test_a_report_left_by_the_scan_before_is_not_read_as_this_one(
+        self, scan: Any, code: int
+    ) -> None:
+        # The report of the input before, in the same working directory: a scanner that
+        # writes none this time has written nothing, whatever lies there
+        assert scan(0, self.report(1, []))["status"] == run.SCANNED
+        found = scan(code, None)
+        assert found["status"] == "error" and "report" not in found
+        assert found["error"] == "the fake scanner ends"
+
+    @pytest.mark.parametrize("threats", [None, {}, "X", 1])
+    @pytest.mark.parametrize("code", [0, 1, 2])
+    def test_a_report_without_a_list_of_threats_is_no_report(
+        self, scan: Any, code: int, threats: object
+    ) -> None:
+        report: dict[str, Any] = self.report(1, [])
+        if threats is None:
+            del report["threats"]
+        else:
+            report["threats"] = threats
+        found = scan(code, report)
+        assert found["status"] == "error" and "report" not in found
+        assert "coverage_errors" not in found
+
 
 class TestSummaryOfFutureReports:
     """The summary reads reports as data, so findings that today's scanner does not
@@ -431,6 +456,17 @@ class TestSummaryOfFutureReports:
         assert summary["access_findings_by_kind_class_and_certainty"][run.ATTACK_PATHS] == {
             "AGENTCORE_PATH_RUNTIME_INVOKE": {"conditional": 1, "definite": 1}
         }
+
+    def test_a_finding_with_agent_path_and_path_states_the_certainty_of_agent_path(
+        self,
+    ) -> None:
+        threat = {
+            "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+            "agent_path": {"certainty": "conditional", "hops": []},
+            "path": {"certainty": "definite", "hops": []},
+        }
+        assert run.path_certainty(threat) == "conditional"
+        assert run.path_certainty({**threat, "agent_path": {}}) == "definite"
 
     def test_the_kind_is_the_rule_family_that_corpus_label_reads(self) -> None:
         label = load_corpus_script("corpus_label")

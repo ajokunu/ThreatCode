@@ -689,6 +689,9 @@ SDIST_MUST_CONTAIN = (
     "examples/aws-webapp/tfplan.json",
     "scripts/gen_docs_counts.py",
     ".github/actions/threatcode/action.yml",
+    # The AgentCore proof lab and corpus tooling, which tests/test_lab and tests/test_corpus read
+    "lab/agentcore/RUNBOOK.md",
+    "corpus/agentcore/manifest.json",
 )
 
 

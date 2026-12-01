@@ -409,5 +409,8 @@ jobs:
           for path in tests/conftest.py tests/fixtures/terraform/simple.tf docs/index.md examples/aws-webapp/tfplan.json CHANGELOG.md scripts/gen_docs_counts.py; do
             grep -q "/${path}\$" <<<"${contents}" || { echo "missing from the sdist: ${path}" >&2; exit 1; }
           done
-      - name: Install the wheel in a clean venv and scan a fixture
-        run: scripts/smoke_test_wheel.sh dist/*.whl
+      # Without an argument the script builds the sdist from a copy of the checkout and the wheel
+      # from that sdist, checks that the sdist carries the lab and corpus kits and the AgentCore
+      # data, then installs the wheel in a clean venv and scans fixtures with it.
+      - name: Check the sdist, install the wheel built from it in a clean venv and scan fixtures
+        run: scripts/smoke_test_wheel.sh

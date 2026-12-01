@@ -1729,8 +1729,10 @@ def test_the_runbook_s_snapshot_command_is_one_the_cli_takes() -> None:
     assert ".venv/bin/pip install -e '.[aws,dev]'" in runbook
     snapshot = cli.commands["agentcore"].commands["snapshot"]  # type: ignore[attr-defined]
     context = snapshot.make_context("snapshot", words[3:])
-    assert context.params["profile"] == "tc-lab" and context.params["region"] == "us-west-2"
-    assert str(context.params["output_path"]).endswith("/r1a/collector/snapshot.json")
+    # The profile, the Region and the run's directory of the runbook's block of variables
+    assert context.params["profile"] == "${PROFILE:?}"
+    assert context.params["region"] == "${REGION:?}"
+    assert str(context.params["output_path"]) == "${RUN_DIR:?}/collector/snapshot.json"
     assert "-k recorded_run" in runbook
     assert ".venv/bin/pytest -q -p no:cacheprovider tests/test_lab/test_recorder_collector.py" in (
         runbook

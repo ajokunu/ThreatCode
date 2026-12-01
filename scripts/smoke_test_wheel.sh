@@ -24,10 +24,12 @@ if [ $# -ge 1 ]; then
   WHEEL=$(realpath "$1")
 else
   mkdir "$WORK/source"
-  # The files of the checkout, tracked or new, without what git ignores (caches, venvs, builds)
+  # The files of the checkout, tracked or new, without what git ignores (caches, venvs, builds).
+  # A tracked file deleted in the work tree is left out; the test is an if, not an &&, because
+  # with pipefail the && of the last name would end the script here without a word.
   if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     (cd "$REPO" && git ls-files -z --cached --others --exclude-standard \
-      | while IFS= read -r -d '' name; do [ -e "$name" ] && printf '%s\0' "$name"; done \
+      | while IFS= read -r -d '' name; do if [ -e "$name" ]; then printf '%s\0' "$name"; fi; done \
       | tar --null -T - -cf -) | tar -xf - -C "$WORK/source"
   else
     cp -R "$REPO/." "$WORK/source/"

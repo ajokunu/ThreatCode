@@ -204,6 +204,14 @@ class TestStrata:
         )
         assert [record["certainty"] for record in found] == ["conditional", "definite", ""]
 
+    def test_a_finding_with_agent_path_and_path_is_read_from_agent_path(self) -> None:
+        both = path_threat(
+            1, agent_path={"certainty": "conditional"}, path={"certainty": "definite"}
+        )
+        assert label.agent_path(both) == {"certainty": "conditional"}
+        (record,) = label.findings(results([both]))
+        assert record["certainty"] == "conditional"
+
     def test_what_is_outside_the_strata_is_counted_by_kind(self) -> None:
         scan = results(
             [
