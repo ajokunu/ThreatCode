@@ -621,23 +621,24 @@ def test_the_zones_of_the_other_kinds_follow_the_zone_table() -> None:
 def test_no_recording_of_an_input_without_agents_holds_an_agentcore_resource() -> None:
     """Why those recordings cannot change: normalization touches AgentCore resources only.
 
-    The fixtures of this directory are recorded too. Their recordings are named
-    ``agentcore__...``, and they are the only ones that hold an AgentCore resource.
+    The fixtures of this directory are recorded too (``tests/test_ir/test_golden_agentcore.py``).
+    Their recording directories are named ``agentcore__...``, and they are the only ones that
+    hold an AgentCore resource.
     """
-    from tests.test_ir.test_golden import (  # type: ignore[attr-defined]
-        AGENTCORE_GOLDEN_INPUTS,
-        GOLDEN_INPUTS,
-    )
+    from tests.test_ir.test_golden import GOLDEN_DIR, GOLDEN_INPUTS, golden_key
+    from tests.test_ir.test_golden_agentcore import AGENTCORE_INPUTS
 
-    recordings = [path for path in (FIXTURES.parent / "golden").rglob("*") if path.is_file()]
-    of_fixtures = [path for path in recordings if path.name.startswith("agentcore__")]
-    of_other_inputs = [path for path in recordings if not path.name.startswith("agentcore__")]
+    directories = sorted(path for path in GOLDEN_DIR.iterdir() if path.is_dir())
+    of_fixtures = [path for path in directories if path.name.startswith("agentcore__")]
+    of_other_inputs = [path for path in directories if not path.name.startswith("agentcore__")]
 
-    # A report in JSON, Markdown, SARIF and SVG for each input
-    assert len(of_other_inputs) == 4 * len(GOLDEN_INPUTS)
-    assert len(of_fixtures) == 4 * len(AGENTCORE_GOLDEN_INPUTS)
-    for path in of_other_inputs:
-        assert "bedrockagentcore" not in path.read_text(encoding="utf-8").lower(), path
-    for path in of_fixtures:
-        if path.name.endswith(".json.json"):
-            assert "bedrockagentcore" in path.read_text(encoding="utf-8").lower(), path
+    # One directory for each input, and nothing beside the directories
+    assert [path.name for path in of_other_inputs] == sorted(map(golden_key, GOLDEN_INPUTS))
+    assert [path.name for path in of_fixtures] == sorted(map(golden_key, AGENTCORE_INPUTS))
+    assert not [path for path in GOLDEN_DIR.iterdir() if path.is_file()]
+    for directory in of_other_inputs:
+        for path in directory.rglob("*.json"):
+            assert "bedrockagentcore" not in path.read_text(encoding="utf-8").lower(), path
+    for directory in of_fixtures:
+        sarif = directory / "formats" / "report.sarif.json"
+        assert "bedrockagentcore" in sarif.read_text(encoding="utf-8").lower(), sarif

@@ -1,0 +1,2598 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentcorePathSecretsRead",
+              "shortDescription": {
+                "text": "Agent path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "medium",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "ECR_MUTABLE_TAGS",
+              "name": "ECRMutableTags",
+              "shortDescription": {
+                "text": "ECR repository allows image tags to be overwritten"
+              },
+              "fullDescription": {
+                "text": "image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it."
+              },
+              "help": {
+                "text": "Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.",
+                "markdown": "**Mitigation**: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.\n\n**ATT&CK**: [T1525](https://attack.mitre.org/techniques/T1525/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1525"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_SECRETS_READ",
+              "name": "AgentcoreUnscopedSecretsRead",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: secrets read"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (secrets read) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "medium",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SmNoRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful."
+              },
+              "help": {
+                "text": "Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.",
+                "markdown": "**Mitigation**: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_DATA_READ",
+              "name": "AgentcorePathDataRead",
+              "shortDescription": {
+                "text": "Agent path: data read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (data read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1530"
+                ],
+                "precision": "medium",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_IMAGE_PULL",
+              "name": "AgentcorePathImagePull",
+              "shortDescription": {
+                "text": "Agent path: image pull"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (image pull). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1530"
+                ],
+                "precision": "medium",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "ECR_NO_SCAN_ON_PUSH",
+              "name": "ECRNoScanOnPush",
+              "shortDescription": {
+                "text": "ECR repository does not scan images on push"
+              },
+              "fullDescription": {
+                "text": "image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show."
+              },
+              "help": {
+                "text": "Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.",
+                "markdown": "**Mitigation**: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_DATA_READ",
+              "name": "AgentcoreUnscopedDataRead",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: data read"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (data read) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1530"
+                ],
+                "precision": "medium",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+              "name": "AgentcoreUnscopedImagePull",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: image pull"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (image pull) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1530"
+                ],
+                "precision": "medium",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SmNoKMSKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read."
+              },
+              "help": {
+                "text": "Set kms_key_id to a customer-managed KMS key.",
+                "markdown": "**Mitigation**: Set kms_key_id to a customer-managed KMS key.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/plan.json/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (secrets.read) on aws_bedrockagentcore_agent_runtime.analyst. aws_bedrockagentcore_agent_runtime.analyst is taken to be prompt-injected, so whoever controls it can use secrets.read on aws_secretsmanager_secret.payroll, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of secretsmanager:GetSecretValue that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e099dc1de392c452"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+            "target": "aws_secretsmanager_secret.payroll",
+            "capability": "secrets.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_secretsmanager_secret.payroll"
+              },
+              "logicalLocations": [
+                {
+                  "name": "payroll",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.payroll",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 425
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.analyst reaches aws_secretsmanager_secret.payroll in 1 hop (secrets.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "analyst",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 7
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.analyst, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "payroll",
+                            "fullyQualifiedName": "aws_secretsmanager_secret.payroll",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 425
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with secrets.read on aws_secretsmanager_secret.payroll (conditional; allowed by secretsmanager:GetSecretValue); it holds when: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.analyst",
+                        "destination": "aws_secretsmanager_secret.payroll",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.analyst",
+                            "policy": "aws_iam_role_policy.analyst#policy",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadAnySecret",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.analyst#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.analyst#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "limited_by",
+                            "subject": "aws_secretsmanager_secret_policy.payroll#policy.Statement.0",
+                            "text": "This Deny statement of the resource policy may apply to the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (secrets.read) on aws_bedrockagentcore_agent_runtime.reporter. aws_bedrockagentcore_agent_runtime.reporter is taken to be prompt-injected, so whoever controls it can use secrets.read on aws_secretsmanager_secret.payroll, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of secretsmanager:GetSecretValue that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e93de668b3e829be"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+            "target": "aws_secretsmanager_secret.payroll",
+            "capability": "secrets.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_secretsmanager_secret.payroll"
+              },
+              "logicalLocations": [
+                {
+                  "name": "payroll",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.payroll",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 425
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.reporter reaches aws_secretsmanager_secret.payroll in 1 hop (secrets.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "reporter",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 66
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.reporter, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "payroll",
+                            "fullyQualifiedName": "aws_secretsmanager_secret.payroll",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 425
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with secrets.read on aws_secretsmanager_secret.payroll (conditional; allowed by secretsmanager:GetSecretValue); it holds when: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.reporter",
+                        "destination": "aws_secretsmanager_secret.payroll",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.reporter",
+                            "policy": "aws_iam_role_policy.reporter#policy",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadAnySecret",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.reporter#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.reporter#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "ECR_MUTABLE_TAGS",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "ECR repository allows image tags to be overwritten on aws_ecr_repository.images"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 195
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "images",
+                  "fullyQualifiedName": "aws_ecr_repository.images",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "3bb7424b068b6f5b"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "5.5",
+            "root_cause": "image-tags-mutable"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_SECRETS_READ",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (secrets.read) on aws_iam_role.analyst. The role aws_iam_role.analyst holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of aws_iam_role_policy.analyst#policy). Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 246
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_iam_role.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "445af6a6b0ef4f9a"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_SECRETS_READ",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (secrets.read) on aws_iam_role.reporter. The role aws_iam_role.reporter holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of aws_iam_role_policy.reporter#policy). Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 274
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_iam_role.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e074f3544dbe91d5"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 3,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on aws_secretsmanager_secret.payroll"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 425
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "payroll",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.payroll",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "de2a1af814061a48"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 3,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on aws_secretsmanager_secret.sealed"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 452
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "sealed",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.sealed",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "0eae6aa593cf7c66"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on aws_bedrockagentcore_agent_runtime.analyst. aws_bedrockagentcore_agent_runtime.analyst is taken to be prompt-injected, so whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of s3:GetObject that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "73b8d5db5cc07db1"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+            "target": "aws_s3_bucket.reports",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_s3_bucket.reports"
+              },
+              "logicalLocations": [
+                {
+                  "name": "reports",
+                  "fullyQualifiedName": "aws_s3_bucket.reports",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 373
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.analyst reaches aws_s3_bucket.reports in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "analyst",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 7
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.analyst, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "reports",
+                            "fullyQualifiedName": "aws_s3_bucket.reports",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 373
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on aws_s3_bucket.reports (conditional; allowed by s3:GetObject); it holds when: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.analyst",
+                        "destination": "aws_s3_bucket.reports",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.analyst",
+                            "policy": "aws_iam_role_policy.analyst#policy",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.analyst#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.analyst#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on aws_bedrockagentcore_agent_runtime.analyst. aws_bedrockagentcore_agent_runtime.analyst is taken to be prompt-injected, so whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of dynamodb:GetItem that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "dafc6f6d9ad12997"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+            "target": "aws_dynamodb_table.orders",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_dynamodb_table.orders"
+              },
+              "logicalLocations": [
+                {
+                  "name": "orders",
+                  "fullyQualifiedName": "aws_dynamodb_table.orders",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 138
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.analyst reaches aws_dynamodb_table.orders in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "analyst",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 7
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.analyst, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "orders",
+                            "fullyQualifiedName": "aws_dynamodb_table.orders",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 138
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on aws_dynamodb_table.orders (conditional; allowed by dynamodb:GetItem); it holds when: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.analyst",
+                        "destination": "aws_dynamodb_table.orders",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.analyst",
+                            "policy": "aws_iam_role_policy.analyst#policy",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "dynamodb:GetItem",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.analyst#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.analyst#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "limited_by",
+                            "subject": "aws_dynamodb_resource_policy.orders#policy",
+                            "text": "The resource policy could not be read; it may deny the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on aws_bedrockagentcore_agent_runtime.analyst. aws_bedrockagentcore_agent_runtime.analyst is taken to be prompt-injected, so whoever controls it can use data.read on aws_s3_bucket.archive, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of s3:GetObject that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "a88b0d060082e19d"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+            "target": "aws_s3_bucket.archive",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_s3_bucket.archive"
+              },
+              "logicalLocations": [
+                {
+                  "name": "archive",
+                  "fullyQualifiedName": "aws_s3_bucket.archive",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 340
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.analyst reaches aws_s3_bucket.archive in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "analyst",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 7
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.analyst, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "archive",
+                            "fullyQualifiedName": "aws_s3_bucket.archive",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 340
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on aws_s3_bucket.archive (conditional; allowed by s3:GetObject); it holds when: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.analyst",
+                        "destination": "aws_s3_bucket.archive",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.analyst",
+                            "policy": "aws_iam_role_policy.analyst#policy",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.analyst#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.analyst#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "limited_by",
+                            "subject": "aws_s3_bucket_policy.archive#policy.Statement.0",
+                            "text": "This Deny statement of the resource policy may apply to the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 5,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (image.pull) on aws_bedrockagentcore_agent_runtime.analyst. aws_bedrockagentcore_agent_runtime.analyst is taken to be prompt-injected, so whoever controls it can use image.pull on aws_ecr_repository.images, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken that allow the hops of this code flow where the..."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "ede5819eac742ea8"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+            "target": "aws_ecr_repository.images",
+            "capability": "image.pull",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_ecr_repository.images"
+              },
+              "logicalLocations": [
+                {
+                  "name": "images",
+                  "fullyQualifiedName": "aws_ecr_repository.images",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 195
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.analyst reaches aws_ecr_repository.images in 1 hop (image.pull, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "analyst",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 7
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.analyst, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "images",
+                            "fullyQualifiedName": "aws_ecr_repository.images",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 195
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with image.pull on aws_ecr_repository.images (conditional; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken); it holds when: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.analyst",
+                        "destination": "aws_ecr_repository.images",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.analyst",
+                            "policy": "aws_iam_role_policy.analyst#policy",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.analyst#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          },
+                          {
+                            "role": "aws_iam_role.analyst",
+                            "policy": "aws_iam_role_policy.analyst#policy",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.analyst#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          },
+                          {
+                            "role": "aws_iam_role.analyst",
+                            "policy": "aws_iam_role_policy.analyst#policy",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.analyst#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.analyst#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on aws_bedrockagentcore_agent_runtime.reporter. aws_bedrockagentcore_agent_runtime.reporter is taken to be prompt-injected, so whoever controls it can use data.read on aws_s3_bucket.archive, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of s3:GetObject that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "c5cda164dcec3a3f"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+            "target": "aws_s3_bucket.archive",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_s3_bucket.archive"
+              },
+              "logicalLocations": [
+                {
+                  "name": "archive",
+                  "fullyQualifiedName": "aws_s3_bucket.archive",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 340
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.reporter reaches aws_s3_bucket.archive in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "reporter",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 66
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.reporter, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "archive",
+                            "fullyQualifiedName": "aws_s3_bucket.archive",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 340
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on aws_s3_bucket.archive (conditional; allowed by s3:GetObject); it holds when: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.reporter",
+                        "destination": "aws_s3_bucket.archive",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.reporter",
+                            "policy": "aws_iam_role_policy.reporter#policy",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.reporter#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.reporter#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "limited_by",
+                            "subject": "aws_s3_bucket_policy.archive#policy.Statement.0",
+                            "text": "This Deny statement of the resource policy may apply to the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on aws_bedrockagentcore_agent_runtime.reporter. aws_bedrockagentcore_agent_runtime.reporter is taken to be prompt-injected, so whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of dynamodb:GetItem that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "116d00efc55afcdd"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+            "target": "aws_dynamodb_table.orders",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_dynamodb_table.orders"
+              },
+              "logicalLocations": [
+                {
+                  "name": "orders",
+                  "fullyQualifiedName": "aws_dynamodb_table.orders",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 138
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.reporter reaches aws_dynamodb_table.orders in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "reporter",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 66
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.reporter, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "orders",
+                            "fullyQualifiedName": "aws_dynamodb_table.orders",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 138
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on aws_dynamodb_table.orders (conditional; allowed by dynamodb:GetItem); it holds when: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.reporter",
+                        "destination": "aws_dynamodb_table.orders",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.reporter",
+                            "policy": "aws_iam_role_policy.reporter#policy",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "dynamodb:GetItem",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.reporter#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.reporter#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "limited_by",
+                            "subject": "aws_dynamodb_resource_policy.orders#policy",
+                            "text": "The resource policy could not be read; it may deny the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on aws_bedrockagentcore_agent_runtime.reporter. aws_bedrockagentcore_agent_runtime.reporter is taken to be prompt-injected, so whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of s3:GetObject that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "262fdb00c6f5b304"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+            "target": "aws_s3_bucket.reports",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_s3_bucket.reports"
+              },
+              "logicalLocations": [
+                {
+                  "name": "reports",
+                  "fullyQualifiedName": "aws_s3_bucket.reports",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 373
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.reporter reaches aws_s3_bucket.reports in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "reporter",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 66
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.reporter, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "reports",
+                            "fullyQualifiedName": "aws_s3_bucket.reports",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 373
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on aws_s3_bucket.reports (conditional; allowed by s3:GetObject); it holds when: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.reporter",
+                        "destination": "aws_s3_bucket.reports",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.reporter",
+                            "policy": "aws_iam_role_policy.reporter#policy",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.reporter#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.reporter#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 5,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (image.pull) on aws_bedrockagentcore_agent_runtime.reporter. aws_bedrockagentcore_agent_runtime.reporter is taken to be prompt-injected, so whoever controls it can use image.pull on aws_ecr_repository.images, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken that allow the hops of this code flow where th..."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4425fcdd76a36f6d"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+            "target": "aws_ecr_repository.images",
+            "capability": "image.pull",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_ecr_repository.images"
+              },
+              "logicalLocations": [
+                {
+                  "name": "images",
+                  "fullyQualifiedName": "aws_ecr_repository.images",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 195
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.reporter reaches aws_ecr_repository.images in 1 hop (image.pull, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "reporter",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 66
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.reporter, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "images",
+                            "fullyQualifiedName": "aws_ecr_repository.images",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 195
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with image.pull on aws_ecr_repository.images (conditional; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken); it holds when: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.reporter",
+                        "destination": "aws_ecr_repository.images",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.reporter",
+                            "policy": "aws_iam_role_policy.reporter#policy",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.reporter#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          },
+                          {
+                            "role": "aws_iam_role.reporter",
+                            "policy": "aws_iam_role_policy.reporter#policy",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.reporter#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          },
+                          {
+                            "role": "aws_iam_role.reporter",
+                            "policy": "aws_iam_role_policy.reporter#policy",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.reporter#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.reporter#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "ECR_NO_SCAN_ON_PUSH",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "ECR repository does not scan images on push on aws_ecr_repository.images"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 195
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "images",
+                  "fullyQualifiedName": "aws_ecr_repository.images",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "5a4a3f0bc5b84299"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "3.0",
+            "root_cause": "image-scanning-not-enabled"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_DATA_READ",
+          "ruleIndex": 7,
+          "level": "note",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (data.read) on aws_iam_role.analyst. The role aws_iam_role.analyst holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 246
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_iam_role.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "d9eae35e9f186426"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_iam_role",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+          "ruleIndex": 8,
+          "level": "note",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (image.pull) on aws_iam_role.analyst. The role aws_iam_role.analyst holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of aws_iam_role_policy.analyst#policy); ecr:GetDownloadUrlForLayer on * (statement 2 of aws_iam_r... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 246
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_iam_role.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "ebe65431b6457270"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_iam_role",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_DATA_READ",
+          "ruleIndex": 7,
+          "level": "note",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (data.read) on aws_iam_role.reporter. The role aws_iam_role.reporter holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 274
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_iam_role.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "7a06654e5c25b113"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_iam_role",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+          "ruleIndex": 8,
+          "level": "note",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (image.pull) on aws_iam_role.reporter. The role aws_iam_role.reporter holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of aws_iam_role_policy.reporter#policy); ecr:GetDownloadUrlForLayer on * (statement 2 of aws_iam... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 274
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_iam_role.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "276fd3af6c4057e6"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_iam_role",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 9,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on aws_secretsmanager_secret.payroll"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 425
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "payroll",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.payroll",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "a1adb07a02631afe"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 9,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on aws_secretsmanager_secret.sealed"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 452
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "sealed",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.sealed",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "882dc3ea10383a72"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 10,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on aws_bedrockagentcore_agent_runtime.analyst"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "analyst",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.analyst",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "fddfe7248ec9da91"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 10,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on aws_bedrockagentcore_agent_runtime.reporter"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "reporter",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.reporter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4e4bcc72402f7695"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "IntakeRuntime",
+      "target": "IntakeRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "PipelineRole",
+      "target": "LedgerSecret",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "IntakeRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "IntakeRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "LedgerSecret": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "PipelineRole": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

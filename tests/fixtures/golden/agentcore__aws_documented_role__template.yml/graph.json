@@ -1,0 +1,46 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRole",
+      "target": "PaymentsRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRole",
+      "target": "SupportRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SupportRuntime",
+      "target": "SupportRepository",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRuntime",
+      "target": "SupportRole",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "PaymentsRepository": {
+      "category": "container",
+      "zone": "private"
+    },
+    "SupportRepository": {
+      "category": "container",
+      "zone": "private"
+    },
+    "SupportRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "SupportRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+[
+  {
+    "resource_address": "PartnerToolsTarget",
+    "rule_id": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+    "severity": "low",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1078.004"
+    ]
+  },
+  {
+    "resource_address": "PartnerToolsTarget",
+    "rule_id": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+    "severity": "low",
+    "stride": "tampering",
+    "techniques": [
+      "T1195.002",
+      "T1199"
+    ]
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "resource_address": "aws_bedrockagentcore_resource_policy.ledger_open",
+    "rule_id": "AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL",
+    "severity": "high",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1078.004",
+      "T1190"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_agent_runtime.ledger",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_agent_runtime.ops",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

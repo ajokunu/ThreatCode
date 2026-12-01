@@ -1,0 +1,38 @@
+[
+  {
+    "resource_address": "PortalBrowser",
+    "rule_id": "AGENTCORE_BROWSER_EXECUTION_ROLE",
+    "severity": "medium",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1552.005"
+    ]
+  },
+  {
+    "resource_address": "PortalBrowser",
+    "rule_id": "AGENTCORE_BROWSER_PUBLIC_NETWORK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  },
+  {
+    "resource_address": "ResearchBrowser",
+    "rule_id": "AGENTCORE_BROWSER_PUBLIC_NETWORK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  },
+  {
+    "resource_address": "AssistantRuntime",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

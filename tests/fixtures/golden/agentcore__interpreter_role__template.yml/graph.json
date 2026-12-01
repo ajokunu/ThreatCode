@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRole",
+      "target": "ScratchInterpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRole",
+      "target": "WarehouseInterpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRuntime",
+      "target": "AnalystRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AnalystRuntime",
+      "target": "ScratchInterpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AnalystRuntime",
+      "target": "WarehouseInterpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "WarehouseInterpreter",
+      "target": "WarehouseInterpreterRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "WarehouseInterpreterRole",
+      "target": "WarehouseSecret",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "AnalystRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AnalystRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ScratchInterpreter": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "WarehouseInterpreter": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "WarehouseInterpreterRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "WarehouseSecret": {
+      "category": "secret",
+      "zone": "data"
+    }
+  }
+}

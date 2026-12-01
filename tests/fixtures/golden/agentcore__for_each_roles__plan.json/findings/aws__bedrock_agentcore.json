@@ -1,0 +1,38 @@
+[
+  {
+    "resource_address": "aws_bedrockagentcore_memory.agent[\"billing\"]",
+    "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_memory.agent[\"support\"]",
+    "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_agent_runtime.agent[\"support\"]",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

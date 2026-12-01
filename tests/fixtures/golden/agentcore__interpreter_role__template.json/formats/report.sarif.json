@@ -1,0 +1,540 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentcorePathSecretsRead",
+              "shortDescription": {
+                "text": "Agent path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SmNoRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful."
+              },
+              "help": {
+                "text": "Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.",
+                "markdown": "**Mitigation**: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+              "name": "AgentcoreCodeInterpreterExecutionRole",
+              "shortDescription": {
+                "text": "Execution role attached to an AgentCore code interpreter"
+              },
+              "fullDescription": {
+                "text": "An execution role is attached to the code interpreter. Code that runs in a session reads the role's credentials from the microVM metadata service, in every network mode. So the role belongs to anyone allowed bedrock-agentcore:StartCodeInterpreterSession and InvokeCodeInterpreter on this interpreter, and to anyone whose input ends up as code in a session that an agent starts. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it."
+              },
+              "help": {
+                "text": "Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.",
+                "markdown": "**Mitigation**: Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.\n\n**ATT&CK**: [T1059](https://attack.mitre.org/techniques/T1059/), [T1552.005](https://attack.mitre.org/techniques/T1552/005/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI05",
+                  "mitre/T1059",
+                  "mitre/T1552.005"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SmNoKMSKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read."
+              },
+              "help": {
+                "text": "Set kms_key_id to a customer-managed KMS key.",
+                "markdown": "**Mitigation**: Set kms_key_id to a customer-managed KMS key.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.json/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (secrets.read) on AnalystAgentRuntime39057D25. AnalystAgentRuntime39057D25 is taken to be prompt-injected, so whoever controls it can use secrets.read on WarehouseCredentials2C08DF26, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter, secretsmanager:GetSecretValue that allow the hops of this c..."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 196,
+                  "endLine": 246
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRuntime39057D25",
+                  "fullyQualifiedName": "AnalystAgentRuntime39057D25",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b55b1b067899762e"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "AnalystAgentRuntime39057D25",
+            "target": "WarehouseCredentials2C08DF26",
+            "capability": "secrets.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: WarehouseCredentials2C08DF26"
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseCredentials2C08DF26",
+                  "fullyQualifiedName": "WarehouseCredentials2C08DF26",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 13
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "AnalystAgentRuntime39057D25 reaches WarehouseCredentials2C08DF26 in 2 hops (secrets.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "AnalystAgentRuntime39057D25",
+                            "fullyQualifiedName": "AnalystAgentRuntime39057D25",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 196,
+                            "endLine": 246
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: AnalystAgentRuntime39057D25, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "WarehouseInterpreter1BCF0702",
+                            "fullyQualifiedName": "WarehouseInterpreter1BCF0702",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 82,
+                            "endLine": 100
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: assume with interpreter.invoke on WarehouseInterpreter1BCF0702 (definite; allowed by bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "assume"
+                      ],
+                      "properties": {
+                        "source": "AnalystAgentRuntime39057D25",
+                        "destination": "WarehouseInterpreter1BCF0702",
+                        "kind": "assume",
+                        "capability": "interpreter.invoke",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AnalystAgentRole85A8FD92",
+                            "policy": "AnalystAgentRole85A8FD92#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "UseInterpreters",
+                            "action": "bedrock-agentcore:StartCodeInterpreterSession",
+                            "resource": "<node:WarehouseInterpreter1BCF0702#arn>",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AnalystAgentRole85A8FD92",
+                            "policy": "AnalystAgentRole85A8FD92#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "UseInterpreters",
+                            "action": "bedrock-agentcore:InvokeCodeInterpreter",
+                            "resource": "<node:WarehouseInterpreter1BCF0702#arn>",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "WarehouseCredentials2C08DF26",
+                            "fullyQualifiedName": "WarehouseCredentials2C08DF26",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 4,
+                            "endLine": 13
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 2: access with secrets.read on WarehouseCredentials2C08DF26 (definite; allowed by secretsmanager:GetSecretValue)"
+                        }
+                      },
+                      "executionOrder": 2,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "WarehouseInterpreter1BCF0702",
+                        "destination": "WarehouseCredentials2C08DF26",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "WarehouseInterpreterRole6CB89783",
+                            "policy": "WarehouseInterpreterRole6CB89783#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadWarehouseCredentials",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "<node:WarehouseCredentials2C08DF26#arn>",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on WarehouseCredentials2C08DF26"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 13
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseCredentials2C08DF26",
+                  "fullyQualifiedName": "WarehouseCredentials2C08DF26",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "7908ac739a27c011"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "Execution role attached to an AgentCore code interpreter on WarehouseInterpreter1BCF0702"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 82,
+                  "endLine": 100
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseInterpreter1BCF0702",
+                  "fullyQualifiedName": "WarehouseInterpreter1BCF0702",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "723a83b1df34f8ae"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_code_interpreter",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on WarehouseCredentials2C08DF26"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 13
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseCredentials2C08DF26",
+                  "fullyQualifiedName": "WarehouseCredentials2C08DF26",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b2b30fa64598abfc"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on AnalystAgentRuntime39057D25"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/interpreter_role/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 196,
+                  "endLine": 246
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRuntime39057D25",
+                  "fullyQualifiedName": "AnalystAgentRuntime39057D25",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "c891f6d37cf3802d"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

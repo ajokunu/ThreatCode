@@ -1,0 +1,64 @@
+{
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.agent[\"billing\"]",
+          "target": "aws_bedrockagentcore_memory.agent[\"billing\"]",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.agent[\"billing\"]",
+          "target": "aws_bedrockagentcore_memory.agent[\"billing\"]",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.agent[\"billing\"]"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.agent[\"support\"]",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.agent[\"support\"]",
+          "target": "aws_bedrockagentcore_memory.agent[\"support\"]",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.agent[\"support\"]",
+          "target": "aws_bedrockagentcore_memory.agent[\"support\"]",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.agent[\"support\"]"
+      ],
+      "truncated": false
+    }
+  ]
+}

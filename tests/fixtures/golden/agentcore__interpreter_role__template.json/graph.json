@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRole85A8FD92",
+      "target": "ScratchInterpreter12966D98",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRole85A8FD92",
+      "target": "WarehouseInterpreter1BCF0702",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRuntime39057D25",
+      "target": "AnalystAgentRole85A8FD92",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AnalystAgentRuntime39057D25",
+      "target": "ScratchInterpreter12966D98",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AnalystAgentRuntime39057D25",
+      "target": "WarehouseInterpreter1BCF0702",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "WarehouseInterpreter1BCF0702",
+      "target": "WarehouseInterpreterRole6CB89783",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "WarehouseInterpreterRole6CB89783",
+      "target": "WarehouseCredentials2C08DF26",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "AnalystAgentRole85A8FD92": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AnalystAgentRuntime39057D25": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ScratchInterpreter12966D98": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "WarehouseCredentials2C08DF26": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "WarehouseInterpreter1BCF0702": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "WarehouseInterpreterRole6CB89783": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

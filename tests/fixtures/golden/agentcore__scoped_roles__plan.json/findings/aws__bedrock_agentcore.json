@@ -1,0 +1,48 @@
+[
+  {
+    "resource_address": "aws_bedrockagentcore_code_interpreter.reports",
+    "rule_id": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+    "severity": "medium",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1059",
+      "T1552.005"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_memory.billing",
+    "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_memory.support",
+    "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

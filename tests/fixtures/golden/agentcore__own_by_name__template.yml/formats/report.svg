@@ -1,0 +1,227 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 968 1079" width="968" height="1079" role="img" aria-labelledby="tc7ba5ccc4-title tc7ba5ccc4-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tc7ba5ccc4-title">ThreatCode threat model of template.yml</title><desc id="tc7ba5ccc4-desc">Data flow diagram of 4 resources in 3 trust zones with 6 threats (1 high, 2 medium, 2 low, 1 info) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tc7ba5ccc4-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tc7ba5ccc4-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="968" height="1079"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tc7ba5ccc4-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tc7ba5ccc4-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tc7ba5ccc4-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc7ba5ccc4-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tc7ba5ccc4-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tc7ba5ccc4-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc7ba5ccc4-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tc7ba5ccc4-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tc7ba5ccc4-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="968" height="1079" fill="#ffffff"/>
+<rect x="0" y="0" width="968" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="952" y="27" fill="#94a3b8" font-size="11" text-anchor="end">4 resources · 6 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="968" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="968" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#f97316"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">1 High</text>
+<rect x="79" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="89" cy="63" r="3" fill="#eab308"/>
+<text x="96" y="67" fill="#1e293b" font-size="10" font-weight="600">2 Medium</text>
+<rect x="155" y="54" width="48" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="165" cy="63" r="3" fill="#2563eb"/>
+<text x="172" y="67" fill="#1e293b" font-size="10" font-weight="600">2 Low</text>
+<rect x="212" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
+<circle cx="222" cy="63" r="3" fill="#94a3b8"/>
+<text x="228" y="67" fill="#1e293b" font-size="10" font-weight="600">1 Info</text>
+<text x="952" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 6 threats across 3 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="968" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#1d4ed8" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="230" width="968" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="254" fill="#15803d" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="364" width="968" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="388" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M416.0,190.0 L416.0,374.0 Q416.0,380.0 410.0,380.0 L220.0,380.0 Q214.0,380.0 214.0,386.0 L214.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc7ba5ccc4-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>ConciergeRuntime → ConciergeRole
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M194.0,404.0 L194.0,348.0 Q194.0,342.0 200.0,342.0 L304.0,342.0 Q310.0,342.0 310.0,336.0 L310.0,219.0 Q310.0,213.0 304.0,213.0 L210.0,213.0 Q204.0,213.0 204.0,207.0 L204.0,190.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc7ba5ccc4-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>ConciergeRole → ConciergeRepository
+IAM Binding: can read</title>
+</g>
+<g class="node" id="tc7ba5ccc4-node-ConciergeRepository-779c23" data-id="ConciergeRepository" filter="url(#tc7ba5ccc4-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_ecr_repository</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ConciergeRepository</text>
+<title>ConciergeRepository
+Zone: PRIVATE | Category: container
+
+2 threats:
+  MEDIUM - ECR repository allows image tags to be overwritten (Tampering)
+  LOW - ECR repository does not scan images on push (Tampering)</title>
+<circle cx="282" cy="132" r="7" fill="#eab308"/><text x="282" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc7ba5ccc4-node-ConciergeRuntime-b7ff2b" data-id="ConciergeRuntime" filter="url(#tc7ba5ccc4-shadow)">
+<rect x="328" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="416" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ConciergeRuntime</text>
+<title>ConciergeRuntime
+Zone: PRIVATE | Category: serverless
+
+1 threats:
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="494" cy="132" r="7" fill="#94a3b8"/><text x="494" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" id="tc7ba5ccc4-node-ConciergeMemory-0eec08" data-id="ConciergeMemory" filter="url(#tc7ba5ccc4-shadow)">
+<rect x="116" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_memory</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ConciergeMemory</text>
+<title>ConciergeMemory
+Zone: DATA | Category: database
+
+1 threats:
+  LOW - AgentCore memory not encrypted with a customer managed key (Info Disclosure)</title>
+<circle cx="282" cy="266" r="7" fill="#2563eb"/><text x="282" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" id="tc7ba5ccc4-node-ConciergeRole-09f972" data-id="ConciergeRole" filter="url(#tc7ba5ccc4-shadow)">
+<rect x="116" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="204" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ConciergeRole</text>
+<title>ConciergeRole
+Zone: MANAGEMENT | Category: iam
+
+2 threats:
+  HIGH - Role of an agent holds a grant on a wildcard (memory.read) (Elevation of Privilege)
+  MEDIUM - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)</title>
+<circle cx="282" cy="400" r="7" fill="#f97316"/><text x="282" y="404" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="attack-paths">
+<text x="16" y="516" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="538" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="553" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="threat-table">
+<text x="16" y="596" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (6)</text>
+<rect x="16" y="606" width="936" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="624" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="624" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="215" y="624" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="356" y="624" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="520" y="624" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="656" y="624" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="780" y="624" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="898" y="624" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="634" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="646" r="3" fill="#f97316"/>
+<text x="36" y="648" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="647.5" fill="#475569" font-size="9">ConciergeRole</text>
+<text x="215" y="647.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Role of an agent holds a</tspan><tspan x="215" dy="11">grant on a wildcard</tspan><tspan x="215" dy="11">(memory.read)</tspan></text>
+<text x="356" y="647.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The role ConciergeRole holds</tspan><tspan x="356" dy="10">memory.read through a grant that</tspan><tspan x="356" dy="10">is not confined to named</tspan><tspan x="356" dy="10">resources:...</tspan></text>
+<text x="520" y="647.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1213: Data from</tspan><tspan x="520" dy="10">Information Repositories</tspan></text>
+<text x="656" y="647.5" fill="#64748b" font-size="9"><tspan x="656" dy="0">Elevation of</tspan><tspan x="656" dy="11">Privilege</tspan></text>
+<text x="780" y="647.5" fill="#64748b" font-size="9">template.yml:20</text>
+<text x="898" y="647.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (memory.read): The role ConciergeRole holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:memory/* (statement 2 of ConciergeRole#Policies.0.PolicyDocument). Read the conversations and the extracted records another agent keeps. ConciergeRuntime runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="684" width="936" height="42.0" fill="#f8fafc"/>
+<circle cx="28" cy="696" r="3" fill="#eab308"/>
+<text x="36" y="698" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="697.5" fill="#475569" font-size="9">ConciergeRepository</text>
+<text x="215" y="697.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">ECR repository allows</tspan><tspan x="215" dy="11">image tags to be</tspan><tspan x="215" dy="11">overwritten</tspan></text>
+<text x="356" y="697.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">image_tag_mutability is MUTABLE,</tspan><tspan x="356" dy="10">which is also the default.</tspan></text>
+<text x="520" y="697.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1525: Implant Internal</tspan><tspan x="520" dy="10">Image</tspan></text>
+<text x="656" y="697.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="780" y="697.5" fill="#64748b" font-size="9">template.yml:9</text>
+<text x="898" y="697.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository allows image tags to be overwritten: image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it.
+
+Mitigation: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="726" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="738" r="3" fill="#eab308"/>
+<text x="36" y="740" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="739.5" fill="#475569" font-size="9">ConciergeRole</text>
+<text x="215" y="739.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Role of an agent holds a</tspan><tspan x="215" dy="11">grant on a wildcard</tspan><tspan x="215" dy="11">(image.pull)</tspan></text>
+<text x="356" y="739.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The role ConciergeRole holds</tspan><tspan x="356" dy="10">image.pull through a grant that</tspan><tspan x="356" dy="10">is not confined to named</tspan><tspan x="356" dy="10">resources: ecr:BatchGetImage...</tspan></text>
+<text x="520" y="739.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1530: Data from Cloud</tspan><tspan x="520" dy="10">Storage</tspan></text>
+<text x="656" y="739.5" fill="#64748b" font-size="9"><tspan x="656" dy="0">Elevation of</tspan><tspan x="656" dy="11">Privilege</tspan></text>
+<text x="780" y="739.5" fill="#64748b" font-size="9">template.yml:20</text>
+<text x="898" y="739.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (image.pull): The role ConciergeRole holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:repository/* (statement 0 of ConciergeRole#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:repository/* (statement 0 of ConciergeRole#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of ConciergeRole#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. ConciergeRuntime runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="776" width="936" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="788" r="3" fill="#2563eb"/>
+<text x="36" y="790" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="789.5" fill="#475569" font-size="9">ConciergeMemory</text>
+<text x="215" y="789.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore memory not</tspan><tspan x="215" dy="11">encrypted with a</tspan><tspan x="215" dy="11">customer managed key</tspan></text>
+<text x="356" y="789.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The memory names no KMS key, so</tspan><tspan x="356" dy="10">the conversations and the</tspan><tspan x="356" dy="10">records extracted from them are</tspan><tspan x="356" dy="10">encrypted with a key the serv...</tspan></text>
+<text x="520" y="789.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1530: Data from Cloud</tspan><tspan x="520" dy="10">Storage</tspan></text>
+<text x="656" y="789.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="789.5" fill="#64748b" font-size="9">template.yml:14</text>
+<text x="898" y="789.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore memory not encrypted with a customer managed key: The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key&#x27;s use.
+
+Mitigation: Set the memory&#x27;s encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="826" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="838" r="3" fill="#2563eb"/>
+<text x="36" y="840" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="839.5" fill="#475569" font-size="9">ConciergeRepository</text>
+<text x="215" y="839.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">ECR repository does not</tspan><tspan x="215" dy="11">scan images on push</tspan></text>
+<text x="356" y="839.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">image_scanning_configuration.</tspan><tspan x="356" dy="10">scan_on_push is not true (it is</tspan><tspan x="356" dy="10">false by default), so images are</tspan><tspan x="356" dy="10">not checked for known...</tspan></text>
+<text x="520" y="839.5" fill="#6d28d9" font-size="8" class="threat-mitre">-</text>
+<text x="656" y="839.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="780" y="839.5" fill="#64748b" font-size="9">template.yml:9</text>
+<text x="898" y="839.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository does not scan images on push: image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show.
+
+Mitigation: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="876" width="936" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="888" r="3" fill="#94a3b8"/>
+<text x="36" y="890" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="889.5" fill="#475569" font-size="9">ConciergeRuntime</text>
+<text x="215" y="889.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore runtime in</tspan><tspan x="215" dy="11">PUBLIC network mode</tspan></text>
+<text x="356" y="889.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="520" y="889.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1567: Exfiltration Over</tspan><tspan x="520" dy="10">Web Service</tspan></text>
+<text x="656" y="889.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="889.5" fill="#64748b" font-size="9">template.yml:58</text>
+<text x="898" y="889.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="919" width="968" height="140" fill="#f8fafc"/>
+<line x1="0" y1="919" x2="968" y2="919" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="939" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="956" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="960" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="977" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="977" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="985" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="978" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="992" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="996" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="1010" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="1012" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="1014" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="1028" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="1032" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="939" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="962" x2="290" y2="962" stroke="#94a3b8" stroke-width="1"/><polygon points="290,959 296,962 290,965" fill="#94a3b8"/>
+<text x="302" y="960" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="980" x2="290" y2="980" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,977 296,980 290,983" fill="#3b82f6"/>
+<text x="302" y="978" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="998" x2="290" y2="998" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,995 296,998 290,1001" fill="#f97316"/>
+<text x="302" y="996" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="1016" x2="290" y2="1016" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,1013 296,1016 290,1019" fill="#22c55e"/>
+<text x="302" y="1014" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="939" fill="#1e293b" font-size="10" font-weight="600">Attack Paths</text>
+<line x1="496" y1="962" x2="526" y2="962" stroke="#dc2626" stroke-width="2.6" filter="url(#tc7ba5ccc4-glow)"/><polygon points="526,958 533,962 526,966" fill="#dc2626"/>
+<text x="538" y="960" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="974" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="984" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="978" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="992" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="1002" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="996" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<text x="732" y="939" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="962" r="6" fill="#dc2626"/>
+<text x="756" y="965" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="980" r="6" fill="#f97316"/>
+<text x="756" y="983" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="998" r="6" fill="#eab308"/>
+<text x="756" y="1001" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="1016" r="6" fill="#2563eb"/>
+<text x="756" y="1019" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="1037" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="952" y="1051" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

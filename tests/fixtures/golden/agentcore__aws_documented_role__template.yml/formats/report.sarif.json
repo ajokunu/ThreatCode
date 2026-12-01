@@ -1,0 +1,743 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_UNSCOPED_IDENTITY_MINT_USER_TOKEN",
+              "name": "AgentcoreUnscopedIdentityMintUserToken",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: identity mint user token"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (identity mint user token) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1606](https://attack.mitre.org/techniques/T1606/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1606"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "ECR_MUTABLE_TAGS",
+              "name": "ECRMutableTags",
+              "shortDescription": {
+                "text": "ECR repository allows image tags to be overwritten"
+              },
+              "fullDescription": {
+                "text": "image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it."
+              },
+              "help": {
+                "text": "Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.",
+                "markdown": "**Mitigation**: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.\n\n**ATT&CK**: [T1525](https://attack.mitre.org/techniques/T1525/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1525"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_ROLE_USER_ID_TOKEN",
+              "name": "AgentcoreRoleUserIdToken",
+              "shortDescription": {
+                "text": "AgentCore execution role may mint workload tokens for any user id"
+              },
+              "fullDescription": {
+                "text": "The role is allowed bedrock-agentcore:GetWorkloadAccessTokenForUserId. The action issues a workload access token for a user id that the caller supplies, with no identity provider verifying it, so an agent that runs as the role can act as any user of the workload. AWS's documented execution role grants the action and AWS says to deny it in production where JWTs are available."
+              },
+              "help": {
+                "text": "Remove the action, or add an explicit Deny for it, and obtain user tokens with GetWorkloadAccessTokenForJWT. Where it is needed, limit it with the bedrock-agentcore:userid condition key.",
+                "markdown": "**Mitigation**: Remove the action, or add an explicit Deny for it, and obtain user tokens with GetWorkloadAccessTokenForJWT. Where it is needed, limit it with the bedrock-agentcore:userid condition key.\n\n**ATT&CK**: [T1606](https://attack.mitre.org/techniques/T1606/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/spoofing",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1606"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+              "name": "AgentcoreUnscopedImagePull",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: image pull"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (image pull) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "ECR_NO_SCAN_ON_PUSH",
+              "name": "ECRNoScanOnPush",
+              "shortDescription": {
+                "text": "ECR repository does not scan images on push"
+              },
+              "fullDescription": {
+                "text": "image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show."
+              },
+              "help": {
+                "text": "Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.",
+                "markdown": "**Mitigation**: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_IMAGE_PULL",
+              "name": "AgentcorePathImagePull",
+              "shortDescription": {
+                "text": "Agent path: image pull"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (image pull). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1530"
+                ],
+                "precision": "medium",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.yml/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IDENTITY_MINT_USER_TOKEN",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (identity.mint_user_token) on SupportRole. The role SupportRole holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-director... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20,
+                  "endLine": 105
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRole",
+                  "fullyQualifiedName": "SupportRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "2789f5e05d9457f4"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "8.0"
+          }
+        },
+        {
+          "ruleId": "ECR_MUTABLE_TAGS",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "ECR repository allows image tags to be overwritten on PaymentsRepository"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 15,
+                  "endLine": 18
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "PaymentsRepository",
+                  "fullyQualifiedName": "PaymentsRepository",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "2cfd51fecf9cf6b6"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "5.5",
+            "root_cause": "image-tags-mutable"
+          }
+        },
+        {
+          "ruleId": "ECR_MUTABLE_TAGS",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "ECR repository allows image tags to be overwritten on SupportRepository"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 10,
+                  "endLine": 13
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRepository",
+                  "fullyQualifiedName": "SupportRepository",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "c096d7f655be414c"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "5.5",
+            "root_cause": "image-tags-mutable"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_ROLE_USER_ID_TOKEN",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "AgentCore execution role may mint workload tokens for any user id on SupportRole"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20,
+                  "endLine": 105
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRole",
+                  "fullyQualifiedName": "SupportRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "321d3eff80c8393e"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "spoofing",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+          "ruleIndex": 3,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (image.pull) on SupportRole. The role SupportRole holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportRole#Policies.0.PolicyDocument); ecr:GetDownloadUr... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20,
+                  "endLine": 105
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRole",
+                  "fullyQualifiedName": "SupportRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "afbb6e3e54fbb131"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "ECR_NO_SCAN_ON_PUSH",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "ECR repository does not scan images on push on PaymentsRepository"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 15,
+                  "endLine": 18
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "PaymentsRepository",
+                  "fullyQualifiedName": "PaymentsRepository",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "8e853b79004c7635"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "3.0",
+            "root_cause": "image-scanning-not-enabled"
+          }
+        },
+        {
+          "ruleId": "ECR_NO_SCAN_ON_PUSH",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "ECR repository does not scan images on push on SupportRepository"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 10,
+                  "endLine": 13
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRepository",
+                  "fullyQualifiedName": "SupportRepository",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4754f100bac6908a"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "3.0",
+            "root_cause": "image-scanning-not-enabled"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 5,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (image.pull) on SupportRuntime. SupportRuntime is taken to be prompt-injected, so whoever controls it can use image.pull on PaymentsRepository, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 107,
+                  "endLine": 116
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "fc5c789f0abb41cb"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "SupportRuntime",
+            "target": "PaymentsRepository",
+            "capability": "image.pull",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: PaymentsRepository"
+              },
+              "logicalLocations": [
+                {
+                  "name": "PaymentsRepository",
+                  "fullyQualifiedName": "PaymentsRepository",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 15,
+                  "endLine": 18
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "SupportRuntime reaches PaymentsRepository in 1 hop (image.pull, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportRuntime",
+                            "fullyQualifiedName": "SupportRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 107,
+                            "endLine": 116
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: SupportRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "PaymentsRepository",
+                            "fullyQualifiedName": "PaymentsRepository",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 15,
+                            "endLine": 18
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with image.pull on PaymentsRepository (conditional; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken); it holds when: The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "SupportRuntime",
+                        "destination": "PaymentsRepository",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "SupportRole",
+                            "policy": "SupportRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ECRImageAccess",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+                            "assumptions": [
+                              {
+                                "kind": "reference_value",
+                                "subject": "pseudo:AWS::Region",
+                                "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                              },
+                              {
+                                "kind": "reference_value",
+                                "subject": "pseudo:AWS::AccountId",
+                                "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                              }
+                            ]
+                          },
+                          {
+                            "role": "SupportRole",
+                            "policy": "SupportRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ECRImageAccess",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+                            "assumptions": [
+                              {
+                                "kind": "reference_value",
+                                "subject": "pseudo:AWS::Region",
+                                "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                              },
+                              {
+                                "kind": "reference_value",
+                                "subject": "pseudo:AWS::AccountId",
+                                "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                              }
+                            ]
+                          },
+                          {
+                            "role": "SupportRole",
+                            "policy": "SupportRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 5,
+                            "sid": "ECRTokenAccess",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on SupportRuntime"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/aws_documented_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 107,
+                  "endLine": 116
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e3414fefcdd85eab"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

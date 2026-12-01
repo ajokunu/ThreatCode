@@ -1,0 +1,154 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "target": "aws_bedrockagentcore_browser.portal",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "target": "aws_bedrockagentcore_browser.research",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "target": "aws_iam_role.assistant",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "target": "aws_iam_role.assistant",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "target": "aws_iam_role_policy.assistant",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_browser.portal",
+      "target": "aws_iam_role.portal_browser",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_browser.portal",
+      "target": "aws_iam_role.portal_browser",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.assistant",
+      "target": "aws_iam_role_policy.assistant",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.portal_browser",
+      "target": "aws_iam_role_policy.portal_browser",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.assistant",
+      "target": "aws_iam_role.assistant",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.assistant",
+      "target": "aws_iam_role.assistant",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.assistant",
+      "target": "data.aws_iam_policy_document.assistant",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.portal_browser",
+      "target": "aws_iam_role.portal_browser",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.portal_browser",
+      "target": "aws_iam_role.portal_browser",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.portal_browser",
+      "target": "data.aws_iam_policy_document.portal_browser",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.assistant",
+      "target": "aws_bedrockagentcore_browser.portal",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.assistant",
+      "target": "aws_bedrockagentcore_browser.research",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.portal_browser",
+      "target": "aws_secretsmanager_secret.portal_login",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.assistant": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_browser.portal": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_browser.research": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_iam_role.assistant": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.portal_browser": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.assistant": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.portal_browser": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_secretsmanager_secret.portal_login": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "data.aws_iam_policy_document.assistant": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "data.aws_iam_policy_document.portal_browser": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

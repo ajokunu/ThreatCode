@@ -1,0 +1,143 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "conditional",
+      "entry": "IntakeAgentRuntime1DE91EDD",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "open_question",
+              "subject": "call-without-bedrock-agentcore-tagresource",
+              "text": "The call is accepted without bedrock-agentcore:TagResource. The service reference lists bedrock-agentcore:TagResource for the operation CreateAgentRuntime and CreateAgentRuntimeEndpoint and CreateBrowser and CreateCodeInterpreter and CreateHarness and CreateWorkloadIdentity as well, and no source read shows that only some requests need it."
+            }
+          ],
+          "capability": "iam.pass_role_create",
+          "certainty": "conditional",
+          "destination": "LedgerPipelineRole356E1380",
+          "evidence": [
+            {
+              "action": "iam:PassRole",
+              "assumptions": [],
+              "policy": "IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:iam::<pseudo:AWS::AccountId>:role/*",
+              "role": "IntakeAgentRoleBEC156DD",
+              "sid": "PassRoles",
+              "statement_index": 0
+            },
+            {
+              "action": "bedrock-agentcore:CreateCodeInterpreter",
+              "assumptions": [],
+              "policy": "IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "IntakeAgentRoleBEC156DD",
+              "sid": "CreateInterpreters",
+              "statement_index": 1
+            },
+            {
+              "action": "bedrock-agentcore:StartCodeInterpreterSession",
+              "assumptions": [],
+              "policy": "IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*",
+              "role": "IntakeAgentRoleBEC156DD",
+              "sid": "UseInterpreters",
+              "statement_index": 2
+            },
+            {
+              "action": "bedrock-agentcore:InvokeCodeInterpreter",
+              "assumptions": [],
+              "policy": "IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*",
+              "role": "IntakeAgentRoleBEC156DD",
+              "sid": "UseInterpreters",
+              "statement_index": 2
+            },
+            {
+              "action": "sts:AssumeRole",
+              "assumptions": [],
+              "policy": "LedgerPipelineRole356E1380#AssumeRolePolicyDocument",
+              "provenance": "rendered",
+              "resource": "",
+              "role": "LedgerPipelineRole356E1380",
+              "sid": null,
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "IntakeAgentRuntime1DE91EDD"
+        },
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "destination": "LedgerCredentials25B26841",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [],
+              "policy": "LedgerPipelineRole356E1380#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:LedgerCredentials25B26841#arn>",
+              "role": "LedgerPipelineRole356E1380",
+              "sid": "ReadLedgerCredentials",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "LedgerPipelineRole356E1380"
+        }
+      ],
+      "id": "3d83f19db110",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "medium",
+      "target": "LedgerCredentials25B26841"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "IntakeAgentRuntime1DE91EDD",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "iam.pass_role_create",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "IntakeAgentRoleBEC156DD",
+          "target": "IntakeAgentRoleBEC156DD",
+          "threat_id": ""
+        },
+        {
+          "capability": "iam.pass_role_create",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "IntakeAgentRoleBEC156DD",
+          "target": "LedgerPipelineRole356E1380",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "hops": 2,
+          "own": false,
+          "role": "LedgerPipelineRole356E1380",
+          "target": "LedgerCredentials25B26841",
+          "threat_id": "3d83f19db110"
+        }
+      ],
+      "roles": [
+        "IntakeAgentRoleBEC156DD",
+        "LedgerPipelineRole356E1380"
+      ],
+      "truncated": false
+    }
+  ]
+}

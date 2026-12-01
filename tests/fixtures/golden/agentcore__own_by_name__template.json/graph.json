@@ -1,0 +1,40 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "ConciergeAgentRole0A6B4C2D",
+      "target": "ConciergeAgentRepository1F3C9A7B",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ConciergeAgentRuntime7E1F3A95",
+      "target": "ConciergeAgentRole0A6B4C2D",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ConciergeAgentRuntime7E1F3A95",
+      "target": "ConciergeAgentRole0A6B4C2D",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "ConciergeAgentMemory5D2E8B41": {
+      "category": "database",
+      "zone": "data"
+    },
+    "ConciergeAgentRepository1F3C9A7B": {
+      "category": "container",
+      "zone": "private"
+    },
+    "ConciergeAgentRole0A6B4C2D": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "ConciergeAgentRuntime7E1F3A95": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

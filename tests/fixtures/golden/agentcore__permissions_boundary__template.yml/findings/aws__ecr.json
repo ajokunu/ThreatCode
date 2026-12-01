@@ -1,0 +1,34 @@
+[
+  {
+    "resource_address": "BillingRepository",
+    "rule_id": "ECR_MUTABLE_TAGS",
+    "severity": "medium",
+    "stride": "tampering",
+    "techniques": [
+      "T1525"
+    ]
+  },
+  {
+    "resource_address": "SupportRepository",
+    "rule_id": "ECR_MUTABLE_TAGS",
+    "severity": "medium",
+    "stride": "tampering",
+    "techniques": [
+      "T1525"
+    ]
+  },
+  {
+    "resource_address": "BillingRepository",
+    "rule_id": "ECR_NO_SCAN_ON_PUSH",
+    "severity": "low",
+    "stride": "tampering",
+    "techniques": []
+  },
+  {
+    "resource_address": "SupportRepository",
+    "rule_id": "ECR_NO_SCAN_ON_PUSH",
+    "severity": "low",
+    "stride": "tampering",
+    "techniques": []
+  }
+]

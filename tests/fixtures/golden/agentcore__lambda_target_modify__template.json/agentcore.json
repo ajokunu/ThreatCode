@@ -1,0 +1,88 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "definite",
+      "entry": "DeployAgentRuntime97913C60",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "lambda.modify",
+          "certainty": "definite",
+          "destination": "OrderLookupEAB8344F",
+          "evidence": [
+            {
+              "action": "lambda:UpdateFunctionCode",
+              "assumptions": [],
+              "policy": "DeployAgentRole10C9930B#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:OrderLookupEAB8344F#arn>",
+              "role": "DeployAgentRole10C9930B",
+              "sid": "UpdateOrderLookupCode",
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "DeployAgentRuntime97913C60"
+        },
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "destination": "OrdersDatabaseB5D7E4E2",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [],
+              "policy": "OrderLookupServiceRoleC8B7C448#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:OrdersDatabaseB5D7E4E2#arn>",
+              "role": "OrderLookupServiceRoleC8B7C448",
+              "sid": "ReadOrdersDatabaseLogin",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "OrderLookupEAB8344F"
+        }
+      ],
+      "id": "d7fb336ba94b",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "high",
+      "target": "OrdersDatabaseB5D7E4E2"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "DeployAgentRuntime97913C60",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "lambda.modify",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "DeployAgentRole10C9930B",
+          "target": "OrderLookupEAB8344F",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 2,
+          "own": false,
+          "role": "OrderLookupServiceRoleC8B7C448",
+          "target": "OrdersDatabaseB5D7E4E2",
+          "threat_id": "d7fb336ba94b"
+        }
+      ],
+      "roles": [
+        "DeployAgentRole10C9930B",
+        "OrderLookupServiceRoleC8B7C448"
+      ],
+      "truncated": false
+    }
+  ]
+}

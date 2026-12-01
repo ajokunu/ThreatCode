@@ -1,0 +1,86 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "DeployRole",
+      "target": "OrderLookupFunction",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "DeployRuntime",
+      "target": "DeployRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "GatewayRole",
+      "target": "OrderLookupFunction",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OrderLookupFunction",
+      "target": "OrderLookupRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OrderLookupRole",
+      "target": "OrdersSecret",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "OrderLookupTarget",
+      "target": "OrderLookupFunction",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OrderLookupTarget",
+      "target": "ToolsGateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway",
+      "target": "GatewayRole",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "DeployRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "DeployRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "GatewayRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "OrderLookupFunction": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "OrderLookupRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "OrderLookupTarget": {
+      "category": "network",
+      "zone": "private"
+    },
+    "OrdersSecret": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "ToolsGateway": {
+      "category": "network",
+      "zone": "dmz"
+    }
+  }
+}

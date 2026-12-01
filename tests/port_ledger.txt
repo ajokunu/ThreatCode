@@ -20,10 +20,7 @@
 
 # Step 12: none left
 
-# Step 13
-# Moved here by step 7: it counts the AgentCore golden recordings
-tests/test_agentcore/test_normalize_fixtures.py::test_no_recording_of_an_input_without_agents_holds_an_agentcore_resource
-tests/test_ir/test_golden_formats.py
+# Step 13: none left
 
 # Step 14: 1.0.0's whole-tree gates that fail only on unwired branch code
 # The parity gate walks every fixture; the branch fixture tests/fixtures/defects/tf_refs_nested_blocks

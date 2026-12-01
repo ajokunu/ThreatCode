@@ -1,0 +1,48 @@
+[
+  {
+    "resource_address": "ToolsGateway",
+    "rule_id": "AGENTCORE_GATEWAY_NO_AUTH",
+    "severity": "high",
+    "stride": "spoofing",
+    "techniques": [
+      "T1190"
+    ]
+  },
+  {
+    "resource_address": "ToolsGateway",
+    "rule_id": "AGENTCORE_GATEWAY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "ToolsGateway",
+    "rule_id": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+    "severity": "low",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1548"
+    ]
+  },
+  {
+    "resource_address": "PartnerToolsTarget",
+    "rule_id": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+    "severity": "low",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1078.004"
+    ]
+  },
+  {
+    "resource_address": "PartnerToolsTarget",
+    "rule_id": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+    "severity": "low",
+    "stride": "tampering",
+    "techniques": [
+      "T1195.002",
+      "T1199"
+    ]
+  }
+]

@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "CoordinatorAgentRoleDefaultPolicy66964DA8",
+      "target": "CoordinatorAgentRole972DAA17",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CoordinatorAgentRoleDefaultPolicy66964DA8",
+      "target": "ResearchHarness13395DD3",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CoordinatorAgentRuntime299F3FD0",
+      "target": "CoordinatorAgentRole972DAA17",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CoordinatorAgentRuntime299F3FD0",
+      "target": "CoordinatorAgentRoleDefaultPolicy66964DA8",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "CoordinatorAgentRuntime299F3FD0",
+      "target": "ResearchHarness13395DD3",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ResearchHarness13395DD3",
+      "target": "ResearchHarnessRoleC1A4002D",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ResearchHarnessRoleC1A4002D",
+      "target": "ResearchApiKey1F5AD557",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "CoordinatorAgentRole972DAA17": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "CoordinatorAgentRoleDefaultPolicy66964DA8": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "CoordinatorAgentRuntime299F3FD0": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ResearchApiKey1F5AD557": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "ResearchHarness13395DD3": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ResearchHarnessRoleC1A4002D": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

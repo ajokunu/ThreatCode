@@ -1,0 +1,82 @@
+{
+  "blast_radius": [
+    {
+      "agent": "BillingAgentRuntimeB8EACD0B",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "BillingAgentRole79152EAB",
+          "target": "BillingAgentRepositoryFD0FC6CB",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "BillingAgentRole79152EAB",
+          "target": "BillingAgentMemory6452B1E3",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "BillingAgentRole79152EAB",
+          "target": "BillingAgentMemory6452B1E3",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "BillingAgentRole79152EAB"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "SupportAgentRuntime36676EF7",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "SupportAgentRole7C2DC47A",
+          "target": "SupportAgentRepository8AE66C91",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "SupportAgentRole7C2DC47A",
+          "target": "SupportAgentMemory5357D50E",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "SupportAgentRole7C2DC47A",
+          "target": "SupportAgentMemory5357D50E",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "SupportAgentRole7C2DC47A"
+      ],
+      "truncated": false
+    }
+  ]
+}

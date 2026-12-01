@@ -1,0 +1,2926 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_UNSCOPED_INTERPRETER_INVOKE",
+              "name": "AgentcoreUnscopedInterpreterInvoke",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: interpreter invoke"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (interpreter invoke) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1059](https://attack.mitre.org/techniques/T1059/), [T1552.005](https://attack.mitre.org/techniques/T1552/005/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI05",
+                  "mitre/T1059",
+                  "mitre/T1552.005"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_MEMORY_READ",
+              "name": "AgentcoreUnscopedMemoryRead",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: memory read"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (memory read) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1213](https://attack.mitre.org/techniques/T1213/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI06",
+                  "mitre/T1213"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_MEMORY_WRITE",
+              "name": "AgentcoreUnscopedMemoryWrite",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: memory write"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (memory write) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1565.001](https://attack.mitre.org/techniques/T1565/001/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI06",
+                  "mitre/T1565.001"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_MEMORY_READ",
+              "name": "AgentcorePathMemoryRead",
+              "shortDescription": {
+                "text": "Agent path: memory read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (memory read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1213](https://attack.mitre.org/techniques/T1213/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI06",
+                  "mitre/T1213"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_MEMORY_WRITE",
+              "name": "AgentcorePathMemoryWrite",
+              "shortDescription": {
+                "text": "Agent path: memory write"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (memory write). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1565.001](https://attack.mitre.org/techniques/T1565/001/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI06",
+                  "mitre/T1565.001"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentcorePathSecretsRead",
+              "shortDescription": {
+                "text": "Agent path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_ROLE_SHARED",
+              "name": "AgentcoreRoleShared",
+              "shortDescription": {
+                "text": "One execution role shared by several AgentCore resources"
+              },
+              "fullDescription": {
+                "text": "Two or more AgentCore resources run as this role. The role has to hold what each of them needs, so an attacker who controls one agent, or who can run code in one code interpreter that uses the role, gets the permissions that were granted for all the others."
+              },
+              "help": {
+                "text": "Give each runtime, harness, gateway, code interpreter and browser its own role, scoped to its own resources, and pin each role to its resource with an aws:SourceArn condition in the trust policy.",
+                "markdown": "**Mitigation**: Give each runtime, harness, gateway, code interpreter and browser its own role, scoped to its own resources, and pin each role to its resource with an aws:SourceArn condition in the trust policy.\n\n**ATT&CK**: [T1078.004](https://attack.mitre.org/techniques/T1078/004/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI08",
+                  "mitre/T1078.004"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+              "name": "AgentcoreUnscopedImagePull",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: image pull"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (image pull) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_RUNTIME_INVOKE",
+              "name": "AgentcoreUnscopedRuntimeInvoke",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: runtime invoke"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (runtime invoke) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1078.004](https://attack.mitre.org/techniques/T1078/004/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI07",
+                  "mitre/T1078.004"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "ECR_MUTABLE_TAGS",
+              "name": "ECRMutableTags",
+              "shortDescription": {
+                "text": "ECR repository allows image tags to be overwritten"
+              },
+              "fullDescription": {
+                "text": "image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it."
+              },
+              "help": {
+                "text": "Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.",
+                "markdown": "**Mitigation**: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.\n\n**ATT&CK**: [T1525](https://attack.mitre.org/techniques/T1525/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1525"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_IMAGE_PULL",
+              "name": "AgentcorePathImagePull",
+              "shortDescription": {
+                "text": "Agent path: image pull"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (image pull). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+              "name": "AgentcorePathRuntimeInvoke",
+              "shortDescription": {
+                "text": "Agent path: runtime invoke"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (runtime invoke). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1078.004](https://attack.mitre.org/techniques/T1078/004/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI07",
+                  "mitre/T1078.004"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+              "name": "AgentcoreCodeInterpreterExecutionRole",
+              "shortDescription": {
+                "text": "Execution role attached to an AgentCore code interpreter"
+              },
+              "fullDescription": {
+                "text": "An execution role is attached to the code interpreter. Code that runs in a session reads the role's credentials from the microVM metadata service, in every network mode. So the role belongs to anyone allowed bedrock-agentcore:StartCodeInterpreterSession and InvokeCodeInterpreter on this interpreter, and to anyone whose input ends up as code in a session that an agent starts. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it."
+              },
+              "help": {
+                "text": "Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.",
+                "markdown": "**Mitigation**: Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.\n\n**ATT&CK**: [T1059](https://attack.mitre.org/techniques/T1059/), [T1552.005](https://attack.mitre.org/techniques/T1552/005/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI05",
+                  "mitre/T1059",
+                  "mitre/T1552.005"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SmNoRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful."
+              },
+              "help": {
+                "text": "Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.",
+                "markdown": "**Mitigation**: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_MEMORY_NO_CMK",
+              "name": "AgentcoreMemoryNoCmk",
+              "shortDescription": {
+                "text": "AgentCore memory not encrypted with a customer managed key"
+              },
+              "fullDescription": {
+                "text": "The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key's use."
+              },
+              "help": {
+                "text": "Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.",
+                "markdown": "**Mitigation**: Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI06",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "ECR_NO_SCAN_ON_PUSH",
+              "name": "ECRNoScanOnPush",
+              "shortDescription": {
+                "text": "ECR repository does not scan images on push"
+              },
+              "fullDescription": {
+                "text": "image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show."
+              },
+              "help": {
+                "text": "Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.",
+                "markdown": "**Mitigation**: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SmNoKMSKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read."
+              },
+              "help": {
+                "text": "Set kms_key_id to a customer-managed KMS key.",
+                "markdown": "**Mitigation**: Set kms_key_id to a customer-managed KMS key.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.yml/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_INTERPRETER_INVOKE",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (interpreter.invoke) on AgentRole. The role AgentRole holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::Account... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 34,
+                  "endLine": 49
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AgentRole",
+                  "fullyQualifiedName": "AgentRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "fdfec667ddc5cb17"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "8.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_MEMORY_READ",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (memory.read) on AgentRole. The role AgentRole holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 34,
+                  "endLine": 49
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AgentRole",
+                  "fullyQualifiedName": "AgentRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4a1fe1dbfb361731"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "8.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_MEMORY_WRITE",
+          "ruleIndex": 2,
+          "level": "error",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (memory.write) on AgentRole. The role AgentRole holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statemen... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 34,
+                  "endLine": 49
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AgentRole",
+                  "fullyQualifiedName": "AgentRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "c3a09b2c274ab1e7"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "8.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_MEMORY_READ",
+          "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (memory.read) on BillingRuntime. BillingRuntime is taken to be prompt-injected, so whoever controls it can use memory.read on SupportMemory, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:GetEvent that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 153,
+                  "endLine": 165
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRuntime",
+                  "fullyQualifiedName": "BillingRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4e7da9d7909698dc"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "BillingRuntime",
+            "target": "SupportMemory",
+            "capability": "memory.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: SupportMemory"
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportMemory",
+                  "fullyQualifiedName": "SupportMemory",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 28,
+                  "endLine": 32
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "BillingRuntime reaches SupportMemory in 1 hop (memory.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingRuntime",
+                            "fullyQualifiedName": "BillingRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 153,
+                            "endLine": 165
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: BillingRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportMemory",
+                            "fullyQualifiedName": "SupportMemory",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 28,
+                            "endLine": 32
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with memory.read on SupportMemory (definite; allowed by bedrock-agentcore:GetEvent)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "BillingRuntime",
+                        "destination": "SupportMemory",
+                        "kind": "access",
+                        "capability": "memory.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 3,
+                            "sid": "BedrockAgentCoreMemory",
+                            "action": "bedrock-agentcore:GetEvent",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_MEMORY_WRITE",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (memory.write) on BillingRuntime. BillingRuntime is taken to be prompt-injected, so whoever controls it can use memory.write on SupportMemory, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:CreateEvent that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 153,
+                  "endLine": 165
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRuntime",
+                  "fullyQualifiedName": "BillingRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "f844d33a6d042435"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "tampering",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "BillingRuntime",
+            "target": "SupportMemory",
+            "capability": "memory.write",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: SupportMemory"
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportMemory",
+                  "fullyQualifiedName": "SupportMemory",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 28,
+                  "endLine": 32
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "BillingRuntime reaches SupportMemory in 1 hop (memory.write, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingRuntime",
+                            "fullyQualifiedName": "BillingRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 153,
+                            "endLine": 165
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: BillingRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportMemory",
+                            "fullyQualifiedName": "SupportMemory",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 28,
+                            "endLine": 32
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: influence with memory.write on SupportMemory (definite; allowed by bedrock-agentcore:CreateEvent)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "influence"
+                      ],
+                      "properties": {
+                        "source": "BillingRuntime",
+                        "destination": "SupportMemory",
+                        "kind": "influence",
+                        "capability": "memory.write",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 3,
+                            "sid": "BedrockAgentCoreMemory",
+                            "action": "bedrock-agentcore:CreateEvent",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 5,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (secrets.read) on BillingRuntime. BillingRuntime is taken to be prompt-injected, so whoever controls it can use secrets.read on WarehouseSecret, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter, secretsmanager:GetSecretValue that allow the hops of this code flow where the agent does not need..."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 153,
+                  "endLine": 165
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRuntime",
+                  "fullyQualifiedName": "BillingRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "ea29e7c9f10be597"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "BillingRuntime",
+            "target": "WarehouseSecret",
+            "capability": "secrets.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: WarehouseSecret"
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseSecret",
+                  "fullyQualifiedName": "WarehouseSecret",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 112,
+                  "endLine": 116
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "BillingRuntime reaches WarehouseSecret in 2 hops (secrets.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingRuntime",
+                            "fullyQualifiedName": "BillingRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 153,
+                            "endLine": 165
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: BillingRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ReportsInterpreter",
+                            "fullyQualifiedName": "ReportsInterpreter",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 144,
+                            "endLine": 151
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: assume with interpreter.invoke on ReportsInterpreter (definite; allowed by bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "assume"
+                      ],
+                      "properties": {
+                        "source": "BillingRuntime",
+                        "destination": "ReportsInterpreter",
+                        "kind": "assume",
+                        "capability": "interpreter.invoke",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 4,
+                            "sid": "BedrockAgentCoreCodeInterpreter",
+                            "action": "bedrock-agentcore:StartCodeInterpreterSession",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 4,
+                            "sid": "BedrockAgentCoreCodeInterpreter",
+                            "action": "bedrock-agentcore:InvokeCodeInterpreter",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "WarehouseSecret",
+                            "fullyQualifiedName": "WarehouseSecret",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 112,
+                            "endLine": 116
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 2: access with secrets.read on WarehouseSecret (definite; allowed by secretsmanager:GetSecretValue)"
+                        }
+                      },
+                      "executionOrder": 2,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "ReportsInterpreter",
+                        "destination": "WarehouseSecret",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "ReportsInterpreterRole",
+                            "policy": "ReportsInterpreterRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadWarehouseCredentials",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "<node:WarehouseSecret#arn>",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_MEMORY_READ",
+          "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (memory.read) on SupportRuntime. SupportRuntime is taken to be prompt-injected, so whoever controls it can use memory.read on BillingMemory, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:GetEvent that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 167,
+                  "endLine": 179
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "1a9ad41afa256564"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "SupportRuntime",
+            "target": "BillingMemory",
+            "capability": "memory.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: BillingMemory"
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingMemory",
+                  "fullyQualifiedName": "BillingMemory",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 22,
+                  "endLine": 26
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "SupportRuntime reaches BillingMemory in 1 hop (memory.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportRuntime",
+                            "fullyQualifiedName": "SupportRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 167,
+                            "endLine": 179
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: SupportRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingMemory",
+                            "fullyQualifiedName": "BillingMemory",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 22,
+                            "endLine": 26
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with memory.read on BillingMemory (definite; allowed by bedrock-agentcore:GetEvent)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "SupportRuntime",
+                        "destination": "BillingMemory",
+                        "kind": "access",
+                        "capability": "memory.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 3,
+                            "sid": "BedrockAgentCoreMemory",
+                            "action": "bedrock-agentcore:GetEvent",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_MEMORY_WRITE",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (memory.write) on SupportRuntime. SupportRuntime is taken to be prompt-injected, so whoever controls it can use memory.write on BillingMemory, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:CreateEvent that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 167,
+                  "endLine": 179
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "3859df824278023d"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "tampering",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "SupportRuntime",
+            "target": "BillingMemory",
+            "capability": "memory.write",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: BillingMemory"
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingMemory",
+                  "fullyQualifiedName": "BillingMemory",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 22,
+                  "endLine": 26
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "SupportRuntime reaches BillingMemory in 1 hop (memory.write, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportRuntime",
+                            "fullyQualifiedName": "SupportRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 167,
+                            "endLine": 179
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: SupportRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingMemory",
+                            "fullyQualifiedName": "BillingMemory",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 22,
+                            "endLine": 26
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: influence with memory.write on BillingMemory (definite; allowed by bedrock-agentcore:CreateEvent)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "influence"
+                      ],
+                      "properties": {
+                        "source": "SupportRuntime",
+                        "destination": "BillingMemory",
+                        "kind": "influence",
+                        "capability": "memory.write",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 3,
+                            "sid": "BedrockAgentCoreMemory",
+                            "action": "bedrock-agentcore:CreateEvent",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 5,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (secrets.read) on SupportRuntime. SupportRuntime is taken to be prompt-injected, so whoever controls it can use secrets.read on WarehouseSecret, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter, secretsmanager:GetSecretValue that allow the hops of this code flow where the agent does not need..."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 167,
+                  "endLine": 179
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "f44e1db6a83b828b"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "SupportRuntime",
+            "target": "WarehouseSecret",
+            "capability": "secrets.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: WarehouseSecret"
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseSecret",
+                  "fullyQualifiedName": "WarehouseSecret",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 112,
+                  "endLine": 116
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "SupportRuntime reaches WarehouseSecret in 2 hops (secrets.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportRuntime",
+                            "fullyQualifiedName": "SupportRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 167,
+                            "endLine": 179
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: SupportRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ReportsInterpreter",
+                            "fullyQualifiedName": "ReportsInterpreter",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 144,
+                            "endLine": 151
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: assume with interpreter.invoke on ReportsInterpreter (definite; allowed by bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "assume"
+                      ],
+                      "properties": {
+                        "source": "SupportRuntime",
+                        "destination": "ReportsInterpreter",
+                        "kind": "assume",
+                        "capability": "interpreter.invoke",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 4,
+                            "sid": "BedrockAgentCoreCodeInterpreter",
+                            "action": "bedrock-agentcore:StartCodeInterpreterSession",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 4,
+                            "sid": "BedrockAgentCoreCodeInterpreter",
+                            "action": "bedrock-agentcore:InvokeCodeInterpreter",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "WarehouseSecret",
+                            "fullyQualifiedName": "WarehouseSecret",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 112,
+                            "endLine": 116
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 2: access with secrets.read on WarehouseSecret (definite; allowed by secretsmanager:GetSecretValue)"
+                        }
+                      },
+                      "executionOrder": 2,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "ReportsInterpreter",
+                        "destination": "WarehouseSecret",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "ReportsInterpreterRole",
+                            "policy": "ReportsInterpreterRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadWarehouseCredentials",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "<node:WarehouseSecret#arn>",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_ROLE_SHARED",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "One execution role shared by several AgentCore resources on AgentRole"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 34,
+                  "endLine": 49
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AgentRole",
+                  "fullyQualifiedName": "AgentRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "67da3bf335b9c00b"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (image.pull) on AgentRole. The role AgentRole holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRolePolicy#P... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 34,
+                  "endLine": 49
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AgentRole",
+                  "fullyQualifiedName": "AgentRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "752b8b2a1dae3d28"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_RUNTIME_INVOKE",
+          "ruleIndex": 8,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (runtime.invoke) on AgentRole. The role AgentRole holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 34,
+                  "endLine": 49
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AgentRole",
+                  "fullyQualifiedName": "AgentRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "2bf8cc48c4426094"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "ECR_MUTABLE_TAGS",
+          "ruleIndex": 9,
+          "level": "warning",
+          "message": {
+            "text": "ECR repository allows image tags to be overwritten on BillingRepository"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 12,
+                  "endLine": 15
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRepository",
+                  "fullyQualifiedName": "BillingRepository",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4a8d35eb08fee71c"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "5.5",
+            "root_cause": "image-tags-mutable"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (image.pull) on BillingRuntime. BillingRuntime is taken to be prompt-injected, so whoever controls it can use image.pull on SupportRepository, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 153,
+                  "endLine": 165
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRuntime",
+                  "fullyQualifiedName": "BillingRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "04baa6a8e34436e3"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "BillingRuntime",
+            "target": "SupportRepository",
+            "capability": "image.pull",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: SupportRepository"
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRepository",
+                  "fullyQualifiedName": "SupportRepository",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 17,
+                  "endLine": 20
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "BillingRuntime reaches SupportRepository in 1 hop (image.pull, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingRuntime",
+                            "fullyQualifiedName": "BillingRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 153,
+                            "endLine": 165
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: BillingRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportRepository",
+                            "fullyQualifiedName": "SupportRepository",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 17,
+                            "endLine": 20
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with image.pull on SupportRepository (definite; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "BillingRuntime",
+                        "destination": "SupportRepository",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ECRImageAccess",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ECRImageAccess",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ECRTokenAccess",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_RUNTIME_INVOKE",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (runtime.invoke) on BillingRuntime. BillingRuntime is taken to be prompt-injected, so whoever controls it can use runtime.invoke on SupportRuntime, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:InvokeAgentRuntime that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 153,
+                  "endLine": 165
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRuntime",
+                  "fullyQualifiedName": "BillingRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "bbba18d7a0ec1caf"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "BillingRuntime",
+            "target": "SupportRuntime",
+            "capability": "runtime.invoke",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: SupportRuntime"
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 167,
+                  "endLine": 179
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "BillingRuntime reaches SupportRuntime in 1 hop (runtime.invoke, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingRuntime",
+                            "fullyQualifiedName": "BillingRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 153,
+                            "endLine": 165
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: BillingRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportRuntime",
+                            "fullyQualifiedName": "SupportRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 167,
+                            "endLine": 179
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: influence with runtime.invoke on SupportRuntime (definite; allowed by bedrock-agentcore:InvokeAgentRuntime)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "influence"
+                      ],
+                      "properties": {
+                        "source": "BillingRuntime",
+                        "destination": "SupportRuntime",
+                        "kind": "influence",
+                        "capability": "runtime.invoke",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "BedrockAgentCoreRuntime",
+                            "action": "bedrock-agentcore:InvokeAgentRuntime",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Execution role attached to an AgentCore code interpreter on ReportsInterpreter"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 144,
+                  "endLine": 151
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsInterpreter",
+                  "fullyQualifiedName": "ReportsInterpreter",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "fd01c8ce60bc1ba6"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_code_interpreter",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "ECR_MUTABLE_TAGS",
+          "ruleIndex": 9,
+          "level": "warning",
+          "message": {
+            "text": "ECR repository allows image tags to be overwritten on SupportRepository"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 17,
+                  "endLine": 20
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRepository",
+                  "fullyQualifiedName": "SupportRepository",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "c096d7f655be414c"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "5.5",
+            "root_cause": "image-tags-mutable"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (image.pull) on SupportRuntime. SupportRuntime is taken to be prompt-injected, so whoever controls it can use image.pull on BillingRepository, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 167,
+                  "endLine": 179
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "070d95cac4dea428"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "SupportRuntime",
+            "target": "BillingRepository",
+            "capability": "image.pull",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: BillingRepository"
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRepository",
+                  "fullyQualifiedName": "BillingRepository",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 12,
+                  "endLine": 15
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "SupportRuntime reaches BillingRepository in 1 hop (image.pull, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportRuntime",
+                            "fullyQualifiedName": "SupportRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 167,
+                            "endLine": 179
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: SupportRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingRepository",
+                            "fullyQualifiedName": "BillingRepository",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 12,
+                            "endLine": 15
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with image.pull on BillingRepository (definite; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "SupportRuntime",
+                        "destination": "BillingRepository",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ECRImageAccess",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ECRImageAccess",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ECRTokenAccess",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_RUNTIME_INVOKE",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (runtime.invoke) on SupportRuntime. SupportRuntime is taken to be prompt-injected, so whoever controls it can use runtime.invoke on BillingRuntime, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:InvokeAgentRuntime that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 167,
+                  "endLine": 179
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "18b585816e19fe6a"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "SupportRuntime",
+            "target": "BillingRuntime",
+            "capability": "runtime.invoke",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: BillingRuntime"
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRuntime",
+                  "fullyQualifiedName": "BillingRuntime",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 153,
+                  "endLine": 165
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "SupportRuntime reaches BillingRuntime in 1 hop (runtime.invoke, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SupportRuntime",
+                            "fullyQualifiedName": "SupportRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 167,
+                            "endLine": 179
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: SupportRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "BillingRuntime",
+                            "fullyQualifiedName": "BillingRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 153,
+                            "endLine": 165
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: influence with runtime.invoke on BillingRuntime (definite; allowed by bedrock-agentcore:InvokeAgentRuntime)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "influence"
+                      ],
+                      "properties": {
+                        "source": "SupportRuntime",
+                        "destination": "BillingRuntime",
+                        "kind": "influence",
+                        "capability": "runtime.invoke",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AgentRole",
+                            "policy": "AgentRolePolicy#PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "BedrockAgentCoreRuntime",
+                            "action": "bedrock-agentcore:InvokeAgentRuntime",
+                            "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on WarehouseSecret"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 112,
+                  "endLine": 116
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseSecret",
+                  "fullyQualifiedName": "WarehouseSecret",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "7a522abe5731e426"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_MEMORY_NO_CMK",
+          "ruleIndex": 14,
+          "level": "note",
+          "message": {
+            "text": "AgentCore memory not encrypted with a customer managed key on BillingMemory"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 22,
+                  "endLine": 26
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingMemory",
+                  "fullyQualifiedName": "BillingMemory",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "c137d464b24eb86f"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_memory",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "ECR_NO_SCAN_ON_PUSH",
+          "ruleIndex": 15,
+          "level": "note",
+          "message": {
+            "text": "ECR repository does not scan images on push on BillingRepository"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 12,
+                  "endLine": 15
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRepository",
+                  "fullyQualifiedName": "BillingRepository",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "a60064c3433e38e2"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "3.0",
+            "root_cause": "image-scanning-not-enabled"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_MEMORY_NO_CMK",
+          "ruleIndex": 14,
+          "level": "note",
+          "message": {
+            "text": "AgentCore memory not encrypted with a customer managed key on SupportMemory"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 28,
+                  "endLine": 32
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportMemory",
+                  "fullyQualifiedName": "SupportMemory",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4408881e8d4c8d85"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_memory",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "ECR_NO_SCAN_ON_PUSH",
+          "ruleIndex": 15,
+          "level": "note",
+          "message": {
+            "text": "ECR repository does not scan images on push on SupportRepository"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 17,
+                  "endLine": 20
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRepository",
+                  "fullyQualifiedName": "SupportRepository",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4754f100bac6908a"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "3.0",
+            "root_cause": "image-scanning-not-enabled"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 16,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on WarehouseSecret"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 112,
+                  "endLine": 116
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseSecret",
+                  "fullyQualifiedName": "WarehouseSecret",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e9464392ed979613"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on BillingRuntime"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 153,
+                  "endLine": 165
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingRuntime",
+                  "fullyQualifiedName": "BillingRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "25435657ff67e002"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on SupportRuntime"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/shared_wildcard_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 167,
+                  "endLine": 179
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportRuntime",
+                  "fullyQualifiedName": "SupportRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e3414fefcdd85eab"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,247 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 968 1121" width="968" height="1121" role="img" aria-labelledby="tc6950f87f-title tc6950f87f-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tc6950f87f-title">ThreatCode threat model of template.json</title><desc id="tc6950f87f-desc">Data flow diagram of 6 resources in 3 trust zones with 4 threats (2 medium, 1 low, 1 info) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tc6950f87f-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tc6950f87f-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="968" height="1121"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tc6950f87f-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tc6950f87f-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tc6950f87f-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc6950f87f-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tc6950f87f-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tc6950f87f-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc6950f87f-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tc6950f87f-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tc6950f87f-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="968" height="1121" fill="#ffffff"/>
+<rect x="0" y="0" width="968" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="952" y="27" fill="#94a3b8" font-size="11" text-anchor="end">6 resources · 4 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="968" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="968" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#eab308"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">2 Medium</text>
+<rect x="92" y="54" width="48" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="102" cy="63" r="3" fill="#2563eb"/>
+<text x="109" y="67" fill="#1e293b" font-size="10" font-weight="600">1 Low</text>
+<rect x="148" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
+<circle cx="158" cy="63" r="3" fill="#94a3b8"/>
+<text x="166" y="67" fill="#1e293b" font-size="10" font-weight="600">1 Info</text>
+<text x="952" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 4 threats across 1 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="968" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#1d4ed8" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="230" width="968" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="254" fill="#15803d" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="364" width="968" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="388" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M194.0,404.0 L194.0,347.0 Q194.0,342.0 199.0,342.0 L199.0,342.0 Q204.0,342.0 204.0,337.0 L204.0,324.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc6950f87f-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>ResearchHarnessRoleC1A4002D → ResearchApiKey1F5AD557
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M194.0,190.0 L194.0,245.0 Q194.0,251.0 200.0,251.0 L304.0,251.0 Q310.0,251.0 310.0,257.0 L310.0,374.0 Q310.0,380.0 304.0,380.0 L220.0,380.0 Q214.0,380.0 214.0,386.0 L214.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc6950f87f-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>ResearchHarness13395DD3 → ResearchHarnessRoleC1A4002D
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M618.0,404.0 L618.0,219.0 Q618.0,213.0 612.0,213.0 L220.0,213.0 Q214.0,213.0 214.0,207.0 L214.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc6950f87f-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>CoordinatorAgentRoleDefaultPolicy66964DA8 → ResearchHarness13395DD3
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M540.0,431.0 L504.0,431.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc6950f87f-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>CoordinatorAgentRoleDefaultPolicy66964DA8 → CoordinatorAgentRole972DAA17
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M426.0,190.0 L426.0,197.0 Q426.0,203.0 432.0,203.0 L632.0,203.0 Q638.0,203.0 638.0,209.0 L638.0,404.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc6950f87f-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>CoordinatorAgentRuntime299F3FD0 → CoordinatorAgentRoleDefaultPolicy66964DA8
+Dependency: depends on</title>
+</g>
+<g class="edge-group">
+<path d="M328.0,163.0 L292.0,163.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc6950f87f-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>CoordinatorAgentRuntime299F3FD0 → ResearchHarness13395DD3
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M406.0,190.0 L406.0,246.0 Q406.0,251.0 411.0,251.0 L411.0,251.0 Q416.0,251.0 416.0,256.0 L416.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc6950f87f-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>CoordinatorAgentRuntime299F3FD0 → CoordinatorAgentRole972DAA17
+IAM Binding: assumes</title>
+</g>
+<g class="node" id="tc6950f87f-node-ResearchHarness13395DD3-c81d09" data-id="ResearchHarness13395DD3" filter="url(#tc6950f87f-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_harness</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ResearchHarness13395DD3</text>
+<title>ResearchHarness13395DD3
+Zone: PRIVATE | Category: serverless</title>
+</g>
+<g class="node" id="tc6950f87f-node-CoordinatorAgentRuntime299F3FD0-7b069a" data-id="CoordinatorAgentRuntime299F3FD0" filter="url(#tc6950f87f-shadow)">
+<rect x="328" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="416" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">Coordinato...ntime299F3FD0</text>
+<title>CoordinatorAgentRuntime299F3FD0
+Zone: PRIVATE | Category: serverless
+
+2 threats:
+  MEDIUM - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="494" cy="132" r="7" fill="#eab308"/><text x="494" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc6950f87f-node-ResearchApiKey1F5AD557-a83fe4" data-id="ResearchApiKey1F5AD557" filter="url(#tc6950f87f-shadow)">
+<rect x="116" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_secretsmanager_secret</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ResearchApiKey1F5AD557</text>
+<title>ResearchApiKey1F5AD557
+Zone: DATA | Category: secret
+
+2 threats:
+  MEDIUM - Secrets Manager secret without rotation (Info Disclosure)
+  LOW - Secrets Manager secret not encrypted with a customer-managed KMS key (Info Disclosure)</title>
+<circle cx="282" cy="266" r="7" fill="#eab308"/><text x="282" y="270" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc6950f87f-node-ResearchHarnessRoleC1A4002D-dc88fa" data-id="ResearchHarnessRoleC1A4002D" filter="url(#tc6950f87f-shadow)">
+<rect x="116" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="204" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ResearchHa...sRoleC1A4002D</text>
+<title>ResearchHarnessRoleC1A4002D
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tc6950f87f-node-CoordinatorAgentRole972DAA17-6a5728" data-id="CoordinatorAgentRole972DAA17" filter="url(#tc6950f87f-shadow)">
+<rect x="328" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="331" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="416" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="416" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">Coordinato...tRole972DAA17</text>
+<title>CoordinatorAgentRole972DAA17
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tc6950f87f-node-CoordinatorAgentRoleDefaultPolicy66964DA-98b3f9" data-id="CoordinatorAgentRoleDefaultPolicy66964DA8" filter="url(#tc6950f87f-shadow)">
+<rect x="540" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="543" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="628" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_policy</text>
+<text x="628" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">Coordinato...olicy66964DA8</text>
+<title>CoordinatorAgentRoleDefaultPolicy66964DA8
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="attack-paths">
+<text x="16" y="516" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="538" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="553" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="agent-paths">
+<text x="16" y="596" fill="#1e293b" font-size="12" font-weight="600">Agent Paths</text>
+<text x="16" y="612.0" fill="#64748b" font-size="9">The first box of each path is an agent taken to be prompt-injected (or a gateway anyone can call); the path is what it reaches that is not its own.</text>
+<g class="agent-path" data-severity="medium" data-threat="d5eb7aceb2c9">
+<text x="20" y="637" fill="#a16207" font-size="10" font-weight="600">Agent Path A1 (Medium, conditional): secrets.read</text>
+<g class="agent-path-stop" data-id="CoordinatorAgentRuntime299F3FD0"><title>CoordinatorAgentRuntime299F3FD0
+Entry: taken to be prompt-injected</title><rect x="45" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="111" y="664.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">CoordinatorAgent</tspan><tspan x="111" dy="11">Runtime299F3FD0</tspan></text><text x="111" y="696" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="667" x2="289" y2="667" stroke="#eab308" stroke-width="1.5" marker-end="url(#tc6950f87f-arrow-path-medium)"/><text x="233" y="662" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">runtime.exec</text>
+<g class="agent-path-stop" data-id="ResearchHarness13395DD3"><title>ResearchHarness13395DD3
+Hop 1: assume with runtime.exec (conditional)
+Allowed by: bedrock-agentcore:InvokeAgentRuntimeCommand</title><rect x="289" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="355" y="664.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">Research</tspan><tspan x="355" dy="11">Harness13395DD3</tspan></text><text x="355" y="696" fill="#475569" font-size="9" text-anchor="middle">assume, conditional</text></g>
+<line x1="421" y1="667" x2="533" y2="667" stroke="#eab308" stroke-width="1.5" marker-end="url(#tc6950f87f-arrow-path-medium)"/><text x="477" y="662" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="ResearchApiKey1F5AD557"><title>ResearchApiKey1F5AD557
+Hop 2: access with secrets.read (definite)
+Allowed by: secretsmanager:GetSecretValue</title><rect x="533" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="599" y="670.0" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">ResearchApiKey1F5AD557</text><text x="599" y="696" fill="#475569" font-size="9" text-anchor="middle">access, definite</text></g>
+</g>
+</g>
+<g class="threat-table">
+<text x="16" y="748" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (4)</text>
+<rect x="16" y="758" width="936" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="776" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="776" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="215" y="776" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="356" y="776" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="520" y="776" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="656" y="776" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="780" y="776" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="898" y="776" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="786" width="936" height="42.0" fill="#ffffff"/>
+<circle cx="28" cy="798" r="3" fill="#eab308"/>
+<text x="36" y="800" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="799.5" fill="#475569" font-size="9"><tspan x="90" dy="0">CoordinatorAgentRunti</tspan><tspan x="90" dy="11">me299F3FD0</tspan></text>
+<text x="215" y="799.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Agent reaches a resource</tspan><tspan x="215" dy="11">that is not its own</tspan><tspan x="215" dy="11">(secrets.read)</tspan></text>
+<text x="356" y="799.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">CoordinatorAgentRuntime299F3FD0</tspan><tspan x="356" dy="10">is an agent and is taken to be</tspan><tspan x="356" dy="10">prompt-injected.</tspan></text>
+<text x="520" y="799.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1555.006: Credentials</tspan><tspan x="520" dy="10">from Password Stores:</tspan><tspan x="520" dy="10">Cloud Secrets Managemen...</tspan></text>
+<text x="656" y="799.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="799.5" fill="#64748b" font-size="9">template.json:228</text>
+<text x="898" y="799.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (secrets.read): CoordinatorAgentRuntime299F3FD0 is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on ResearchApiKey1F5AD557, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. CoordinatorAgentRuntime299F3FD0 -&gt; ResearchHarness13395DD3: runtime.exec (assume, conditional), allowed by bedrock-agentcore:InvokeAgentRuntimeCommand on &lt;node:ResearchHarness13395DD3#arn&gt; (statement 0 of CoordinatorAgentRoleDefaultPolicy66964DA8#PolicyDocument). 2. ResearchHarness13395DD3 -&gt; ResearchApiKey1F5AD557: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on &lt;node:ResearchApiKey1F5AD557#arn&gt; (statement 1 of ResearchHarnessRoleC1A4002D#Policies.0.PolicyDocument). It holds if: A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="828" width="936" height="40.0" fill="#f8fafc"/>
+<circle cx="28" cy="840" r="3" fill="#eab308"/>
+<text x="36" y="842" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="841.5" fill="#475569" font-size="9"><tspan x="90" dy="0">ResearchApiKey1F5AD55</tspan><tspan x="90" dy="11">7</tspan></text>
+<text x="215" y="841.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Secrets Manager secret</tspan><tspan x="215" dy="11">without rotation</tspan></text>
+<text x="356" y="841.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The secret has no automatic</tspan><tspan x="356" dy="10">rotation configured.</tspan></text>
+<text x="520" y="841.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1555.006: Credentials</tspan><tspan x="520" dy="10">from Password Stores:</tspan><tspan x="520" dy="10">Cloud Secrets Managemen...</tspan></text>
+<text x="656" y="841.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="841.5" fill="#64748b" font-size="9">template.json:4</text>
+<text x="898" y="841.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret without rotation: The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful.
+
+Mitigation: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="868" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="880" r="3" fill="#2563eb"/>
+<text x="36" y="882" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="881.5" fill="#475569" font-size="9"><tspan x="90" dy="0">ResearchApiKey1F5AD55</tspan><tspan x="90" dy="11">7</tspan></text>
+<text x="215" y="881.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Secrets Manager secret</tspan><tspan x="215" dy="11">not encrypted with a</tspan><tspan x="215" dy="11">customer-managed KMS key</tspan></text>
+<text x="356" y="881.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The secret uses the default AWS</tspan><tspan x="356" dy="10">managed key (aws/secretsmanager)</tspan><tspan x="356" dy="10">instead of a customer-managed</tspan><tspan x="356" dy="10">KMS key.</tspan></text>
+<text x="520" y="881.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1555.006: Credentials</tspan><tspan x="520" dy="10">from Password Stores:</tspan><tspan x="520" dy="10">Cloud Secrets Managemen...</tspan></text>
+<text x="656" y="881.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="881.5" fill="#64748b" font-size="9">template.json:4</text>
+<text x="898" y="881.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret not encrypted with a customer-managed KMS key: The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read.
+
+Mitigation: Set kms_key_id to a customer-managed KMS key.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="918" width="936" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="930" r="3" fill="#94a3b8"/>
+<text x="36" y="932" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="931.5" fill="#475569" font-size="9"><tspan x="90" dy="0">CoordinatorAgentRunti</tspan><tspan x="90" dy="11">me299F3FD0</tspan></text>
+<text x="215" y="931.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore runtime in</tspan><tspan x="215" dy="11">PUBLIC network mode</tspan></text>
+<text x="356" y="931.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="520" y="931.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1567: Exfiltration Over</tspan><tspan x="520" dy="10">Web Service</tspan></text>
+<text x="656" y="931.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="931.5" fill="#64748b" font-size="9">template.json:228</text>
+<text x="898" y="931.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="961" width="968" height="140" fill="#f8fafc"/>
+<line x1="0" y1="961" x2="968" y2="961" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="981" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="998" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="1002" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="1019" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="1019" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="1027" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="1020" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="1034" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="1038" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="1052" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="1054" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="1056" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="1070" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="1074" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="981" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="1004" x2="290" y2="1004" stroke="#94a3b8" stroke-width="1"/><polygon points="290,1001 296,1004 290,1007" fill="#94a3b8"/>
+<text x="302" y="1002" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="1022" x2="290" y2="1022" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,1019 296,1022 290,1025" fill="#3b82f6"/>
+<text x="302" y="1020" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="1040" x2="290" y2="1040" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,1037 296,1040 290,1043" fill="#f97316"/>
+<text x="302" y="1038" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="1058" x2="290" y2="1058" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,1055 296,1058 290,1061" fill="#22c55e"/>
+<text x="302" y="1056" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="981" fill="#1e293b" font-size="10" font-weight="600">Attack and Agent Paths</text>
+<line x1="496" y1="1004" x2="526" y2="1004" stroke="#dc2626" stroke-width="2.6" filter="url(#tc6950f87f-glow)"/><polygon points="526,1000 533,1004 526,1008" fill="#dc2626"/>
+<text x="538" y="1002" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="1016" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="1026" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="1020" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="1034" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="1044" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="1038" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<rect x="496" y="1052" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><rect x="514" y="1052" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+<text x="538" y="1056" fill="#64748b" font-size="9">Agent path box (dashed: not in input)</text>
+<text x="513" y="1076" fill="#b91c1c" font-size="10" font-weight="600" text-anchor="middle">A1</text>
+<text x="538" y="1074" fill="#64748b" font-size="9">Agent path number (listed below)</text>
+<text x="732" y="981" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="1004" r="6" fill="#dc2626"/>
+<text x="756" y="1007" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="1022" r="6" fill="#f97316"/>
+<text x="756" y="1025" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="1040" r="6" fill="#eab308"/>
+<text x="756" y="1043" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="1058" r="6" fill="#2563eb"/>
+<text x="756" y="1061" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="1079" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="952" y="1093" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

@@ -1,0 +1,57 @@
+[
+  {
+    "resource_address": "ReportsInterpreterBB854230",
+    "rule_id": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+    "severity": "medium",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1059",
+      "T1552.005"
+    ]
+  },
+  {
+    "resource_address": "BillingAgentMemory6452B1E3",
+    "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "SupportAgentMemory5357D50E",
+    "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "AgentRoleF4A42D6B",
+    "rule_id": "AGENTCORE_ROLE_SHARED",
+    "severity": "medium",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1078.004"
+    ]
+  },
+  {
+    "resource_address": "BillingAgentRuntimeB8EACD0B",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  },
+  {
+    "resource_address": "SupportAgentRuntime36676EF7",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

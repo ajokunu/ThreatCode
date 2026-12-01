@@ -1,0 +1,34 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "IntakeAgentRuntime1DE91EDD",
+      "target": "IntakeAgentRoleBEC156DD",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "LedgerPipelineRole356E1380",
+      "target": "LedgerCredentials25B26841",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "IntakeAgentRoleBEC156DD": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "IntakeAgentRuntime1DE91EDD": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "LedgerCredentials25B26841": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "LedgerPipelineRole356E1380": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

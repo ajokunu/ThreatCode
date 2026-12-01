@@ -1,0 +1,45 @@
+{
+  "blast_radius": [
+    {
+      "agent": "ConciergeRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "own_named_by": [
+            {
+              "by": "container_uri"
+            }
+          ],
+          "role": "ConciergeRole",
+          "target": "ConciergeRepository",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "own_named_by": [
+            {
+              "by": "environment_variable",
+              "name": "MEMORY_NAME"
+            }
+          ],
+          "role": "ConciergeRole",
+          "target": "ConciergeMemory",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "ConciergeRole"
+      ],
+      "truncated": false
+    }
+  ]
+}

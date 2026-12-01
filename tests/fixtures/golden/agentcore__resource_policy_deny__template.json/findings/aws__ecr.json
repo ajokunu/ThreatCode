@@ -1,0 +1,18 @@
+[
+  {
+    "resource_address": "SharedImagesRepository4D7E1A93",
+    "rule_id": "ECR_MUTABLE_TAGS",
+    "severity": "medium",
+    "stride": "tampering",
+    "techniques": [
+      "T1525"
+    ]
+  },
+  {
+    "resource_address": "SharedImagesRepository4D7E1A93",
+    "rule_id": "ECR_NO_SCAN_ON_PUSH",
+    "severity": "low",
+    "stride": "tampering",
+    "techniques": []
+  }
+]

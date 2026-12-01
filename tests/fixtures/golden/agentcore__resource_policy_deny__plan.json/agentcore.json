@@ -1,0 +1,639 @@
+{
+  "agent_paths": [
+    {
+      "capability": "data.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.analyst#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "limited_by",
+              "subject": "aws_dynamodb_resource_policy.orders#policy",
+              "text": "The resource policy could not be read; it may deny the request."
+            }
+          ],
+          "capability": "data.read",
+          "certainty": "conditional",
+          "destination": "aws_dynamodb_table.orders",
+          "evidence": [
+            {
+              "action": "dynamodb:GetItem",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.analyst#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.analyst#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.analyst",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.analyst"
+        }
+      ],
+      "id": "2254632c9167",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "low",
+      "target": "aws_dynamodb_table.orders"
+    },
+    {
+      "capability": "image.pull",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.analyst#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            }
+          ],
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "destination": "aws_ecr_repository.images",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.analyst#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.analyst#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.analyst",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.analyst#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.analyst#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.analyst",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.analyst#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.analyst#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.analyst",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.analyst"
+        }
+      ],
+      "id": "20d80a88cf75",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "low",
+      "target": "aws_ecr_repository.images"
+    },
+    {
+      "capability": "data.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.analyst#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "limited_by",
+              "subject": "aws_s3_bucket_policy.archive#policy.Statement.0",
+              "text": "This Deny statement of the resource policy may apply to the request."
+            }
+          ],
+          "capability": "data.read",
+          "certainty": "conditional",
+          "destination": "aws_s3_bucket.archive",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.analyst#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.analyst#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.analyst",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.analyst"
+        }
+      ],
+      "id": "c379a18f6393",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "low",
+      "target": "aws_s3_bucket.archive"
+    },
+    {
+      "capability": "data.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.analyst#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            }
+          ],
+          "capability": "data.read",
+          "certainty": "conditional",
+          "destination": "aws_s3_bucket.reports",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.analyst#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.analyst#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.analyst",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.analyst"
+        }
+      ],
+      "id": "0b2f9f66b38f",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "low",
+      "target": "aws_s3_bucket.reports"
+    },
+    {
+      "capability": "secrets.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.analyst#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "limited_by",
+              "subject": "aws_secretsmanager_secret_policy.payroll#policy.Statement.0",
+              "text": "This Deny statement of the resource policy may apply to the request."
+            }
+          ],
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "destination": "aws_secretsmanager_secret.payroll",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.analyst#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.analyst#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.analyst",
+              "sid": "ReadAnySecret",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.analyst"
+        }
+      ],
+      "id": "645f9642bb03",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "medium",
+      "target": "aws_secretsmanager_secret.payroll"
+    },
+    {
+      "capability": "data.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.reporter#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "limited_by",
+              "subject": "aws_dynamodb_resource_policy.orders#policy",
+              "text": "The resource policy could not be read; it may deny the request."
+            }
+          ],
+          "capability": "data.read",
+          "certainty": "conditional",
+          "destination": "aws_dynamodb_table.orders",
+          "evidence": [
+            {
+              "action": "dynamodb:GetItem",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reporter#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.reporter#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.reporter",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.reporter"
+        }
+      ],
+      "id": "46cd5f9f3879",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "low",
+      "target": "aws_dynamodb_table.orders"
+    },
+    {
+      "capability": "image.pull",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.reporter#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            }
+          ],
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "destination": "aws_ecr_repository.images",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reporter#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.reporter#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.reporter",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reporter#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.reporter#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.reporter",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reporter#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.reporter#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.reporter",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.reporter"
+        }
+      ],
+      "id": "b0c48a4c1f96",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "low",
+      "target": "aws_ecr_repository.images"
+    },
+    {
+      "capability": "data.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.reporter#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "limited_by",
+              "subject": "aws_s3_bucket_policy.archive#policy.Statement.0",
+              "text": "This Deny statement of the resource policy may apply to the request."
+            }
+          ],
+          "capability": "data.read",
+          "certainty": "conditional",
+          "destination": "aws_s3_bucket.archive",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reporter#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.reporter#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.reporter",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.reporter"
+        }
+      ],
+      "id": "32b14f1c419d",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "low",
+      "target": "aws_s3_bucket.archive"
+    },
+    {
+      "capability": "data.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.reporter#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            }
+          ],
+          "capability": "data.read",
+          "certainty": "conditional",
+          "destination": "aws_s3_bucket.reports",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reporter#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.reporter#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.reporter",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.reporter"
+        }
+      ],
+      "id": "5586419ea2d5",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "low",
+      "target": "aws_s3_bucket.reports"
+    },
+    {
+      "capability": "secrets.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.reporter#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            }
+          ],
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "destination": "aws_secretsmanager_secret.payroll",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reporter#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.reporter#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.reporter",
+              "sid": "ReadAnySecret",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.reporter"
+        }
+      ],
+      "id": "78f576637dc4",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "medium",
+      "target": "aws_secretsmanager_secret.payroll"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.analyst",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.analyst",
+          "target": "aws_dynamodb_table.orders",
+          "threat_id": "2254632c9167"
+        },
+        {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.analyst",
+          "target": "aws_s3_bucket.archive",
+          "threat_id": "c379a18f6393"
+        },
+        {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.analyst",
+          "target": "aws_s3_bucket.reports",
+          "threat_id": "0b2f9f66b38f"
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.analyst",
+          "target": "aws_ecr_repository.images",
+          "threat_id": "20d80a88cf75"
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.analyst",
+          "target": "aws_secretsmanager_secret.payroll",
+          "threat_id": "645f9642bb03"
+        }
+      ],
+      "roles": [
+        "aws_iam_role.analyst"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.reporter",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.reporter",
+          "target": "aws_dynamodb_table.orders",
+          "threat_id": "46cd5f9f3879"
+        },
+        {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.reporter",
+          "target": "aws_s3_bucket.archive",
+          "threat_id": "32b14f1c419d"
+        },
+        {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.reporter",
+          "target": "aws_s3_bucket.reports",
+          "threat_id": "5586419ea2d5"
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.reporter",
+          "target": "aws_ecr_repository.images",
+          "threat_id": "b0c48a4c1f96"
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.reporter",
+          "target": "aws_secretsmanager_secret.payroll",
+          "threat_id": "78f576637dc4"
+        }
+      ],
+      "roles": [
+        "aws_iam_role.reporter"
+      ],
+      "truncated": false
+    }
+  ]
+}
