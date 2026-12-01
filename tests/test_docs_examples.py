@@ -17,7 +17,7 @@ Its keys are:
 ``show``
     What the block shows: ``stdout``, ``stderr``, ``file`` (what ``-o`` wrote) or
     ``console`` (stdout and stderr together, without blank lines and without the
-    "Output written to" line).
+    "Report written to" line, which names a temporary path).
 ``mode``
     ``exact``: the block is the whole text.
     ``trimmed``: the block is an excerpt.
@@ -33,7 +33,7 @@ Its keys are:
     A path in the real document: ``threats[rule_id=X]`` is the threat with that rule id,
     ``[2]`` an index and ``.name`` a key.
 
-A comment ``<!-- doc-input: name="queue.json" -->`` above a fenced block makes that block
+A comment ``<!-- doc-input: name="agent.json" -->`` above a fenced block makes that block
 an input file that the commands of the same Markdown file can name.
 
 The tests below run each command in process and compare.
@@ -165,7 +165,7 @@ def _run(command: str, inputs: tuple[tuple[str, str], ...], scratch: str) -> Rea
         path.write_text(text, encoding="utf-8")
         files[name] = str(path)
     words = shlex.split(command)
-    assert words[0] in {"scan", "fs", "repo"}, command
+    assert words[0] == "scan", command
     output = directory / "output"
     arguments: list[str] = []
     skip = False
@@ -200,7 +200,7 @@ def _real_text(example: Example, scratch_root: Path) -> str:
         kept = [
             line
             for line in (real.stdout + real.stderr).split("\n")
-            if line.strip() and not line.startswith("Output written to")
+            if line.strip() and not line.startswith("Report written to")
         ]
         text = "\n".join(kept)
     else:

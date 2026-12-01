@@ -4,8 +4,12 @@ ThreatCode reads the infrastructure of Amazon Bedrock AgentCore and answers one 
 If this agent were taken over through a prompt injection, what could it reach with the IAM role and the configuration it has?
 
 The scanner only reads.
-It takes a CloudFormation template or a Terraform plan and works out what each role is allowed to do from the policy documents in the file.
+`threatcode scan` takes CloudFormation templates, Terraform plans and Terraform source, as files or as directories, and works out what each role is allowed to do from the policy documents in each input.
 It makes no AWS API call and needs no credentials.
+The optional collector is the one part that talks to AWS, and only when you run it (see [Scanning a deployed account](#scanning-a-deployed-account)).
+
+The results of this analysis are called agent paths.
+ThreatCode reports them apart from the attack paths it finds from the internet to your data: an agent path is a finding with `"source": "agent_path"` and an `agent_path` object, and it is not in the report's `attack_paths` list.
 
 ---
 
@@ -22,7 +26,7 @@ If a grant is broader than the agent needs, a person can narrow it before the ag
 
 The analysis is a second layer next to the single-resource rules.
 The rules look at one resource at a time, such as a gateway without authentication.
-The path analysis follows the roles from one resource to the next, such as an agent that can start a code interpreter, pass it a stronger role, and read a secret with that role.
+The agent path analysis follows the roles from one resource to the next, such as an agent that can start a code interpreter, pass it a stronger role, and read a secret with that role.
 
 ---
 
@@ -30,11 +34,18 @@ The path analysis follows the roles from one resource to the next, such as an ag
 
 | Input | What you get |
 |-------|--------------|
-| CloudFormation, JSON or YAML, including the output of `cdk synth` | Single-resource findings and path findings. Short-form tags such as `!Ref` and `!GetAtt` are read. |
-| Terraform plan JSON (`terraform show -json plan.tfplan`) | Single-resource findings and path findings. A plan that creates the resources gives conditional paths at most, and a plan over infrastructure that exists already can give definite ones (see [Certainty](#certainty)). |
-| Raw `.tf` files | Single-resource findings. No path findings, because a raw `.tf` file follows no reference: the role of every agent is reported as not known. Scan the plan JSON instead. |
+| CloudFormation, JSON or YAML, including the output of `cdk synth` | Single-resource findings and agent paths. Short-form tags such as `!Ref` and `!GetAtt` are read. |
+| Terraform plan JSON (`terraform show -json plan.tfplan`) | Single-resource findings and agent paths. A plan that creates the resources gives conditional paths at most, and a plan over infrastructure that exists already can give definite ones (see [Certainty](#certainty)). |
+| Terraform source (`.tf` files and directories) | Single-resource findings. No agent paths, because the analysis follows no reference in raw Terraform: the role of every agent is listed as not evaluated with the reason `role_reference_unknown`. Scan the plan JSON instead. |
 | Terraform state | Refused with a message that says to scan the plan JSON. State is not an input yet. |
-| A snapshot of a deployed account (`threatcode agentcore snapshot`) | Single-resource findings and path findings over what one account holds in one Region, read with the optional collector (see [Scanning a deployed account](#scanning-a-deployed-account)). |
+| A snapshot of a deployed account (`threatcode agentcore snapshot`) | Single-resource findings and agent paths over what one account holds in one Region, read with the optional collector (see [Scanning a deployed account](#scanning-a-deployed-account)). |
+
+In Terraform source, the facts the AgentCore rules read are taken only from what the file states.
+A policy written wholly in literals, such as a `jsonencode()` of literal values, is evaluated, so a resource policy open to everyone is reported there as it is in a template.
+A policy, or any other value, that reads a variable, a local, a module output or a data source is not evaluated, even where the variable has a default, because the default is not what every deployment uses.
+
+Each input of a scan is analyzed by itself.
+A directory that holds a template and a plan gives the agent paths of each, and a role that one file defines is outside the input of another file.
 
 The AgentCore types are the `AWS::BedrockAgentCore::*` resources of CloudFormation and the `aws_bedrockagentcore_*` resources of the Terraform AWS provider.
 Both spellings are mapped to one internal shape, so the same rules and the same analysis run on either.
@@ -59,10 +70,25 @@ threatcode scan template.json --no-llm --format sarif -o threatcode.sarif
 threatcode scan template.json --no-llm --format diagram -o threatcode.svg
 ```
 
-`--no-llm` keeps the run offline and rule-based.
-The path analysis never calls a model.
+The LLM review of ThreatCode is off unless you ask for it, and `--no-llm` keeps it off even when a config file or `THREATCODE_LLM` turns it on.
+The agent path analysis never calls a model.
 
-For a directory or a repository, `threatcode fs` and `threatcode repo` scan every template and plan they find.
+`threatcode scan infra/` scans every template, plan and Terraform directory it finds under `infra/`, and several paths can be named in one command.
+
+### Exit codes and the default gate
+
+`threatcode scan` ends with ThreatCode's usual codes: 0 when nothing at or above `--fail-on` remains, 1 when something does, and 2 when the scan cannot be trusted.
+The default gate is `--fail-on high`.
+An agent path counts against the gate like any other finding, at its own severity.
+A conditional agent path is rated one level below its capability (see [Certainty](#certainty)), so a conditional path of a high capability is medium and does not fail a scan under the default gate.
+`--fail-on medium` makes a scan fail on such a path, and on every other medium finding as well.
+
+Two inputs of this repository show the difference.
+The lab's vulnerable template, `lab/agentcore/cloudformation/vulnerable.yml`, takes the names of its resources from parameters, so all 14 of its agent paths are conditional (10 medium and 4 low), and its scan exits 0 under the default gate and 1 under `--fail-on medium`.
+The fixture `tests/fixtures/agentcore/shared_wildcard_role/template.json` has 10 definite agent paths, 6 high and 4 medium, and its scan exits 1 under the default gate.
+The default gate is ThreatCode's own and stays as it is; pass `--fail-on medium` in CI where a conditional agent path should fail the build.
+
+What could not be evaluated also decides the exit code; [Exit codes](#exit-codes) under "What was not evaluated" has the details.
 
 ### The summary line
 
@@ -71,15 +97,16 @@ This is the line for the example below.
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="stderr" mode="trimmed" -->
 ```text
-1 agent, 1 attack path (0 definite), 0 roles not evaluable
+1 agent, 1 agent path (0 definite), 0 roles not evaluable
 ```
 
-When a severity filter such as `--min-severity` drops path findings from the output, the line says how many, because the counts are taken before the filter.
+When `--min-severity` hides agent paths from the report, the line says how many, because the counts are taken before the filter.
+The filter hides findings only and never changes the exit code.
 With `--min-severity critical` the same scan writes this line.
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --min-severity critical --format markdown -o report.md" show="stderr" mode="trimmed" -->
 ```text
-1 agent, 1 attack path (0 definite), 0 roles not evaluable; 1 of the attack paths is left out of the output by a filter
+1 agent, 1 agent path (0 definite), 0 roles not evaluable; 1 of the agent paths is left out of the output by a filter
 ```
 
 ### An example
@@ -92,20 +119,21 @@ The runtime's role may pass any role to a code interpreter it creates, and a sec
 threatcode scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md
 ```
 
-The command prints the counts and exits with code 1, because it found something.
-The path is conditional: the runtime's role does not hold `bedrock-agentcore:TagResource`, which the AWS service reference lists for `CreateCodeInterpreter` as well, and no page of AWS's documentation says that a create without tags needs no more than the create action (see [Known limits](#known-limits)).
+The command prints the counts and exits with code 1, because it found a high finding: the role-level finding `AGENTCORE_UNSCOPED_INTERPRETER_INVOKE`, which says that the runtime's role may start a session on any custom code interpreter of the account and invoke it.
+The agent path itself is medium, one level below its capability, because it is conditional: the runtime's role does not hold `bedrock-agentcore:TagResource`, which the AWS service reference lists for `CreateCodeInterpreter` as well, and no page of AWS's documentation says that a create without tags needs no more than the create action (see [Known limits](#known-limits)).
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="console" mode="exact" -->
 ```text
-Scanned 4 resources, found 8 threats.
-1 agent, 1 attack path (0 definite), 0 roles not evaluable
+Scanned 4 resources in 1 unit, found 7 findings.
+1 agent, 1 agent path (0 definite), 0 roles not evaluable
+Gate failed: 1 finding at or above high (--fail-on high), exiting 1
 ```
 
-The path finding in `report.md`, with the last column of the table shortened to `...`:
+The agent path in `report.md`, with the last column of the table shortened to `...`:
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" mode="trimmed" -->
 ```markdown
-**Attack path** `3d83f19db110` (conditional, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
+**Agent path** `3d83f19db110` (conditional, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
 
 | Hop | From | To | Kind | Capability | Certainty | Allowed by |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -113,13 +141,13 @@ The path finding in `report.md`, with the last column of the table shortened to 
 | 2 | `LedgerPipelineRole356E1380` | `LedgerCredentials25B26841` | access | `secrets.read` | definite | ... |
 ```
 
-The same report ends with the blast radius block, shown here in full:
+After the findings, the same report has the blast radius block, shown here in full; the Coverage section of the report follows it:
 
-<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" from="## Agent blast radius" mode="exact" -->
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" from="## Agent blast radius" mode="trimmed" -->
 ```markdown
 ## Agent blast radius
 
-What each agent can reach if it is prompt-injected, or called by anyone when it is a gateway without inbound auth. A row with a finding is reported above as an attack path; every other row is inventory.
+What each agent can reach if it is prompt-injected, or called by anyone when it is a gateway without inbound auth. A row with a finding is an agent path, reported above unless the row says it is left out of this report or not shown in this Markdown; every other row is inventory.
 
 ### `IntakeAgentRuntime1DE91EDD` (runtime)
 
@@ -132,7 +160,7 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 | `secrets.read` | `LedgerCredentials25B26841` | conditional | `LedgerPipelineRole356E1380` | 2 | `3d83f19db110` |
 ```
 
-In JSON the same path is a `path` object on the threat, and the blast radius is the top-level key `agent_blast_radius`.
+In JSON the same path is an `agent_path` object on the threat, whose `source` is `agent_path`, and the blast radius is the top-level key `agent_blast_radius`.
 A trimmed view of the path, from `--format json`:
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format json -o report.json" show="file" select="threats[rule_id=AGENTCORE_PATH_SECRETS_READ]" mode="trimmed" -->
@@ -141,8 +169,8 @@ A trimmed view of the path, from `--format json`:
   "rule_id": "AGENTCORE_PATH_SECRETS_READ",
   "severity": "medium",
   "confidence": 0.6,
-  "source": "path",
-  "path": {
+  "source": "agent_path",
+  "agent_path": {
     "entry": "IntakeAgentRuntime1DE91EDD",
     "target": "LedgerCredentials25B26841",
     "capability": "secrets.read",
@@ -171,13 +199,13 @@ A trimmed view of the path, from `--format json`:
 ```
 
 The `evidence` list has five entries on the first hop, and the example keeps one; the second hop has one entry of its own and is left out.
-The other fields of the threat (`title`, `description`, `mitigation`, `metadata` and the ATT&CK ids) and some fields of each evidence entry (`provenance` and `assumptions`) are left out as well.
+Other fields of the threat, such as `title`, `description`, `mitigation`, `metadata`, `fingerprint` and the ATT&CK ids, and two fields of each evidence entry (`provenance` and `assumptions`) are left out as well.
 
 ---
 
-## How to read a path finding
+## How to read an agent path
 
-A path finding says that an entry can reach a target, and shows each hop on the way.
+An agent path says that an entry can reach a target, and shows each hop on the way.
 
 **Entry.**
 The agent taken as injected.
@@ -204,7 +232,7 @@ A hop that rests on no grant, which is the call of an anonymous gateway to its t
 
 **What becomes a finding.**
 A reach is one of two things.
-It is a path finding, or it is inventory in the blast radius block.
+It is an agent path, or it is inventory in the blast radius block.
 It becomes a finding when the target is not the agent's own and either the grant is not confined to that target or the role is shared by two or more agents.
 A grant confined to exactly one resource, on a role that only that agent uses, is inventory.
 Gaining a role is not a finding by itself: it becomes one when the gained role reaches something the entry could not reach before.
@@ -305,7 +333,7 @@ Its description names the agents that run as the role, and apart from them those
 `metadata.agents` lists every agent that acts with the role, both kinds, and `metadata.agents_through_a_hop` holds the second kind, one entry per agent with its ordered `hops`, where there is one.
 A grant confined to one resource raises no such finding.
 A pattern that can name no resource of the kind the capability is about raises nothing: a wildcard on gateways is no grant on a memory.
-Those findings have the rule ids `AGENTCORE_UNSCOPED_<CAPABILITY>`, and path findings `AGENTCORE_PATH_<CAPABILITY>`.
+Those findings have the rule ids `AGENTCORE_UNSCOPED_<CAPABILITY>`, and agent paths `AGENTCORE_PATH_<CAPABILITY>`.
 An update that always names a role, `UpdateAgentRuntime` or `UpdateGateway`, counts for certain only with `iam:PassRole` on the role it names.
 On a path, that is the role the target runs as.
 A finding on the role has no one target, so there the update counts for certain only when the role holds `iam:PassRole` for certain on every role: on each role of the input and on any role it does not name.
@@ -317,7 +345,7 @@ A further action that AWS's documentation shows only some requests need is not a
 A further action that AWS's documentation shows no request of the kind counted needs, but whose explicit Deny still makes the request fail, is not asked for either; only whether a Deny of it applies is asked, of the role's policies, its permissions boundary and the target's resource policy.
 Where such a Deny applies for certain the action gives nothing, where one may apply the hop is conditional and names that Deny and the open point (`no-deny-of-...`), and where none does the action counts as it is.
 A finding on the role cites the surest action that holds the capability; of equally sure ones, first one that needs no second permission, then the first in the catalog.
-There is one path finding for each entry, target and capability.
+There is one agent path for each entry, target and capability.
 
 Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 
@@ -325,7 +353,7 @@ Two resources in the input are taken to be two resources, unless the input state
 
 ## Certainty
 
-Every hop and every path finding is `definite` or `conditional`.
+Every hop and every agent path is `definite` or `conditional`.
 Reach that the input cannot settle is `unknown`, and is listed in the blast radius and never reported as a finding.
 
 | Certainty | Meaning | Confidence | Severity |
@@ -399,8 +427,9 @@ threatcode scan stack.yml --no-llm --managed-policy tc_aclab_permissions_boundar
 - An AWS managed policy (`iam::aws:policy/`) is never overridden, and a key for a policy the input defines itself is refused: its document is read from the input.
 - `FILE` is read and parsed as a policy document in a template is, as JSON text with duplicate keys refused and the evaluator's size caps; a file that is not a managed policy AWS takes, or that names a principal, is refused.
 - `FILE` must be a regular file.
-  A directory, a pipe or a device is refused with exit code 2.
-- A key that matches nothing, two keys for one policy, and a name that matches the policy in two accounts the input writes out are errors, with exit code 2.
+  A directory, a pipe or a device is refused with exit code 2, before anything is scanned.
+- Two keys for one policy, a name that matches the policy in two accounts the input writes out, and a key for a policy the input defines are refused the same way: exit code 2, a message, and no report.
+- A key that matches nothing is an input error of the scan: the report is written, the coverage error `agentcore.managed_policy_unmatched` names the key, and the scan ends with exit code 2.
 - It applies wherever a role names the policy: as its permissions boundary and as an attached managed policy (`ManagedPolicyArns`, `managed_policy_arns`, the `policy_arn` of an attachment).
 
 A supplied document is your statement of what is deployed, as the input is, so findings that rest on it are as certain as the evaluator makes them.
@@ -417,7 +446,7 @@ The analysis does not turn it into a fact, so no path read from a plan that crea
 In the plan form of `passrole_privesc`, the same path has `"certainty": "conditional"`, confidence 0.6 and severity `medium`, as in the template form, and its first hop rests on the values the plan computes as well.
 The first assumption of that hop is this one:
 
-<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/plan.json --no-llm --format json -o report.json" show="file" select="threats[rule_id=AGENTCORE_PATH_SECRETS_READ].path.hops[0].assumptions[0]" mode="exact" -->
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/plan.json --no-llm --format json -o report.json" show="file" select="threats[rule_id=AGENTCORE_PATH_SECRETS_READ].agent_path.hops[0].assumptions[0]" mode="exact" -->
 ```json
 {
   "kind": "computed_read",
@@ -438,11 +467,11 @@ The fixture `deployed_stack` is a plan of this kind, and its path is definite in
 ## The blast radius
 
 `agent_blast_radius` in the JSON, and "Agent blast radius" in the Markdown, hold one block per entry.
-A block has the entry and its kind, the roles it can act with, and a row of reach per capability and target: the certainty, the role that holds the grant, the number of hops, whether the target is the agent's own, and the id of the path finding if there is one.
+A block has the entry and its kind, the roles it can act with, and a row of reach per capability and target: the certainty, the role that holds the grant, the number of hops, whether the target is the agent's own, and the id of the agent path if there is one.
 A row whose target is the agent's own only because a literal value names it has the key `own_named_by`, which lists the environment variable by its name or says that the container URI named it, and the Markdown report says the same beside "own resource"; the key is written only then.
 An item for a variable whose value is the target's id or its ARN has `holds` set to `id` or `arn`; an item for a value that is the target's name has no `holds`, so a row of an input that names its targets by name reads as before.
 A row of a target whose owner cannot be told, which is therefore taken not to be the agent's own, has the key `own_undetermined`, which holds the sentence of the `not_own` assumption of its path.
-That is so where a value of the agent equals an identifier of the target and another resource could carry the same text, where some option of a value of the agent that is one of several (`Fn::If`) names the target and not every one does, where the target's name, which the input does not state, could be a literal value of the agent, where an identifier of the target could be a value of the agent that the input does not state, and where a part of the agent's configuration that could have named the target was not collected (see [How to read a path finding](#how-to-read-a-path-finding)).
+That is so where a value of the agent equals an identifier of the target and another resource could carry the same text, where some option of a value of the agent that is one of several (`Fn::If`) names the target and not every one does, where the target's name, which the input does not state, could be a literal value of the agent, where an identifier of the target could be a value of the agent that the input does not state, and where a part of the agent's configuration that could have named the target was not collected (see [How to read an agent path](#how-to-read-an-agent-path)).
 Such a row is conditional at most, and the Markdown report says the sentence beside the finding of the row.
 The key is written only then, and never on a row of unknown certainty.
 Rows that are not findings are the inventory: they show what the agent can touch, so that a person can see the scope of each agent in one place.
@@ -455,7 +484,7 @@ A policy that the plan attaches by a reference it computes at apply is listed as
 The key is written only when the list is not empty, so every other block has the keys it always had, and the list is no finding: it changes no count, no summary line and no exit code.
 
 A block is bounded.
-A path holds at most four `assume` hops, an entry gets at most 50 path findings, and at most 200 rows are listed for one entry.
+A path holds at most four `assume` hops, an entry gets at most 50 agent paths, and at most 200 rows are listed for one entry.
 When an entry has more paths than the limit allows, the paths of the most severe capabilities are kept first, then the surest, then the shortest, and among equal ones the capabilities take turns, so that one path that reads a secret is kept beside many that run a command.
 The paths past the limit stay in the block as reach without a finding.
 Past 200 rows the remaining reach is counted per role and capability under `aggregated`, with the number of targets and the surest certainty among them.
@@ -471,18 +500,24 @@ The whole walk looks at no more than one million hops over all entries; past tha
 The table below was generated from that file.
 Each rule fires only on a definite value of a derived fact, so a property that cannot be determined fires nothing.
 Such a rule is silent: nothing in the report names the rule, and the unknown fact adds no entry, not even under `not_evaluable`, and does not change the exit code.
-Where the fact is unknown because input was not analyzed, such as properties that cannot be read or a read of the account that the collector did not complete, the resource is listed under `not_evaluable` for that cause, which ends the scan with exit code 3.
+Where the fact is unknown because input was not analyzed, such as properties that cannot be read or a read of the account that the collector did not complete, the resource is listed under `not_evaluable` for that cause, which is an input error of the scan and ends it with exit code 2 (see [Exit codes](#exit-codes)).
 This resource policy allows every principal, and it is attached to the runtime `Runtime` of the same template whenever the condition `On` holds.
 
 ```yaml
   Open:
     Type: AWS::BedrockAgentCore::ResourcePolicy
-    Properties: {ResourceArn: !If [On, !GetAtt Runtime.AgentRuntimeArn, "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/other-AbCdEf1234"], Policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"bedrock-agentcore:InvokeAgentRuntime","Resource":"*"}]}'}
+    Properties:
+      ResourceArn:
+        Fn::If:
+          - On
+          - Fn::GetAtt: [Runtime, AgentRuntimeArn]
+          - arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/other-AbCdEf1234
+      Policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"bedrock-agentcore:InvokeAgentRuntime","Resource":"*"}]}'
 ```
 
 The fact `allows_any_principal` of `Open` is true, but `attached_to` is unknown, because the other branch names a runtime outside the input, and so is `attached_to_inbound_auth`, which `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` reads.
 A scan of a template that holds `Open` beside a runtime `Runtime` without an authorizer reports nothing about `Open`, and it ends with the exit code that the same template without `Open` ends with.
-With `ResourceArn: !GetAtt Runtime.AgentRuntimeArn` the same scan reports `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` on `Open`.
+With `ResourceArn: {"Fn::GetAtt": [Runtime, AgentRuntimeArn]}` the same scan reports `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` on `Open`.
 
 | Rule id | What it means | Severity |
 |---------|---------------|----------|
@@ -514,8 +549,10 @@ With `ResourceArn: !GetAtt Runtime.AgentRuntimeArn` the same scan reports `AGENT
 | `AGENTCORE_ROLE_SHARED` | One execution role shared by several AgentCore resources | medium |
 
 Each rule carries a STRIDE category, ATT&CK techniques, an OWASP Agentic Top 10 id and the references it rests on.
-The role rules fire only on a role that an AgentCore resource uses as its execution role, so no existing IAM role gains a finding from them.
-The two older rules `IAM_WILDCARD_ACTION` and `IAM_OVERPERMISSIVE_ROLE` keep their ids and now read the policies of CloudFormation templates too.
+The role rules fire only on an AgentCore execution role: a role that an AgentCore resource of the input runs as, or a role whose trust policy definitely allows the AgentCore service principal, `bedrock-agentcore.amazonaws.com`.
+The second kind covers the common setup in which the role is defined in another stack than the agent: an input that holds such a role and no AgentCore resource is analyzed for the role rules as well.
+A trust policy that only may name the service, such as one with a principal given by a parameter, does not make a role an execution role, so no other IAM role gains a finding from these rules.
+Each rule names the exact Terraform types it judges, and a CloudFormation `AWS::BedrockAgentCore::*` resource carries the Terraform type of its kind.
 A few of the facts the rules read follow rules that are easy to get wrong, so they are written down here.
 
 - **Role facts under `Fn::If`.**
@@ -524,10 +561,6 @@ A few of the facts the rules read follow rules that are easy to get wrong, so th
   A grant of `*` that every branch holds is therefore definite, and one that a single branch holds is not.
   One condition used twice in a document falls the same way in both places.
   Two statements that swap the branches of one `Fn::If` have a wildcard in each of the two ways the condition can fall.
-- **Open trust.**
-  A trust policy is open when an Allow statement without a `Condition` names everyone for one of the three actions that assume a role: `"Principal": "*"`, `{"AWS": "*"}`, or `{"Federated": "*"}` for web identity and SAML.
-  `{"Service": "*"}` is not open trust, because IAM accepts no such service principal.
-  The documentation of AWS does not say whether it accepts `{"Federated": "*"}`, so ThreatCode counts it as open.
 - **Cedar.**
   The fact `permits_everything` reads the scope of a Cedar policy by the Cedar grammar.
   The `when` and `unless` clauses are not evaluated.
@@ -541,23 +574,25 @@ To write a rule against the derived facts, see [Writing Rules](writing-rules.md#
 
 ThreatCode never reports a gap as an absence.
 A resource or a role that could not be evaluated, in whole or in part, is listed under `not_evaluable` in the JSON report, with a reason.
-A resource whose properties could not be read raises one info-severity finding (`RESOURCE_NOT_EVALUABLE`), and so does an entry that the access analysis could not evaluate in full, a role or an agent's role (`AGENTCORE_ROLE_NOT_EVALUABLE`).
-Every other entry is only listed, such as `settings_not_collected`, the entry for every role of the input, and a read that did not return its answer for a resource the analysis does not take as an entry.
+An entry that the access analysis could not evaluate in full, a role or an agent's role, raises one info-severity finding (`AGENTCORE_ROLE_NOT_EVALUABLE`).
+Every other entry is only listed, such as a resource whose properties could not be read, `settings_not_collected`, the entry for every role of the input, and a read that did not return its answer for a resource the analysis does not take as an entry.
 The summary line counts the roles among them.
+Each entry is also in the coverage block of the report, as an error or a warning by its class (see [Exit codes](#exit-codes)).
 
-Every output format shows what was not evaluated, and without `--allow-unanalyzed` none renders an incomplete scan as passed.
-SARIF carries each gap as a tool execution notification, the Bitbucket report names it in its details and annotations, and the Markdown report lists it.
-The diagram and the ATT&CK layer (`--format matrix`) say that the scan is incomplete.
+Every output format shows what was not evaluated, and none renders an incomplete scan as passed.
+JSON, SARIF, Markdown and text carry it through the coverage block, as they carry every other coverage error and gap, and in SARIF each entry is a tool execution notification.
+The Bitbucket report names it in its details and annotations, and its result is `FAILED` for an incomplete scan whatever the gate.
+The diagram lists it in a section above the legend, the ATT&CK layer (`-f navigator`) says in its description whether the scan is incomplete, and the Mermaid chart has a comment line for each entry.
 No severity filter hides it.
 
 A reason belongs to one of two classes.
 
 - **The input is there and could not be analyzed.**
   Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping, or whose property that names one resource, such as `RoleArn` or `GatewayIdentifier`, holds a list or another type), `policy_unreadable` (a policy document that the input holds and that cannot be read), `resolution_truncated` (modules nested too deep to follow), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take), `analysis_error` (the analysis failed on a role) and `not_collected` (a read of the account that did not return its answer, a value that redaction withheld, or resources left out past the budget of one scan; see [What a gap means](#what-a-gap-means)).
-  This makes the scan incomplete.
+  This makes the scan incomplete: the entry is an input error of the scan, and the scan ends with exit code 2.
 - **The answer is outside the input.**
   Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved`, `rewritten_by_transform` and `settings_not_collected`.
-  These are reported and never make the scan incomplete.
+  These are reported as coverage gaps at the level of a warning and never make the scan incomplete; `--strict` turns them into exit code 2, as it does every coverage gap.
   A customer managed policy behind `boundary_opaque` or `managed_policy_unknown` can be supplied with `--managed-policy` (see [A policy the input only names](#a-policy-the-input-only-names)).
   `settings_not_collected` is said only of a snapshot of a deployed account, once for each kind of resource the snapshot holds of which it does not hold in full settings that a built-in rule reads.
   That is a setting the collector does not read, and the values of the environment variables of an agent, which it withholds by design but where one equals the name, the id or the ARN of a resource of a kind an agent can own, collected in the same run (see [The three answers that can hold secret values](#the-three-answers-that-can-hold-secret-values)).
@@ -576,50 +611,73 @@ A path that depends on such a policy is never dropped without a notice.
 
 ### Exit codes
 
+`threatcode scan` keeps ThreatCode's exit codes, and what was not evaluated is part of the coverage block every report has.
+
 | Code | Meaning |
 |------|---------|
-| 0 | Nothing was found |
-| 1 | Findings, or an error before the scan could run |
-| 2 | Usage error, such as an unknown option |
-| 3 | The scan is incomplete: a resource or a role of the first class could not be evaluated, with or without findings |
+| 0 | Nothing at or above `--fail-on` remains, and the scan is complete |
+| 1 | A finding or an agent path at or above `--fail-on` (default `high`) remains |
+| 2 | The scan cannot be trusted: an input error, such as a resource or a role of the first class that could not be evaluated, or a coverage gap under `--strict` |
 
-Code 3 takes precedence over code 1, and no severity filter changes it, because it rests on the list of what was not evaluated and not on the findings that remain after the filter.
-A reason of the second class, `settings_not_collected` among them, does not change the code.
-`--allow-unanalyzed` keeps the report and restores 0 and 1.
-The gap is still named on stderr and listed in the output.
+Each entry of `not_evaluable` is also an entry of the coverage block, with the code `agentcore.<reason>`, such as `agentcore.policy_unreadable`.
+A reason of the first class is a coverage error, an input error like a file that fails to parse, and the scan ends with code 2 whatever `--fail-on` and `--min-severity` say, because the code rests on what was not evaluated and not on the findings that remain after a filter.
+The report is still written, and `--write-baseline` writes no baseline from such a scan.
+A reason of the second class, `settings_not_collected` among them, is a coverage gap at the level of a warning: it is named on stderr and in the report and leaves the code as it is, and `--strict` turns it into code 2, as it does every coverage gap.
 
-This template has a resource whose `Properties` is a list instead of a mapping.
+This template has an agent whose role has a trust policy that is not valid JSON.
 
-<!-- doc-input: name="queue.json" -->
+<!-- doc-input: name="agent.json" -->
 ```json
 {
   "AWSTemplateFormatVersion": "2010-09-09",
   "Resources": {
-    "Queue": {
-      "Type": "AWS::SQS::Queue",
-      "Properties": ["not", "a", "mapping"]
+    "AgentRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [",
+        "Policies": []
+      }
+    },
+    "Agent": {
+      "Type": "AWS::BedrockAgentCore::Runtime",
+      "Properties": {
+        "AgentRuntimeName": "agent",
+        "RoleArn": {
+          "Fn::GetAtt": [
+            "AgentRole",
+            "Arn"
+          ]
+        },
+        "NetworkConfiguration": {
+          "NetworkMode": "VPC"
+        },
+        "AgentRuntimeArtifact": {
+          "ContainerConfiguration": {
+            "ContainerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agent:latest"
+          }
+        }
+      }
     }
   }
 }
 ```
 
-Run as it is, the scan ends with code 3.
-With `--allow-unanalyzed` it ends with code 1, because the resource also has findings.
-The last two lines on stderr are these.
+The scan ends with code 2, also with `--fail-on none`, and the last three lines on stderr are these.
 
-<!-- doc-example: command="scan queue.json --no-llm" show="stderr" mode="trimmed" -->
+<!-- doc-example: command="scan agent.json --no-llm --fail-on none -o report.json" show="stderr" mode="trimmed" -->
 ```text
-1 resource could not be evaluated: Queue (properties_unreadable)
-The scan is incomplete, so the exit code is 3. Pass --allow-unanalyzed to exit on findings alone.
+Scanned 2 resources in 1 unit, found 1 finding (incomplete: 1 input error).
+1 agent, 0 agent paths, 1 role not evaluable
+Error: scan incomplete (1 input error), exiting 2: agent.json: role AgentRole was not evaluated (policy_unreadable): the trust policy AgentRole#AssumeRolePolicyDocument is in the input and cannot be read (known, but not a JSON object that can be read as a policy), which leaves open whether Agent runs this role at all, which is reported as conditional
 ```
 
-With `--allow-unanalyzed` the second line is not written.
+The one finding is `AGENTCORE_ROLE_NOT_EVALUABLE`, an info-severity note on the role.
 
-`threatcode fs` and `threatcode repo` use the same codes for files they could not analyze.
-
-`threatcode agentcore snapshot` ends with the same four codes.
-It ends with 0 when the snapshot was written and is complete, with 1 when an error stopped it and nothing was written, and with 2 when it was refused, before any AWS call or for the root user.
-It ends with 3 when the snapshot was written and is incomplete, which is exactly when a scan of it lists something as not collected.
+`threatcode agentcore snapshot` uses 0 and 2 alone.
+It ends with 0 when the snapshot was written and every call was answered, and prints the path of the file on stdout.
+It ends with 2 and prints that path when the snapshot was written and is incomplete, which is exactly when a scan of it lists something as not collected.
+It ends with 2 and prints nothing on stdout when nothing was written: the run was refused before any AWS call or for the root user, or an error stopped it.
+Only stdout tells the two kinds of 2 apart.
 
 ---
 
@@ -628,40 +686,35 @@ It ends with 3 when the snapshot was written and is incomplete, which is exactly
 The JSON of `threatcode scan` has `agent_blast_radius` and `not_evaluable` at the top level, each written only when it has content.
 The other formats carry the same content in their own shape.
 
-When `--min-severity` removed at least one finding, the Markdown, JSON, SARIF and Bitbucket reports say so, and a report that no filter changed says nothing and is written as before.
-The JSON report has a top-level object `filter` with `min_severity` and `left_out`, the number of findings removed.
-SARIF carries the same two values in the `properties` of the run, and the details of the Bitbucket report say how many findings below the severity are not shown.
-A row of `agent_blast_radius` whose finding the filter removed keeps its `threat_id` and has `left_out_by_filter` set to `true`; the key is on no other row.
-The description of the ATT&CK layer and a line above the legend of the diagram say it in the same words, and the `misconfig` section of `fs` and `repo` has the same `filter` object and the same `left_out_by_filter` on its rows.
+When `--min-severity` hides findings, the coverage block of every report says so under `hidden`, with the severity and the number of findings, as it does for every scan.
+A row of `agent_blast_radius` whose agent path is not in the report keeps its `threat_id` and has `left_out` set to the step that removed it: `suppressed` for a suppression, `baselined` for the baseline, or `min_severity` for the filter.
+The steps run in that order, so each row names one of them and matches one count of the coverage block; the key is on no other row.
+Markdown says why beside the row, "(left out of this report: suppressed)", "(left out of this report: in the baseline)" or, after `--min-severity high`, "(left out of this report: below high)", and the text report says it after the row.
 
-- **`fs` and `repo`.**
-  Besides the keys it always has, the `misconfig` section of both commands can have seven more, each written only when it has content: `agent_blast_radius`, `agent_summary`, `not_evaluable`, `resources_not_evaluable`, `filter`, `iac_templates_without_resources` and `templates_without_resources`.
-  `agent_blast_radius` is a list, and each block has a `source_file`.
-  `agent_summary` holds `agents`, `attack_paths`, `definite` and `roles_not_evaluable`, summed over the files and counted before a severity filter.
-  Each entry of `not_evaluable` has `scan_incomplete` and `source_file`, and `resources_not_evaluable` counts the entries that leave the scan incomplete, so it can be 0.
-  A key is written only when it has content, so a tree without agents and without gaps has the keys it always had.
-  A CloudFormation template with no resources, such as the file `cdk synth` writes for an empty stack, is no failed file and does not make the scan incomplete: `iac_templates_without_resources` counts it and `templates_without_resources` lists it, and both keys are written only when there is one.
-  Both commands also print the summary line to stderr.
 - **Markdown.**
-  A report that a severity filter has emptied says that no threats at or above the level are shown, and how many findings the filter left out.
-  It never says "No threats detected." for a filtered or an incomplete report.
-  Text that looks like an `@` mention, such as `@octocat`, is put in a code span, so that it does not notify anyone on GitHub or Bitbucket.
-  That has not been checked against a live page of either.
+  Each agent path has its hop table, the Deny statements that were set aside and the assumptions it rests on.
   A hop that passes a Deny that was set aside (see [Known limits](#known-limits)) gets one line below its table that names the policy and the statement and says why.
+  The "Agent blast radius" section takes at most a third of the report's size budget, and each part of an agent's block (the reach, the aggregated reach, the grants set aside and what was not evaluated) lists at most 40 rows and says how many more the JSON report has, so the findings and the Coverage section are never pushed out.
+  A row whose agent path the report's size budget left out ends "(not shown in this Markdown; see the JSON report)".
+  Text that looks like a mention, such as `@octocat` or Bitbucket's `@{...}` form, is broken with an invisible joiner, so that it does not notify anyone on GitHub or Bitbucket.
+  That has not been checked against a live page of either.
+- **Text.**
+  An input with an agent gets an Agents section after the findings, with each agent's roles, its agent paths and a count of what else it reaches.
 - **Bitbucket.**
-  The result is `FAILED` for a high or critical finding, and for an incomplete scan run without `--allow-unanalyzed`.
-  With the flag, the gap alone does not fail the result, because the flag says the gap is accepted.
-  What was not evaluated is named in the details and the annotations in both cases.
+  The result is `FAILED` when a finding or an agent path at or above `--fail-on` remains, and for an incomplete scan whatever the gate.
+  An agent path's annotation names its hops, and what was not evaluated is named in the details and the annotations.
 - **SARIF.**
-  A path result has `partialFingerprints.primaryLocationLineHash`, derived from the rule, the entry, the target and the capability.
-  GitHub code scanning uses that key to match a result from one scan to the next.
-  The hops of a path are a code flow, and the properties of each hop hold what the JSON shows for it, including `set_aside`.
+  An agent path is a result with ThreatCode's fingerprint under `partialFingerprints`, which reads the rule, the file, the entry and the target, so two paths of one entry and one capability to two targets stay apart from one scan to the next.
+  Its message states the entry, the capability, the target, whether the target is the agent's own and the certainty in one sentence.
+  The hops of a path are a code flow, a conditional step states its assumption, and the properties of each hop hold what the JSON shows for it, including `set_aside`.
 - **Diagram.**
-  The attack-path panel shows one path.
-  It takes the highest severity, then the surest certainty, then the one with more hops.
+  Under the attack path panel an agent path panel draws the most severe agent paths hop by hop, with a dashed box for a target the input does not hold, and the legend names the boxes and their numbers (A1, A2).
+  A section above the legend lists what the analysis did not evaluate, and a pill in the summary bar says whether that leaves the scan incomplete.
+- **Mermaid.**
+  The chart has one comment line for each agent path and for each entry of what was not evaluated.
 - **Input and output errors.**
   `-o` pointing at a directory is refused.
-  Input with a lone surrogate is a parse error.
+  A lone surrogate, such as a `\ud800` escape, in an input that a parser claims is an input error: the report is written and the scan ends with exit code 2.
   A JSON document nested in the input, such as a policy given as a string, that holds one is unreadable, and its role is listed as not evaluated with the reason `policy_unreadable`, which makes the scan incomplete.
 
 ---
@@ -670,6 +723,8 @@ The description of the ATT&CK layer and a line above the legend of the diagram s
 
 The scanner was run on public code that its authors had not written, to see how often its findings are right.
 This section says what was measured, on which version, by whom, and what the figures do not show.
+Every scan below was made before this work was ported onto ThreatCode 1.0.0, at the commits it names, which the port keeps in its history; the scan is to be repeated on the port, and this section will be updated where a figure moves.
+At the time of these scans the agent paths were called attack paths, and the section keeps that name for them.
 Where the results are kept: `corpus/agentcore/results.json` holds every count below and nothing else, and a test keeps this section equal to it.
 
 ### What was done
@@ -774,7 +829,7 @@ The optional collector reads the AgentCore configuration of one AWS account and 
 It is a separate install, because the base install has no AWS SDK:
 
 ```bash
-pip install 'threatcode[aws]'
+pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git"
 threatcode agentcore policy > collector-policy.json
 threatcode agentcore snapshot --profile audit --region us-west-2
 threatcode scan ~/threatcode-snapshots/agentcore-us-west-2-20261124T120000Z.json --no-llm
@@ -895,12 +950,12 @@ The scan lists each withheld value as not collected, says what it is and that it
 A structure or a list that was withheld is written as unknown, never as empty, so a gateway whose policy engine block was withheld is not reported as one without a policy engine.
 A withheld ARN stays unknown, it is not rebuilt from the id, and no resource policy is written for it: the policy that would have been read by it is a read not made.
 A value of an environment map is withheld by design and leaves the snapshot complete: it stays unknown at its place.
-What an unknown value, or a whole environment or container URI that was not collected, leaves open about which resources are the agent's own is described under [How to read a path finding](#how-to-read-a-path-finding): the path is conditional at most, under a `not_own` assumption.
+What an unknown value, or a whole environment or container URI that was not collected, leaves open about which resources are the agent's own is described under [How to read an agent path](#how-to-read-an-agent-path): the path is conditional at most, under a `not_own` assumption.
 Every unknown value of a snapshot carries the reason `not_collected`, wherever a report explains an unknown value: with what it is and why when a read did not return it or redaction withheld it, and as a value the snapshot does not hold otherwise.
 A resource policy that was not collected, because its read was denied or its document withheld, is a policy that may deny: a path to that resource is conditional and names the policy.
 Only a policy that AWS answered is not there counts as no policy.
 In the same way, a part of an answer that AWS left out, where its model lets it, is absent, and only a part that was not read or was withheld is unknown.
-A part that the model requires and an answer leaves out, such as the role a runtime runs as, the image it pulls or the list of a listing, is not collected: it is unknown, never absent, the snapshot command names it as left out and ends with exit code 3, and a scan lists it as not collected because AWS answered without it.
+A part that the model requires and an answer leaves out, such as the role a runtime runs as, the image it pulls or the list of a listing, is not collected: it is unknown, never absent, the snapshot command names it as left out and ends as incomplete, with exit code 2 and the path of the file on stdout, and a scan lists it as not collected because AWS answered without it.
 Which parts the model requires is botocore's model, to which a test holds the collector's table (`threatcode.agentcore.collector.allowlist.REQUIRED`); a required part that no part of the analysis reads, such as the state of a resource, changes nothing when it is left out.
 A runtime whose answer names no artifact runs no image that the snapshot names, so no repository is its own, and an endpoint that names no live version serves none.
 Where the read of such a policy did not return, the policy of a runtime, an endpoint or a gateway, of a table or of a repository, the snapshot does not know whether the resource has one: the node takes part in the access analysis and raises nothing of its own, no rule finding and no trust-boundary threat.
@@ -908,14 +963,14 @@ A policy that AWS answered and the collector withheld is known to exist, and is 
 A role whose policies were not collected is listed under its address with the reason `not_collected`, with each of its parts that was not collected (its trust policy, inline policies, managed policies and permissions boundary), not as policies that lie outside the input.
 That holds for a role an agent may gain through a hop as well: the trust policy of such a role is listed under `not_collected` too, with what it leaves open.
 A runtime whose configuration was not collected is one entry, which says that its role was not collected as well, and not a second entry for a role that cannot be resolved.
-`threatcode agentcore snapshot` then ends with exit code 3 and names each such call on stderr.
-A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, and ends with exit code 3 as well.
+`threatcode agentcore snapshot` then ends as incomplete, with exit code 2 and the path of the file on stdout, and names each such call on stderr.
+A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, which is an input error, so the scan ends with exit code 2 as well.
 The two agree: the snapshot command ends as incomplete exactly when a scan of its file lists something as not collected, the case of an account larger than one scan included.
 A test holds this with each kept value withheld in turn.
-A scan can still end with exit code 3 for a reason of the analysis alone, such as a policy it cannot evaluate, as it can for any template.
+A scan can still end with exit code 2 for a reason of the analysis alone, such as a policy it cannot evaluate, as it can for any template.
 No policy that was not read is taken as no policy: a role whose policies were not read allows what is unknown, not nothing.
 A snapshot in which every listing was denied holds no resource, because nothing was read that would have named one.
-Its scan is incomplete like any other: it lists every read that did not return its answer, reports no finding, and ends with exit code 3.
+Its scan is incomplete like any other: it lists every read that did not return its answer, reports no finding, and ends with exit code 2.
 Only a snapshot in which every read was answered and none named a resource is refused as holding nothing to analyze, as an empty template is.
 
 One scan takes at most 10,000 resources.
@@ -924,13 +979,15 @@ It keeps first the agents (every runtime, harness and gateway), what belongs to 
 It keeps next every resource that a policy document of these names by one of the identifiers the analysis compares it by, its ARN, its id or its name, or by a path below one, together with the role that resource runs as and the policies that role attaches.
 It keeps then what the policy documents of those name in the same way, and so on, as far as the analysis follows the hops that gain a role (four), so that a code interpreter an agent's policy names, the interpreter's role and the secret that role reads are kept together.
 It keeps the rest last, in a stable order, and it stops at the first resource that does not fit, so that what it keeps is the head of that order.
-Each kind of resource that was left out is listed as not collected with the counts and with what was kept whole before it, also when the agents alone are more than one scan takes, and the scan ends with exit code 3.
+Each kind of resource that was left out is listed as not collected with the counts and with what was kept whole before it, also when the agents alone are more than one scan takes, and the scan ends with exit code 2.
 
 A snapshot file is at most 256 MiB.
-That is the one limit of its size: the collector writes no larger file, and a scan reads every file up to it, though a scan reads no other input over 50 MB.
-`threatcode fs` and `threatcode repo` read a file of the tree the same way, and list every other file over 50 MB that they would read, an IaC file or a lockfile, under `failed_files` with the error, which ends the scan with exit code 3.
-A collection whose snapshot would be larger writes nothing and ends with exit code 1, with the message that the snapshot would take its size in bytes, more than the limit of a snapshot, 268435456 bytes (256 MiB), and that no scan reads a larger file.
-A scan reads a file over 50 MB only when it begins as the collector writes a snapshot, with the key `format` first, and it refuses a snapshot over the limit with the limit named in the same words.
+The collector writes no larger file, and a scan reads a snapshot up to that size only when you name the file as a path of `threatcode scan`.
+A collection whose snapshot would be larger writes nothing and ends with exit code 2 and nothing on stdout, with the message that the snapshot would take its size in bytes, more than the limit of a snapshot, 268435456 bytes (256 MiB), and that no scan reads a larger file.
+A named file over ThreatCode's limit of one input file, 50 MB, is read only when it begins as the collector writes a snapshot, with the key `format` first, and a scan refuses a snapshot over 256 MiB with the limit named in the same words.
+A directory walk never reads a file past 50 MB, whatever the file is called: a snapshot over that size found in a directory is not read, and the coverage gap `discovery.snapshot_too_large` names it and says to name it as a path.
+The same holds for a snapshot that grows after the walk measured it: the read stops at the limit and gives the same gap.
+The limit is one of bytes and not of memory, because the whole document is parsed before anything is checked.
 The memory and the time of a scan grow with the file.
 Measured on snapshots of 16, 32 and 64 MiB that hold the roles, policies, secrets, buckets, tables and repositories of a large account, a scan used 238, 404 and 544 MiB of memory (Python allocations at their peak: 144, 246 and 355 MiB) and took 5.0, 9.6 and 10.8 seconds.
 Extended to the limit at the rate measured between 32 and 64 MiB, a scan of a 256 MiB snapshot needs about 1.4 GiB of memory and 20 seconds; at the steeper rate measured between 16 and 32 MiB, about 2.5 GiB and a little over a minute.
@@ -955,6 +1012,15 @@ Extended to the limit at the rate measured between 32 and 64 MiB, a scan of a 25
   The map of an agent's environment variables holds every name AWS answered, so a variable it does not hold is not set.
   A condition on a derived fact (`_tc`) is decided by the fact's own value, as on a plan.
   The entries of what was not evaluated name only the settings the built-in rules read, so a custom rule that is silent on a snapshot for this reason is named in none of them; the absence of its finding says nothing about the attribute.
+- ThreatCode works out facts for its rules from a resource and the resources that belong to it, such as a bucket and its bucket policy, and on a snapshot it does so from the values the snapshot holds alone.
+  It never takes an absent setting for the provider's default there, a setting that belongs to another resource is unknown unless the snapshot holds that resource in full (the bucket policy of a bucket, the policies of a role, the policy of an ECR repository), and a link to a resource or a role outside the snapshot is unknown.
+  So ThreatCode's rules on S3, Secrets Manager, ECR, IAM and Lambda run on a snapshot and fire only on what was collected.
+- No public access block of S3, neither the bucket's nor the account's.
+  `S3_PUBLIC_ACCESS` needs it beside the bucket policy, so on a snapshot the rule is not evaluated, and the entry for S3 buckets names it.
+  A collected bucket policy that is open to everyone is still part of the agent analysis: where an agent reaches the bucket, its agent path says so.
+  Reading the public access block needs two more read calls and two more actions in the collector's policy, and is left for a later release.
+- A scan of a snapshot gates like a scan of a template, at `--fail-on high` by default, so a snapshot whose findings are all medium or lower exits 0 unless you pass `--fail-on medium` (see [Exit codes and the default gate](#exit-codes-and-the-default-gate)).
+  `SM_NO_KMS_KEY` is low, with confidence 0.5, and `SM_NO_RESOURCE_POLICY` is deprecated in ThreatCode 1.0.0, so it is not reported.
 
 ---
 
@@ -1054,7 +1120,7 @@ Some come from static analysis in general, and some from what has not been built
   The resource policy that the input attaches to a runtime, a runtime endpoint, a gateway, a memory, an S3 bucket, a Secrets Manager secret, an ECR repository or a DynamoDB table is evaluated with the role's own policies.
   A Deny that applies for certain removes the path.
   A Deny that may apply (a `Condition`, a principal or a resource that cannot be matched for certain) makes the path conditional, and the hop names the statement.
-  A policy that the input states and that cannot be read makes the path conditional, and the role that takes it is listed as not evaluated, which ends the scan with exit code 3.
+  A policy that the input states and that cannot be read makes the path conditional, and the role that takes it is listed as not evaluated, which is an input error and ends the scan with exit code 2.
   A policy whose attachment the input does not settle, or that exists only under a condition, makes a path conditional only where it would deny the request.
   A policy that is a resource of its own names its target in a property, and it is taken to be about another resource only where that text cannot be any spelling of the target that AWS accepts there.
   A bucket policy and a repository policy name their target by its name, a DynamoDB resource policy by its complete ARN, and a secret policy by the secret's name, its complete ARN or a part of that ARN from its start, since Secrets Manager finds a secret from part of its ARN.
@@ -1087,9 +1153,13 @@ Some come from static analysis in general, and some from what has not been built
   The role is reported as not evaluated, with the reason `policy_opaque`.
 - On a plan that creates a role, an inline policy that a `dynamic` block generates cannot be seen, because the plan marks the inline policy of every new role as unknown.
   The role is not listed as not evaluated for it, since that would flag every role the plan creates.
-  A raw `.tf` file does not get as far: it gives no path, and the role of each agent is reported as not known.
-- A raw `.tf` file gives no paths, because the references between resources cannot be resolved without a plan.
-  The role of every agent is reported as not known.
+  Terraform source does not get as far: it gives no agent path, and the role of each agent is reported as not known.
+- Terraform source gives no agent paths, because the analysis does not resolve the references between its resources; that needs a plan.
+  The role of every agent is listed as not evaluated with the reason `role_reference_unknown`, a warning, so the scan does not fail for it.
+- In Terraform source, a policy is evaluated for the rules only when it is written wholly in literals, such as a `jsonencode()` of literal values.
+  One that reads a variable, a local, a module output or a data source is not, and neither is a trust policy written as one escaped string, such as `"{\"Version\": ...}"`, because the HCL reader keeps the backslash escapes as written and the scan does not take such text as proof.
+  Write the policy with `jsonencode()`, or scan the plan.
+- A Terraform module that a variable default switches off, and whose only file fails to parse, is not known to hold an agent, so no agent of it is analyzed or listed as not evaluated.
 - Terraform state is not an input yet.
   Scan the plan JSON.
 - A pattern such as `secret:name-*` can name other secrets and is reported as a wildcard.
@@ -1097,18 +1167,20 @@ Some come from static analysis in general, and some from what has not been built
 - The ARN of a resource followed by `/*` is reported as a wildcard when the vendored CloudFormation schema gives the identifier of its kind no pattern that rules out a slash, because ThreatCode cannot rule out an id that holds one.
 - Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 - Managed policies other than the 37 whose documents are included are not evaluated, and the role they are attached to is listed as not evaluated.
-- Rules match a resource type by prefix, so a rule written for one IAM type can fire on another type that starts with it.
-  This is older than the AgentCore work.
-- Rules written for Terraform property names still do not see most CloudFormation properties.
-  The AgentCore rules and the two IAM rules named above read derived facts and do not have this gap.
+- Each input of a scan is analyzed by itself, so an agent in one file and its role in another file of the same scan do not meet: the role is outside the agent's input.
+- On a snapshot, ThreatCode's exposure and reachability analysis and the context it sends to an LLM read a stated null, and a key missing from a block the snapshot holds in full, as unknown, where the rules read the null as a value and the missing key as absent.
+  Both readings err toward unknown.
 
 **Cost**
 
 - The walk builds every path of an entry before it cuts at the limits above, so its time grows with the number of entries times the reach of each.
+- An input without an AgentCore resource that holds IAM roles is checked for an AgentCore execution role (see [The single-resource rules](#the-single-resource-rules)), which costs time on inputs with many roles: 1.2 to 2.0 times as long on the role-heavy inputs of a review, and about 0.1 seconds on ThreatCode's own test inputs, with the same output.
+- A snapshot is bounded in bytes (256 MiB) and not in memory: it is parsed whole before anything is checked, so a snapshot of many small values needs many times its size in memory.
 
 **Not covered here**
 
 - No live account was used.
   Whether each reported path can be exploited, and whether each fixed one is denied, has not been tested against AWS.
-- Recall has not been measured: the run on public samples labelled what the scanner reported and did not list the paths it should have found, and a human has not reviewed the attack-path labels.
+  The proof lab under `lab/agentcore` was written and tested offline and has not been run against an account yet, so the agent paths of `passrole_privesc` and of the lab stacks stay what the scan calls them, conditional where it says conditional.
+- Recall has not been measured: the run on public samples labelled what the scanner reported and did not list the paths it should have found, and a human has not reviewed the labels of the agent paths.
   The section "What a run on public samples showed" has the figures and what they do not show.

@@ -1,8 +1,9 @@
 # CLI reference
 
-ThreatCode has two commands.
+ThreatCode has two commands and one group.
 `threatcode scan PATH...` builds a threat model from files, directories or standard input.
 `threatcode diff BASELINE CURRENT` compares two JSON reports.
+`threatcode agentcore` holds the optional collector that reads a deployed Amazon Bedrock AgentCore account into a snapshot for `scan`.
 
 The tables on this page are generated from the click commands, so an option that is listed here exists.
 
@@ -247,6 +248,24 @@ threatcode scan examples/aws-webapp -f json -o base.json --fail-on none --no-tim
 threatcode scan examples/k8s-platform -f json -o current.json --fail-on none --no-timestamp
 threatcode diff base.json current.json -f markdown -o diff.md --fail-on-new critical
 ```
+
+## `threatcode agentcore`
+
+The group of the optional AgentCore collector, which [Amazon Bedrock AgentCore](agentcore.md#scanning-a-deployed-account) describes in full.
+`threatcode agentcore policy` prints the IAM policy that allows exactly the read calls of the collector, and needs no AWS access.
+`threatcode agentcore snapshot --profile PROFILE --region REGION` makes those calls with the named profile and writes one snapshot file that `threatcode scan` reads like a template.
+It needs the `aws` extra: `pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git"`.
+
+| Option of `snapshot` | Values | What it does |
+| --- | --- | --- |
+| `--profile` | NAME | The named profile to read the account with. Required; `default` is refused, and credentials in the environment, of a container or of the instance are never used. |
+| `--region` | REGION | The one Region to read, for example `us-west-2`. Required. |
+| `--output` | FILE | The file to write; it must not exist. Default: `~/threatcode-snapshots/agentcore-REGION-UTC.json`, in a directory of mode 0700. |
+| `--allow-inside-git` |  | Write the snapshot even if the path lies inside a git work tree. |
+| `--keep-account-ids` |  | Keep account and organization ids as they are; by default each is replaced one to one by `000000000000` and the ids that follow. |
+
+`snapshot` exits 0 when the snapshot was written and every call was answered, and 2 otherwise.
+Standard output tells the two kinds of 2 apart: it holds the path of the snapshot when one was written and is incomplete, and nothing when the run was refused or failed.
 
 ## Exit codes
 

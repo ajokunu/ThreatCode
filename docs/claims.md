@@ -25,7 +25,7 @@ The blocks on this page run in the test suite, so a claim that stops being true 
 | 15 | Hostile files are scanned within a time and memory budget. | `tests/hostile/test_hostile_inputs.py` and the [security model](security-model.md) |
 | 16 | On ten realistic fixtures that plant 39 issues it finds 37<!-- count:benchmark_found --> of 39<!-- count:benchmark_total --> and reports no finding on hardened resources. | [Benchmark](benchmark.md) and `tests/test_quality/test_expected.py` |
 | 17 | It produces SARIF that validates against the SARIF 2.1.0 schema and that GitHub code scanning can place. | `tests/test_formatters/test_schema_conformance.py` and `tests/test_formatters/test_sarif.py` |
-| 18 | The CLI has two commands, `scan` and `diff`. | [Claim 18](#claim-18) |
+| 18 | The CLI has two commands, `scan` and `diff`, and the `agentcore` group of the optional collector. | [Claim 18](#claim-18) |
 
 ## Claim 1
 
@@ -190,5 +190,6 @@ grep -q "restricted fields" err.txt
 threatcode --help > help.txt
 grep -q "^  scan " help.txt
 grep -q "^  diff " help.txt
-test "$(sed -n '/^Commands:/,/^$/p' help.txt | grep -c '^  [a-z]')" -eq 2
+grep -q "^  agentcore " help.txt
+test "$(sed -n '/^Commands:/,/^$/p' help.txt | grep -c '^  [a-z]')" -eq 3
 ```

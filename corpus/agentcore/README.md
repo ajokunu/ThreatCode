@@ -1,7 +1,7 @@
 # The AgentCore sample corpus
 
 This directory collects public AWS samples that hold Amazon Bedrock AgentCore infrastructure as code, and gets them ready to be scanned.
-It exists so that ThreatCode's AgentCore rules and path findings can be measured on code that other people wrote: how many findings, and how many of a labelled sample are correct.
+It exists so that ThreatCode's AgentCore rules and agent paths can be measured on code that other people wrote: how many findings, and how many of a labelled sample are correct.
 
 Everything here is links, commit ids, paths and scripts.
 No file of any sample is stored in this repository.
@@ -141,7 +141,7 @@ python corpus/agentcore/corpus_label.py estimate ../.corpus-cache/labels.jsonl
 ```
 
 Step 6 labels findings in four strata, which follow the rule families and are decided by the rule id alone.
-`path` is the attack paths (`AGENTCORE_PATH_*`), `unscoped` the wildcard grants on agent roles (`AGENTCORE_UNSCOPED_*`), `role` the other findings about agent roles (`AGENTCORE_ROLE_*` except `AGENTCORE_ROLE_NOT_EVALUABLE`, and the two `IAM_*` role rules) and `resource` the findings about AgentCore resources (the other `AGENTCORE_*` rules).
+`path` is the agent paths (`AGENTCORE_PATH_*`), which the scans made before the port onto ThreatCode 1.0.0 called attack paths, `unscoped` the wildcard grants on agent roles (`AGENTCORE_UNSCOPED_*`), `role` the other findings about agent roles (`AGENTCORE_ROLE_*` except `AGENTCORE_ROLE_NOT_EVALUABLE`, and the two `IAM_*` role rules) and `resource` the findings about AgentCore resources (the other `AGENTCORE_*` rules).
 Up to 50 findings are drawn per stratum with the seed in `LABELLING.md`, and a stratum with 50 or fewer findings is drawn whole, which the output marks "all N".
 The note that a role could not be evaluated, the findings with an empty rule id (an older trust-boundary feature) and every rule that does not belong to this work lie outside every stratum, and so outside every precision figure.
 `sample` and `estimate` print how many findings that is, by kind.

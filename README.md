@@ -242,6 +242,53 @@ Every traffic flow that crosses from one zone to another (internet, DMZ, private
 **ATT&CK.**
 Rules and the engine reference 40<!-- count:techniques --> techniques in 12<!-- count:tactics --> tactics of ATT&CK v19.2<!-- count:attack_version -->, and `-f navigator` writes a layer for the ATT&CK Navigator.
 
+## Amazon Bedrock AgentCore
+
+ThreatCode reads the `AWS::BedrockAgentCore::*` resources of CloudFormation (JSON or YAML, including `cdk synth` output) and the `aws_bedrockagentcore_*` resources of a Terraform plan.
+It takes every agent, meaning every runtime, every harness and every gateway without inbound authentication, as already prompt-injected.
+Then it reports what the agent's IAM role and configuration let it reach, one hop at a time, with the policy statement that allows each hop.
+These results are called agent paths, and they are reported apart from the attack paths from the internet described above.
+The analysis reads policy documents and never calls AWS.
+
+```bash
+threatcode scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md
+```
+
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="console" mode="exact" -->
+```text
+Scanned 4 resources in 1 unit, found 7 findings.
+1 agent, 1 agent path (0 definite), 0 roles not evaluable
+Gate failed: 1 finding at or above high (--fail-on high), exiting 1
+```
+
+The report names the path from the agent to a secret it was never given directly:
+
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" mode="trimmed" -->
+```markdown
+**Agent path** `3d83f19db110` (conditional, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
+```
+
+The agent's role may pass any role to a code interpreter it creates, and the second role reads the secret.
+Each agent path is `definite` or `conditional`, and a conditional one is rated one level below what it reaches, so this path is medium.
+The scan exits 1 because of a high finding on the agent's role, which may start and invoke any custom code interpreter of the account.
+
+The default gate stays `--fail-on high`, so a conditional agent path does not fail a scan on its own.
+The lab's vulnerable template has 14 conditional agent paths, all medium or low, and its scan exits 0; pass `--fail-on medium` to fail on such paths.
+The fixture `tests/fixtures/agentcore/shared_wildcard_role/template.json` has 10 definite agent paths, 6 high and 4 medium, and its scan exits 1.
+A Terraform plan that creates the resources gives conditional paths at most, because the plan does not know the values that are computed at apply, and a plan over infrastructure that exists already can give definite ones.
+Beside the agent paths there are single-resource rules for AgentCore gateways, runtimes, policies and execution roles, and an "Agent blast radius" block that lists everything each agent can touch.
+What could not be evaluated is listed in the coverage block of the report, and a cause in the input ends the scan with exit code 2.
+
+An optional collector reads a deployed account instead of a file: it makes only the read calls of a fixed list, never reads a secret value, withholds the values of environment variables, and writes a snapshot that `threatcode scan` reads.
+It has not yet been run against a real account by its authors.
+
+```bash
+pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git"
+threatcode agentcore snapshot --profile audit --region us-west-2
+```
+
+The page [Amazon Bedrock AgentCore](https://github.com/ajokunu/ThreatCode/blob/main/docs/agentcore.md) says how to read an agent path, what each certainty means, and what the analysis does not cover.
+
 ## Use it next to the scanners you run
 
 | Tool | What it finds | How to join it |
@@ -334,6 +381,7 @@ Every command and count in this README is executed or computed by `tests/test_do
 - [Getting started](https://github.com/ajokunu/ThreatCode/blob/main/docs/getting-started.md) walks through a first scan.
 - [CLI reference](https://github.com/ajokunu/ThreatCode/blob/main/docs/cli.md), [configuration](https://github.com/ajokunu/ThreatCode/blob/main/docs/configuration.md) and [CI/CD](https://github.com/ajokunu/ThreatCode/blob/main/docs/cicd.md).
 - [Architecture](https://github.com/ajokunu/ThreatCode/blob/main/docs/architecture.md), [rule catalog](https://github.com/ajokunu/ThreatCode/blob/main/docs/rules.md) and [writing rules](https://github.com/ajokunu/ThreatCode/blob/main/docs/writing-rules.md).
+- [Amazon Bedrock AgentCore](https://github.com/ajokunu/ThreatCode/blob/main/docs/agentcore.md): agent paths, the blast radius of each agent and the optional collector.
 - [MITRE ATT&CK mapping](https://github.com/ajokunu/ThreatCode/blob/main/docs/mitre-attack.md), [security](https://github.com/ajokunu/ThreatCode/blob/main/docs/security.md) and [the security model of the tool itself](https://github.com/ajokunu/ThreatCode/blob/main/docs/security-model.md).
 - [Migrating from 0.9](https://github.com/ajokunu/ThreatCode/blob/main/docs/migrating.md) lists the removed commands and what replaces them.
 - [Claims and their proof](https://github.com/ajokunu/ThreatCode/blob/main/docs/claims.md) maps every public claim about ThreatCode to a command or a test.
