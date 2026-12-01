@@ -60,7 +60,11 @@ from threatcode.ir.resolved import Gap, GapReason, UnknownReason
 from threatcode.parsers._json_lines import json_line_index
 from threatcode.parsers._text import decode_input
 from threatcode.parsers.base import BaseParser, Mode, ParsedOutput, ParsedResource
-from threatcode.parsers.terraform_addresses import PlannedInstance, planned_instance
+from threatcode.parsers.terraform_addresses import (
+    PlannedInstance,
+    parse_instance_address,
+    planned_instance,
+)
 from threatcode.parsers.terraform_refs import PlanResolver
 from threatcode.values import Unknown
 
@@ -842,7 +846,7 @@ class TerraformPlanParser(BaseParser):
         mode: Mode = "data" if self._is_data(res, address) else "managed"
         pointer_line = lines.get(planned.pointer)
         return ParsedResource(
-            resource_type=str(res.get("type") or ""),
+            resource_type=_resource_type(res, address),
             address=address,
             name=str(res.get("name") or ""),
             provider=str(res.get("provider_name") or ""),
@@ -933,10 +937,14 @@ def _holds_a_type(
     data: dict[str, Any], planned: list[_Planned], accepts: Callable[[str], bool]
 ) -> bool:
     """Whether the plan holds a resource of a type ``accepts`` takes: planned, changed or
-    configured."""
-    types: list[object] = [p.resource.get("type") for p in planned]
-    types += [entry.get("type") for entry in _dicts(data.get("resource_changes"))]
-    return any(isinstance(kind, str) and accepts(kind) for kind in types) or (
+    configured.
+
+    Each entry's type is read as ``_type_of`` reads it, so an entry that leaves its type
+    out, or states it as something else than text, counts by the type its address names.
+    """
+    types = [_type_of(p.resource, p.address) for p in planned]
+    types += [_type_of(entry) for entry in _dicts(data.get("resource_changes"))]
+    return any(kind and accepts(kind) for kind in types) or (
         _configures_a_type(data.get("configuration"), accepts)
     )
 
@@ -952,8 +960,8 @@ def _configures_a_type(configuration: object, accepts: Callable[[str], bool]) ->
             continue
         seen.add(id(module))
         for resource in _dicts(module.get("resources")):
-            kind = resource.get("type")
-            if isinstance(kind, str) and accepts(kind):
+            kind = _type_of(resource)
+            if kind and accepts(kind):
                 return True
         calls = module.get("module_calls")
         for call in calls.values() if isinstance(calls, dict) else ():
@@ -1123,9 +1131,22 @@ def _attach_resolution(
             dependency_certainty=found.dependency_certainty,
             truncated=found.truncated,
         )
+    # The type of each resource as its entry is read (``_type_of``) where 1.0.0 gives the
+    # resource another: an entry that states its type as something else than text is an
+    # unreadable resource of the type its address names, so the normalizer and the
+    # analysis know an agent or a role as one
+    input_types = {
+        resource.address: kind
+        for resource, entry in zip(resources, planned, strict=True)
+        if (kind := _type_of(entry.resource, entry.address)) and kind != resource.resource_type
+    }
     # The facts, from the resolution, what each attribute reads and the text the plan states
     gaps: list[Gap] = normalize_unit(
-        Dialect.TERRAFORM, resources, with_reads=True, known_text=_planned_text(instances)
+        Dialect.TERRAFORM,
+        resources,
+        input_types,
+        with_reads=True,
+        known_text=_planned_text(instances),
     )
     if resolver.unmarked:
         gaps.append(
@@ -1180,13 +1201,7 @@ def _attach_resolution(
         step_limit=budget.limit,
     )
     unit.stand_ins.extend(stand_ins)
-    # The type of a resource whose entry leaves it out, read from its address where 1.0.0
-    # leaves it empty, so the analysis knows a role as a role
-    unit.input_types = {
-        resource.address: instance.type
-        for resource, instance, entry in zip(resources, instances, planned, strict=True)
-        if "type" not in entry.resource and not resource.resource_type and instance.type
-    }
+    unit.input_types = input_types
     return unit
 
 
@@ -1214,6 +1229,42 @@ def _states_address_and_type(entry: Mapping[str, Any]) -> bool:
     )
 
 
+def _type_of(entry: Mapping[str, Any], address: object = None) -> str:
+    """The type of a plan entry: the one reading of it for the parser, the gate, the
+    normalizer and the role pass (amendment A16 of plans/port-1.0.0.md).
+
+    An entry of planned_values, resource_changes or a module of configuration. The type
+    it states as text; otherwise the type its address names: the address the entry
+    states, else ``address`` (the one 1.0.0 made of the entry's type and name). So an
+    entry that leaves its type out is the resource its address names, as 1.0.0 reads an
+    address from the type and the name, and one that states its type as something else
+    than text, empty text among it, is an unreadable resource
+    (``_states_address_and_type``) of the type its address names, so that the gate and
+    the analysis know an agent or a role as one. One that states its type as text and
+    its address as something else is an unreadable resource of the type it states.
+    Empty when neither names a type.
+    """
+    stated = entry.get("type")
+    if isinstance(stated, str) and stated:
+        return stated
+    own = entry.get("address")
+    where = own if isinstance(own, str) and own else address
+    parsed = parse_instance_address(where) if isinstance(where, str) and where else None
+    return parsed[2] if parsed is not None else ""
+
+
+def _resource_type(entry: Mapping[str, Any], address: str) -> str:
+    """The type the parser gives the resource of an entry of planned_values.
+
+    1.0.0's reading of a type the entry states, whatever it states; the type its address
+    names when it leaves it out (``_type_of``), in every plan, so that 1.0.0's rules and
+    the AgentCore analysis read one resource.
+    """
+    if "type" in entry:
+        return str(entry.get("type") or "")
+    return _type_of(entry, address)
+
+
 def _unread_changes(
     data: dict[str, Any], planned: list[_Planned], skipped: list[str]
 ) -> list[StandIn]:
@@ -1228,7 +1279,7 @@ def _unread_changes(
     held = {entry.address for entry in planned}
     found: dict[str, StandIn] = {}
     for change in _dicts(data.get("resource_changes")):
-        address, kind = change.get("address"), change.get("type")
+        address = change.get("address")
         if not isinstance(address, str) or not address or address in held or address in found:
             continue
         if change.get("mode") == "data" or change.get("deposed"):
@@ -1239,12 +1290,14 @@ def _unread_changes(
         actions = body.get("actions") if isinstance(body, dict) else None
         if isinstance(actions, list) and actions and set(actions) <= _GONE:
             continue
-        stated = kind if isinstance(kind, str) else ""
         resolved = Unknowns(address).whole(UnknownReason.MALFORMED_INPUT, _NOT_STATED)
+        # The type as the entry is read; the graph would give one only to an entry that
+        # can be read
+        kind = _type_of(change)
         found[address] = StandIn(
             address=address,
-            input_type=stated,
-            resource_type=stated,
+            input_type=kind,
+            resource_type=kind if _states_address_and_type(change) else "",
             resolution=Resolution(address=address, resolved=resolved),
         )
     return list(found.values())

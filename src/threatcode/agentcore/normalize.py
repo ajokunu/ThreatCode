@@ -1942,8 +1942,17 @@ def normalize_unit(
             known_text=known_text,
         )
         resource.properties = normalized.properties
-        resource.resource_type = normalized.resource_type or resource.resource_type
+        # A resource whose entry cannot be read keeps the type its parser gave it: the
+        # graph and 1.0.0's rules read it as 1.0.0 does, the analysis by its facts
+        if not _unreadable(resolution):
+            resource.resource_type = normalized.resource_type or resource.resource_type
     return link_facts(resources)
+
+
+def _unreadable(resolution: Resolution) -> bool:
+    """Whether a resolution is unknown as a whole because its entry cannot be read."""
+    unresolved = resolution.unresolved
+    return unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT
 
 
 PRODUCED: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
