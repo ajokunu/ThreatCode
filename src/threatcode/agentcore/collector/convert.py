@@ -552,11 +552,10 @@ SETTINGS_WORDS: Final[Mapping[str, str]] = MappingProxyType(
         "aws_secretsmanager_secret": "Secrets Manager secrets",
         "aws_bedrockagentcore_agent_runtime": "AgentCore runtimes",
         "aws_bedrockagentcore_harness": "AgentCore harnesses",
-        # 1.0.0's rules on these kinds read settings the collector does not read, or facts
-        # its enrichment derives from a configuration only (``derived.<fact>``)
+        # 1.0.0's rules on this kind read settings the collector does not read. The IAM
+        # kinds have none: 1.0.0's enrichment runs on a snapshot (amendment A15) and
+        # decides every fact of a role and a policy from what IAM answered
         "aws_ecr_repository": "ECR repositories",
-        "aws_iam_policy": "IAM policies",
-        "aws_iam_role": "IAM roles",
     }
 )
 """The words a report uses for a kind whose settings a builtin rule reads and a snapshot

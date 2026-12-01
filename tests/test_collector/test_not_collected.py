@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_collector import snapshot_cases as cases
 from tests.test_collector.test_withheld import withheld_case
 from threatcode.agentcore.collector.convert import Converted, convert
@@ -211,7 +212,8 @@ def test_every_unknown_a_failed_read_adds_says_it_was_not_collected(case: str) -
     for what, failed in failures(snapshot):
         raw = json.dumps(failed).encode()
         converted = convert(load_snapshot(raw))
-        plan = TerraformPlanParser().parse(converted.plan)
+        # Read as the snapshot parser reads it, with the resolution on
+        plan = TerraformPlanParser(resolve=True).parse(converted.plan)
         assert mark_not_collected(plan, converted.not_collected) == (), what
         assert holds_its_gap(converted), what
         for position, part in unknowns_of(raw).items():
@@ -326,7 +328,7 @@ def test_the_record_of_a_role_s_policy_says_what_was_not_collected(
     path = tmp_path / "snapshot.json"
     path.write_bytes(cases.path_of("iam_denied").read_bytes())
     graph = InfraGraph.from_parsed(detect_and_parse(path))
-    for role in graph.roles.roles:
+    for role in only_scope(graph).roles.roles:
         filed = {
             entry.detail for entry in role.not_evaluable if entry.reason.value == "not_collected"
         }

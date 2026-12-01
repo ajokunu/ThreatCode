@@ -125,7 +125,8 @@ def test_a_role_arn_withheld_alone_ends_the_scan_as_incomplete(tmp_path: Path) -
     result = CliRunner().invoke(
         cli, ["scan", str(role_withheld(tmp_path)), "--no-llm", "--format", "json"]
     )
-    assert result.exit_code == 3, result.output
+    # 1.0.0's code of an incomplete scan (the branch's 3)
+    assert result.exit_code == 2, result.output
     report = json.loads(result.stdout)
     entries = [item for item in report["not_evaluable"] if item["address"] == BILLING]
     assert [(item["kind"], item["reason"]) for item in entries] == [("resource", "not_collected")]
@@ -167,7 +168,8 @@ def test_the_merged_gap_of_a_role_not_collected_says_each_sentence_once(
     result = CliRunner().invoke(
         cli, ["scan", str(variant(tmp_path)), "--no-llm", "--format", "json"]
     )
-    assert result.exit_code == 3, result.output
+    # 1.0.0's code of an incomplete scan (the branch's 3)
+    assert result.exit_code == 2, result.output
     report = json.loads(result.stdout)
     (entry,) = (item for item in report["not_evaluable"] if item["address"] == BILLING)
     parts = entry["detail"].split("; ")

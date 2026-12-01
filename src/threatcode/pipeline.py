@@ -45,7 +45,7 @@ import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from threatcode._paths import ReportPaths
 from threatcode.config import (
@@ -73,6 +73,7 @@ from threatcode.ir.addressing import split_location
 from threatcode.models.analysis import AnalysisResult
 from threatcode.models.report import (
     Coverage,
+    NotEvaluable,
     NotEvaluableKind,
     ThreatReport,
     current_timestamp,
@@ -133,6 +134,30 @@ class ScanRequest:
     # The documents of customer managed policies the input names by ARN and does not hold
     # (--managed-policy); read by the AgentCore role assembly only
     managed_policies: SuppliedPolicies = field(default_factory=SuppliedPolicies)
+
+
+# The coverage error of a --managed-policy key the inputs leave unused
+_UNMATCHED_KEY: Final = "agentcore.managed_policy_unmatched"
+
+
+@dataclass(frozen=True)
+class _KeysCheckedOnTheReport(SuppliedPolicies):
+    """The supplied documents of one scan, whose check at the end of the role pass is kept.
+
+    ``SuppliedPolicies.unmatched`` refuses a key that matched no ARN of the inputs, or
+    one that matched the policy in several accounts. That is only known once every input
+    was read, so it is an input error, as a file that cannot be read is (step 10 of the
+    port): the scan writes its report, lists it under ``coverage.errors`` and exits 2. A
+    malformed key or a file that cannot be read stays a usage error (``prepare_request``).
+    """
+
+    refused: list[str] = field(default_factory=list, compare=False, repr=False)
+
+    def unmatched(self, matched: Mapping[str, frozenset[str]]) -> None:
+        try:
+            super().unmatched(matched)
+        except SuppliedPolicyError as error:
+            self.refused.append(str(error))
 
 
 @dataclass(frozen=True)
@@ -422,14 +447,19 @@ def run_scan(request: ScanRequest) -> ScanResult:
         if not outputs and not errors:
             errors.append(_nothing_to_model(coverage, label))
 
+        supplied = _KeysCheckedOnTheReport(request.managed_policies.entries)
         graph = InfraGraph.from_units(
             outputs,
             max_nodes=settings.max_nodes,
             max_edges=settings.max_edges,
             strict_edges=settings.strict_edges,
-            managed_policies=request.managed_policies,
+            managed_policies=supplied,
         )
-        if outputs and graph.node_count == 0 and not errors:
+        errors.extend(
+            {"file": label, "code": _UNMATCHED_KEY, "message": f"--managed-policy: {refused}"}
+            for refused in supplied.refused
+        )
+        if outputs and graph.node_count == 0 and not errors and not _not_collected(outputs):
             errors.append(
                 {
                     "file": label,
@@ -1025,6 +1055,21 @@ def _finish(
     )
 
 
+def _not_collected(outputs: Iterable[ParsedOutput]) -> bool:
+    """Whether an input says that a read of a deployed account did not return its answer.
+
+    Such an input (a snapshot whose listings were denied) holds no resource because
+    nothing was read, not because there is nothing: it is not "nothing to scan", and the
+    scan is incomplete through the access analysis's entries for those reads.
+    """
+    return any(
+        gap.not_collected is not None
+        for output in outputs
+        if output.resolution is not None
+        for gap in output.resolution.gaps
+    )
+
+
 def _agent_paths(threats: Iterable[Threat]) -> int:
     return sum(1 for threat in threats if threat.agent_path is not None)
 
@@ -1057,24 +1102,48 @@ def _agent_coverage(
     - a reason of the class ``outside_the_input`` (the answer lies outside the input) is a
       warning gap, which makes the scan exit 2 only under ``--strict``.
 
-    The file is the label of the input the entry is about (``InfraGraph.node_units``); an
-    entry that names no node of the graph (a label for every role of an input) is filed
-    under the first input the analysis read.
+    The file is the label of the input the entry is about (``InfraGraph.node_units``). An
+    entry that names no node of the graph (every role of an input, a kind of resource, a
+    resource the parser did not model) is filed under each input whose analysis listed it
+    (``AccessScope.not_evaluable``), once per input and with that input's detail, so
+    that a notice about the roles of one input never reads as one about another.
     """
     errors: list[dict[str, str]] = []
     gaps: list[dict[str, Any]] = []
     fallback = next(iter(graph.unit_resolutions), "")
     for entry in report.not_evaluable:
-        file = graph.node_units.get(entry.address, fallback)
-        code = f"agentcore.{entry.reason.value}"
-        message = f"{entry.kind.value} {entry.address} was not evaluated ({entry.reason.value})"
-        if entry.detail:
-            message += f": {entry.detail}"
-        if entry.leaves_scan_incomplete:
-            errors.append({"file": file, "code": code, "message": message})
-        else:
-            gaps.append(Diagnostic("warning", code, message, file).to_dict())
+        for file, own in _filed_under(entry, graph, fallback):
+            code = f"agentcore.{own.reason.value}"
+            message = f"{own.kind.value} {own.address} was not evaluated ({own.reason.value})"
+            if own.detail:
+                message += f": {own.detail}"
+            if own.leaves_scan_incomplete:
+                errors.append({"file": file, "code": code, "message": message})
+            else:
+                gaps.append(Diagnostic("warning", code, message, file).to_dict())
     return errors, gaps
+
+
+def _filed_under(
+    entry: NotEvaluable, graph: InfraGraph, fallback: str
+) -> list[tuple[str, NotEvaluable]]:
+    """Each input an entry of the report is filed under, with the entry as that input has it.
+
+    The input of the node it names; else each input whose analysis listed it, by address,
+    kind and reason (the key ``merge_gaps`` merges by); else, for an entry no input
+    listed, the first input.
+    """
+    file = graph.node_units.get(entry.address)
+    if file is not None:
+        return [(file, entry)]
+    key = (entry.address, entry.kind, entry.reason)
+    found = [
+        (scope.label, own)
+        for scope in graph.access_scopes
+        for own in scope.not_evaluable
+        if (own.address, own.kind, own.reason) == key
+    ]
+    return found or [(fallback, entry)]
 
 
 def _unique_errors(errors: Iterable[Mapping[str, str]]) -> list[dict[str, str]]:

@@ -618,6 +618,9 @@ def _fixture_attributes() -> dict[str, set[str]]:
     """The attributes of each type that Terraform printed in a plan of tests/fixtures."""
     found: dict[str, set[str]] = {}
     for path in FIXTURE_PLANS.rglob("*.json"):
+        # 1.0.0's golden fixtures hold a directory whose name ends in .json
+        if not path.is_file():
+            continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (UnicodeDecodeError, ValueError):
@@ -625,6 +628,11 @@ def _fixture_attributes() -> dict[str, set[str]]:
         if not isinstance(data, dict) or "resource_changes" not in data:
             continue
         if "agentcore_snapshot" in path.parts:
+            continue
+        # 1.0.0's real-shape plans were written by hand, not by Terraform
+        # (tests/fixtures/real_shapes/terraform/plan/README.md: "source: handbuilt"); one
+        # gives a secret the rotation_rules of an older provider schema
+        if "real_shapes" in path.parts:
             continue
         for change in data["resource_changes"]:
             body = change.get("change", {})
@@ -926,7 +934,10 @@ def test_a_snapshot_file_is_detected_and_says_what_was_collected() -> None:
     }
     incomplete = detect_and_parse(cases.path_of("iam_denied"))
     assert incomplete.metadata["agentcore_snapshot"]["complete"] is False
-    assert incomplete.metadata["resolution_gaps"] == [gap.sentence for gap in incomplete.gaps]
+    # On 1.0.0 the unit's resolution holds the gaps (the branch mirrored their sentences
+    # in the metadata): each read that did not return is one of them
+    assert incomplete.resolution is not None
+    assert [gap for gap in incomplete.resolution.gaps if gap.not_collected is not None]
 
 
 def _hostile(tmp_path: Path, text: str) -> ParseError:
@@ -1073,6 +1084,8 @@ def test_a_snapshot_in_which_every_read_was_denied_is_an_incomplete_scan(
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", output_format])
     assert result.exit_code == EXIT_INCOMPLETE_SCAN, result.output
     assert "holds no resource" not in result.output
+    # Not 1.0.0's "nothing to scan" either: what it holds was not read
+    assert "nothing to scan" not in result.output
     assert "did not return their answers" not in result.output
     if output_format != "json":
         return
@@ -1091,7 +1104,7 @@ def test_a_snapshot_in_which_every_read_was_denied_is_an_incomplete_scan(
 
 def test_a_complete_snapshot_of_an_empty_account_is_refused(tmp_path: Path) -> None:
     """Every read answered and none named a resource: nothing to scan, as for any other
-    input that holds no resources (``parsers.require_resources``)."""
+    input that holds no resources (1.0.0's ``parse.zero_resources``, an input error)."""
     recorder = cases.Recorder()
     cases.record_iam(recorder, [])
     snapshot = cases.complete(recorder).snapshot()
@@ -1099,8 +1112,9 @@ def test_a_complete_snapshot_of_an_empty_account_is_refused(tmp_path: Path) -> N
     path = tmp_path / "empty.json"
     path.write_bytes(dump_snapshot(snapshot))
     result = _scan(path)
-    assert result.exit_code == 1
-    assert "empty.json was recognized as an AgentCore snapshot but holds no resources" in (
+    assert result.exit_code == EXIT_INCOMPLETE_SCAN, result.output
+    assert "nothing to scan" in result.output
+    assert "[parse.zero_resources] empty.json: The AgentCore snapshot holds no resources" in (
         result.output
     )
 

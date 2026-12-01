@@ -1998,13 +1998,14 @@ class TestCommandLine:
         assert done.returncode in (0, 1), done.stderr
         assert json.loads(done.stdout)
 
-    @pytest.mark.parametrize(("case", "code"), [("deployed_stack", 1), ("runtime_denied", 3)])
+    # 2 is 1.0.0's code of an incomplete scan (step 10 of the port; the branch's 3)
+    @pytest.mark.parametrize(("case", "code"), [("deployed_stack", 1), ("runtime_denied", 2)])
     def test_a_snapshot_scans_alike_without_the_extra(
         self, tmp_path: Path, case: str, code: int
     ) -> None:
         """Review U-7: scanning a snapshot needs no botocore, and loses no check of it.
 
-        ``runtime_denied`` ends with code 3 with or without botocore because a read of it
+        ``runtime_denied`` ends with code 2 with or without botocore because a read of it
         was denied; a complete snapshot ends on its findings, with the same report."""
         snapshot = ROOT / "tests" / "fixtures" / "agentcore_snapshot" / case / "snapshot.json"
         arguments = ("scan", str(snapshot), "--no-llm", "--format", "json")

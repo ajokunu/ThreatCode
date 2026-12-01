@@ -28,11 +28,11 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
-from tests.test_agentcore.scope_support import resolved_graph
-from threatcode.agentcore.model import UNKNOWN
+from tests.test_agentcore.scope_support import only_scope, resolved_graph
 from threatcode.agentcore.normalize import TC_KEY
 from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
+from threatcode.formatters import DEPRECATED_FORMATS
 from threatcode.iam.policy import OpaquePolicy
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.resolved import Gap, GapReason, NotCollected
@@ -47,6 +47,7 @@ from threatcode.models.threat import ReachCertainty
 from threatcode.parsers.base import ParsedOutput
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 from threatcode.pipeline import EXIT_USAGE as EXIT_INCOMPLETE_SCAN
+from threatcode.values import is_unknown
 
 FIXTURE = "deployed_stack"
 PLAN = "plan.json"
@@ -169,13 +170,13 @@ class TestTheGap:
 
 class TestTheRoles:
     def reasons(self, found: InfraGraph, address: str) -> tuple[NotEvaluableReason, ...]:
-        role = found.roles.get(address)
+        role = only_scope(found).roles.get(address)
         assert role is not None
         return role.reasons()
 
     def test_a_role_whose_policies_were_not_collected_may_hold_anything(self) -> None:
         found = graph(role_gap())
-        role = found.roles.get(OPS_ROLE)
+        role = only_scope(found).roles.get(OPS_ROLE)
         assert role is not None
 
         assert NotEvaluableReason.NOT_COLLECTED in role.reasons()
@@ -190,8 +191,8 @@ class TestTheRoles:
         assert len(opaque) == 1 and DENIED in opaque[0].document.reason
 
     def test_a_role_the_gap_does_not_name_is_left_as_it_was(self) -> None:
-        before = graph().roles.get(LEDGER_ROLE)
-        after = graph(role_gap()).roles.get(LEDGER_ROLE)
+        before = only_scope(graph()).roles.get(LEDGER_ROLE)
+        after = only_scope(graph(role_gap())).roles.get(LEDGER_ROLE)
 
         assert before is not None and after == before
         assert NotEvaluableReason.NOT_COLLECTED not in after.reasons()
@@ -206,11 +207,11 @@ class TestTheRoles:
         before, after = graph(), graph(resource_gap(), resource_gap(OPS_ROLE))
 
         for address in (OPS_ROLE, LEDGER_ROLE):
-            assert after.roles.get(address) == before.roles.get(address)
+            assert only_scope(after).roles.get(address) == only_scope(before).roles.get(address)
 
     def test_two_reads_of_one_role_are_both_named(self) -> None:
         other = Gap.role_policies_not_collected(OPS_ROLE, "a managed policy", "GetPolicy failed")
-        role = graph(role_gap(), other, role_gap("")).roles.get(OPS_ROLE)
+        role = only_scope(graph(role_gap(), other, role_gap(""))).roles.get(OPS_ROLE)
         assert role is not None
 
         details = {
@@ -232,7 +233,7 @@ class TestTheRoles:
         # The fact grants_all_actions is gone with the branch's iam.yml (port step 7):
         # 1.0.0's IAM rules read its enrichment's derived.allows_all_actions instead
         assert before.get("attaches_full_access_policy") is False
-        assert after["attaches_full_access_policy"] == UNKNOWN
+        assert is_unknown(after["attaches_full_access_policy"])
 
 
 # -- The report ------------------------------------------------------------------------------
@@ -344,9 +345,11 @@ def plan_with_gaps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     """The fixture's plan, read by a parser that adds the gaps a collected input has."""
     original = TerraformPlanParser.parse
 
-    def parse(self: TerraformPlanParser, data: Any, source_path: str = "") -> ParsedOutput:
-        found = original(self, data, source_path)
-        found.gaps.extend([role_gap(SUBJECT), resource_gap()])
+    def parse(self: TerraformPlanParser, *args: Any, **kwargs: Any) -> ParsedOutput:
+        found = original(self, *args, **kwargs)
+        # On 1.0.0 the gaps of an input are its resolution's
+        assert found.resolution is not None
+        found.resolution.gaps.extend([role_gap(SUBJECT), resource_gap()])
         return found
 
     monkeypatch.setattr(TerraformPlanParser, "parse", parse)
@@ -358,7 +361,9 @@ def plan_with_gaps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
 def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
     code = 0
     try:
-        cli.main(args=list(args), prog_name="threatcode", standalone_mode=False)
+        # Without standalone mode click returns the code ctx.exit was given
+        returned = cli.main(args=list(args), prog_name="threatcode", standalone_mode=False)
+        code = returned if isinstance(returned, int) else 0
     except SystemExit as exit_:
         code = exit_.code if isinstance(exit_.code, int) else 1
     captured = capsys.readouterr()
@@ -367,7 +372,8 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
 
 class TestTheCommand:
     def test_every_format_that_lists_gaps_is_covered(self) -> None:
-        assert LISTING <= set(SCAN_FORMATS)
+        # matrix is 1.0.0's deprecated name of navigator, which scan still takes
+        assert {DEPRECATED_FORMATS.get(name, name) for name in LISTING} <= set(SCAN_FORMATS)
 
     @pytest.mark.parametrize("output_format", sorted(LISTING))
     def test_scan_is_incomplete_and_names_each_gap(
@@ -399,27 +405,32 @@ class TestTheCommand:
         assert set(entries) == {(SUBJECT, "role"), (LEDGER, "resource")}
         assert {entry["reason_class"] for entry in entries.values()} == {"input_not_analyzed"}
 
-    def test_allow_unanalyzed_turns_the_exit_code_off(
+    def test_no_filter_turns_the_exit_code_off(
         self, capsys: pytest.CaptureFixture[str], plan_with_gaps: Path
     ) -> None:
-        code, _, _ = run(capsys, "scan", str(plan_with_gaps), "--no-llm", "--allow-unanalyzed")
+        # The branch's --allow-unanalyzed never shipped, and 1.0.0 has no waiver for an
+        # input error (step 10): the filters that hide every finding leave the scan incomplete
+        options = ("--fail-on", "critical", "--min-severity", "critical")
+        code, _, _ = run(capsys, "scan", str(plan_with_gaps), "--no-llm", *options)
 
-        assert code in (0, 1)
+        assert code == EXIT_INCOMPLETE_SCAN
 
-    def test_fs_counts_the_gaps_as_leaving_the_scan_incomplete(
+    def test_a_scan_of_the_directory_counts_the_gaps_as_leaving_the_scan_incomplete(
         self, capsys: pytest.CaptureFixture[str], plan_with_gaps: Path
     ) -> None:
+        # The branch's fs command is 1.0.0's scan of a directory
         code, stdout, _ = run(
-            capsys, "fs", str(plan_with_gaps.parent), "--format", "json", "--scanners", "misconfig"
+            capsys, "scan", str(plan_with_gaps.parent), "--no-llm", "--format", "json"
         )
-        result = json.loads(stdout)
-        section = result["misconfig"] if "misconfig" in result else result["results"]["misconfig"]
+        report = json.loads(stdout)
 
         assert code == EXIT_INCOMPLETE_SCAN
         named = {
             entry["address"]
-            for entry in section["not_evaluable"]
-            if entry["reason"] == "not_collected" and entry["scan_incomplete"]
+            for entry in report["not_evaluable"]
+            if entry["reason"] == "not_collected"
+            and entry["reason_class"] == NotEvaluableClass.INPUT_NOT_ANALYZED.value
         }
         assert named == {SUBJECT, LEDGER}
-        assert section["resources_not_evaluable"] >= 2
+        errors = [e for e in report["coverage"]["errors"] if e["code"] == "agentcore.not_collected"]
+        assert len(errors) >= 2

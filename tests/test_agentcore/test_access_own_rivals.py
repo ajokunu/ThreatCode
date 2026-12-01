@@ -86,7 +86,8 @@ def scan(tmp_path: Path, data: Json) -> tuple[int, Json]:
     path = tmp_path / f"snapshot-{len(list(tmp_path.iterdir()))}.json"
     path.write_text(json.dumps(data))
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
-    assert result.exit_code in (0, 1, 3), result.output
+    # 2 is 1.0.0's code of an incomplete scan (the branch's 3)
+    assert result.exit_code in (0, 1, 2), result.output
     report: Json = json.loads(result.stdout)
     return result.exit_code, report
 
@@ -160,7 +161,7 @@ def test_a_memory_whose_name_is_not_known_changes_no_finding(tmp_path: Path, var
     assert own_memory(report, BILLING, BILLING_MEMORY) is True
     assert own_memory(report, SUPPORT, BILLING_MEMORY) is False
     if variant is denied:
-        assert code == 3
+        assert code == 2
         gaps = [gap for gap in report["not_evaluable"] if gap["reason"] == "not_collected"]
         assert [gap["address"] for gap in gaps] == [BILLING_MEMORY]
 

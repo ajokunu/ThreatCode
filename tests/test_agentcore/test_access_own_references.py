@@ -31,7 +31,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from tests.test_agentcore.scope_support import only_scope
+from tests.test_agentcore.scope_support import only_scope, scope_of
 from tests.test_agentcore.test_access_findings import (
     PULL,
     STACK,
@@ -338,7 +338,7 @@ def test_a_plan_whose_values_read_the_same_attribute_proves_nothing() -> None:
 
 def test_values_not_collected_never_have_a_form() -> None:
     """Two values a snapshot does not hold are never the same text, however they read."""
-    graph = InfraGraph()
+    graph = scope_of([])
     withheld = ir.Scalar(
         (ir.Unknown(ir.UnknownReason.NOT_COLLECTED, "withheld", (), ir.Occurrence("a", 0)),)
     )
@@ -474,7 +474,8 @@ def _snapshot_scan(tmp_path: Path, data: Json) -> Json:
     path = tmp_path / f"snapshot-{len(list(tmp_path.iterdir()))}.json"
     path.write_text(json.dumps(data))
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
-    assert result.exit_code in (1, 3), result.output
+    # 1 on its findings, or 2 (1.0.0's, the branch's 3) for a scan left incomplete
+    assert result.exit_code in (1, 2), result.output
     report: Json = json.loads(result.stdout)
     return report
 

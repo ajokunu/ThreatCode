@@ -74,6 +74,7 @@ from threatcode.ir.resolved import (
     Certainty,
     Gap,
     ListValue,
+    Literal,
     MapValue,
     PathPart,
     Read,
@@ -83,6 +84,7 @@ from threatcode.ir.resolved import (
     Value,
     ValueState,
 )
+from threatcode.models.report import NotEvaluable
 from threatcode.models.threat import PathClass, path_rule_id, path_threat_id
 from threatcode.parsers._cfn_properties import RAW_KEY
 from threatcode.parsers.base import ParsedOutput
@@ -295,6 +297,11 @@ class AccessScope:
     ``label`` is the input's label in the graph (``InfraGraph.node_units``). ``nodes`` are
     its resources by their address inside it, in input order, then its stand-ins and
     the blocks left out, each in their order. ``roles`` is set by the role pass.
+    ``not_evaluable`` is what the access phase listed as not evaluated in this input,
+    merged within it and in the graph's ids (``access_phase.run`` sets it): the report
+    merges the lists of every input into one, and the coverage files an entry that names
+    no node of the graph (every role of the input, a kind of resource) under each input
+    whose list holds it.
     """
 
     def __init__(
@@ -314,6 +321,7 @@ class AccessScope:
         self.nodes = nodes
         self.supplied_policies = supplied_policies
         self.roles = RoleAssembly()
+        self.not_evaluable: tuple[NotEvaluable, ...] = ()
         # The address of each node whose graph id is another, by that address
         self.renamed: Mapping[str, str] = MappingProxyType(
             {
@@ -476,22 +484,45 @@ class _Linked:
 
 
 def _left_out_nodes(
-    records: Iterable[StandIn], held: Mapping[str, ScopeNode], dialect: Dialect
+    records: Iterable[StandIn], held: Mapping[str, ScopeNode], format_type: str
 ) -> list[ScopeNode]:
     """The blocks left out, each with the facts its own resolution gives.
 
     The facts of a resource alone come from ``normalize``; those that need other
     resources of the input come from ``link_facts``, run on copies of every node of the
     input and of the records, so that the facts the rules already read on the graph's
-    nodes are not changed.
+    nodes are not changed. In an input read as a plan (a snapshot holds the documents
+    whose existence it does not know among them, ``parsers.agentcore_snapshot``)
+    ``normalize`` is also given what each attribute reads and the text the input
+    states, as the plan parser gives it for its resources (``normalize_unit``), so that
+    a block left out has the facts it would have as a resource.
     """
     records = [record for record in records if record.address not in held]
     if not records:
         return []
+    dialect = _dialect(format_type)
+    planned = format_type not in (_CLOUDFORMATION, _TERRAFORM_HCL)
+    known = (
+        _stated_text(
+            {
+                **{address: node.resolution for address, node in held.items()},
+                **{record.address: record.resolution for record in records},
+            }
+        )
+        if planned
+        else None
+    )
     linked = [_Linked(address, dict(node.properties)) for address, node in held.items()]
     own: list[_Linked] = []
     for record in records:
-        normalized = normalize(dialect, record.input_type, {}, record.resolution.resolved)
+        normalized = normalize(
+            dialect,
+            record.input_type,
+            {},
+            record.resolution.resolved,
+            references=record.resolution.reads if planned else None,
+            known_text=known,
+        )
         own.append(_Linked(record.address, normalized.properties))
     link_facts([*linked, *own])
     return [
@@ -500,6 +531,24 @@ def _left_out_nodes(
         )
         for record, found in zip(records, own, strict=True)
     ]
+
+
+def _stated_text(resolutions: Mapping[str, Resolution]) -> Callable[[str, str], str | None]:
+    """The text an input states for a top-level attribute of a resource, by address.
+
+    What the plan parser reads from ``planned_values`` (``terraform_plan._planned_text``):
+    the value is text the input holds in full, and nothing that is unknown.
+    """
+
+    def known_text(address: str, attribute: str) -> str | None:
+        resolution = resolutions.get(address)
+        value = resolution.attribute((attribute,)) if resolution is not None else None
+        if not isinstance(value, Scalar) or not value.segments:
+            return None
+        texts = [segment.text for segment in value.segments if isinstance(segment, Literal)]
+        return "".join(texts) if len(texts) == len(value.segments) else None
+
+    return known_text
 
 
 def _scope(
@@ -527,7 +576,7 @@ def _scope(
         if record.address not in nodes:
             typed = analysis_type(record.resource_type, record.input_type)
             nodes[record.address] = ScopeNode(record.address, typed, record.resolution)
-    for added in _left_out_nodes(resolution.left_out, nodes, _dialect(format_type)):
+    for added in _left_out_nodes(resolution.left_out, nodes, format_type):
         nodes[added.id] = added
     return AccessScope(label, format_type, resolution, nodes, supplied)
 

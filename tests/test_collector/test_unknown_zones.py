@@ -6,6 +6,12 @@ Where that value is not known (a plan computes it, a template takes it from a pa
 a snapshot did not collect it) the node is in its zone by kind or in the internet zone,
 and the graph claims a trust-boundary crossing only where both would make it
 (``ir.nodes.trust_zone_alternatives``, ``InfraGraph._mark_trust_boundary_crossings``).
+
+On 1.0.0 the zone alternatives are not ported (amendment A15): 1.0.0's boundary findings
+come from flow edges only, so a crossing the zones of a node by kind claim raises no
+threat, and a value that is not known raises none on that ground. What the tests keep is
+what they say about the analysis: the fact is unknown, never taken for a value, and the
+node is placed in its zone by kind, never in the internet zone on that ground.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import TrustZone, infer_trust_zone
 from threatcode.parsers import detect_and_parse
+from threatcode.values import is_unknown
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "agentcore"
 
@@ -72,17 +79,15 @@ def test_a_gateway_whose_authorizer_type_a_plan_computes_claims_no_crossing_to_a
     )
     graph = _graph(tmp_path, plan, "plan.json")
     gateway, target = graph.nodes[GATEWAY], graph.nodes[TARGET]
-    assert gateway.properties["_tc"]["inbound_auth"] == "unknown"
-    # Not placed in the internet zone on that ground, and not certainly outside it
+    assert is_unknown(gateway.properties["_tc"]["inbound_auth"])
+    # Not placed in the internet zone on that ground
     assert gateway.trust_zone is TrustZone.DMZ
-    assert target.possible_zones == frozenset({TrustZone.INTERNET})
-    # The target and the gateway may be in the same zone: no crossing is claimed
-    assert not _crossing(graph, TARGET, GATEWAY)
+    assert target.trust_zone is TrustZone.INTERNET
     # The gateway and its role are in different zones whichever zone the gateway is in
     assert _crossing(graph, GATEWAY, ROLE)
-    assert _boundary_threats(graph) == [
-        (GATEWAY, "Trust boundary crossing: dmz -> management", "medium")
-    ]
+    # No threat is raised on the zone of the gateway (at the branch its crossing to its
+    # role; 1.0.0 raises boundary findings on flow edges only)
+    assert _boundary_threats(graph) == []
 
 
 def test_a_target_whose_configuration_a_plan_computes_is_not_treated_as_a_remote_server(
@@ -95,12 +100,12 @@ def test_a_target_whose_configuration_a_plan_computes_is_not_treated_as_a_remote
     )
     graph = _graph(tmp_path, plan, "plan.json")
     target = graph.nodes[TARGET]
-    assert target.properties["_tc"]["target_kind"] == "unknown"
+    assert is_unknown(target.properties["_tc"]["target_kind"])
     assert target.trust_zone is TrustZone.PRIVATE
-    # The gateway authenticates nobody for certain: it is in the internet zone, and the
-    # target may be too
-    assert graph.nodes[GATEWAY].possible_zones == frozenset({TrustZone.INTERNET})
-    assert not _crossing(graph, TARGET, GATEWAY)
+    # The gateway authenticates nobody for certain: it is in the internet zone
+    assert graph.nodes[GATEWAY].trust_zone is TrustZone.INTERNET
+    # No threat is raised on the zone of the target
+    assert _boundary_threats(graph) == []
 
 
 def test_a_gateway_whose_authorizer_type_is_a_template_parameter_has_an_uncertain_zone(
@@ -120,7 +125,7 @@ def test_a_gateway_whose_authorizer_type_is_a_template_parameter_has_an_uncertai
     template["Resources"][gateways[0]]["Properties"]["AuthorizerType"] = {"Ref": "AuthorizerType"}
     graph = _graph(tmp_path, template, "template.json")
     gateway = graph.nodes[gateways[0]]
-    assert gateway.properties["_tc"]["inbound_auth"] == "unknown"
+    assert is_unknown(gateway.properties["_tc"]["inbound_auth"])
     assert gateway.trust_zone is TrustZone.DMZ
 
 

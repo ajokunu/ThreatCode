@@ -71,6 +71,8 @@ _CODES: dict[str, str] = {
     "agentcore.analysis_error": "The access analysis failed on an agent or a role",
     "agentcore.not_collected": "A read of the deployed account did not return its answer",
     "agentcore.settings_not_collected": "A snapshot does not hold settings that rules read",
+    # Not a NotEvaluableReason: a --managed-policy key the inputs leave unused (pipeline)
+    "agentcore.managed_policy_unmatched": "A --managed-policy key matches no policy of the input",
 }
 
 # A read-only view: codes are added only through register_code

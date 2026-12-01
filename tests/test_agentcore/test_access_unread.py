@@ -441,7 +441,9 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
     """Run ``threatcode`` in-process and return (exit code, stdout, stderr)."""
     code = 0
     try:
-        cli.main(args=list(args), prog_name="threatcode", standalone_mode=False)
+        # Without standalone mode click returns the code ctx.exit was given
+        returned = cli.main(args=list(args), prog_name="threatcode", standalone_mode=False)
+        code = returned if isinstance(returned, int) else 0
     except SystemExit as exit_:
         code = exit_.code if isinstance(exit_.code, int) else 1
     captured = capsys.readouterr()
@@ -576,17 +578,24 @@ class TestTheExitCode:
         self, case: Case, capsys: pytest.CaptureFixture[str]
     ) -> None:
         path = FIXTURES / case.fixture / case.file
-        code, out, _ = run(capsys, "scan", str(path), "--no-llm", "-f", "json")
+        # Every finding fails the gate, as every threat made the branch exit 1 (1.0.0's
+        # default, --fail-on high, passes the conditional paths of a plan)
+        options = ("--no-llm", "-f", "json", "--fail-on", "info")
+        code, out, _ = run(capsys, "scan", str(path), *options)
 
         assert code == 1
         assert "not_evaluable" not in json.loads(out)
 
-    def test_the_opt_out_leaves_the_entry_and_exits_on_findings(
+    def test_no_filter_turns_the_exit_code_off_and_the_entry_stays(
         self, case: Case, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        code, report, _ = self.scanned(case, tmp_path, capsys, "--allow-unanalyzed")
+        # The branch's --allow-unanalyzed never shipped and 1.0.0 has no waiver for an
+        # input error (step 10): under the filters that would hide every finding, the scan
+        # still exits as incomplete, and the entry is still listed
+        options = ("--fail-on", "critical", "--min-severity", "critical")
+        code, report, _ = self.scanned(case, tmp_path, capsys, *options)
 
-        assert code == 1
+        assert code == EXIT_INCOMPLETE_SCAN
         assert [entry["address"] for entry in report["not_evaluable"]] == [case.role]
 
 
@@ -1229,8 +1238,11 @@ class TestAReferenceOfTheWrongType:
         ]
         assert [entry["reason_class"] for entry in entries] == ["input_not_analyzed"]
 
-        code, _, _ = run(capsys, "scan", str(path), "--no-llm", "-f", "json", "--allow-unanalyzed")
-        assert code == 1
+        # No filter turns it off (the branch's --allow-unanalyzed is gone, step 10)
+        code, _, _ = run(
+            capsys, "scan", str(path), "--no-llm", "-f", "json", "--fail-on", "critical"
+        )
+        assert code == EXIT_INCOMPLETE_SCAN
 
 
 def test_no_fixture_holds_a_reference_of_the_wrong_type() -> None:

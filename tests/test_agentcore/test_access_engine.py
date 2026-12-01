@@ -494,18 +494,21 @@ class TestAFailureInThePhase:
         monkeypatch.setattr(access_paths, "analysis_premises", failing)
         code = 0
         try:
-            cli.main(
+            # Without standalone mode click returns the code ctx.exit was given
+            returned = cli.main(
                 args=["scan", str(SHARED), "--no-llm"],
                 prog_name="threatcode",
                 standalone_mode=False,
             )
+            code = returned if isinstance(returned, int) else 0
         except SystemExit as exit_:
             code = exit_.code if isinstance(exit_.code, int) else 1
         captured = capsys.readouterr()
 
-        assert code == 3
+        # 1.0.0's exit code of an input error (step 10; the branch's 3)
+        assert code == 2
         assert BILLING in captured.err and SUPPORT in captured.err
-        assert "2 agents, 0 attack paths, 2 roles not evaluable" in captured.err
+        assert "2 agents, 0 agent paths, 2 roles not evaluable" in captured.err
 
     def test_the_phase_itself_never_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(access_threats, "render_each", failing)

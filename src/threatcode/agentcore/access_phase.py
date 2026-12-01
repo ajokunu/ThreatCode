@@ -8,8 +8,10 @@ its threats, sets the blast radius of every agent, and lists what was not evalua
 roles the analysis could not evaluate in full, every resource whose properties could not
 be read, every resource the normalizer failed on, and in an input collected from a
 deployed account every read that did not return its answer
-(``NotEvaluableReason.NOT_COLLECTED``). Everything it writes names the graph's ids
-(``access_scope.qualify``).
+(``NotEvaluableReason.NOT_COLLECTED``) and each kind of resource whose settings the
+builtin rules read and the snapshot does not hold in full
+(``NotEvaluableReason.SETTINGS_NOT_COLLECTED``, ``unread_settings.settings_gaps``).
+Everything it writes names the graph's ids (``access_scope.qualify``).
 
 For a graph without an AgentCore entry point the analysis finds nothing and asks
 nothing, so the phase changes a report only where a resource was not evaluated; a graph
@@ -42,7 +44,7 @@ from collections.abc import Mapping
 from typing import Final
 
 from threatcode.agentcore import access_adapters as adapters
-from threatcode.agentcore import access_threats
+from threatcode.agentcore import access_threats, unread_settings
 from threatcode.agentcore.access import (
     AccessAnalysis,
     CapabilityCatalog,
@@ -221,7 +223,11 @@ def _scope_result(
     analysis = qualify(analysis, scope, analysis.paths)
     nodes = {scope.graph_id(address): node for address, node in scope.nodes.items()}
     found, listed = access_threats.render_each(analysis, catalog, nodes)
-    gaps = (*listed, *qualify(resource_gaps(scope), scope))
+    # Of an input read from a snapshot, each kind of resource it holds whose settings the
+    # builtin rules read and the snapshot does not hold in full; said of no other input
+    types = (node.resource_type for node in scope.nodes.values())
+    settings = unread_settings.settings_gaps(scope.format_type, types)
+    gaps = (*listed, *qualify(resource_gaps(scope), scope), *settings)
     return found, analysis.blast_radius, gaps
 
 
@@ -249,8 +255,11 @@ def run(graph: InfraGraph, report: ThreatReport) -> list[Threat]:
             threats, agents, listed = _scope_result(scope)
         except Exception as error:  # noqa: BLE001 - nothing above is meant to raise
             # Should it, the scan must still not read as complete
-            gaps.extend(_failed(scope, error))
-            continue
+            listed = _failed(scope, error)
+            threats, agents = [], ()
+        # Kept on the scope, so that an entry that names no node is filed under each
+        # input it holds for (``pipeline._agent_coverage``)
+        scope.not_evaluable = merge_gaps(listed)
         found.extend(threats)
         radius.extend(agents)
         gaps.extend(listed)

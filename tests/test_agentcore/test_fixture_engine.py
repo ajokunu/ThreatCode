@@ -639,7 +639,9 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
     """Run ``threatcode`` in-process and return (exit code, stdout, stderr)."""
     code = 0
     try:
-        cli.main(args=list(args), prog_name="threatcode", standalone_mode=False)
+        # Without standalone mode click returns the code ctx.exit was given
+        returned = cli.main(args=list(args), prog_name="threatcode", standalone_mode=False)
+        code = returned if isinstance(returned, int) else 0
     except SystemExit as exit_:
         code = exit_.code if isinstance(exit_.code, int) else 1
     captured = capsys.readouterr()
@@ -653,11 +655,15 @@ class TestScanInEveryFormat:
         code, stdout, stderr = run(
             capsys, "scan", str(SHARED_TEMPLATE), "--no-llm", "--format", output_format
         )
-        # 1: threats were found. The scan is complete, so it is not 3.
+        # 1: threats were found. The scan is complete, so it is not 2. 1.0.0 counts its
+        # findings in a line of its own words, writes the agents' line after it, and ends
+        # with the line that explains the exit code
         assert code == 1
-        assert stderr.splitlines()[-2:] == [
-            "Scanned 11 resources, found 26 threats.",
-            "2 agents, 10 attack paths (10 definite), 0 roles not evaluable",
+        lines = stderr.splitlines()
+        assert lines[-3].startswith("Scanned 11 resources in 1 unit, found ")
+        assert lines[-2:] == [
+            "2 agents, 10 agent paths (10 definite), 0 roles not evaluable",
+            "Gate failed: 9 findings at or above high (--fail-on high), exiting 1",
         ]
         return stdout
 
@@ -769,18 +775,24 @@ class TestScanInEveryFormat:
     @pytest.mark.parametrize(
         ("file", "summary"),
         [
-            ("template.json", "2 agents, 10 attack paths (10 definite), 0 roles not evaluable"),
-            ("template.yml", "2 agents, 10 attack paths (10 definite), 0 roles not evaluable"),
-            ("plan.json", "2 agents, 10 attack paths (0 definite), 0 roles not evaluable"),
+            ("template.json", "2 agents, 10 agent paths (10 definite), 0 roles not evaluable"),
+            ("template.yml", "2 agents, 10 agent paths (10 definite), 0 roles not evaluable"),
+            ("plan.json", "2 agents, 10 agent paths (0 definite), 0 roles not evaluable"),
         ],
     )
     def test_the_summary_line_of_each_form(
         self, capsys: pytest.CaptureFixture[str], file: str, summary: str
     ) -> None:
-        code, stdout, stderr = run(capsys, "scan", str(FIXTURES / SHARED / file), "--no-llm")
+        # Every finding fails the gate, as every threat made the branch exit 1: under
+        # 1.0.0's default (--fail-on high) the conditional paths of the plan, of severity
+        # medium at most, would pass it
+        code, stdout, stderr = run(
+            capsys, "scan", str(FIXTURES / SHARED / file), "--no-llm", "--fail-on", "info"
+        )
 
         assert code == 1
-        assert stderr.splitlines()[-1] == summary
+        # The agents' line comes before the line that explains the exit code
+        assert stderr.splitlines()[-2] == summary
         paths = [threat for threat in json.loads(stdout)["threats"] if threat.get("agent_path")]
         assert len(paths) == 10
         certain = "conditional" if file == PLAN else "definite"

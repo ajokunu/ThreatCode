@@ -46,6 +46,7 @@ from threatcode.parsers.agentcore_snapshot import (
     NOT_COUNTED,
     NOT_WRITTEN,
     AgentCoreSnapshotParser,
+    not_collected_in,
 )
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.terraform_plan import TerraformPlanParser
@@ -483,7 +484,10 @@ def test_an_attribute_written_as_null_is_known_not_set(attribute: str) -> None:
     graph = InfraGraph.from_parsed(snapshot)
     (address,) = _addresses(snapshot, SECRET)
     node = graph.nodes[address]
-    assert node.resolution.attribute(attribute) is None and node.holds_not_collected
+    # Known not set, in a resource that holds values not collected elsewhere (the
+    # branch's ``InfraNode.holds_not_collected``, which 1.0.0's matcher replaces)
+    assert node.resolution.attribute(attribute) is None
+    assert not_collected_in(node.resolution.resolved)
     fires = Rule(
         "CUSTOM", "t", "d", "repudiation", "low", SECRET, {attribute: {"not_exists": True}}
     )

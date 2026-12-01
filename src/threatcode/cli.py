@@ -1142,10 +1142,18 @@ Exit codes:
   0  the snapshot was written, and every call was answered;
      its path is on standard output
   2  the snapshot was written and is incomplete, exactly when a
-     scan of it is incomplete (a call was denied, throttled, failed,
-     cut short at a cap or not made, or AWS answered a value the
-     analysis needs in a form the collector withholds): its path is
-     on standard output and every gap on standard error
+     scan of it lists something as not collected: a call was denied,
+     throttled, failed or cut short at a cap; a call was not made
+     because what it would carry could not be sent safely (a bucket
+     of an unknown Region or of another partition, a value the call
+     may not carry, an ARN of another account, Region or partition,
+     a redirect or a request botocore would send after it), or not
+     known (no endpoint names the runtime's version, a value of an
+     earlier answer was withheld or missing); AWS answered a value
+     the analysis needs in a form the collector withholds; or the
+     account holds more resources than one scan takes. Its path is
+     on standard output and every gap on standard error, and a scan
+     of the file reports each as not evaluated
   2  nothing was written and nothing is on standard output: the run
      was refused before any AWS call (a missing or default profile,
      credentials from the environment, a container or the instance,

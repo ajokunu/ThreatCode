@@ -23,6 +23,7 @@ import pytest
 import threatcode
 from tests.test_agentcore.scope_support import only_scope
 from tests.values_support import parse_resolved
+from threatcode.exceptions import ThreatCodeError
 from threatcode.iam.policy import Policy
 from threatcode.iam.supplied import (
     MAX_FILE_BYTES,
@@ -532,7 +533,9 @@ class TestInATemplate:
 
     def test_a_key_that_matches_nothing_is_an_error(self, tmp_path: Path) -> None:
         document = written(tmp_path / "boundary.json", _boundary_document())
-        with pytest.raises(SuppliedPolicyError, match="no role of the input names"):
+        # Known only once every input was read: an input error of the scan (step 10 of the
+        # port), which scan() raises as it raises every input error
+        with pytest.raises(ThreatCodeError, match="no role of the input names"):
             threatcode.scan(FIXTURE / "template.json", managed_policies={"other": document})
 
     def test_a_key_for_a_policy_the_input_defines_is_an_error(self, tmp_path: Path) -> None:
@@ -585,7 +588,7 @@ class TestInAPlan:
                 if entry["role"] == "aws_iam_role.agent" and entry.get("boundary"):
                     assert entry["boundary"]["supplied_from"] == str(document)
         # A full ARN of another account matches nothing
-        with pytest.raises(SuppliedPolicyError, match="no role of the input names"):
+        with pytest.raises(ThreatCodeError, match="no role of the input names"):
             threatcode.scan(
                 source, managed_policies={f"arn:aws:iam::111122223333:policy/{NAME}": document}
             )

@@ -228,7 +228,11 @@ def test_a_needed_value_withheld_is_a_first_class_gap_and_never_plan_wording(
     converted = convert(loaded)
     assert [gap for gap in converted.gaps if WITHHELD in gap.sentence], concrete
     assert (
-        mark_not_collected(TerraformPlanParser().parse(converted.plan), converted.not_collected)
+        # Read as the snapshot parser reads it, with the resolution on (1.0.0 resolves a plan
+        # only when it holds an AgentCore resource)
+        mark_not_collected(
+            TerraformPlanParser(resolve=True).parse(converted.plan), converted.not_collected
+        )
         == ()
     )
     parsed = AgentCoreSnapshotParser().parse(raw)

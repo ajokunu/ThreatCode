@@ -15,37 +15,12 @@
 # Step 9: none left
 
 # Step 10
-# Left by step 10, in files of stream PORT-FIX-9, which step 10 may not edit: their run
-# helpers read the exit code of cli.main(standalone_mode=False) from SystemExit (click returns
-# it), they expect exit 3, --allow-unanalyzed or "attack paths" in the summary line; the exact
-# changes are in step 10's report
-tests/test_agentcore/test_access_engine.py::TestAFailureInThePhase::test_the_scan_ends_with_the_exit_code_of_an_incomplete_scan
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_scan_is_incomplete[the trust policy of a role that is passed, as text that is no JSON]
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_scan_is_incomplete[the trust policy of a role that is passed, in a plan]
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_scan_is_incomplete[the resource policy of a runtime another agent runs commands in]
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_fixture_as_it_stands_is_complete[the trust policy of a role that is passed, as text that is no JSON]
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_fixture_as_it_stands_is_complete[the trust policy of a role that is passed, in a plan]
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_fixture_as_it_stands_is_complete[the resource policy of a runtime another agent runs commands in]
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_opt_out_leaves_the_entry_and_exits_on_findings[the trust policy of a role that is passed, as text that is no JSON]
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_opt_out_leaves_the_entry_and_exits_on_findings[the trust policy of a role that is passed, in a plan]
-tests/test_agentcore/test_access_unread.py::TestTheExitCode::test_the_opt_out_leaves_the_entry_and_exits_on_findings[the resource policy of a runtime another agent runs commands in]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[role-list-of-one]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[role-list-of-two]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[role-mapping]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[role-number]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[role-boolean]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[role-list-in-one-branch]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[plan-role-list]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[gateway-list]
-tests/test_agentcore/test_access_unread.py::TestAReferenceOfTheWrongType::test_the_exit_code[gateway-number]
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_the_summary_line_of_each_form[template.json-2 agents, 10 attack paths (10 definite), 0 roles not evaluable]
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_the_summary_line_of_each_form[template.yml-2 agents, 10 attack paths (10 definite), 0 roles not evaluable]
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_the_summary_line_of_each_form[plan.json-2 agents, 10 attack paths (0 definite), 0 roles not evaluable]
-# Left by step 10: they need the settings entries of a snapshot on the report, which waits
-# for the hook in agentcore/access_phase.py (a PORT-FIX-9 file) that step 10's report gives
-tests/test_agentcore/test_unread_settings.py::test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires
+# Left by stream 10C: since 1.0.0's enrichment runs on a snapshot (amendment A15), no IAM fact
+# is left undecided there, so convert.SETTINGS_WORDS (a stream 10B file) must drop
+# aws_iam_policy and aws_iam_role; each of these passes once it does
+tests/test_collector/test_rule_attributes.py::test_the_kinds_are_derived_and_each_has_words
+tests/test_collector/test_rule_attributes.py::test_the_kinds_of_today
 tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[anonymous_gateway]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[buckets_not_read]
 tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[customer_managed_policy]
 tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[deployed_stack]
 tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[harness_engine_browser]
@@ -57,113 +32,41 @@ tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_ki
 tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[runtimes_truncated]
 tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[shared_wildcard_role]
 tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[targets_throttled]
-tests/test_collector/test_rule_attributes.py::test_a_withheld_value_leaves_the_rule_silent_and_names_it[deployed_stack]
-tests/test_collector/test_rule_attributes.py::test_a_withheld_value_leaves_the_rule_silent_and_names_it[harness_engine_browser]
-tests/test_collector/test_rule_attributes.py::test_no_format_calls_a_kind_a_resource[buckets_not_read]
-tests/test_collector/test_rule_attributes.py::test_no_format_calls_a_kind_a_resource[lambda_target_modify]
-tests/test_collector/test_rule_attributes.py::test_the_entry_in_json_and_in_markdown
-# Left by step 10: branch tests whose port to step 9's scope API (InfraGraph.access_scopes,
-# ScopeNode.resolution) and to 1.0.0 (its rules, no fs, no --allow-unanalyzed, no existence or
-# zone alternatives on a node) is not finished; each runs and fails on that, not on step 10's code
-tests/test_agentcore/test_access_deployed.py::TestTheDeployedGateway::test_the_command_line_counts_one_definite_path
-tests/test_agentcore/test_access_own_references.py::test_values_not_collected_never_have_a_form
-tests/test_agentcore/test_access_own_references.py::test_a_rival_in_a_snapshot_is_conditional
-tests/test_agentcore/test_access_own_rivals.py::test_a_memory_whose_name_is_not_known_changes_no_finding[denied]
-tests/test_agentcore/test_access_own_rivals.py::test_a_memory_whose_name_is_not_known_changes_no_finding[name-withheld]
-tests/test_agentcore/test_access_own_unmatched.py::test_what_was_not_collected_is_said_first
-tests/test_agentcore/test_access_role_not_collected.py::test_a_role_arn_withheld_alone_ends_the_scan_as_incomplete
-tests/test_agentcore/test_access_role_not_collected.py::test_the_merged_gap_of_a_role_not_collected_says_each_sentence_once[role-withheld]
-tests/test_agentcore/test_access_role_not_collected.py::test_the_merged_gap_of_a_role_not_collected_says_each_sentence_once[runtime-denied]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_allow_unanalyzed_turns_the_exit_code_off
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_every_format_that_lists_gaps_is_covered
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_fs_counts_the_gaps_as_leaving_the_scan_incomplete
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[bitbucket]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[diagram]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[json]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[markdown]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[matrix]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[sarif]
-tests/test_agentcore/test_not_collected.py::TestTheCommand::test_the_json_report_lists_each_gap_with_its_class
-tests/test_agentcore/test_not_collected.py::TestTheRoles::test_a_gap_about_every_role_reaches_each_of_them
-tests/test_agentcore/test_not_collected.py::TestTheRoles::test_a_resource_gap_reaches_no_role
-tests/test_agentcore/test_not_collected.py::TestTheRoles::test_a_role_the_gap_does_not_name_is_left_as_it_was
-tests/test_agentcore/test_not_collected.py::TestTheRoles::test_a_role_whose_policies_were_not_collected_may_hold_anything
-tests/test_agentcore/test_not_collected.py::TestTheRoles::test_the_facts_on_the_role_s_own_documents_are_unknown
-tests/test_agentcore/test_not_collected.py::TestTheRoles::test_two_reads_of_one_role_are_both_named
-tests/test_collector/test_absence_rules.py::test_the_rule_fires_on_the_complete_snapshot[SM_NO_KMS_KEY:ListSecrets:SecretList[0].KmsKeyId]
-tests/test_collector/test_absence_rules.py::test_the_rule_fires_on_the_complete_snapshot[SM_NO_RESOURCE_POLICY:GetResourcePolicy:ResourcePolicy]
-tests/test_collector/test_aws.py::TestCommandLine::test_a_snapshot_scans_alike_without_the_extra[runtime_denied-3]
-tests/test_collector/test_convert.py::test_a_complete_snapshot_of_an_empty_account_is_refused
-tests/test_collector/test_convert.py::test_a_snapshot_file_is_detected_and_says_what_was_collected
-tests/test_collector/test_convert.py::test_every_attribute_the_converter_writes_is_one_terraform_prints
-tests/test_collector/test_existence_unknown.py::test_a_document_aws_answered_and_the_collector_withheld_is_there
-tests/test_collector/test_existence_unknown.py::test_a_gateway_policy_whose_read_was_denied_raises_no_threat_of_its_own
-tests/test_collector/test_existence_unknown.py::test_a_rule_that_would_match_the_node_does_not
-tests/test_collector/test_existence_unknown.py::test_every_node_a_denied_read_alone_writes_is_of_unknown_existence
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[anonymous_gateway]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[buckets_not_read]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[customer_managed_policy]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[deployed_stack]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[harness_engine_browser]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[iam_denied]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[lambda_target_modify]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[resource_policy_deny]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[runtime_denied]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[runtime_without_endpoint]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[runtimes_truncated]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[shared_wildcard_role]
-tests/test_collector/test_existence_unknown.py::test_every_node_of_a_case_as_collected_has_a_known_existence[targets_throttled]
-tests/test_collector/test_existence_unknown.py::test_the_document_s_node_exists_when_it_was_answered
-tests/test_collector/test_follow_ups.py::test_the_help_of_the_snapshot_command_names_every_way_a_collection_is_incomplete
-tests/test_collector/test_not_collected.py::test_every_unknown_a_failed_read_adds_says_it_was_not_collected[buckets_not_read]
-tests/test_collector/test_not_collected.py::test_the_record_of_a_role_s_policy_says_what_was_not_collected
+# Left by stream 10B for stream 10C: 1.0.0's matcher on a snapshot (evidence deployed) reads a
+# key a block the snapshot holds in full does not hold (a list AWS answered none of, a variable
+# no environment names) as unknown, where the plan reading of it is known absent; and the
+# Secrets Manager rules on a snapshot need 1.0.0's enrichment of a collected secret
 tests/test_collector/test_open_snapshot.py::test_a_scan_of_the_snapshot_reports_the_null_keys_and_no_custom_finding
-tests/test_collector/test_open_snapshot.py::test_an_attribute_written_as_null_is_known_not_set[kms_key_id]
-tests/test_collector/test_open_snapshot.py::test_an_attribute_written_as_null_is_known_not_set[policy]
 tests/test_collector/test_open_snapshot.py::test_what_a_block_holds_decides_a_rule_on_a_snapshot_as_on_a_plan[deployed_stack-aws_bedrockagentcore_agent_runtime-condition6]
 tests/test_collector/test_open_snapshot.py::test_what_a_block_holds_decides_a_rule_on_a_snapshot_as_on_a_plan[jwt_gateway-aws_bedrockagentcore_gateway-condition2]
 tests/test_collector/test_open_snapshot.py::test_what_a_block_holds_decides_a_rule_on_a_snapshot_as_on_a_plan[jwt_gateway-aws_bedrockagentcore_gateway_target-condition4]
-tests/test_collector/test_open_snapshot.py::test_what_a_block_holds_decides_a_rule_on_a_snapshot_as_on_a_plan[lambda_target_modify-aws_bedrockagentcore_gateway_target-condition5]
-tests/test_collector/test_open_snapshot.py::test_why_a_withheld_name_is_not_known_is_the_reason_of_that_name
+
+# Step 11
+# Moved here by stream 10C: the entry of a kind of resource whose settings a snapshot does not
+# hold is on the JSON report; 1.0.0's Markdown, SARIF, Bitbucket, ATT&CK and Mermaid formats do
+# not render what was not evaluated yet
+tests/test_agentcore/test_unread_settings.py::test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires
+tests/test_collector/test_rule_attributes.py::test_no_format_calls_a_kind_a_resource[buckets_not_read]
+tests/test_collector/test_rule_attributes.py::test_no_format_calls_a_kind_a_resource[lambda_target_modify]
+tests/test_collector/test_rule_attributes.py::test_the_entry_in_json_and_in_markdown
+# Moved here by step 10: the ATT&CK layer and the Mermaid graph do not list what was not
+# evaluated (1.0.0 renders no coverage error in either); the exit contract part passes
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[navigator]
+tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[mermaid]
+# Moved here by stream 10B: the JSON half of each passes; 1.0.0's Markdown has no reach row of
+# an agent's blast radius, and its Bitbucket, ATT&CK and SVG formats list no not-evaluable entry
+tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[bitbucket]
+tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[diagram]
+tests/test_agentcore/test_not_collected.py::TestTheCommand::test_scan_is_incomplete_and_names_each_gap[matrix]
 tests/test_collector/test_own_by_identifier.py::test_markdown_escapes_the_name_of_a_variable_that_holds_an_id
 tests/test_collector/test_own_by_identifier.py::test_markdown_says_what_each_of_two_variables_holds
 tests/test_collector/test_own_by_identifier.py::test_the_reach_row_of_a_snapshot_says_what_the_value_holds[arn]
 tests/test_collector/test_own_by_identifier.py::test_the_reach_row_of_a_snapshot_says_what_the_value_holds[id]
 tests/test_collector/test_own_by_identifier.py::test_the_reach_row_of_a_snapshot_says_what_the_value_holds[name]
-tests/test_collector/test_plan_binding.py::TestAnonymousGateway::test_the_reference_binds_only_where_the_text_is_the_gateway_s_id
-tests/test_collector/test_plan_binding.py::TestAnonymousGateway::test_without_configuration_the_target_names_no_gateway
-tests/test_collector/test_plan_binding.py::TestDeployedStack::test_an_endpoint_names_its_runtime_by_id_only_with_the_reference
-tests/test_collector/test_plan_binding.py::TestDeployedStack::test_the_reference_binds_only_where_the_text_is_the_attribute_it_reads
-tests/test_collector/test_plan_binding.py::TestDeployedStack::test_without_configuration_the_path_binds_and_the_resource_policy_does_not
-tests/test_collector/test_plan_binding.py::TestLambdaTargetModify::test_without_configuration_the_target_names_neither_its_gateway_nor_its_function
-tests/test_collector/test_plan_binding.py::TestSharedWildcardRole::test_with_the_environment_dropped_an_agent_reaches_its_own_memory
-tests/test_collector/test_rule_attributes.py::test_a_complete_collection_still_scans_as_complete[deployed_stack]
-tests/test_collector/test_rule_attributes.py::test_a_complete_collection_still_scans_as_complete[resource_policy_deny]
-tests/test_collector/test_rule_attributes.py::test_a_complete_collection_still_scans_as_complete[shared_wildcard_role]
-tests/test_collector/test_rule_attributes.py::test_a_kind_added_to_the_converter_without_words_is_refused
-tests/test_collector/test_rule_attributes.py::test_a_rule_on_withheld_values_fires_on_a_value_the_snapshot_holds
-tests/test_collector/test_rule_attributes.py::test_an_attribute_outside_the_schema_is_one_a_rule_reads
-tests/test_collector/test_rule_attributes.py::test_no_plan_or_template_names_a_kind
-tests/test_collector/test_rule_attributes.py::test_the_rotation_of_a_secret_is_marked_though_the_schema_lacks_it
-tests/test_collector/test_unknown_zones.py::test_a_gateway_whose_authorizer_type_a_plan_computes_claims_no_crossing_to_an_internet_target
-tests/test_collector/test_unknown_zones.py::test_a_gateway_whose_authorizer_type_is_a_template_parameter_has_an_uncertain_zone
-tests/test_collector/test_unknown_zones.py::test_a_target_whose_configuration_a_plan_computes_is_not_treated_as_a_remote_server
-tests/test_collector/test_unread_configuration.py::test_a_container_uri_not_collected_leaves_every_repository_s_owner_undetermined
-tests/test_collector/test_unread_configuration.py::test_a_memory_named_by_its_name_whose_read_was_denied_is_not_reported_as_not_own
-tests/test_collector/test_unread_configuration.py::test_an_environment_not_collected_leaves_every_memory_s_owner_undetermined
-tests/test_collector/test_withheld.py::test_a_needed_value_withheld_is_a_first_class_gap_and_never_plan_wording[GetBucketPolicy:Policy]
-tests/test_collector/test_withheld.py::test_a_needed_value_withheld_is_a_first_class_gap_and_never_plan_wording[ListBuckets:Buckets[].Name]
-
-# Step 11
-# Moved here by step 10: the ATT&CK layer and the Mermaid graph do not list what was not
-# evaluated (1.0.0 renders no coverage error in either); the exit contract part passes
-tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[navigator]
-tests/test_parsers/test_nested_json_text.py::test_the_reported_reproduction_writes_a_report_in_every_format[mermaid]
 # Moved here by step 9: the agent paths in the Markdown, SARIF and the other formats
 tests/test_agentcore/test_access_own_literal.py::TestTheReasonIsShown::test_markdown_says_why_where_the_notes_go
 tests/test_agentcore/test_access_own_literal.py::TestTheReasonIsShown::test_markdown_names_the_container_uri
 tests/test_agentcore/test_access_own_undetermined.py::test_the_markdown_and_sarif_state_the_assumption
-tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_json
 tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_sarif
 tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_markdown
 tests/test_agentcore/test_fixture_engine.py::TestScanInEveryFormat::test_bitbucket

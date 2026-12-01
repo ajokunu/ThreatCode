@@ -67,6 +67,7 @@ from threatcode.models.report import ThreatReport
 from threatcode.models.threat import PATH_RULE_PREFIX, UNSCOPED_GRANT_RULE_PREFIX
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser
+from threatcode.values import is_unknown
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
 ACCOUNT = "123456789012"
@@ -772,7 +773,7 @@ class TestSharedWildcardRole:
         assert got.identity()[1:] == expected.identity()[1:]
         # Unknown, never "no secret"
         facts = facts_of(plan, "aws_bedrockagentcore_agent_runtime.billing_agent")
-        assert facts["has_literal_secret_env"] == "unknown"
+        assert is_unknown(facts["has_literal_secret_env"])
 
     def test_with_the_image_and_memory_names_dropped_too_six_own_paths_are_added(
         self, engine: HybridEngine
@@ -939,7 +940,7 @@ class TestDeployedStack:
         assert got.conditions <= expected.conditions
         facts = facts_of(plan, LEDGER_POLICY)
         assert facts["allows_any_principal"] is True
-        assert facts["attached_to"] == "unknown"
+        assert is_unknown(facts["attached_to"])
 
     def test_the_reference_of_resource_arn_alone_binds_it(self, engine: HybridEngine) -> None:
         configuration = references(
@@ -961,7 +962,7 @@ class TestDeployedStack:
             LEDGER_POLICY, {"resource_arn": reads(LEDGER_RUNTIME, "agent_runtime_arn")}
         )
         plan = noop_plan(off, configuration)
-        assert facts_of(plan, LEDGER_POLICY)["attached_to"] == "unknown"
+        assert is_unknown(facts_of(plan, LEDGER_POLICY)["attached_to"])
         assert ANY_PRINCIPAL not in outcome(scan(engine, plan), DEPLOYED_NAMES).conditions
 
     def test_an_endpoint_names_its_runtime_by_id_only_with_the_reference(self) -> None:
@@ -983,7 +984,7 @@ class TestDeployedStack:
                 },
             ),
         ]
-        assert facts_of(noop_plan(stack), endpoint)["runtime"] == "unknown"
+        assert is_unknown(facts_of(noop_plan(stack), endpoint)["runtime"])
         configuration = references(
             endpoint, {"agent_runtime_id": reads(LEDGER_RUNTIME, "agent_runtime_id")}
         )
@@ -1095,7 +1096,7 @@ class TestAnonymousGateway:
         plan = noop_plan(anonymous_stack())
         got = outcome(scan(engine, plan), ANONYMOUS_NAMES)
         expected = terraform_form(engine, ANONYMOUS)
-        assert facts_of(plan, PARTNER_TARGET)["gateway"] == "unknown"
+        assert is_unknown(facts_of(plan, PARTNER_TARGET)["gateway"])
         # Only the path is lost: every condition rests on the resources' own values
         assert not got.paths
         assert len(expected.paths) == 1
@@ -1117,7 +1118,7 @@ class TestAnonymousGateway:
     ) -> None:
         off = with_values(anonymous_stack(), PARTNER_TARGET, gateway_identifier=GATEWAY_ID + "x")
         plan = noop_plan(off, GATEWAY_REFERENCE)
-        assert facts_of(plan, PARTNER_TARGET)["gateway"] == "unknown"
+        assert is_unknown(facts_of(plan, PARTNER_TARGET)["gateway"])
         assert not outcome(scan(engine, plan), ANONYMOUS_NAMES).paths
 
 
@@ -1231,8 +1232,8 @@ class TestLambdaTargetModify:
         self,
     ) -> None:
         facts = facts_of(noop_plan(lambda_stack()), LAMBDA_TARGET)
-        assert facts["gateway"] == "unknown"
-        assert facts["lambda_function"] == "unknown"
+        assert is_unknown(facts["gateway"])
+        assert is_unknown(facts["lambda_function"])
 
     def test_the_references_of_the_two_arguments_alone_bind_them(self) -> None:
         expressions = {

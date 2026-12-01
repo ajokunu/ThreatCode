@@ -33,6 +33,15 @@ from it (``normalize.is_reserved``: no input states a fact), hands that plan to
   of which the snapshot keeps only that it has members is open past them. The derived
   facts under ``_tc`` are no attribute and are decided by their own value
   (``engine.rules.matcher``);
+- takes out of the resources every document attached to another resource
+  (``ATTACHED_DOCUMENTS``) whose read did not return, and records it among the unit's
+  blocks left out (``UnitResolution.left_out``) with a conditional existence
+  (``documents_of_unknown_existence``): whether the resource has the document at all is
+  not known, so the access analysis takes it as one that may be there (a document that
+  may be there may deny a request, and the paths through it are conditional), and no
+  rule and no trust boundary of 1.0.0 sees it, as it sees no other resource that may not
+  exist. A document whose read returned and whose value the collector withheld is there
+  (AWS answered it) and stays a resource;
 - records under ``metadata["agentcore_snapshot"]`` what was collected: the Region, the
   partition, the collection time and whether account ids were replaced.
 
@@ -52,6 +61,7 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from threatcode.agentcore.collector.convert import (
+    WITHHELD,
     ConvertError,
     NotCollectedValue,
     convert,
@@ -61,8 +71,11 @@ from threatcode.agentcore.collector.snapshot import SnapshotError, load_snapshot
 from threatcode.agentcore.normalize import is_reserved
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import Complete, opened_list, opened_map
+from threatcode.ir.attributes import StandIn
 from threatcode.ir.resolved import (
     AttributePath,
+    Certainty,
+    Choice,
     ListValue,
     MapValue,
     Scalar,
@@ -74,6 +87,11 @@ from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 FORMAT_TYPE = "agentcore_snapshot"
+
+_ZERO_RESOURCES: Final = "parse.zero_resources"
+_NO_RESOURCES: Final = (
+    "The AgentCore snapshot holds no resources to model: no read of it named a resource"
+)
 
 # Every property the parser synthesizes, by resource type, for the provenance gate
 # (tests/test_engine/test_rule_property_provenance.py). None: a snapshot is read as the
@@ -118,6 +136,16 @@ class AgentCoreSnapshotParser(BaseParser):
         read_as_snapshot(parsed, converted.not_collected)
         if parsed.resolution is not None:
             parsed.resolution.gaps.extend(converted.gaps)
+        documents_of_unknown_existence(parsed)
+        # The plan parser's words for an input without resources name a plan. A snapshot
+        # that holds none because a read did not return is not empty: its gaps say why
+        parsed.diagnostics = [
+            replace(diagnostic, message=_NO_RESOURCES)
+            if diagnostic.code == _ZERO_RESOURCES
+            else diagnostic
+            for diagnostic in parsed.diagnostics
+            if diagnostic.code != _ZERO_RESOURCES or not converted.gaps
+        ]
         source = snapshot.source
         parsed.metadata["agentcore_snapshot"] = {
             "region": source.region,
@@ -127,6 +155,85 @@ class AgentCoreSnapshotParser(BaseParser):
             "complete": snapshot.complete and not converted.gaps,
         }
         return parsed
+
+
+ATTACHED_DOCUMENTS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "aws_bedrockagentcore_resource_policy": "policy",
+        "aws_dynamodb_resource_policy": "policy",
+        "aws_ecr_repository_policy": "policy",
+    }
+)
+"""The resource types that are nothing but one document attached to another resource,
+with the attribute that holds it. Every such type the converter writes is here
+(tests/test_collector/test_existence_unknown.py)."""
+
+
+def documents_of_unknown_existence(parsed: ParsedOutput) -> None:
+    """Move each attached document whose read did not return out of the resources.
+
+    A resource of ``ATTACHED_DOCUMENTS`` whose document holds a value not collected
+    (``UnknownReason.NOT_COLLECTED``) is recorded in ``UnitResolution.left_out`` with its
+    resolution, its existence conditional, and is no resource of the output: whether it
+    exists is not known. One whose document AWS answered and the collector withheld (a
+    gap whose cause is ``convert.WITHHELD``) is there, and stays.
+    """
+    unit = parsed.resolution
+    if unit is None:
+        return
+    answered = {
+        gap.not_collected.subject
+        for gap in unit.gaps
+        if gap.not_collected is not None and gap.not_collected.because == WITHHELD
+    }
+    kept: list[ParsedResource] = []
+    for resource in parsed.resources:
+        document = ATTACHED_DOCUMENTS.get(resource.resource_type)
+        resolution = resource.resolution
+        if (
+            document is None
+            or resolution is None
+            or resource.address in answered
+            or not not_collected_in(resolution.attribute((document,)))
+        ):
+            kept.append(resource)
+            continue
+        unit.left_out.append(
+            StandIn(
+                resource.address,
+                resource.resource_type,
+                resource.resource_type,
+                replace(resolution, existence=Certainty.CONDITIONAL),
+            )
+        )
+    if len(kept) < len(parsed.resources):
+        left = {record.address for record in unit.left_out}
+        for resource in kept:
+            resource.dependencies = [name for name in resource.dependencies if name not in left]
+        parsed.resources = kept
+
+
+def not_collected_in(value: Value | None) -> bool:
+    """Whether a part of ``value`` is unknown because it was not collected, as a whole or
+    anywhere inside it."""
+    stack: list[Value | None] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, Scalar):
+            if any(
+                isinstance(segment, Unknown) and segment.reason is UnknownReason.NOT_COLLECTED
+                for segment in current.segments
+            ):
+                return True
+        elif isinstance(current, (ListValue, MapValue)):
+            stack.append(current.rest)
+            if isinstance(current, ListValue):
+                stack.extend(current.items)
+            else:
+                stack.extend(child for _, child in current.entries)
+        elif isinstance(current, Choice):
+            stack.extend(current.options)
+    return False
 
 
 def read_as_snapshot(parsed: ParsedOutput, values: Sequence[NotCollectedValue]) -> None:

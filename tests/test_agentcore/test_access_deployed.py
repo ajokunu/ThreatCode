@@ -305,7 +305,7 @@ class TestTheDeployedGateway:
         captured = capsys.readouterr()
 
         assert exit_.value.code == 1
-        assert "1 agent, 1 attack path (1 definite), 0 roles not evaluable" in captured.err
+        assert "1 agent, 1 agent path (1 definite), 0 roles not evaluable" in captured.err
         report = json.loads(captured.out)
         assert [t["rule_id"] for t in report["threats"] if t.get("agent_path")] == [
             f"{PATH_RULE_PREFIX}GATEWAY_INVOKE"

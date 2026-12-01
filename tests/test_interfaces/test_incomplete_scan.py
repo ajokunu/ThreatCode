@@ -145,6 +145,96 @@ def test_an_unreadable_resource_without_agentcore_stays_a_coverage_gap(tmp_path:
     assert "not_evaluable" not in report
 
 
+POLICY = json.dumps(
+    {
+        "Version": "2012-10-17",
+        "Statement": [{"Effect": "Allow", "Action": "s3:*", "Resource": "*"}],
+    }
+)
+
+
+def test_a_managed_policy_key_that_matches_nothing_is_an_input_error(tmp_path: Path) -> None:
+    """Known only once every input was read: the report is written and the scan is incomplete."""
+    document = tmp_path / "policy.json"
+    document.write_text(POLICY, encoding="utf-8")
+    out = tmp_path / "report.json"
+
+    result = _invoke(
+        str(SHARED), "-f", "json", "-o", str(out), "--managed-policy", f"GHOST={document}"
+    )
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    report = json.loads(out.read_text(encoding="utf-8"))
+    (error,) = report["coverage"]["errors"]
+    assert error["code"] == "agentcore.managed_policy_unmatched"
+    assert error["message"].startswith("--managed-policy: the key GHOST: no role of the input")
+    assert "scan incomplete" in result.stderr
+    # The paths are still reported: the key changes nothing it does not match
+    assert [threat for threat in report["threats"] if threat.get("agent_path")]
+
+
+@pytest.mark.parametrize("option", ["GHOST", "GHOST=", "=policy.json"])
+def test_a_malformed_managed_policy_option_is_a_usage_error(tmp_path: Path, option: str) -> None:
+    out = tmp_path / "report.json"
+
+    result = _invoke(str(SHARED), "-f", "json", "-o", str(out), "--managed-policy", option)
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    assert "--managed-policy" in result.stderr
+    assert not out.exists()
+
+
+EVERY_ROLE = "role (every role of the input) was not evaluated (not_collected)"
+
+
+def test_a_notice_about_every_role_is_filed_under_each_input_it_holds_for(tmp_path: Path) -> None:
+    """Two snapshots whose read of IAM was denied, beside a template that is complete.
+
+    The template's label comes first, so a notice that names no node, filed under the
+    first input with an agent, would land on the one input it is not about.
+    """
+    from tests.test_collector import snapshot_cases as cases
+    from threatcode.agentcore.collector.snapshot import dump_snapshot
+
+    for name in ("a", "b", "c"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "a" / "template.json").write_bytes(SHARED.read_bytes())
+    for name in ("b", "c"):
+        (tmp_path / name / "snapshot.json").write_bytes(dump_snapshot(cases.build("iam_denied")))
+    out = tmp_path / "report.json"
+
+    result = _invoke(str(tmp_path), "-f", "json", "-o", str(out), "-q")
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    report = json.loads(out.read_text(encoding="utf-8"))
+    snapshots = ["b/snapshot.json", "c/snapshot.json"]
+    # Once per input it holds for, as an input error
+    filed = [
+        error["file"]
+        for error in report["coverage"]["errors"]
+        if error["message"].startswith(EVERY_ROLE)
+    ]
+    assert sorted(filed) == snapshots
+    # The report merges it into one entry
+    assert [entry["address"] for entry in report["not_evaluable"]].count(
+        "(every role of the input)"
+    ) == 1
+    # A kind of resource whose settings a snapshot does not hold: once per snapshot, as a gap
+    kinds = [
+        gap["file"]
+        for gap in report["coverage"]["gaps"]
+        if gap["code"] == "agentcore.settings_not_collected"
+        and "resource_kind ECR repositories " in gap["message"]
+    ]
+    assert sorted(kinds) == snapshots
+    # Nothing of the agent analysis is filed under the complete template
+    assert not [
+        entry
+        for entry in (*report["coverage"]["errors"], *report["coverage"]["gaps"])
+        if entry["code"].startswith("agentcore.") and entry["file"] == "a/template.json"
+    ]
+
+
 SOURCE = Path(__file__).parent.parent.parent / "src"
 
 

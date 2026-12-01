@@ -185,7 +185,22 @@ def _assert_only_agentcore_findings_differ(resolved: dict[str, Any], plain: dict
         assert resolved[key] == {severity: count for severity, count in expected.items() if count}
     left = {"threats", "graph", *_COUNTS, *_AGENT_ANALYSIS}
     for key in (set(resolved) | set(plain)) - left:
-        assert resolved.get(key) == plain.get(key), key
+        if key == "coverage":
+            assert _without_agent_notices(resolved[key]) == _without_agent_notices(plain[key])
+        else:
+            assert resolved.get(key) == plain.get(key), key
+
+
+def _without_agent_notices(coverage: dict[str, Any]) -> dict[str, Any]:
+    """The coverage of a report without the entries the agent analysis projects into it
+    (the codes ``agentcore.*``, step 10): they are the notices ``_AGENT_ANALYSIS`` leaves
+    out, and every other entry stays compared."""
+    return {
+        key: [entry for entry in value if not str(entry.get("code", "")).startswith("agentcore.")]
+        if key in ("errors", "gaps")
+        else value
+        for key, value in coverage.items()
+    }
 
 
 def _render_all(analysis: AnalysisResult) -> dict[str, str]:

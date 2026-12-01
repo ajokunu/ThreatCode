@@ -5,7 +5,10 @@ runtime or an endpoint, the policy of a repository or a table) does not return, 
 converter writes the document's node with the document unknown: the access analysis then
 takes the resource as possibly protected, and its paths stay conditional. Whether the
 document exists at all is not known, so the node raises nothing of its own: no rule
-finding and no trust-boundary threat (``InfraNode.existence_known``, ``possible_zones``).
+finding and no trust-boundary threat. On 1.0.0 the parser records such a document among
+the blocks of the input left out (``parsers.agentcore_snapshot.documents_of_unknown_existence``):
+it is no node of the graph, so no rule and no zone sees it, and it is a node of the
+analysis whose existence is conditional, never certain and never absent.
 
 The test is total over the converter: of every call of every case that can answer
 "absent", the nodes the converter writes when it is denied and not when it is absent are
@@ -27,19 +30,34 @@ from threatcode.agentcore.collector.convert import convert
 from threatcode.agentcore.collector.snapshot import Absent, Call, Denied, Snapshot, dump_snapshot
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.nodes import TrustZone
+from threatcode.ir.resolved import Certainty
 from threatcode.models.report import ThreatReport
 from threatcode.parsers import detect_and_parse
+from threatcode.parsers.agentcore_snapshot import ATTACHED_DOCUMENTS
 
 GATEWAY_POLICY = "aws_bedrockagentcore_resource_policy.tools_gateway"
-# The resources that only hold a document attached to another, by the attribute that holds
-# it. The branch before the port kept this table in ir.nodes; the port keeps no such marker on
-# the node (1.0.0's model has none), so the table is the test's own
-ATTACHED_DOCUMENTS = {
-    "aws_bedrockagentcore_resource_policy": "policy",
-    "aws_dynamodb_resource_policy": "policy",
-    "aws_ecr_repository_policy": "policy",
-}
+
+
+def existence_known(graph: InfraGraph, address: str) -> bool:
+    """Whether the resource is known to exist: a node of the graph, and of the analysis
+    with the existence the snapshot gives every resource it holds. One whose existence is
+    not known is no node of the graph and a node of the analysis that exists only under a
+    condition (the branch's ``InfraNode.existence_known`` false)."""
+    (scope,) = graph.access_scopes
+    node = scope.get_node(address)
+    assert node is not None, address
+    if address in graph.nodes:
+        assert node.existence is Certainty.DEFINITE, address
+        return True
+    assert node.existence is Certainty.CONDITIONAL, address
+    return False
+
+
+def _type_of(graph: InfraGraph, address: str) -> str:
+    (scope,) = graph.access_scopes
+    node = scope.get_node(address)
+    assert node is not None, address
+    return node.resource_type
 
 
 def _with(snapshot: Snapshot, index: int, call: Call) -> Snapshot:
@@ -114,13 +132,14 @@ def test_every_node_a_denied_read_alone_writes_is_of_unknown_existence(tmp_path:
             for change in convert(denied).plan["resource_changes"]  # type: ignore[attr-defined]
         }
         for address in extra:
-            node = graph.nodes[address]
-            if node.resource_type in ATTACHED_DOCUMENTS:
-                assert not node.existence_known, (case, index, address)
-                assert node.possible_zones == frozenset(TrustZone)
-                documents.add(node.resource_type)
+            resource_type = _type_of(graph, address)
+            if resource_type in ATTACHED_DOCUMENTS:
+                assert not existence_known(graph, address), (case, index, address)
+                # No zone at all, so no crossing from or into it (the branch's every zone)
+                assert address not in graph.nodes
+                documents.add(resource_type)
             else:
-                assert node.existence_known, (case, index, address)
+                assert existence_known(graph, address), (case, index, address)
                 assert _named_elsewhere(denied, index, plan[address]), (case, index, address)
     # Each kind of attached document the converter writes is met
     assert documents == set(ATTACHED_DOCUMENTS)
@@ -130,11 +149,12 @@ def test_every_node_a_denied_read_alone_writes_is_of_unknown_existence(tmp_path:
 def test_every_node_of_a_case_as_collected_has_a_known_existence(case: str, tmp_path: Path) -> None:
     """A document AWS answered, known or withheld, is there."""
     graph = _graph(cases.build(case), tmp_path)
-    unknown = [address for address, node in graph.nodes.items() if not node.existence_known]
+    (scope,) = graph.access_scopes
+    unknown = [address for address in scope.nodes if not existence_known(graph, address)]
     if case == "anonymous_gateway":
         assert not unknown
     for address in unknown:
-        assert graph.nodes[address].resource_type in ATTACHED_DOCUMENTS
+        assert _type_of(graph, address) in ATTACHED_DOCUMENTS
 
 
 def _gateway_policy_denied() -> Snapshot:
@@ -163,7 +183,7 @@ def test_a_gateway_policy_whose_read_was_denied_raises_no_threat_of_its_own(
     """The case the stream before found: a HIGH trust-boundary threat from the policy."""
     snapshot = _gateway_policy_denied()
     graph = _graph(snapshot, tmp_path)
-    assert not graph.nodes[GATEWAY_POLICY].existence_known
+    assert not existence_known(graph, GATEWAY_POLICY)
     assert not [
         edge
         for edge in graph.get_boundary_crossing_edges()
@@ -182,16 +202,30 @@ def test_no_builtin_rule_matches_a_node_of_unknown_existence(tmp_path: Path) -> 
     from threatcode.engine.rules.matcher import matches_rule
 
     graph = _graph(_gateway_policy_denied(), tmp_path)
-    node = graph.nodes[GATEWAY_POLICY]
-    rules = load_builtin_rules()
-    assert any(node.resource_type.startswith(rule.resource_type) for rule in rules)
-    assert not [rule.id for rule in rules if matches_rule(rule, node)]
+    rules = [
+        rule
+        for rule in load_builtin_rules()
+        if rule.resource_type == _type_of(graph, GATEWAY_POLICY)
+    ]
+    assert rules
+    # No rule is matched against it: it is no node of the graph the rules read, and no
+    # node of the graph is matched for it
+    assert not existence_known(graph, GATEWAY_POLICY)
+    report = HybridEngine().analyze(graph, input_file="s")
+    ids = {rule.id for rule in rules}
+    assert not [
+        t for t in report.threats if t.rule_id in ids and t.resource_address == GATEWAY_POLICY
+    ]
+    assert not [node.id for node in graph.nodes.values() if node.id == GATEWAY_POLICY]
+    assert not [
+        rule.id for rule in rules for node in graph.nodes.values() if matches_rule(rule, node)
+    ]
 
 
 def test_the_document_s_node_exists_when_it_was_answered(tmp_path: Path) -> None:
     graph = _graph(cases.build("resource_policy_deny"), tmp_path)
     documents = [node for node in graph.nodes.values() if node.resource_type in ATTACHED_DOCUMENTS]
-    assert documents and all(node.existence_known for node in documents)
+    assert documents and all(existence_known(graph, node.id) for node in documents)
     assert json.dumps(sorted(ATTACHED_DOCUMENTS))
 
 
@@ -210,7 +244,8 @@ def test_a_rule_that_would_match_the_node_does_not(tmp_path: Path) -> None:
         {"resource_arn": {"exists": True}},
     )
     graph = _graph(_gateway_policy_denied(), tmp_path)
-    assert not matches_rule(rule, graph.nodes[GATEWAY_POLICY])
+    assert not existence_known(graph, GATEWAY_POLICY)
+    assert not [node for node in graph.nodes.values() if matches_rule(rule, node)]
     answered = _graph(cases.build("deployed_stack"), tmp_path)
     held = [
         node
@@ -238,19 +273,19 @@ def _ledger_policy(data: dict[str, object]) -> dict[str, object]:
 
 def test_a_document_aws_answered_and_the_collector_withheld_is_there(tmp_path: Path) -> None:
     """The policy of the ledger agent's runtime, withheld as AWS answered it: the node
-    exists, and raises what it raises in the complete snapshot (its trust-boundary
-    crossing), beside the gap that says the document was withheld. Denied instead, the
-    same node is of unknown existence and raises nothing."""
+    exists, and raises what it raises in the complete snapshot, beside the gap that says
+    the document was withheld. Denied instead, the same node is of unknown existence and
+    raises nothing."""
     address = "aws_bedrockagentcore_resource_policy.ledger_agent"
     complete = _report(cases.build("deployed_stack"), tmp_path)
-    # Its trust-boundary crossing; the rule on what the policy allows is not decided on
-    # a document that was withheld (``engine/rules/matcher.py``)
+    # At the branch its trust-boundary crossing, which 1.0.0 does not raise: its boundary
+    # findings come from flow edges only (amendment A15), and no flow ends at a policy.
+    # The rule on what the policy allows is not decided on a document that was withheld
     own = {
         (t.rule_id, t.resource_address)
         for t in complete.threats
         if t.resource_address == address and not t.rule_id
     }
-    assert own
     data = json.loads(cases.path_of("deployed_stack").read_text(encoding="utf-8"))
     call = _ledger_policy(data)
     page = call["result"]["pages"][0]
@@ -259,12 +294,58 @@ def test_a_document_aws_answered_and_the_collector_withheld_is_there(tmp_path: P
     path = tmp_path / "withheld.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     graph = InfraGraph.from_parsed(detect_and_parse(path))
-    assert graph.nodes[address].existence_known
+    assert existence_known(graph, address)
     report = HybridEngine().analyze(graph, input_file="s")
     assert own <= {(t.rule_id, t.resource_address) for t in report.threats}
     call["result"] = {"outcome": "denied", "code": "AccessDeniedException"}
     path.write_text(json.dumps(data), encoding="utf-8")
     graph = InfraGraph.from_parsed(detect_and_parse(path))
-    assert not graph.nodes[address].existence_known
+    assert not existence_known(graph, address)
     report = HybridEngine().analyze(graph, input_file="s")
     assert not [t for t in report.threats if t.resource_address == address]
+
+
+def test_a_document_of_unknown_existence_still_names_what_it_is_attached_to(
+    tmp_path: Path,
+) -> None:
+    """The policy of the ops agent's runtime, its read denied: it exists only under a
+    condition, and it is still known to be attached to that runtime, as the snapshot's
+    resource_arn says, so it doubts no request to another runtime: the ops agent's path
+    through the ledger agent to the secret stays as definite as in the complete snapshot
+    (as at the branch)."""
+    from threatcode.agentcore.access_adapters import facts_of
+
+    snapshot = cases.build("deployed_stack")
+    (index,) = (
+        i
+        for i, call in enumerate(snapshot.calls)
+        if call.operation == "GetResourcePolicy"
+        and str(call.parameters.get("resourceArn", "")).endswith("runtime/ops_agent-Lp3Kj8Hg2F")
+    )
+    denied = _with(
+        snapshot,
+        index,
+        snapshot.calls[index].model_copy(
+            update={"result": Denied(outcome="denied", code="AccessDeniedException")}
+        ),
+    )
+    address = "aws_bedrockagentcore_resource_policy.ops_agent"
+    graph = _graph(denied, tmp_path)
+    assert not existence_known(graph, address)
+    (scope,) = graph.access_scopes
+    node = scope.get_node(address)
+    assert node is not None
+    assert facts_of(node)["attached_to"] == "aws_bedrockagentcore_agent_runtime.ops_agent"
+
+    def secret_paths(report: ThreatReport) -> set[str]:
+        return {
+            threat.agent_path.certainty.value
+            for threat in report.threats
+            if threat.agent_path is not None and threat.rule_id == "AGENTCORE_PATH_SECRETS_READ"
+        }
+
+    assert (
+        secret_paths(_report(denied, tmp_path))
+        == secret_paths(_report(cases.build("deployed_stack"), tmp_path))
+        == {"definite"}
+    )
