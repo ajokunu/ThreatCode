@@ -60,12 +60,8 @@ from threatcode.ir.resolved import Gap, GapReason, UnknownReason
 from threatcode.parsers._json_lines import json_line_index
 from threatcode.parsers._text import decode_input
 from threatcode.parsers.base import BaseParser, Mode, ParsedOutput, ParsedResource
-from threatcode.parsers.terraform_addresses import (
-    PlannedInstance,
-    parse_instance_address,
-    planned_instance,
-)
-from threatcode.parsers.terraform_refs import PlanResolver
+from threatcode.parsers.terraform_addresses import PlannedInstance, planned_instance
+from threatcode.parsers.terraform_refs import PlanResolver, configured_resource, entry_type
 from threatcode.values import Unknown
 
 logger = logging.getLogger(__name__)
@@ -270,6 +266,17 @@ def _local_address(resource: dict[str, Any]) -> str | None:
     return f"{prefix}{rtype}.{name}"
 
 
+def _configured_address(resource: dict[str, Any]) -> str | None:
+    """The address of a configured resource that does not state its type and name as
+    text, read as the resolver reads it (``terraform_refs.configured_resource``: from the
+    address the entry states); None when that cannot be read either."""
+    found = configured_resource(resource)
+    if found is None:
+        return None
+    mode, kind, name = found
+    return f"{'data.' if mode == 'data' else ''}{kind}.{name}"
+
+
 class _Config:
     """The `configuration` block, indexed by module name path.
 
@@ -291,7 +298,7 @@ class _Config:
             logger.warning("Config module nesting depth %d exceeds limit - skipping", depth)
             return
         for resource in _dicts(module.get("resources")):
-            local = _local_address(resource)
+            local = _local_address(resource) or _configured_address(resource)
             if local is not None:
                 self.resources.setdefault(_join(prefix, local), resource)
         calls = module.get("module_calls")
@@ -1108,17 +1115,23 @@ def _attach_resolution(
     resolver = PlanResolver(_without_planted_arguments(data), known, budget)
     managed = 0
     malformed: list[str] = []
+    unconfigured: list[str] = []
     for resource, instance, entry in zip(resources, instances, planned, strict=True):
         if resource.mode == "data" or instance.mode == "data":
             continue
         managed += 1
-        if not _states_address_and_type(entry.resource):
-            malformed.append(resource.address)
+        unread = (
+            _NOT_STATED
+            if not _states_address_and_type(entry.resource)
+            else _NOT_CONFIGURED
+            if resolver.may_be_configured_unread(instance)
+            else None
+        )
+        if unread is not None:
+            (malformed if unread == _NOT_STATED else unconfigured).append(resource.address)
             resource.resolution = Resolution(
                 address=resource.address,
-                resolved=Unknowns(resource.address).whole(
-                    UnknownReason.MALFORMED_INPUT, _NOT_STATED
-                ),
+                resolved=Unknowns(resource.address).whole(UnknownReason.MALFORMED_INPUT, unread),
             )
             continue
         found = resolver.resolve(instance)
@@ -1193,6 +1206,24 @@ def _attach_resolution(
                 count=len(not_resources),
             )
         )
+    if resolver.unread_configuration:
+        unread_entries = sum(resolver.unread_configuration.values())
+        gaps.append(
+            Gap(
+                GapReason.ENTRIES_NOT_RESOURCES,
+                f"{unread_entries} resource entries of the configuration state neither their "
+                "type and name nor their address as text, so they cannot be read; "
+                + (
+                    f"each of {len(unconfigured)} resources of their modules that no other "
+                    f"entry configures may be one of them (the first is {unconfigured[0]}), "
+                    "so these resources are reported as unknown"
+                    if unconfigured
+                    else "every planned resource of their modules has an entry of its own"
+                ),
+                detail=unconfigured[0] if unconfigured else "",
+                count=len(unconfigured) or unread_entries,
+            )
+        )
     unit = UnitResolution(
         format_type="terraform_plan",
         gaps=gaps,
@@ -1208,6 +1239,11 @@ def _attach_resolution(
 # Why a resource of a plan whose entry does not state its address and type is unknown
 _NOT_STATED: Final = (
     "the entry of planned_values states its address or type as something else than text"
+)
+# Why a resource is unknown whose module's configuration holds an entry that cannot be read
+_NOT_CONFIGURED: Final = (
+    "its module's configuration holds a resource entry that states neither its type and "
+    "name nor its address as text, and no other entry configures the resource"
 )
 # The fields of an entry of planned_values that say which resource it is
 _ADDRESS_AND_TYPE: Final = ("address", "type")
@@ -1231,26 +1267,8 @@ def _states_address_and_type(entry: Mapping[str, Any]) -> bool:
 
 def _type_of(entry: Mapping[str, Any], address: object = None) -> str:
     """The type of a plan entry: the one reading of it for the parser, the gate, the
-    normalizer and the role pass (amendment A16 of plans/port-1.0.0.md).
-
-    An entry of planned_values, resource_changes or a module of configuration. The type
-    it states as text; otherwise the type its address names: the address the entry
-    states, else ``address`` (the one 1.0.0 made of the entry's type and name). So an
-    entry that leaves its type out is the resource its address names, as 1.0.0 reads an
-    address from the type and the name, and one that states its type as something else
-    than text, empty text among it, is an unreadable resource
-    (``_states_address_and_type``) of the type its address names, so that the gate and
-    the analysis know an agent or a role as one. One that states its type as text and
-    its address as something else is an unreadable resource of the type it states.
-    Empty when neither names a type.
-    """
-    stated = entry.get("type")
-    if isinstance(stated, str) and stated:
-        return stated
-    own = entry.get("address")
-    where = own if isinstance(own, str) and own else address
-    parsed = parse_instance_address(where) if isinstance(where, str) and where else None
-    return parsed[2] if parsed is not None else ""
+    resolver, the normalizer and the role pass (``terraform_refs.entry_type``)."""
+    return entry_type(entry, address)
 
 
 def _resource_type(entry: Mapping[str, Any], address: str) -> str:

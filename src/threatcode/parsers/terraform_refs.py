@@ -156,6 +156,7 @@ from threatcode.parsers.terraform_addresses import (
     attribute_of,
     block_address,
     is_expression,
+    parse_instance_address,
     parse_traversal,
     parse_traversals,
     tokenize,
@@ -499,6 +500,9 @@ class PlanResolver:
         # Module call names from the root, to the configuration of that module
         self._modules: dict[tuple[str, ...], Mapping[str, Any]] = {}
         self._resources: dict[tuple[tuple[str, ...], Mode, str, str], Mapping[str, Any]] = {}
+        # The modules, by call names from the root, with a resource entry that states
+        # neither its type and name nor its address as text (``configured_resource``)
+        self.unread_configuration: dict[tuple[str, ...], int] = {}
         self._calls: dict[tuple[tuple[str, ...], str], Mapping[str, Any]] = {}
         configuration = plan.get("configuration")
         root = configuration.get("root_module") if isinstance(configuration, Mapping) else None
@@ -552,16 +556,11 @@ class PlanResolver:
             self._modules[names] = module
             resources = module.get("resources")
             for resource in resources if isinstance(resources, list) else ():
-                if not isinstance(resource, Mapping):
+                found = configured_resource(resource)
+                if found is None:
+                    self.unread_configuration[names] = self.unread_configuration.get(names, 0) + 1
                     continue
-                kind, name = resource.get("type"), resource.get("name")
-                if not isinstance(kind, str) or not isinstance(name, str):
-                    continue
-                address = resource.get("address")
-                is_data = resource.get("mode") == "data" or (
-                    isinstance(address, str) and address.startswith("data.")
-                )
-                mode: Mode = "data" if is_data else "managed"
+                mode, kind, name = found
                 self._resources.setdefault((names, mode, kind, name), resource)
             calls = module.get("module_calls")
             for call_name, call in calls.items() if isinstance(calls, Mapping) else ():
@@ -573,6 +572,18 @@ class PlanResolver:
                     pending.append(((*names, call_name), child))
 
     # -- One instance ----------------------------------------------------------------------
+
+    def configured(self, instance: PlannedInstance) -> bool:
+        """Whether the configuration holds the resource block of an instance."""
+        names = _names(instance.module)
+        return (names, instance.mode, instance.type, instance.name) in self._resources
+
+    def may_be_configured_unread(self, instance: PlannedInstance) -> bool:
+        """Whether the block of an instance may be an entry of the configuration that
+        cannot be read: its module holds one, and no entry that can be read is its block."""
+        return _names(instance.module) in self.unread_configuration and not self.configured(
+            instance
+        )
 
     def resolve(self, instance: PlannedInstance) -> InstanceResolution:
         """Resolve one instance; the result for an address is worked out once."""
@@ -1916,6 +1927,50 @@ _MISPLACED_MARKS: Final = "after_unknown does not have the shape of the planned 
 # resource starts
 _WRITE_ONLY_SUFFIX: Final = "_wo"
 _EPHEMERAL_PREFIX: Final = "ephemeral."
+
+
+def entry_type(entry: Mapping[str, Any], address: object = None) -> str:
+    """The type of a plan entry: the one reading of it for the plan parser, its gate,
+    the resolver, the normalizer and the role pass (amendment A16 of plans/port-1.0.0.md).
+
+    An entry of planned_values, resource_changes or a module of configuration. The type
+    it states as text; otherwise the type its address names: the address the entry
+    states, else ``address`` (the one the parser made of the entry's type and name). So
+    an entry that leaves its type out is the resource its address names, and one that
+    states its type as something else than text, empty text among it, is an unreadable
+    resource of the type its address names. Empty when neither names a type.
+    """
+    stated = entry.get("type")
+    if isinstance(stated, str) and stated:
+        return stated
+    own = entry.get("address")
+    where = own if isinstance(own, str) and own else address
+    parsed = parse_instance_address(where) if isinstance(where, str) and where else None
+    return parsed[2] if parsed is not None else ""
+
+
+def configured_resource(resource: object) -> tuple[Mode, str, str] | None:
+    """The mode, type and name of a resource entry of a configuration module; None when
+    the entry cannot be read.
+
+    The type is read as ``entry_type`` reads it, and the name likewise: the one the entry
+    states as text, otherwise the one its address (``type.name`` or ``data.type.name``
+    inside the module) names. A data source is one by its mode or by its address.
+    """
+    if not isinstance(resource, Mapping):
+        return None
+    address = resource.get("address")
+    parsed = parse_instance_address(address) if isinstance(address, str) and address else None
+    kind = entry_type(resource)
+    name = resource.get("name")
+    if not isinstance(name, str) or not name:
+        name = parsed[3] if parsed is not None else ""
+    if not kind or not name:
+        return None
+    is_data = resource.get("mode") == "data" or (
+        isinstance(address, str) and address.startswith("data.")
+    )
+    return ("data" if is_data else "managed"), kind, name
 
 
 def _names(module: ModulePath) -> tuple[str, ...]:

@@ -404,3 +404,132 @@ def test_the_gate_reads_the_type_of_an_entry_whose_address_is_not_text(where: st
     entries = _entries(plan, where)
     entries[-1]["address"] = 5
     assert TerraformPlanParser().parse(plan).resolution is not None
+
+
+# -- A configuration entry that leaves its type out ---------------------------------------------
+
+# A resource entry of a configuration module: the fixture, the module calls to it from the
+# root, and its address inside the module
+CONFIGURED = {
+    "agent": ("shared_wildcard_role", (), BILLING),
+    "role": ("shared_wildcard_role", (), ROLE),
+    "policy_document": (
+        "shared_wildcard_role",
+        (),
+        "data.aws_iam_policy_document.reports_interpreter",
+    ),
+    "nested_agent": ("nested_module", ("agent",), "aws_bedrockagentcore_agent_runtime.this"),
+    "nested_role": ("nested_module", ("agent", "role"), "aws_iam_role.this"),
+    "nested_policy_document": (
+        "nested_module",
+        ("agent", "role"),
+        "data.aws_iam_policy_document.memory",
+    ),
+}
+
+
+def _configured_entry(data: dict[str, Any], calls: tuple[str, ...], address: str) -> dict[str, Any]:
+    module = data[CONFIGURATION]["root_module"]
+    for name in calls:
+        module = module["module_calls"][name]["module"]
+    (entry,) = [entry for entry in module["resources"] if entry["address"] == address]
+    found: dict[str, Any] = entry
+    return found
+
+
+def _unconfigured(case: str, **stated: object) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The fixture plan, and a copy whose configuration entry ``case`` leaves its type out
+    (and states each field of ``stated`` instead)."""
+    fixture, calls, address = CONFIGURED[case]
+    clean = _load(fixture)
+    changed = copy.deepcopy(clean)
+    entry = _configured_entry(changed, calls, address)
+    entry.pop("type")
+    entry.update(stated)
+    return clean, changed
+
+
+@pytest.mark.parametrize("case", ["agent", "policy_document", "nested_agent"])
+def test_a_configuration_entry_without_a_type_scans_as_the_clean_plan(
+    tmp_path: Path, case: str
+) -> None:
+    clean, changed = _unconfigured(case)
+    code, report = _scan(tmp_path / "clean", clean)
+    changed_code, changed_report = _scan(tmp_path / "changed", changed)
+
+    assert _said(changed_code, changed_report) == _said(code, report)
+    assert changed_report["agent_blast_radius"]
+    assert "not_evaluable" not in changed_report
+
+
+def _read(plan: dict[str, Any]) -> dict[str, Any]:
+    """What the parser reads of each resource: 1.0.0's references and dependencies, and
+    the resolution's reads, dependencies and recovered policies."""
+    return {
+        resource.address: (
+            resource.references,
+            resource.dependencies,
+            None
+            if resource.resolution is None
+            else (
+                resource.resolution.reads,
+                resource.resolution.dependencies,
+                sorted(resource.resolution.recovered_policies),
+            ),
+        )
+        for resource in TerraformPlanParser().parse(plan).resources
+    }
+
+
+@pytest.mark.parametrize("case", sorted(CONFIGURED))
+def test_both_indexers_read_a_configuration_entry_without_a_type(case: str) -> None:
+    """1.0.0's references (``terraform_plan._Config``) and the resolution
+    (``terraform_refs.PlanResolver``) read the entry by its address."""
+    clean, changed = _unconfigured(case)
+    assert _read(changed) == _read(clean)
+
+
+def test_a_configuration_entry_that_names_no_resource_leaves_its_resource_unreadable(
+    tmp_path: Path,
+) -> None:
+    """Neither the type nor the address can be read: the entry may be the block of the
+    resource no other entry configures, which is then unreadable, never read as one
+    without a configuration."""
+    _, changed = _unconfigured("agent", address=5)
+    code, report = _scan(tmp_path, changed)
+
+    assert code == 2
+    _unreadable(report, BILLING)
+    unit = TerraformPlanParser().parse(changed).resolution
+    assert unit is not None
+    assert [
+        (gap.reason.value, gap.detail) for gap in unit.gaps if "configuration" in gap.sentence
+    ] == [("entries_not_resources", BILLING)]
+    # The support agent has its own entry and is read as in the clean plan
+    clean = _load("shared_wildcard_role")
+    _, clean_report = _scan(tmp_path / "clean", clean)
+    rows = {row["agent"]: row for row in report["agent_blast_radius"]}
+    clean_rows = {row["agent"]: row for row in clean_report["agent_blast_radius"]}
+    assert rows[SUPPORT]["roles"] == clean_rows[SUPPORT]["roles"]
+
+
+def test_a_configuration_entry_that_configures_nothing_planned_is_a_gap() -> None:
+    clean = _load("shared_wildcard_role")
+    changed = copy.deepcopy(clean)
+    changed[CONFIGURATION]["root_module"]["resources"].append(7)
+    unit = TerraformPlanParser().parse(changed).resolution
+    assert unit is not None
+    assert [gap.reason.value for gap in unit.gaps if "configuration" in gap.sentence] == [
+        "entries_not_resources"
+    ]
+    assert _read(changed) == _read(clean)
+
+
+@pytest.mark.parametrize("case", ["agent", "nested_role"])
+def test_a_configuration_entry_without_a_type_and_a_name_is_read_by_its_address(
+    case: str,
+) -> None:
+    clean, changed = _unconfigured(case)
+    fixture, calls, address = CONFIGURED[case]
+    _configured_entry(changed, calls, address).pop("name")
+    assert _read(changed) == _read(clean)
