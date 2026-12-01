@@ -461,12 +461,17 @@ def _collect_directory(
         candidate, by_name = classify_name(name)
         if not candidate:
             continue
-        if size > max_file_bytes and not by_name:
+        if size > max_file_bytes:
+            # A walk never reads more than the cap of one file, whatever the file is called:
+            # a snapshot is read past it only when the user names it as a path, so the sniff
+            # comes before the names of a plan, which would otherwise make it a unit
             if name.lower().endswith(".json") and begins_as_a_snapshot(path):
                 result.oversized_snapshots.append(relpath)
-            else:
+                continue
+            if not by_name:
                 result.oversized.append(relpath)
-            continue
+                continue
+            # A file named as infrastructure stays a unit, and its read refuses it as 1.0.0 does
         kind = HELM_CHART if name == _HELM_CHART_FILE else FILE
         add(ScanUnit(path=path, relpath=relpath, kind=kind, files=(relpath,), by_name=by_name))
     if tf_files:

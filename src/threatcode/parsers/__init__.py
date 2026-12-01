@@ -12,6 +12,7 @@ import functools
 import inspect
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -552,9 +553,12 @@ def _parse_snapshot(path: Path) -> ParsedOutput:
     try:
         with path.open("rb") as handle:
             raw = handle.read(MAX_SNAPSHOT_BYTES + 1)
+            # The message states the size of the file, not the bytes read to find it too
+            # large; a file whose size the system does not say is at least what was read
+            size = max(len(raw), os.fstat(handle.fileno()).st_size)
     except OSError as exc:
         raise ParseError(f"Cannot read {path.name}: {exc.strerror or exc}") from exc
-    beyond = beyond_the_limit(len(raw))
+    beyond = beyond_the_limit(size) if len(raw) > MAX_SNAPSHOT_BYTES else None
     if beyond is not None:
         raise ParseError(f"Input file {path.name} is {beyond}.")
     if raw.startswith(b"\xef\xbb\xbf"):

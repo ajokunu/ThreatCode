@@ -141,8 +141,14 @@ def test_every_node_a_denied_read_alone_writes_is_of_unknown_existence(tmp_path:
             else:
                 assert existence_known(graph, address), (case, index, address)
                 assert _named_elsewhere(denied, index, plan[address]), (case, index, address)
-    # Each kind of attached document the converter writes is met
-    assert documents == set(ATTACHED_DOCUMENTS)
+    # Each kind of attached document the converter writes is met, and the list names them
+    # all: the set is written out, so a kind added to or dropped from it fails here
+    assert documents == {
+        "aws_bedrockagentcore_resource_policy",
+        "aws_dynamodb_resource_policy",
+        "aws_ecr_repository_policy",
+    }
+    assert set(ATTACHED_DOCUMENTS) == documents
 
 
 @pytest.mark.parametrize("case", sorted(cases.CASES))

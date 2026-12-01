@@ -4,8 +4,7 @@ A ``threatcode.agentcore.snapshot`` file holds the kept answers of read calls to
 AWS account and one Region (``threatcode.agentcore.collector.snapshot``). This parser
 loads it with ``load_snapshot`` (bounded in size and nesting, duplicate keys refused,
 every call checked against the allowlist), turns it in memory into a no-op Terraform
-plan (``threatcode.agentcore.collector.convert``), drops every reserved key of the input
-from it (``normalize.is_reserved``: no input states a fact), hands that plan to
+plan (``threatcode.agentcore.collector.convert``), hands that plan to
 ``TerraformPlanParser`` with its resolution on, and then:
 
 - sets ``format_type`` to ``agentcore_snapshot``, which every analysis reads in the
@@ -49,6 +48,12 @@ It is given the text of the file, not a tree another loader made, so that the
 snapshot's own decoder decides (duplicate keys are refused, which a loader would have
 merged). No message of an error raised here holds a value of the file.
 
+No reserved key (``_tc``, ``_tc.<fact>``, ``normalize.is_reserved``) reaches the plan, so
+no snapshot states a fact: ``load_snapshot`` refuses a field that is not on its keep-list,
+the converter writes only the attributes of its own lists (``convert.ATTRIBUTES``), and the
+normalizer drops one all the same (``normalize.without_facts``); see
+tests/test_parsers/test_snapshot_reserved_keys.py.
+
 The rules read 1.0.0's properties of the plan: a value the converter wrote as unknown
 is a ``values.Unknown`` there, so 1.0.0's matcher decides a condition on it as unknown.
 """
@@ -68,7 +73,6 @@ from threatcode.agentcore.collector.convert import (
     extent_at,
 )
 from threatcode.agentcore.collector.snapshot import SnapshotError, load_snapshot
-from threatcode.agentcore.normalize import is_reserved
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import Complete, opened_list, opened_map
 from threatcode.ir.attributes import StandIn
@@ -131,7 +135,7 @@ class AgentCoreSnapshotParser(BaseParser):
             ) from None
         # The text "" gives no line index: the plan was written here, not read from a file
         parsed = TerraformPlanParser(resolve=True).parse(
-            without_reserved_keys(converted.plan), source_path=source_path, text=""
+            converted.plan, source_path=source_path, text=""
         )
         read_as_snapshot(parsed, converted.not_collected)
         if parsed.resolution is not None:
@@ -254,47 +258,6 @@ def read_as_snapshot(parsed: ParsedOutput, values: Sequence[NotCollectedValue]) 
         parsed.resolution.format_type = FORMAT_TYPE
     for resource in parsed.resources:
         resource.evidence = "deployed"
-
-
-# Where the converter's plan holds a resource's arguments, each a list of mappings
-# whose keys are the arguments (``convert``): the values of planned_values, the change's
-# after and after_unknown, and the configuration's expressions
-_ARGUMENT_MAPS: Final = (
-    ("planned_values", "root_module", "resources", "values"),
-    ("resource_changes", "change", "after"),
-    ("resource_changes", "change", "after_unknown"),
-    ("configuration", "root_module", "resources", "expressions"),
-)
-
-
-def without_reserved_keys(plan: dict[str, Any]) -> dict[str, Any]:
-    """The converter's plan with every reserved key (``_tc``, ``_tc.<fact>``) of a
-    resource's arguments dropped, by the one predicate ``normalize.is_reserved``.
-
-    No call the collector makes answers such a key, and the snapshot's model keeps only
-    the fields of its keep-lists, so a planted key should never get this far; should one,
-    it is no argument and states no fact. Only the facts the normalizer writes are read.
-    """
-    for path in _ARGUMENT_MAPS:
-        for holder in _holders(plan, path[:-1]):
-            arguments = holder.get(path[-1])
-            if isinstance(arguments, dict) and any(is_reserved(key) for key in arguments):
-                holder[path[-1]] = {
-                    key: value for key, value in arguments.items() if not is_reserved(key)
-                }
-    return plan
-
-
-def _holders(tree: Any, path: Sequence[str]) -> list[dict[str, Any]]:
-    """The mappings at ``path`` of ``tree``, every member of a list on the way."""
-    found: list[Any] = [tree]
-    for key in path:
-        nxt: list[Any] = []
-        for item in found:
-            value = item.get(key) if isinstance(item, dict) else None
-            nxt.extend(value if isinstance(value, list) else [value])
-        found = nxt
-    return [item for item in found if isinstance(item, dict)]
 
 
 PLAN_REASONS: Final = frozenset(
