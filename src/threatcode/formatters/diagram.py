@@ -148,6 +148,9 @@ OVERLAY_CLEARANCE = 5
 ARROW = "\u2192"
 CROSSING_WIDTH = "1.6"
 TRANSITION_TOOLTIP_EDGES = 10
+# The tooltip of a node that stands for many resources lists at most this many of them and of
+# their threats, the most severe threats first, and says how many more there are
+GROUP_TOOLTIP_ROWS = 12
 # Zone transition labels: amber, so they stay apart from the severity colors of attack paths
 BOUNDARY_STROKE = "#fcd34d"
 BOUNDARY_INK = "#92400e"
@@ -1018,7 +1021,7 @@ class DiagramRenderer:
                 self._repr[nid] = gid
                 threats.extend(self._threats_by_address.get(nid, ()))
             first = nodes[ids[0]]
-            shown = ids[:12]
+            shown = ids[:GROUP_TOOLTIP_ROWS]
             lines = [
                 f"{len(ids)} x {rtype}",
                 f"Zone: {ZONE_LABELS.get(zone, zone.value.upper())}"
@@ -1029,7 +1032,7 @@ class DiagramRenderer:
             if len(ids) > len(shown):
                 lines.append(f"... and {len(ids) - len(shown)} more")
             if threats:
-                lines.extend(self._threat_lines(threats))
+                lines.extend(self._threat_lines(threats, limit=GROUP_TOOLTIP_ROWS))
             self._dnodes[gid] = _DNode(
                 id=gid,
                 resource_type=rtype,
@@ -2161,13 +2164,17 @@ class DiagramRenderer:
         parts.append("</g>")
         return "\n".join(parts)
 
-    def _threat_lines(self, threats: list[Threat]) -> list[str]:
+    def _threat_lines(self, threats: list[Threat], *, limit: int | None = None) -> list[str]:
+        """The threats of a tooltip, the most severe first; ``limit`` lists at most that many
+        and says how many more there are."""
         sorted_threats = sorted(threats, key=lambda t: -threat_severity(t).rank)
         lines = ["", f"{len(threats)} threats:"]
-        for t in sorted_threats:
+        for t in sorted_threats[:limit]:
             sev = threat_severity(t).value.upper()
             stride = STRIDE_DISPLAY.get(t.stride_category, t.stride_category)
             lines.append(f"  {sev} - {t.title} ({stride})")
+        if limit is not None and len(threats) > limit:
+            lines.append(f"  ... and {len(threats) - limit} more")
         return lines
 
     def _node_tooltip(self, node: InfraNode, threats: list[Threat], extra: list[str]) -> str:

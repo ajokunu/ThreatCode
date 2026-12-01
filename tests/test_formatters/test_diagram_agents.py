@@ -33,6 +33,7 @@ from threatcode.formatters.diagram import (
     CANVAS_PAD,
     LEGEND_COL_W,
     LEGEND_H,
+    NOT_EVALUATED_MAX_ROWS,
     format_diagram,
 )
 from threatcode.ir.graph import InfraGraph
@@ -418,3 +419,27 @@ class TestReportWithEveryClassOfFinding:
             replace(entry, truncated=False, aggregated=()) for entry in report.agent_blast_radius
         ]
         assert format_diagram(report, agent_reports.agent_graph()) == with_radius
+
+
+class TestTheCapsOfThePanels:
+    """What the diagram leaves out it counts (A25 6)."""
+
+    def test_paths_past_the_cap_are_counted_in_a_note(self) -> None:
+        report = ThreatReport(scanned_resources=11)
+        total = AGENT_PATH_MAX_PATHS + 3
+        for index in range(total):
+            report.add(
+                agent_reports.path_threat(agent_reports.direct_path("RuntimeA", f"Memory{index}"))
+            )
+        root = _root(report)
+        assert len(_strips(root)) == AGENT_PATH_MAX_PATHS
+        assert any(text.startswith("3 more agent paths not shown;") for text in _texts(root))
+
+    def test_entries_not_evaluated_past_the_cap_are_one_row(self) -> None:
+        report = agent_reports.agent_report()
+        report.not_evaluable = [
+            replace(agent_reports.ROLE_GAP, address=f"Role{index}") for index in range(60)
+        ]
+        rows = _by_class(_root(report), "g", "not-evaluated-row")
+        assert len(rows) == NOT_EVALUATED_MAX_ROWS + 1 < 60
+        assert f"and {60 - NOT_EVALUATED_MAX_ROWS} more" in _texts(rows[-1])

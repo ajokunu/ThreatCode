@@ -25,7 +25,12 @@ from threatcode.formatters import markdown
 from threatcode.formatters.markdown import format_markdown
 from threatcode.models.report import (
     AgentBlastRadius,
+    AggregatedReach,
     EntryKind,
+    GrantSetAside,
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
     Reach,
     ThreatReport,
 )
@@ -89,6 +94,7 @@ def _section(text: str, heading: str) -> str:
 REACH_HEADER = ("Capability", "Target", "Certainty", "Role", "Hops", "Finding")
 HOP_HEADER = ("Hop", "From", "To", "Kind", "Capability", "Certainty", "Allowed by")
 GAP_HEADER = ("Resource or role", "Kind", "Reason", "Detail")
+AGGREGATED_HEADER = ("Role", "Capability", "Further targets", "Surest")
 
 
 class TestReportWithoutAgents:
@@ -590,3 +596,210 @@ class TestBudget:
         shown = text.count("### `Runtime")
         assert 0 < shown < 30
         assert f"_{30 - shown} more agents in the JSON report._" in text
+
+
+def _crowded_agent(rows: int) -> AgentBlastRadius:
+    """An agent with ``rows`` rows of every part of its block: roles, reach, aggregated reach,
+    grants set aside and entries not evaluated."""
+    return AgentBlastRadius(
+        agent="RuntimeA",
+        kind=EntryKind.RUNTIME,
+        roles=tuple(f"Role{index:04d}" for index in range(rows)),
+        reach=tuple(
+            Reach("memory.read", f"Memory{index:04d}", ReachCertainty.DEFINITE, "Role")
+            for index in range(rows)
+        ),
+        aggregated=tuple(
+            AggregatedReach(f"Role{index:04d}", "image.pull", 3, ReachCertainty.DEFINITE)
+            for index in range(rows)
+        ),
+        set_aside=tuple(
+            GrantSetAside(
+                role=f"Role{index:04d}",
+                policy=f"Role{index:04d}#Policies.0.PolicyDocument",
+                statement_index=0,
+                service="bedrock-agentcore.amazonaws.com",
+                capabilities=("memory.read",),
+                text="Allows a call only when the service makes it.",
+            )
+            for index in range(rows)
+        ),
+        not_evaluable=tuple(
+            NotEvaluable(
+                f"Role{index:04d}",
+                NotEvaluableKind.ROLE,
+                NotEvaluableReason.POLICY_UNREADABLE,
+                "the policy document is not in the input",
+            )
+            for index in range(rows)
+        ),
+    )
+
+
+class TestEveryPartOfAnAgentHasItsShare:
+    """No part of an agent's block can push the findings or the Coverage section out (A25 2).
+
+    One agent with 3,000 rows not evaluated used to fill the whole comment: the report was cut
+    and every finding section and the Coverage section were gone.
+    """
+
+    @pytest.mark.parametrize("part", ["roles", "aggregated", "set_aside", "not_evaluable"])
+    def test_one_long_part_leaves_the_findings_and_the_coverage(self, part: str) -> None:
+        report = agent_reports.agent_report()
+        crowded = _crowded_agent(3000)
+        lean = AgentBlastRadius(agent="RuntimeA", kind=EntryKind.RUNTIME)
+        report.agent_blast_radius = [replace(lean, **{part: getattr(crowded, part)})]
+        text = format_markdown(report)
+        assert len(text) <= markdown.MAX_CHARS
+        assert "Report cut at" not in text
+        assert "## Coverage" in text
+        assert "## Information Disclosure" in text
+        assert len(_section(text, SECTION)) <= markdown.MAX_CHARS // 3
+
+    def test_each_part_says_how_many_rows_it_left_out(self) -> None:
+        report = agent_reports.agent_report()
+        report.agent_blast_radius = [_crowded_agent(3000)]
+        section = _section(format_markdown(report), SECTION)
+        counts = {
+            what: int(count)
+            for count, what in re.findall(
+                r"(\d+) more (roles|rows|aggregated rows|statements not counted|"
+                r"entries not evaluated) in the JSON report",
+                section,
+            )
+        }
+        assert set(counts) == {
+            "roles",
+            "rows",
+            "aggregated rows",
+            "statements not counted",
+            "entries not evaluated",
+        }
+        shown = {
+            "rows": len(_table_with(section, REACH_HEADER)),
+            "aggregated rows": len(_table_with(section, AGGREGATED_HEADER)),
+            "entries not evaluated": len(_table_with(section, GAP_HEADER)),
+            "statements not counted": section.count("- Role `Role"),
+            "roles": section.split("**Roles:** ", 1)[1].split("\n", 1)[0].count("`Role"),
+        }
+        for what, count in counts.items():
+            assert 0 < shown[what] <= markdown.MAX_REACH_ROWS, what
+            assert shown[what] + count == 3000, what
+
+    def test_long_role_names_take_only_their_share(self) -> None:
+        """Roles are written on one line; long names are counted against the share too."""
+        roles = tuple(f"Role{index:02d}" + "x" * 2000 for index in range(30))
+        report = ThreatReport(
+            agent_blast_radius=[AgentBlastRadius("RuntimeA", EntryKind.RUNTIME, roles=roles)]
+        )
+        section = markdown._agent_section(report, 20_000)
+        assert len(section) <= 20_000
+        line = section.split("**Roles:** ", 1)[1].split("\n", 1)[0]
+        listed = line.count("`Role")
+        assert 0 < listed < 30
+        assert line.endswith(f", {30 - listed} more roles in the JSON report")
+
+    def test_the_first_agent_is_listed_whatever_the_budget(self) -> None:
+        """An agent after the first that does not fit is counted; the first is always listed,
+        cut to the budget, so a report never lists none of its agents."""
+        report = ThreatReport(
+            agent_blast_radius=[
+                _crowded_agent(50),
+                replace(_crowded_agent(50), agent="RuntimeB"),
+            ]
+        )
+        section = markdown._agent_section(report, 500)
+        assert "### `RuntimeA` (runtime)" in section
+        assert "### `RuntimeB`" not in section
+        assert "_1 more agent in the JSON report._" in section
+        assert "50 more rows in the JSON report" in section
+
+    def test_a_long_agent_name_is_cut_in_the_heading(self) -> None:
+        name = "Runtime" + "x" * 5000
+        report = ThreatReport(agent_blast_radius=[AgentBlastRadius(name, EntryKind.RUNTIME)])
+        heading = next(
+            line for line in format_markdown(report).splitlines() if line.startswith("### ")
+        )
+        assert len(heading) < 400
+        assert heading.startswith("### `Runtimexxx")
+
+
+class TestARowWhoseFindingThisMarkdownLeftOut:
+    """A row that cites a finding the report holds but this Markdown's budget left out says so,
+    and does not claim it is reported above (A25 3)."""
+
+    @staticmethod
+    def _report(paths: int) -> ThreatReport:
+        report = ThreatReport()
+        reach = []
+        for index in range(paths):
+            threat = agent_reports.path_threat(
+                agent_reports.direct_path("RuntimeA", f"Memory{index:03d}"),
+                description="x" * 1400,
+            )
+            report.add(threat)
+            reach.append(
+                Reach(
+                    "memory.read",
+                    f"Memory{index:03d}",
+                    ReachCertainty.DEFINITE,
+                    "Role",
+                    threat_id=threat.id,
+                )
+            )
+        report.agent_blast_radius = [
+            AgentBlastRadius("RuntimeA", EntryKind.RUNTIME, reach=tuple(reach))
+        ]
+        return report
+
+    def test_each_row_says_whether_its_finding_is_shown_here(self) -> None:
+        text = format_markdown(self._report(30), max_chars=20_000)
+        body, section = text.split(SECTION, 1)
+        assert "more threats omitted" in section
+        rows = _table_with(section, REACH_HEADER)
+        assert len(rows) == 30
+        shown = left = 0
+        for row in rows:
+            threat_id = row[-1].split("`")[1]
+            if f"`{threat_id}`" in body or threat_id in body:
+                shown += 1
+                assert row[-1] == f"`{threat_id}`"
+            else:
+                left += 1
+                assert row[-1] == f"`{threat_id}` (not shown in this Markdown; see the JSON report)"
+        assert shown and left
+
+    def test_the_section_is_never_longer_than_it_was_sized(self) -> None:
+        """Which rows are listed is decided by the longest text, so a budget that lists only
+        some rows lists the same rows when every finding is shown."""
+        report = self._report(30)
+        sized = markdown._agent_section(report, 2500)
+        written = markdown._agent_section(report, 2500, {t.id for t in report.threats})
+        assert len(written) <= len(sized)
+        rows = _table_with(written, REACH_HEADER)
+        assert 0 < len(rows) == len(_table_with(sized, REACH_HEADER)) < 30
+        assert rows[0][-1].count("`") == 2
+        assert len(format_markdown(report, max_chars=20_000)) <= 20_000
+
+
+def test_the_detail_of_a_reach_row_cannot_forge_a_cell_or_a_line() -> None:
+    """Why a target's owner is undetermined is input text (A25 6): it stays in its cell."""
+    forged = "a value | forged | cell\n## Forged heading <img src=x>"
+    agent = AgentBlastRadius(
+        "RuntimeA",
+        EntryKind.RUNTIME,
+        reach=(
+            Reach(
+                "memory.read",
+                "MemoryB",
+                ReachCertainty.DEFINITE,
+                "Role",
+                own_undetermined=forged,
+            ),
+        ),
+    )
+    text = format_markdown(ThreatReport(agent_blast_radius=[agent]))
+    (row,) = _table_with(_section(text, SECTION), REACH_HEADER)
+    assert len(row) == len(REACH_HEADER)
+    assert not any(line.startswith("## Forged") for line in text.splitlines())
+    assert "<img" not in text.replace("\\<img", "")

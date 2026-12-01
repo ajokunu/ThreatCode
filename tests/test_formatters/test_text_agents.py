@@ -69,3 +69,24 @@ def test_no_section_without_agents() -> None:
     report = agent_reports.agent_report()
     report.agent_blast_radius = []
     assert "Agents (" not in _text(report)
+
+
+def test_no_terminal_escape_reaches_the_screen_from_a_target_or_an_entry() -> None:
+    """A target of a row and an entry not evaluated are input text: a control character in
+    either is shown as its escape, never sent to the terminal (A25 6)."""
+    report = agent_reports.agent_report()
+    first = report.agent_blast_radius[0]
+    reach = tuple(
+        replace(row, target="Memory\x1b]0;owned\x07B") if row.threat_id else row
+        for row in first.reach
+    )
+    gaps = (replace(first.not_evaluable[0], address="Role\x1b[2JX"),)
+    report.agent_blast_radius = [
+        replace(first, reach=reach, not_evaluable=gaps),
+        *report.agent_blast_radius[1:],
+    ]
+    section = "\n".join(_section(_text(report)))
+    assert "\x1b" not in section
+    assert "\x07" not in section
+    assert "Memory\\x1b]0;owned\\x07B" in section
+    assert "Not evaluated in full: Role\\x1b[2JX" in section

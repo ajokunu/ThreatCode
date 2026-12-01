@@ -10,9 +10,12 @@ The report reads in the order a reviewer needs it:
 5. the findings, one section per STRIDE category with the category that holds the worst finding
    first, and findings that share a root cause on one resource collapsed into one entry; a finding
    of the AgentCore access analysis shows its agent path hop by hop, or the grants of its role;
-6. the blast radius of every agent, when the input holds one (at most a third of the budget); a
-   row whose finding the scan removed says why: ``(left out of this report: suppressed)``,
-   ``(... : in the baseline)`` or ``(... : below high)`` for ``--min-severity high``;
+6. the blast radius of every agent, when the input holds one (at most a third of the budget,
+   shared out among the parts of each agent's block, each of which counts the rows it left
+   out); a row whose finding the scan removed says why: ``(left out of this report:
+   suppressed)``, ``(... : in the baseline)`` or ``(... : below high)`` for
+   ``--min-severity high``, and a row whose finding this report's own budget left out says
+   ``(not shown in this Markdown; see the JSON report)``;
 7. what the scan could not analyse, and the state of the LLM phase.
 
 An attack path says what each hop does in words (``sends traffic on HTTPS 443``, ``assumes the
@@ -35,7 +38,7 @@ Severities are plain text labels such as ``[HIGH]``.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
@@ -50,6 +53,7 @@ from threatcode.formatters._utils import (
     stride_label,
     technique_url,
     threat_source,
+    truncate,
     verdict_line,
 )
 from threatcode.formatters.diagram_labels import (
@@ -64,6 +68,7 @@ from threatcode.formatters.mermaid import attack_path_flowchart
 from threatcode.models.attack_path import AttackPath
 from threatcode.models.report import (
     AgentBlastRadius,
+    GrantSetAside,
     OwnNamedByKind,
     OwnNamedWith,
     Reach,
@@ -103,9 +108,18 @@ _RESERVE = 200
 # Fewer leading hops than this are not worth collapsing into a reference to an earlier path
 _MIN_SHARED_HOPS = 2
 # The agent blast radius takes at most this share (one in three) of ``max_chars``, and an agent
-# lists at most this many rows of reach; the JSON report has every one
+# lists at most this many rows of each kind (reach, aggregated reach, grants set aside, entries
+# not evaluated); the JSON report has every one
 _AGENT_SHARE = 3
 MAX_REACH_ROWS = 40
+# A name in the fixed lines of an agent's block (its heading) is cut to this many characters, so
+# those lines stay short whatever the input names
+_AGENT_NAME_LIMIT = 300
+# Room kept at the end of the agent section for the line that counts the agents not listed
+_MORE_AGENTS_RESERVE = 60
+# What a row of the blast radius says when its finding is in the report but this Markdown's
+# own budget left it out
+_NOT_SHOWN_HERE = " (not shown in this Markdown; see the JSON report)"
 # The keys of Threat.metadata that carry the data of a finding about a role as a whole
 # (threatcode.agentcore.access: METADATA_AGENTS, METADATA_EVIDENCE, METADATA_REASONS). The
 # formatters read the output model only, so the names are repeated here; a test holds them equal.
@@ -163,9 +177,16 @@ def format_markdown(
         places[threat.id] = (file, line)
     entries = _entries(report.threats, places)
     head = _head(report, entries, top_risks)
-    tail = _agent_section(report, max_chars // _AGENT_SHARE) + _coverage(report)
+    agent_budget = max_chars // _AGENT_SHARE
+    coverage = _coverage(report)
+    # The agent section is sized as if no finding it cites were shown here, the longest it can
+    # be, and written once the findings are chosen; written so it is never longer
+    tail = _agent_section(report, agent_budget) + coverage
     budget = max_chars - len(head) - len(tail) - _RESERVE
     chosen, omitted = _select(entries, budget)
+    if report.agent_blast_radius:
+        in_markdown = {threat.id for entry in chosen for threat in entry.threats}
+        tail = _agent_section(report, agent_budget, in_markdown) + coverage
     body = _sections(chosen)
     footer = ""
     if omitted:
@@ -689,127 +710,293 @@ def _cites_left_out(report: ThreatReport) -> bool:
     )
 
 
-def _agent_section(report: ThreatReport, budget: int) -> str:
+def _agent_section(report: ThreatReport, budget: int, in_markdown: set[str] | None = None) -> str:
     """The blast radius of each agent, in at most ``budget`` characters; empty without agents.
 
-    The agents are listed in the order of the report; one that does not fit is counted in a
-    last line, and the JSON report has every one.
+    The agents are listed in the order of the report. Each part of an agent's block (its roles,
+    reach, aggregated reach, grants set aside and entries not evaluated) gets a share of what
+    is left and says how many rows it left out; an agent after the first that does not fit
+    whole is counted in a last line. The first agent is always listed, cut to what is left.
+    The JSON report has every row and every agent.
+
+    ``in_markdown`` holds the ids of the findings this Markdown shows: a row whose finding the
+    report holds but this Markdown left out says so. None sizes the section for the longest
+    case, every such finding left out; which rows are listed is decided by that longest text,
+    so the section written with the real ids is never longer than the one sized without them.
     """
     agents = report.agent_blast_radius
     if not agents:
         return ""
-    shown = {threat.id for threat in report.threats}
-    why = {
-        threat_id: cause.words(report.coverage.min_severity or "")
-        for threat_id, cause in report.left_out_causes().items()
-    }
+    rows = _RowWords(
+        in_report=frozenset(threat.id for threat in report.threats),
+        in_markdown=None if in_markdown is None else frozenset(in_markdown),
+        why={
+            threat_id: cause.words(report.coverage.min_severity or "")
+            for threat_id, cause in report.left_out_causes().items()
+        },
+    )
     lines = [
         "## Agent blast radius",
         "",
         "What each agent can reach if it is prompt-injected, or called by anyone when it is a "
         "gateway without inbound auth. A row with a finding is an agent path, reported above "
-        "unless the row says it is left out of this report; every other row is inventory.",
+        "unless the row says it is left out of this report or not shown in this Markdown; every "
+        "other row is inventory.",
         "",
     ]
-    used = sum(len(line) + 1 for line in lines)
+    used = _cost(lines)
     for number, agent in enumerate(agents):
-        block = _agent_block(agent, shown, why)
-        cost = sum(len(line) + 1 for line in block)
-        if number and used + cost > budget:
+        block, cut = _agent_block(agent, rows, budget - used - _MORE_AGENTS_RESERVE)
+        if number and cut:
             more = len(agents) - number
             lines += [f"_{plural(more, 'more agent')} in the JSON report._", ""]
             break
         lines += block
-        used += cost
+        used += _cost(block)
     return "\n".join(lines) + "\n"
 
 
-def _agent_block(agent: AgentBlastRadius, shown: set[str], why: Mapping[str, str]) -> list[str]:
-    """One agent's block; ``why`` says, by threat id, why a finding not in ``shown`` was removed."""
-    lines = [f"### {_code(agent.agent)} ({md_inline(agent.kind.value)})", ""]
-    if agent.roles:
-        lines += [f"**Roles:** {', '.join(map(_code, agent.roles))}", ""]
+def _cost(lines: Iterable[str]) -> int:
+    """The characters ``lines`` take in the report, a line break after each."""
+    return sum(len(line) + 1 for line in lines)
+
+
+@dataclass(frozen=True)
+class _RowWords:
+    """What a row of the blast radius says about its finding.
+
+    ``in_report`` holds the ids of the report's findings, ``in_markdown`` those this Markdown
+    shows (None while the section is sized) and ``why`` the cause, by id, of a finding the
+    report left out.
+    """
+
+    in_report: frozenset[str]
+    in_markdown: frozenset[str] | None
+    why: Mapping[str, str]
+
+    def note(self, threat_id: str, *, longest: bool = False) -> str:
+        """What follows the cited id: why the finding is not shown, or nothing."""
+        if threat_id not in self.in_report:
+            cause = self.why.get(threat_id)
+            return f" (left out of this report: {cause})" if cause else " (left out of this report)"
+        if longest or self.in_markdown is None or threat_id not in self.in_markdown:
+            return _NOT_SHOWN_HERE
+        return ""
+
+
+@dataclass
+class _Part:
+    """One part of an agent's block: lines that are always written, then rows while they fit.
+
+    ``rows`` pairs each row's text with the length it is counted at (``_RowWords.note``, the
+    longest); ``more`` is the line for the rows left out, given their number.
+    """
+
+    head: list[str]
+    rows: list[tuple[str, int]]
+    more: Callable[[int], str]
+    tail: list[str] = field(default_factory=list)
+    # The header of the table the rows are in, written only when a row is
+    table: list[str] = field(default_factory=list)
+
+    def fixed_cost(self) -> int:
+        """The lines written whatever fits, with the longest line for the rows left out."""
+        cost = _cost(self.head) + _cost(self.table) + _cost(self.tail)
+        if self.rows:
+            cost += _cost([self.more(len(self.rows)), ""])
+        return cost
+
+    def fit(self, share: int) -> tuple[list[str], int, bool]:
+        """The part in ``share`` characters besides its fixed lines: its lines, the characters
+        its rows took, and whether the share (not the row cap) left a row out."""
+        shown: list[str] = []
+        used = 0
+        for text, cost in self.rows[:MAX_REACH_ROWS]:
+            if used + cost > share:
+                break
+            shown.append(text)
+            used += cost
+        left = len(self.rows) - len(shown)
+        lines = list(self.head)
+        if shown:
+            lines += [*self.table, *shown, *self.tail]
+        if left:
+            lines += [self.more(left), ""]
+        return lines, used, len(shown) < min(len(self.rows), MAX_REACH_ROWS)
+
+
+@dataclass
+class _InlinePart(_Part):
+    """A part whose rows are written on one line after ``head[0]``, separated by commas."""
+
+    def fixed_cost(self) -> int:
+        return len(self.head[0]) + len(self.more(len(self.rows))) + 1 + _cost(self.tail)
+
+    def fit(self, share: int) -> tuple[list[str], int, bool]:
+        shown: list[str] = []
+        used = 0
+        for text, cost in self.rows[:MAX_REACH_ROWS]:
+            if used + cost + 1 > share:
+                break
+            shown.append(text)
+            used += cost + 1
+        left = len(self.rows) - len(shown)
+        line = self.head[0] + ", ".join(shown)
+        if left and shown:
+            line += ", " + self.more(left)
+        elif left:
+            # Not "N more" when none is listed; the text is shorter, so the cost holds
+            line += self.more(left).replace(" more ", " ", 1)
+        return [line, *self.tail], used, len(shown) < min(len(self.rows), MAX_REACH_ROWS)
+
+
+def _agent_block(agent: AgentBlastRadius, words: _RowWords, room: int) -> tuple[list[str], bool]:
+    """One agent's block in about ``room`` characters, and whether ``room`` left a row out.
+
+    The heading and the fixed lines of each part are written whatever ``room`` is; what is left
+    is shared out part by part in order, and a part that needs less than its share leaves the
+    rest to the parts after it.
+    """
+    lines = [
+        f"### {_code(truncate(agent.agent, _AGENT_NAME_LIMIT))} ({md_inline(agent.kind.value)})",
+        "",
+    ]
+    parts = _agent_parts(agent, words)
+    left = room - _cost(lines) - sum(part.fixed_cost() for part in parts if part is not None)
+    cut = False
+    pending = sum(1 for part in parts if part is not None and part.rows)
+    for part in parts:
+        if part is None:
+            continue
+        share = max(left, 0) // pending if part.rows else 0
+        part_lines, used, short = part.fit(share)
+        lines += part_lines
+        left -= used
+        pending -= 1 if part.rows else 0
+        cut = cut or short
+    return lines, cut
+
+
+def _agent_parts(agent: AgentBlastRadius, words: _RowWords) -> list[_Part | None]:
+    """The parts of an agent's block in the order they are written; None for one it has not."""
+
+    def rows(texts: Iterable[tuple[str, str]]) -> list[tuple[str, int]]:
+        return [(text, len(longest) + 1) for text, longest in texts]
+
+    def same(text: str) -> tuple[str, str]:
+        return text, text
+
+    def more_rows(what: str, many: str | None = None) -> Callable[[int], str]:
+        return lambda count: f"_{plural(count, what, many)} in the JSON report._"
+
+    roles = _InlinePart(
+        head=["**Roles:** "],
+        rows=rows(same(_code(role)) for role in agent.roles),
+        more=lambda count: f"{plural(count, 'more role')} in the JSON report",
+        tail=[""],
+    )
     if agent.reach:
-        lines += _table(
-            ("Capability", "Target", "Certainty", "Role", "Hops", "Finding"),
-            (_reach_cells(reach, shown, why) for reach in agent.reach[:MAX_REACH_ROWS]),
+        reach = _Part(
+            head=[],
+            table=_table(("Capability", "Target", "Certainty", "Role", "Hops", "Finding"), ())[:2],
+            rows=rows(
+                (
+                    _row(_reach_cells(reach, words)),
+                    _row(_reach_cells(reach, words, longest=True)),
+                )
+                for reach in agent.reach
+            ),
+            more=more_rows("more row"),
+            tail=[""],
         )
-        if len(agent.reach) > MAX_REACH_ROWS:
-            more = len(agent.reach) - MAX_REACH_ROWS
-            lines += [f"_{plural(more, 'more row')} in the JSON report._", ""]
     else:
-        lines += ["Nothing this agent can reach is listed.", ""]
-    if agent.truncated:
-        lines += [
+        reach = _Part(head=["Nothing this agent can reach is listed.", ""], rows=[], more=str)
+    truncated = _Part(
+        head=[
             "**The listing is cut short.** A cap on depth or on the number of entries was "
             "reached, so this agent reaches more than the table shows.",
             "",
-        ]
-    if agent.aggregated:
-        lines += _table(
-            ("Role", "Capability", "Further targets", "Surest"),
-            (
-                (
-                    _code(entry.role, table=True),
-                    _code(entry.capability, table=True),
-                    str(entry.targets),
-                    entry.certainty.value,
+        ],
+        rows=[],
+        more=str,
+    )
+    aggregated = _Part(
+        head=[],
+        table=_table(("Role", "Capability", "Further targets", "Surest"), ())[:2],
+        rows=rows(
+            same(
+                _row(
+                    (
+                        _code(entry.role, table=True),
+                        _code(entry.capability, table=True),
+                        str(entry.targets),
+                        entry.certainty.value,
+                    )
                 )
-                for entry in agent.aggregated
-            ),
-        )
-    lines += _grants_set_aside(agent)
-    if agent.not_evaluable:
-        lines += ["**Not evaluated in full.** What is listed for this agent is a lower bound.", ""]
-        lines += _table(
-            ("Resource or role", "Kind", "Reason", "Detail"),
-            (
-                (
-                    _code(entry.address, table=True),
-                    _words(entry.kind.value),
-                    _words(entry.reason.value),
-                    md_inline(entry.detail),
-                )
-                for entry in agent.not_evaluable
-            ),
-        )
-    return lines
-
-
-def _grants_set_aside(agent: AgentBlastRadius) -> list[str]:
-    """The grants of the agent's roles that only a service can use, one line each.
-
-    They are no reach and no finding (``AgentBlastRadius.set_aside``); a block without one gets
-    no line.
-    """
-    if not agent.set_aside:
-        return []
-    lines = [
-        "**Not counted.** These statements allow a call only when the named service makes it. "
-        "A call the agent makes directly gets nothing from them; a service the agent can drive "
-        "may use them on the agent's behalf, and the scanner lists them and does not follow "
-        "that route. Each names actions that count for the capabilities shown:",
-        "",
-    ]
-    for entry in agent.set_aside:
-        sid = f" {_code(entry.sid)}" if entry.sid else ""
-        lines.append(
-            f"- Role {_code(entry.role)}, statement {entry.statement_index}{sid} of "
-            f"{_code(entry.policy)}: only through {_code(entry.service)}; it names actions "
-            f"that count for {', '.join(map(_code, entry.capabilities))}."
-        )
-    lines.append("")
-    return lines
-
-
-def _reach_cells(reach: Reach, shown: set[str], why: Mapping[str, str]) -> tuple[str, ...]:
-    if reach.threat_id:
-        finding = _code(reach.threat_id, table=True)
-        if reach.threat_id not in shown:
-            cause = why.get(reach.threat_id)
-            finding += (
-                f" (left out of this report: {cause})" if cause else " (left out of this report)"
             )
+            for entry in agent.aggregated
+        ),
+        more=more_rows("more aggregated row"),
+        tail=[""],
+    )
+    set_aside = _Part(
+        head=[
+            "**Not counted.** These statements allow a call only when the named service makes "
+            "it. A call the agent makes directly gets nothing from them; a service the agent "
+            "can drive may use them on the agent's behalf, and the scanner lists them and does "
+            "not follow that route. Each names actions that count for the capabilities shown:",
+            "",
+        ],
+        rows=rows(same(_set_aside_line(entry)) for entry in agent.set_aside),
+        more=more_rows("more statement not counted", "more statements not counted"),
+        tail=[""],
+    )
+    not_evaluable = _Part(
+        head=[
+            "**Not evaluated in full.** What is listed for this agent is a lower bound.",
+            "",
+        ],
+        table=_table(("Resource or role", "Kind", "Reason", "Detail"), ())[:2],
+        rows=rows(
+            same(
+                _row(
+                    (
+                        _code(entry.address, table=True),
+                        _words(entry.kind.value),
+                        _words(entry.reason.value),
+                        md_inline(entry.detail),
+                    )
+                )
+            )
+            for entry in agent.not_evaluable
+        ),
+        more=more_rows("more entry not evaluated", "more entries not evaluated"),
+        tail=[""],
+    )
+    return [
+        roles if agent.roles else None,
+        reach,
+        truncated if agent.truncated else None,
+        aggregated if agent.aggregated else None,
+        set_aside if agent.set_aside else None,
+        not_evaluable if agent.not_evaluable else None,
+    ]
+
+
+def _set_aside_line(entry: GrantSetAside) -> str:
+    """A grant of the agent's roles that only a service can use (``AgentBlastRadius.set_aside``)."""
+    sid = f" {_code(entry.sid)}" if entry.sid else ""
+    return (
+        f"- Role {_code(entry.role)}, statement {entry.statement_index}{sid} of "
+        f"{_code(entry.policy)}: only through {_code(entry.service)}; it names actions "
+        f"that count for {', '.join(map(_code, entry.capabilities))}."
+    )
+
+
+def _reach_cells(reach: Reach, words: _RowWords, *, longest: bool = False) -> tuple[str, ...]:
+    """The cells of a row of reach; ``longest`` writes the longest the finding cell can be."""
+    if reach.threat_id:
+        finding = _code(reach.threat_id, table=True) + words.note(reach.threat_id, longest=longest)
     elif reach.own:
         finding = "own resource" + _own_named_by(reach)
     elif reach.certainty is ReachCertainty.UNKNOWN:

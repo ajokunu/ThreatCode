@@ -35,7 +35,9 @@ from threatcode.formatters.sarif import FINGERPRINT_KEY, format_sarif
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import (
     AgentPath,
+    AssumptionKind,
     HopKind,
+    PathAssumption,
     PathClass,
     Severity,
     Threat,
@@ -50,6 +52,8 @@ SCHEMA_SOURCE = (
 SCHEMA_SHA256 = "c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e"
 
 GOLDEN_DIR = Path(__file__).parent.parent / "fixtures" / "golden"
+# The SARIF that step 13's goldens record for each AgentCore input
+RECORDED_SARIF = "agentcore__*/formats/report.sarif.json"
 
 
 @pytest.fixture(scope="module")
@@ -178,7 +182,7 @@ class TestOutputIsValidSarif:
         assert flow["locations"][1]["kinds"] == [kind.value]
 
     @pytest.mark.parametrize(
-        "golden", sorted(GOLDEN_DIR.glob("*.sarif.json")), ids=lambda path: path.name
+        "golden", sorted(GOLDEN_DIR.glob(RECORDED_SARIF)), ids=lambda path: path.parts[-3]
     )
     def test_every_recorded_output(
         self, validator: jsonschema.Draft4Validator, golden: Path
@@ -187,7 +191,7 @@ class TestOutputIsValidSarif:
         assert _errors(validator, json.loads(golden.read_text(encoding="utf-8"))) == []
 
     def test_there_are_recorded_outputs_to_check(self) -> None:
-        assert len(list(GOLDEN_DIR.glob("*.sarif.json"))) >= 20
+        assert len(list(GOLDEN_DIR.glob(RECORDED_SARIF))) >= 20
 
 
 class TestHopsAsLogicalLocations:
@@ -358,14 +362,16 @@ class TestGenericRules:
         assert rule["name"] == "AgentcorePathMemoryRead"
 
     def test_what_to_do_about_one_result_is_said_in_the_result(self) -> None:
+        """The mitigation names what the result's code flow shows, the action that allows its
+        hop, and nothing a SARIF reader cannot see (A25 5: it said "the statements cited above")."""
         report = _two_paths_one_rule()
-        first, second = (_result_of(report, threat) for threat in report.threats)
-        assert first["message"]["text"].endswith(
-            " Mitigation: Scope the grant of SharedRole to MemoryA."
-        )
-        assert second["message"]["text"].endswith(
-            " Mitigation: Scope the grant of SharedRole to MemoryB."
-        )
+        for threat in report.threats:
+            text = _result_of(report, threat)["message"]["text"]
+            mitigation = text.split(" Mitigation: ", 1)[1]
+            assert "bedrock-agentcore:GetMemory" in mitigation
+            assert "this code flow" in mitigation
+            assert "above" not in mitigation
+            assert threat.mitigation not in text
 
     def test_the_rule_does_not_depend_on_which_result_comes_first(self) -> None:
         report = _two_paths_one_rule()
@@ -552,3 +558,85 @@ class TestPathFingerprints:
 
     def test_the_output_stays_valid(self, validator: jsonschema.Draft4Validator) -> None:
         assert _errors(validator, _sarif(self._two_targets())) == []
+
+
+class TestTheMessageOfAnAgentPath:
+    """One sentence states the entry, the capability, the target and the certainty (A25 5)."""
+
+    @staticmethod
+    def _sentence(report: ThreatReport, threat: Threat) -> str:
+        text: str = _result_of(report, threat)["message"]["text"]
+        return text.split(". ", 1)[1].split(" Mitigation: ", 1)[0]
+
+    def test_an_agent_is_taken_to_be_prompt_injected(self) -> None:
+        report = agent_reports.agent_report()
+        threat = next(
+            t for t in report.threats if t.agent_path is not None and len(t.agent_path.hops) == 2
+        )
+        assert self._sentence(report, threat) == (
+            "RuntimeA is taken to be prompt-injected, so whoever controls it can use "
+            "secrets.read on Secret, which is not its own (certainty: conditional)."
+        )
+
+    def test_a_target_that_may_be_the_agents_own_says_so(self) -> None:
+        path = agent_reports.direct_path()
+        not_own = PathAssumption(AssumptionKind.NOT_OWN, "MemoryB", "MemoryB may be its own.")
+        hop = replace(path.hops[0], certainty=agent_reports.CONDITIONAL, assumptions=(not_own,))
+        path = replace(path, hops=(hop,))
+        report = ThreatReport()
+        threat = agent_reports.path_threat(path)
+        report.add(threat)
+        assert self._sentence(report, threat).endswith(
+            "can use memory.read on MemoryB, which may not be its own (certainty: conditional)."
+        )
+
+    def test_a_gateway_anyone_can_call_is_not_called_prompt_injected(self) -> None:
+        report = agent_reports.open_gateway_report()
+        (threat,) = report.threats
+        text = _result_of(report, threat)["message"]["text"]
+        assert self._sentence(report, threat) == (
+            "ToolsGateway accepts requests from anyone, so whoever calls it can use "
+            "gateway.invoke on PartnerTools (certainty: definite)."
+        )
+        assert text.endswith(" Mitigation: Require inbound auth on ToolsGateway.")
+        assert "prompt-injected" not in text
+
+    def test_the_certainty_property_is_the_paths(self) -> None:
+        """The result's ``certainty`` property is that of its path, not a constant."""
+        report = agent_reports.agent_report()
+        for threat in report.threats:
+            if threat.agent_path is not None:
+                properties = _result_of(report, threat)["properties"]
+                assert properties["certainty"] == threat.agent_path.certainty.value
+        assert {
+            t.agent_path.certainty.value for t in report.threats if t.agent_path is not None
+        } == {"definite", "conditional"}
+
+
+class TestALoneSurrogate:
+    """A lone surrogate cannot be encoded as UTF-8; a scan refuses such an input (step 4), but
+    the formatter called directly must still write a document (A25 6)."""
+
+    def test_the_formatter_writes_it_as_the_replacement_character(
+        self, validator: jsonschema.Draft4Validator
+    ) -> None:
+        report = agent_reports.agent_report()
+        report.threats[0].resource_address = "Runtime\ud800A"
+        # A finding without a fingerprint hint: its address goes into the fingerprint
+        report.threats[0].metadata.pop("fingerprint_hint")
+        text = format_sarif(report)
+        text.encode("utf-8")
+        document = json.loads(text)
+        assert not _errors(validator, document)
+        addresses = [
+            location["logicalLocations"][0]["fullyQualifiedName"]
+            for result in document["runs"][0]["results"]
+            for location in result["locations"]
+        ]
+        assert "Runtime\ufffdA" in addresses
+        (notice,) = [
+            note
+            for note in document["runs"][0]["invocations"][0]["toolExecutionNotifications"]
+            if note["descriptor"]["id"] == "sarif.surrogate_replaced"
+        ]
+        assert notice["level"] == "warning"

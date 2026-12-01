@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import xml.etree.ElementTree as ElementTree
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -381,3 +382,31 @@ class TestDiff:
         assert diff["added"] == [] and diff["removed"] == []
         (change,) = diff["changed"]
         assert change["id"] == after.threats[0].id == before.threats[0].id
+
+
+class TestMermaidCommentsOfAgents:
+    """A comment line that quotes input text stays one comment (A25 6): no ``%%{`` directive,
+    which Mermaid reads as configuration, and no line break that starts a statement."""
+
+    INJECTED = "Runtime%%{init: {'theme': 'dark'}}%%\nclick Runtime call alert()\r\u2028X"
+
+    def _comments(self) -> tuple[str, list[str]]:
+        report = agent_reports.agent_report()
+        path = report.threats[0].agent_path
+        assert path is not None
+        report.threats[0].agent_path = agent_reports.direct_path(self.INJECTED, path.target)
+        report.not_evaluable = [
+            replace(agent_reports.ROLE_GAP, address=self.INJECTED, detail=self.INJECTED)
+        ]
+        text = _format_output(report, "mermaid")
+        return text, [line for line in text.splitlines() if "Runtime%%" in line]
+
+    def test_no_directive_and_no_statement_from_a_name(self) -> None:
+        text, lines = self._comments()
+        assert "%%{" not in text
+        assert not any(line.lstrip().startswith("click") for line in text.splitlines())
+        assert len(lines) == 2
+        for line in lines:
+            assert line.startswith("  %% ")
+            assert "{" not in line and "}" not in line
+            assert "click Runtime call alert()" in line
