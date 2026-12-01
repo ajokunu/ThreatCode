@@ -102,6 +102,7 @@ A hop has `node_id`, `resource_type`, `zone`, `edge_type_to_next`, `via`, `enabl
 
 An AgentCore input adds what the agent analysis found, described in full in [Amazon Bedrock AgentCore](agentcore.md).
 A finding with `"source": "agent_path"` whose `rule_id` starts with `AGENTCORE_PATH_` carries an `agent_path` object: `entry`, `target`, `capability`, `certainty` (`definite` or `conditional`) and a list of `hops`, each with `source`, `destination`, `kind` (`assume`, `influence` or `access`), `capability`, `certainty`, the `evidence` statements that allow it and the `assumptions` it rests on.
+The findings on a role as a whole, `AGENTCORE_UNSCOPED_*` and `AGENTCORE_ROLE_NOT_EVALUABLE`, also have `"source": "agent_path"`, and they carry no `agent_path` object and no `target_address`.
 Its `confidence` is 1.0 for a definite agent path and 0.6 for a conditional one.
 Agent paths are findings, so they are in `threats` and count against `fail_on`; they are not in `attack_paths`.
 

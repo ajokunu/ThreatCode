@@ -783,7 +783,10 @@ The names, types and meanings of all facts are in `src/threatcode/agentcore/tc_f
   A CloudFormation `AWS::BedrockAgentCore::*` resource carries the Terraform type of its kind, so `aws_bedrockagentcore_agent_runtime` matches a runtime in both.
 - A rule about the execution role of an agent tests `_tc.is_agentcore_execution_role`, so that a role unrelated to AgentCore never gains a finding from it.
 - `_tc` is computed and never read from the input.
-  A key `_tc`, or a key whose name starts with `_tc.`, in a template, a plan, Terraform source or a snapshot is dropped before the facts are written, so an input cannot state its own facts to raise or to silence a rule.
+  A property named `_tc`, or one whose name starts with `_tc.`, in a template, a plan or Terraform source is dropped before the facts are written.
+  A snapshot in which a field of an answer has such a name fails to load, because the field is on no keep-list of the collector, so the scan lists the snapshot as an input error and ends with exit code 2.
+  An environment variable may be called `_tc` in a snapshot, and it stays a name inside its map, where no rule reads a fact.
+  Either way an input cannot state its own facts to raise or to silence a rule.
 
 Custom rule files use the same facts through `--rules`, and the rules in `src/threatcode/engine/rules/builtin/aws/bedrock_agentcore.yml` are the examples to start from.
 The agent path analysis is not a rule: it runs after the rules, and is described in [Amazon Bedrock AgentCore](agentcore.md).

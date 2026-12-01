@@ -279,7 +279,8 @@ A Terraform plan that creates the resources gives conditional paths at most, bec
 Beside the agent paths there are single-resource rules for AgentCore gateways, runtimes, policies and execution roles, and an "Agent blast radius" block that lists everything each agent can touch.
 What could not be evaluated is listed in the coverage block of the report, and a cause in the input ends the scan with exit code 2.
 
-An optional collector reads a deployed account instead of a file: it makes only the read calls of a fixed list, never reads a secret value, withholds the values of environment variables, and writes a snapshot that `threatcode scan` reads.
+An optional collector reads a deployed account instead of a file: it makes only the read calls of a fixed list, never reads a secret value, and writes a snapshot that `threatcode scan` reads.
+Of the environment variables of an agent or a Lambda function the snapshot keeps every name, and a value only where it equals the name, the id or the ARN of a resource that an agent can own and that the same run collected, such as a memory; every other value is withheld.
 It has not yet been run against a real account by its authors.
 
 ```bash

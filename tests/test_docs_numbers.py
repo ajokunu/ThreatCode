@@ -27,6 +27,7 @@ import yaml
 from click.testing import CliRunner
 
 from threatcode.agentcore import access
+from threatcode.agentcore.unread_settings import settings_not_collected
 from threatcode.cli import cli
 from threatcode.iam.roles import MAX_ALTERNATIVES
 from threatcode.models.report import NotEvaluableClass, NotEvaluableKind
@@ -294,3 +295,27 @@ def test_the_api_reference_lists_every_kind_and_class_of_an_entry_not_evaluated(
     (classes,) = re.findall(r"^  `reason_class` is (.+)$", page, re.MULTILINE)
     assert re.findall(r"`(\w+)` for ", kinds) == [kind.value for kind in NotEvaluableKind]
     assert set(re.findall(r"`(\w+)`", classes)) == {value.value for value in NotEvaluableClass}
+
+
+def _named(listed: str) -> list[str]:
+    """The items of a list as the page writes it: ``a, b and c``."""
+    return re.split(r", | and ", listed)
+
+
+def test_the_kinds_of_the_settings_entry_are_the_ones_of_the_code() -> None:
+    """The kinds a snapshot's ``settings_not_collected`` entries can name, from the code."""
+    listed = stated(r"On this version the kinds are ([^;]+);")
+    expected = sorted(unread.kind for unread in settings_not_collected().values())
+    assert sorted(_named(listed)) == expected
+
+
+def test_the_rules_evaluated_on_the_collected_values_only_are_the_ones_of_the_code() -> None:
+    listed = stated(r"The only such rule on this version is (.+?), which reads the values")
+    expected = sorted(
+        {
+            rule
+            for unread in settings_not_collected().values()
+            for rule in (*unread.on_collected, *unread.on_withheld)
+        }
+    )
+    assert sorted(name.strip("`") for name in _named(listed)) == expected

@@ -10,6 +10,7 @@ The optional collector is the one part that talks to AWS, and only when you run 
 
 The results of this analysis are called agent paths.
 ThreatCode reports them apart from the attack paths it finds from the internet to your data: an agent path is a finding with `"source": "agent_path"` and an `agent_path` object, and it is not in the report's `attack_paths` list.
+The findings on a role as a whole, `AGENTCORE_UNSCOPED_*` and `AGENTCORE_ROLE_NOT_EVALUABLE`, have the same `source`, with no `agent_path` object and no `target_address`.
 
 ---
 
@@ -501,6 +502,8 @@ The table below was generated from that file.
 Each rule fires only on a definite value of a derived fact, so a property that cannot be determined fires nothing.
 Such a rule is silent: nothing in the report names the rule, and the unknown fact adds no entry, not even under `not_evaluable`, and does not change the exit code.
 Where the fact is unknown because input was not analyzed, such as properties that cannot be read or a read of the account that the collector did not complete, the resource is listed under `not_evaluable` for that cause, which is an input error of the scan and ends it with exit code 2 (see [Exit codes](#exit-codes)).
+
+The template below shows a rule that stays silent because a fact is unknown.
 This resource policy allows every principal, and it is attached to the runtime `Runtime` of the same template whenever the condition `On` holds.
 
 ```yaml
@@ -596,10 +599,11 @@ A reason belongs to one of two classes.
   A customer managed policy behind `boundary_opaque` or `managed_policy_unknown` can be supplied with `--managed-policy` (see [A policy the input only names](#a-policy-the-input-only-names)).
   `settings_not_collected` is said only of a snapshot of a deployed account, once for each kind of resource the snapshot holds of which it does not hold in full settings that a built-in rule reads.
   That is a setting the collector does not read, and the values of the environment variables of an agent, which it withholds by design but where one equals the name, the id or the ARN of a resource of a kind an agent can own, collected in the same run (see [The three answers that can hold secret values](#the-three-answers-that-can-hold-secret-values)).
-  The entry is listed under the kind in words, such as `S3 buckets`, with the `kind` `resource_kind`, which every other format writes as "resource kind", and its detail names the settings and the rules on them that were not evaluated, for example `rotation_rules` and `SM_LONG_ROTATION`, `SM_NO_ROTATION` for `Secrets Manager secrets`.
-  A rule that can also fire on a setting the collector reads, such as `S3_PUBLIC_ACCESS` on a bucket policy, is named apart as evaluated on the collected values only.
-  So is a rule on the values of environment variables, such as `AGENTCORE_RUNTIME_SECRET_IN_ENV`, because a value the snapshot holds can make it fire.
-  On this version the kinds are S3 buckets, DynamoDB tables, Lambda functions, Secrets Manager secrets, AgentCore runtimes and AgentCore harnesses; they are worked out from the rules, from what the collector reads and from what its keep-lists withhold, not typed.
+  The entry is listed under the kind in words, such as `S3 buckets`, with the `kind` `resource_kind`, which every other format writes as "resource kind", and its detail names the settings and the rules on them that were not evaluated, for example `rotation_rules` and `SM_NO_ROTATION` for `Secrets Manager secrets`.
+  A rule is named as not evaluated when every way it can fire needs something the collector does not read, also when it reads a collected setting besides: `S3_PUBLIC_ACCESS` reads the bucket policy, and it needs the public access block as well, so the entry for S3 buckets names it as not evaluated.
+  A rule that a collected value can make fire is named apart, as evaluated on the collected values only.
+  The only such rule on this version is `AGENTCORE_RUNTIME_SECRET_IN_ENV`, which reads the values of environment variables.
+  On this version the kinds are S3 buckets, DynamoDB tables, ECR repositories, Lambda functions, Secrets Manager secrets, AgentCore runtimes and AgentCore harnesses; they are worked out from the rules, from what the collector reads and from what its keep-lists withhold, not typed.
   A snapshot that holds none of a kind has no entry for it, and a plan or a template never has one.
   The entry raises no finding of its own, and it does not change the outcome of a collection that was complete (see [Scanning a deployed account](#scanning-a-deployed-account)).
 
@@ -949,7 +953,7 @@ The only kept values whose withholding leaves the snapshot complete are a short 
 The scan lists each withheld value as not collected, says what it is and that its form was refused, and never explains it as a value a plan leaves to apply.
 A structure or a list that was withheld is written as unknown, never as empty, so a gateway whose policy engine block was withheld is not reported as one without a policy engine.
 A withheld ARN stays unknown, it is not rebuilt from the id, and no resource policy is written for it: the policy that would have been read by it is a read not made.
-A value of an environment map is withheld by design and leaves the snapshot complete: it stays unknown at its place.
+A value of an environment map that the collector withholds by design leaves the snapshot complete: it stays unknown at its place.
 What an unknown value, or a whole environment or container URI that was not collected, leaves open about which resources are the agent's own is described under [How to read an agent path](#how-to-read-an-agent-path): the path is conditional at most, under a `not_own` assumption.
 Every unknown value of a snapshot carries the reason `not_collected`, wherever a report explains an unknown value: with what it is and why when a read did not return it or redaction withheld it, and as a value the snapshot does not hold otherwise.
 A resource policy that was not collected, because its read was denied or its document withheld, is a policy that may deny: a path to that resource is conditional and names the policy.
@@ -997,13 +1001,14 @@ Extended to the limit at the rate measured between 32 and 64 MiB, a scan of a 25
 - One account, the profile's, and one Region per run; the guard refuses every other one.
 - No tags, so a condition on tags stays conditional.
 - No KMS key policies.
-- None of the settings that the single-resource rules read on a bucket, a table or a function: not the encryption, the versioning, the logging or the ACL of a bucket, the encryption, the point-in-time recovery or the billing mode of a table, or the dead-letter queue or the VPC of a function.
+- None of the settings that the single-resource rules read on a bucket, a table, an ECR repository or a function: not the encryption, the versioning, the logging or the ACL of a bucket, the encryption or the point-in-time recovery of a table, the tag mutability or the scan on push of a repository, or the VPC of a function.
   The snapshot marks each of them unknown.
-  On a snapshot a rule fires only when its condition holds, and a setting the collector did not collect leaves it undecided, so a scan reports no missing encryption, versioning, logging, recovery, autoscaling, dead-letter queue or VPC on these resources, and the absence of such a finding says nothing about them.
+  On a snapshot a rule fires only when its condition holds, and a setting the collector did not collect leaves it undecided, so a scan of these resources reports no finding on such a setting, whether missing encryption, a mutable tag or a function outside a VPC, and the absence of such a finding says nothing about them.
   A condition is undecided only where the part of the value it reads was not collected: `exists` and `not_exists` on a block that is there are decided whatever one of its members is, and a comparison on one member reads that member.
   The scan says so: it lists each kind of the snapshot that has such settings once, under `not_evaluable` with the reason `settings_not_collected`, naming the settings and the rules that were not evaluated (see [What was not evaluated](#what-was-not-evaluated)).
   That entry is of the class of what lies outside the input, so it does not make the scan incomplete, and a snapshot that was collected in full scans with the exit code it had.
-- No rotation setting of a secret, so `SM_NO_ROTATION` and `SM_LONG_ROTATION` decide nothing on a snapshot and are named in the entry for Secrets Manager secrets; a scan of a snapshot never reports `SM_NO_ROTATION`, and its absence says nothing about whether a secret rotates.
+- No rotation setting of a secret, so `SM_NO_ROTATION` decides nothing on a snapshot and is named in the entry for Secrets Manager secrets; a scan of a snapshot never reports it, and its absence says nothing about whether a secret rotates.
+  `SM_LONG_ROTATION` applies to an `aws_secretsmanager_secret_rotation` resource, which a snapshot never holds, so it never fires on a snapshot either, and no entry names it.
 - Nothing behind a service's own actions: what an agent's code, tools or memory contents do is outside the snapshot, as it is outside a template.
 - A snapshot holds of each resource the attributes the converter writes, listed in `threatcode.agentcore.collector.convert.ATTRIBUTES`, of each block in them the members the collector read, and nothing else.
   An attribute or a member it writes is known, or known not set where AWS answered none, as the `kms_key_id` of a secret without a customer managed key is, so `SM_NO_KMS_KEY` fires on it.
@@ -1014,7 +1019,8 @@ Extended to the limit at the rate measured between 32 and 64 MiB, a scan of a 25
   The entries of what was not evaluated name only the settings the built-in rules read, so a custom rule that is silent on a snapshot for this reason is named in none of them; the absence of its finding says nothing about the attribute.
 - ThreatCode works out facts for its rules from a resource and the resources that belong to it, such as a bucket and its bucket policy, and on a snapshot it does so from the values the snapshot holds alone.
   It never takes an absent setting for the provider's default there, a setting that belongs to another resource is unknown unless the snapshot holds that resource in full (the bucket policy of a bucket, the policies of a role, the policy of an ECR repository), and a link to a resource or a role outside the snapshot is unknown.
-  So ThreatCode's rules on S3, Secrets Manager, ECR, IAM and Lambda run on a snapshot and fire only on what was collected.
+  So ThreatCode's rules on Secrets Manager, ECR, IAM and Lambda run on a snapshot and fire only on what was collected.
+  Every rule on an S3 bucket needs a setting or a public access block the collector does not read, so none of them is evaluated on a snapshot.
 - No public access block of S3, neither the bucket's nor the account's.
   `S3_PUBLIC_ACCESS` needs it beside the bucket policy, so on a snapshot the rule is not evaluated, and the entry for S3 buckets names it.
   A collected bucket policy that is open to everyone is still part of the agent analysis: where an agent reaches the bucket, its agent path says so.
