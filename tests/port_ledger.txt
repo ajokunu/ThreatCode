@@ -14,32 +14,7 @@
 
 # Step 9: none left
 
-# Step 10
-# Left by stream 10C: since 1.0.0's enrichment runs on a snapshot (amendment A15), no IAM fact
-# is left undecided there, so convert.SETTINGS_WORDS (a stream 10B file) must drop
-# aws_iam_policy and aws_iam_role; each of these passes once it does
-tests/test_collector/test_rule_attributes.py::test_the_kinds_are_derived_and_each_has_words
-tests/test_collector/test_rule_attributes.py::test_the_kinds_of_today
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[anonymous_gateway]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[customer_managed_policy]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[deployed_stack]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[harness_engine_browser]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[iam_denied]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[lambda_target_modify]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[resource_policy_deny]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[runtime_denied]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[runtime_without_endpoint]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[runtimes_truncated]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[shared_wildcard_role]
-tests/test_collector/test_rule_attributes.py::test_a_snapshot_scan_names_each_kind_it_holds_once[targets_throttled]
-# Left by stream 10B for stream 10C: 1.0.0's matcher on a snapshot (evidence deployed) reads a
-# key a block the snapshot holds in full does not hold (a list AWS answered none of, a variable
-# no environment names) as unknown, where the plan reading of it is known absent; and the
-# Secrets Manager rules on a snapshot need 1.0.0's enrichment of a collected secret
-tests/test_collector/test_open_snapshot.py::test_a_scan_of_the_snapshot_reports_the_null_keys_and_no_custom_finding
-tests/test_collector/test_open_snapshot.py::test_what_a_block_holds_decides_a_rule_on_a_snapshot_as_on_a_plan[deployed_stack-aws_bedrockagentcore_agent_runtime-condition6]
-tests/test_collector/test_open_snapshot.py::test_what_a_block_holds_decides_a_rule_on_a_snapshot_as_on_a_plan[jwt_gateway-aws_bedrockagentcore_gateway-condition2]
-tests/test_collector/test_open_snapshot.py::test_what_a_block_holds_decides_a_rule_on_a_snapshot_as_on_a_plan[jwt_gateway-aws_bedrockagentcore_gateway_target-condition4]
+# Step 10: none left
 
 # Step 11
 # Moved here by stream 10C: the entry of a kind of resource whose settings a snapshot does not

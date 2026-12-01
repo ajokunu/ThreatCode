@@ -394,6 +394,17 @@ class TestMatching:
         with pytest.raises(SuppliedPolicyError, match="all match"):
             both.match(arn(f"arn:aws:iam::{ACCOUNT}:policy/{NAME}"))
 
+    def test_the_refusal_names_the_policy_as_plain_text(self, tmp_path: Path) -> None:
+        """Plan amendment A18: the ARN as the input writes it, never a repr of its value."""
+        path = written(tmp_path / "b.json", ALLOW_ALL)
+        both = SuppliedPolicies.load({NAME: path, f"/{NAME}": path})
+        with pytest.raises(SuppliedPolicyError) as raised:
+            both.match(arn("arn:", PARTITION, ":iam::", DEPLOYED_ACCOUNT, f":policy/{NAME}"))
+        assert str(raised.value) == (
+            f"the keys {NAME}, /{NAME} all match the policy "
+            f"arn:${{AWS::Partition}}:iam::${{AWS::AccountId}}:policy/{NAME}"
+        )
+
     def test_after_the_scan(self, two_keys: SuppliedPolicies) -> None:
         with pytest.raises(SuppliedPolicyError, match="team/tools"):
             two_keys.unmatched({"agent-boundary": frozenset({""})})
@@ -546,6 +557,40 @@ class TestInATemplate:
         document = written(tmp_path / "boundary.json", _boundary_document())
         with pytest.raises(SuppliedPolicyError, match="defines a managed policy named"):
             threatcode.scan(source, managed_policies={NAME: document})
+
+    @pytest.mark.parametrize("refusal", ["defined", "two_keys"])
+    def test_the_command_line_refuses_the_invocation_in_plain_text(
+        self, tmp_path: Path, refusal: str
+    ) -> None:
+        """Plan amendment A18: a key for a policy the input defines, and two keys for one
+        ARN, refuse the invocation like a usage error: exit 2, a message, no report."""
+        from click.testing import CliRunner
+
+        from threatcode.cli import cli
+
+        template = json.loads((FIXTURE / "template.json").read_text(encoding="utf-8"))
+        document = written(tmp_path / "boundary.json", _boundary_document())
+        keys = [NAME]
+        if refusal == "defined":
+            template["Resources"][BOUNDARY]["Properties"]["ManagedPolicyName"] = NAME
+            template["Resources"][ROLE]["Properties"]["PermissionsBoundary"] = IN_THE_DEPLOYMENT
+            message = (
+                f"the key {NAME}: the input defines a managed policy named {NAME}; its "
+                "document is read from the input"
+            )
+        else:
+            del template["Resources"][BOUNDARY]
+            policy = f"arn:aws:iam::{ACCOUNT}:policy/{NAME}"
+            template["Resources"][ROLE]["Properties"]["PermissionsBoundary"] = policy
+            keys.append(policy)
+            message = f"the keys {NAME}, {policy} all match the policy {policy}"
+        source = written(tmp_path / "template.json", template)
+        options = [part for key in keys for part in ("--managed-policy", f"{key}={document}")]
+        done = CliRunner().invoke(cli, ["scan", str(source), "--no-llm", "-f", "json", *options])
+        assert done.exit_code == 2, done.output
+        assert done.stdout == ""
+        assert message in done.stderr
+        assert "Scalar(" not in done.stderr
 
 
 def _plan_without_the_boundary(tmp_path: Path, text: str) -> Path:

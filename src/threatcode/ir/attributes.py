@@ -163,11 +163,14 @@ class StandIn:
       such a resource as naming nothing (``role_not_in_input``): the stand-in says that
       the resource is there and cannot be read (``properties_unreadable``). Its
       resolution is unknown as a whole, with the reason "malformed_input".
-    - in ``left_out``, a Terraform resource block that 1.0.0 left out because a count or
-      for_each came to nothing by a value the input does not decide (a variable default,
-      a tfvars value, a local), or because it is in a module call left out that way. The
+    - in ``left_out``, a resource whose existence the input leaves open, kept out of the
+      graph: a Terraform resource block that 1.0.0 left out because a count or for_each
+      came to nothing by a value the input does not decide (a variable default, a tfvars
+      value, a local), or because it is in a module call left out that way; or, in a
+      snapshot of a deployed account, a document attached to a resource whose read did
+      not return (``parsers.agentcore_snapshot.documents_of_unknown_existence``). The
       analysis treats it as a resource that exists under a condition: its resolution is
-      the block's own, read like every other block, with ``existence`` conditional.
+      its own, read like every other, with ``existence`` conditional.
     """
 
     # The address (a logical id in a template), and the type as the input names it and

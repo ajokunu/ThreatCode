@@ -154,6 +154,14 @@ class _InputArn:
     path: str
     name: str
 
+    @property
+    def text(self) -> str:
+        """The ARN as plain text for a message, the partition and the account of the
+        deployment as the pseudo parameters that stand for them."""
+        partition = self.partition or f"${{{_PARTITION_PARAMETER}}}"
+        account = self.account or f"${{{_ACCOUNT_PARAMETER}}}"
+        return f"arn:{partition}:iam::{account}:policy{self.path}{self.name}"
+
 
 def parse_key(text: str) -> PolicyKey:
     """The key as a ``PolicyKey``; ``SuppliedPolicyError`` for one that is neither form."""
@@ -302,7 +310,7 @@ class SuppliedPolicies:
         found = [entry for entry in self.entries if _matches(entry.key, arn)]
         if len(found) > 1:
             keys = ", ".join(entry.key.text for entry in found)
-            raise SuppliedPolicyError(f"the keys {keys} all match the policy {value}")
+            raise SuppliedPolicyError(f"the keys {keys} all match the policy {arn.text}")
         return found[0] if found else None
 
     def unmatched(self, matched: Mapping[str, frozenset[str]]) -> None:

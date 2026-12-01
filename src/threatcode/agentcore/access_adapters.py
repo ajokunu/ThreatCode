@@ -254,16 +254,50 @@ def while_it_exists(node: ScopeNode) -> PathAssumption | None:
 
     None for a node that is always there. A resource with a ``Condition`` exists only
     where the condition holds when the template is deployed, which the template does
-    not say: a path into it, or out of it, holds on the assumption that it does.
+    not say, and so on for each reason ``why_it_may_not_exist`` tells: a path into it, or
+    out of it, holds on the assumption that it does.
     """
     if node.existence is not ir.Certainty.CONDITIONAL:
         return None
-    condition = f"the condition {node.condition}" if node.condition else "a condition"
     return PathAssumption(
         AssumptionKind.CONDITIONAL_REFERENCE,
         node.id,
-        f"{node.id} is created only when {condition} of the template holds.",
+        f"{why_it_may_not_exist(node)}.",
     )
+
+
+def why_it_may_not_exist(node: ScopeNode) -> str:
+    """Why a node whose existence is conditional may not exist, as a clause on it.
+
+    Three reasons, told apart by what the node's resolution holds:
+
+    - a condition of the template: a resource with a ``Condition`` (named), or one a
+      transform generated from a resource the template does not settle;
+    - a count or for_each that the input does not settle: a Terraform block (its address,
+      after any ``<input>::`` prefix, holds a dot, which no logical id of a template does)
+      that 1.0.0 created by a
+      variable default, or left out (``UnitResolution.left_out``);
+    - a read of a snapshot that did not return: a resource whose resolution holds a value
+      not collected (``parsers.agentcore_snapshot.documents_of_unknown_existence``), which
+      only a snapshot's has.
+    """
+    # The snapshot parser imports the collector, which imports the access analysis
+    from threatcode.parsers.agentcore_snapshot import not_collected_in
+
+    if node.condition:
+        return (
+            f"{node.id} is created only when the condition {node.condition} of the template holds"
+        )
+    if not_collected_in(node.resolution.resolved):
+        return (
+            f"{node.id} is a resource whose read did not return, so whether it exists is not known"
+        )
+    if "." in node.id.rsplit("::", 1)[-1]:
+        return (
+            f"{node.id} is created only when a count or for_each that the input does not "
+            "settle creates it"
+        )
+    return f"{node.id} is created only when a condition of the template holds"
 
 
 # -- The ARN of a node (threatcode.iam.roles.node_arn and the vendored ARN formats) -------------
@@ -1315,12 +1349,10 @@ def _unattached(policy: RolePolicy) -> PathAssumption:
 
 
 def _absent(policy: RolePolicy, holder: ScopeNode) -> PathAssumption:
-    condition = f"the condition {holder.condition}" if holder.condition else "a condition"
     return PathAssumption(
         AssumptionKind.LIMITED_BY,
         policy.label,
-        f"{holder.id} is created only when {condition} of the template holds; the resource "
-        "policy would deny the request where it is.",
+        f"{why_it_may_not_exist(holder)}; the resource policy would deny the request where it is.",
     )
 
 
@@ -1343,7 +1375,7 @@ class _Attachments:
         if policy.stated:
             self.unreadable.add(policy.label)
         if holder.existence is not ir.Certainty.DEFINITE:
-            # The policy is there only where a condition of the template holds
+            # The policy is there only where its holder exists (``why_it_may_not_exist``)
             absent = MaybeAttached(policy, _absent(policy, holder))
             for address in (*certain, *maybe):
                 self.maybe.setdefault(address, []).append(absent)

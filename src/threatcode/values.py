@@ -59,9 +59,24 @@ def missing_is_unknown(evidence: str) -> bool:
     fact: the input would state it. For ``design`` (a diagram or a threat model) and
     ``deployed`` (a snapshot of an account, which holds only what the collector reads) it
     is a question. The rule matcher, ``tri_state`` and the LLM context read it here, so
-    they cannot disagree. A property stated as null is apart: ``stated_null_is_unknown``.
+    they cannot disagree. A property stated as null is apart: ``stated_null_is_unknown``,
+    and so is one inside a block a snapshot holds in full: ``held_in_full_settles``.
     """
     return evidence in ("design", "deployed")
+
+
+def held_in_full_settles(evidence: str) -> bool:
+    """Whether a property that a resource of this evidence does not state is absent where
+    the resource's resolution holds the block around it in full.
+
+    Only for ``deployed``. A snapshot holds some blocks whole (a list AWS answered every
+    member of, or none of, a map of every environment variable AWS answered), and there a
+    key the block does not hold is absent as a fact, as the converted plan reads it; only
+    what the collector did not collect is unknown (``parsers.agentcore_snapshot``,
+    ``open_every_map``). A ``design`` node has no resolution to say so, and on ``config``
+    a missing property is a fact already. The rule matcher reads it.
+    """
+    return evidence == "deployed"
 
 
 def stated_null_is_unknown(evidence: str) -> bool:
@@ -71,7 +86,8 @@ def stated_null_is_unknown(evidence: str) -> bool:
     ``config`` input states null for a setting it leaves unset, and a ``deployed`` snapshot
     states null where AWS answered none (``parsers.agentcore_snapshot``): the setting is
     known to be unset, though on ``deployed`` evidence a property the snapshot does not
-    state at all is still unknown (``missing_is_unknown``). The rule matcher reads both.
+    state at all is still unknown (``missing_is_unknown``) unless the snapshot holds the
+    block around it in full (``held_in_full_settles``). The rule matcher reads all three.
     """
     return evidence == "design"
 

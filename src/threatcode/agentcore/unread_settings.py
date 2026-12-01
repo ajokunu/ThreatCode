@@ -6,7 +6,9 @@ The collector reads only the settings the analysis needs and that hold no secret
 values of an agent's environment except where one names a resource it collected
 (``convert.WITHHELD_BY_DESIGN``). A rule on such a setting decides nothing on a snapshot,
 because the snapshot's evidence is ``deployed``: 1.0.0's matcher reads a property it does
-not hold as unknown (``values.missing_is_unknown``), and 1.0.0's enrichment leaves a fact
+not hold as unknown (``values.missing_is_unknown``), unless it is a key missing from a block
+the snapshot holds in full, which is absent as a fact (``values.held_in_full_settles``); an
+attribute the collector never reads is in no such block. And 1.0.0's enrichment leaves a fact
 unknown where it rests on such a setting or on a companion resource a snapshot never holds
 (``ir.enrich.unknown_facts``). This module says so, once per kind, so that "no
 finding" on a snapshot is never read as "the setting is safe":

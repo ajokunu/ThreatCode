@@ -7,8 +7,12 @@ UNKNOWN means the scan cannot tell, because the value is an :class:`~threatcode.
 (known only after apply, an unresolved reference) or because the property is missing on a
 node that comes from a design, where a missing property is a question, not a fact.
 On a node of a snapshot of a deployed account (evidence ``deployed``) a property the snapshot
-does not state is a question too, while one it states as null (AWS answered none) is a fact
-(``values.missing_is_unknown``, ``values.stated_null_is_unknown``).
+does not state is a question too, while one it states as null (AWS answered none) is a fact,
+and so is a key missing from a block the snapshot holds in full (a list AWS answered every
+member of, or none of, a map of every environment variable): the node's resolution says which
+blocks those are, and only what was not collected stays a question
+(``values.missing_is_unknown``, ``values.stated_null_is_unknown``,
+``values.held_in_full_settles``).
 Logical operators follow Kleene's three-valued logic, so UNKNOWN is never turned into a
 finding by a negation.
 A rule fires only when its condition is TRUE.
@@ -34,11 +38,19 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
-from threatcode.values import Unknown, is_unknown, missing_is_unknown, stated_null_is_unknown
+from threatcode.ir.resolved import Choice, ListValue, MapValue, Value, lookup
+from threatcode.values import (
+    Unknown,
+    held_in_full_settles,
+    is_unknown,
+    missing_is_unknown,
+    stated_null_is_unknown,
+)
 from threatcode.vocab import is_world_source
 
 if TYPE_CHECKING:
     from threatcode.engine.rules.loader import Rule
+    from threatcode.ir.attributes import Resolution
 
 logger = logging.getLogger(__name__)
 
@@ -137,11 +149,13 @@ def tri_or(values: Iterable[Tri]) -> Tri:
 def evaluate_condition_tri(condition: Mapping[str, Any], node: InfraNode, _depth: int = 0) -> Tri:
     """Evaluate a rule condition against a node, keeping UNKNOWN apart from FALSE."""
     evidence = getattr(node, "evidence", "config")
+    resolution = getattr(node, "resolution", None)
     scope = _Scope(
         node.properties,
         missing_is_unknown(evidence),
         getattr(node, "exposure", None),
         stated_known=not stated_null_is_unknown(evidence),
+        held=resolution if held_in_full_settles(evidence) else None,
     )
     return _eval(condition, scope, _depth)
 
@@ -462,7 +476,10 @@ class _Scope:
 
     ``design`` is whether a missing property is unknown (``values.missing_is_unknown``), and
     ``stated_known`` whether one the input states as null is known all the same
-    (``values.stated_null_is_unknown``): a snapshot of a deployed account.
+    (``values.stated_null_is_unknown``): a snapshot of a deployed account. ``held`` is the
+    resolution of such a node (``values.held_in_full_settles``), which says where a missing
+    property is absent all the same (``_held_absent``); None elsewhere, and for a list
+    element, whose path inside the node a quantifier does not keep.
     """
 
     props: Mapping[str, Any]
@@ -470,6 +487,7 @@ class _Scope:
     # The exposure of the node (``internet``, ``internal``, ``unknown``); None for a list element
     exposure: str | None = None
     stated_known: bool = False
+    held: Resolution | None = None
 
 
 _Handler = Callable[[Any, Resolved, _Scope, int], Tri]
@@ -512,11 +530,54 @@ def _eval_property(key: Any, check: Any, scope: _Scope, depth: int) -> Tri:
     if key in ELEMENT_PREDICATES:
         return _port_overlaps(check, scope)
     resolved = _exposure_of(scope) if key == EXPOSURE_PROPERTY else resolve_path(scope.props, key)
+    if (
+        resolved.kind is PathKind.MISSING
+        and not resolved.stated
+        and scope.held is not None
+        and _held_absent(scope.held, key)
+    ):
+        resolved = _STATED_NULL
     if isinstance(check, Mapping):
         if not check:
             return Tri.UNKNOWN
         return tri_and(_apply(op, arg, resolved, scope, depth) for op, arg in check.items())
     return _apply("equals", check, resolved, scope, depth)
+
+
+def _held_absent(resolution: Resolution, path: str) -> bool:
+    """Whether ``resolution`` holds in full every block where ``path`` would be, so that
+    nothing stands at it: a key a closed map does not hold or names as not set, an index
+    past the end of a closed list, a member of a known leaf (``ir.resolved.lookup``),
+    never a part that was not collected.
+
+    The path is read as ``resolve_path`` reads it, one key a step (a quoted key is one
+    step, dots and all): a wildcard, and a step that is no index on a list, read every
+    member, so each must hold nothing there and the container must be closed. A derived
+    fact (``_tc``, ``derived``) is no part of the resolution, whose open top map leaves it
+    unknown.
+    """
+    try:
+        atoms = parse_path(path)
+    except PathError:
+        return False
+    return _holds_nothing(resolution.resolved, atoms, 0)
+
+
+def _holds_nothing(value: Value | None, atoms: tuple[_Atom, ...], i: int) -> bool:
+    """``_held_absent`` below ``value``, from the step ``atoms[i]``."""
+    if value is None:
+        return True
+    if i == len(atoms):
+        return False
+    if isinstance(value, Choice):
+        return all(_holds_nothing(option, atoms, i) for option in value.options)
+    atom = atoms[i]
+    if atom.wildcard and isinstance(value, ListValue | MapValue):
+        members = value.items if isinstance(value, ListValue) else [v for _, v in value.entries]
+        return value.rest is None and all(_holds_nothing(item, atoms, i + 1) for item in members)
+    if isinstance(value, ListValue) and atom.index is None:
+        return value.rest is None and all(_holds_nothing(item, atoms, i) for item in value.items)
+    return _holds_nothing(lookup(value, (atom.text,)), atoms, i + 1)
 
 
 def _exposure_of(scope: _Scope) -> Resolved:

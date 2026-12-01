@@ -508,7 +508,10 @@ def test_a_scan_of_the_snapshot_reports_the_null_keys_and_no_custom_finding(
     report = json.loads(result.stdout)
     found = {(threat["rule_id"], threat["resource_address"]) for threat in report["threats"]}
     (secret,) = _addresses(_snapshot(CASE), SECRET)
-    assert {("SM_NO_KMS_KEY", secret), ("SM_NO_RESOURCE_POLICY", secret)} <= found
+    # The key kms_key_id written as null decides SM_NO_KMS_KEY. At 2a34042 the null policy
+    # also gave SM_NO_RESOURCE_POLICY, a rule ThreatCode 1.0.0 deprecated (its CHANGELOG);
+    # test_an_attribute_written_as_null_is_known_not_set[policy] keeps that key known not set
+    assert ("SM_NO_KMS_KEY", secret) in found
     assert not any(rule_id.startswith("CUSTOM_") for rule_id, _ in found)
     # No role became one that could not be evaluated: what IAM holds of each was read
     assert not [entry for entry in report["not_evaluable"] if entry["kind"] == "role"]
