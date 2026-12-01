@@ -10,7 +10,9 @@ The report reads in the order a reviewer needs it:
 5. the findings, one section per STRIDE category with the category that holds the worst finding
    first, and findings that share a root cause on one resource collapsed into one entry; a finding
    of the AgentCore access analysis shows its agent path hop by hop, or the grants of its role;
-6. the blast radius of every agent, when the input holds one (at most a third of the budget);
+6. the blast radius of every agent, when the input holds one (at most a third of the budget); a
+   row whose finding the scan removed says why: ``(left out of this report: suppressed)``,
+   ``(... : in the baseline)`` or ``(... : below high)`` for ``--min-severity high``;
 7. what the scan could not analyse, and the state of the LLM phase.
 
 An attack path says what each hop does in words (``sends traffic on HTTPS 443``, ``assumes the
@@ -697,6 +699,10 @@ def _agent_section(report: ThreatReport, budget: int) -> str:
     if not agents:
         return ""
     shown = {threat.id for threat in report.threats}
+    why = {
+        threat_id: cause.words(report.coverage.min_severity or "")
+        for threat_id, cause in report.left_out_causes().items()
+    }
     lines = [
         "## Agent blast radius",
         "",
@@ -707,7 +713,7 @@ def _agent_section(report: ThreatReport, budget: int) -> str:
     ]
     used = sum(len(line) + 1 for line in lines)
     for number, agent in enumerate(agents):
-        block = _agent_block(agent, shown)
+        block = _agent_block(agent, shown, why)
         cost = sum(len(line) + 1 for line in block)
         if number and used + cost > budget:
             more = len(agents) - number
@@ -718,14 +724,15 @@ def _agent_section(report: ThreatReport, budget: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _agent_block(agent: AgentBlastRadius, shown: set[str]) -> list[str]:
+def _agent_block(agent: AgentBlastRadius, shown: set[str], why: Mapping[str, str]) -> list[str]:
+    """One agent's block; ``why`` says, by threat id, why a finding not in ``shown`` was removed."""
     lines = [f"### {_code(agent.agent)} ({md_inline(agent.kind.value)})", ""]
     if agent.roles:
         lines += [f"**Roles:** {', '.join(map(_code, agent.roles))}", ""]
     if agent.reach:
         lines += _table(
             ("Capability", "Target", "Certainty", "Role", "Hops", "Finding"),
-            (_reach_cells(reach, shown) for reach in agent.reach[:MAX_REACH_ROWS]),
+            (_reach_cells(reach, shown, why) for reach in agent.reach[:MAX_REACH_ROWS]),
         )
         if len(agent.reach) > MAX_REACH_ROWS:
             more = len(agent.reach) - MAX_REACH_ROWS
@@ -795,11 +802,14 @@ def _grants_set_aside(agent: AgentBlastRadius) -> list[str]:
     return lines
 
 
-def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
+def _reach_cells(reach: Reach, shown: set[str], why: Mapping[str, str]) -> tuple[str, ...]:
     if reach.threat_id:
         finding = _code(reach.threat_id, table=True)
         if reach.threat_id not in shown:
-            finding += " (left out of this report)"
+            cause = why.get(reach.threat_id)
+            finding += (
+                f" (left out of this report: {cause})" if cause else " (left out of this report)"
+            )
     elif reach.own:
         finding = "own resource" + _own_named_by(reach)
     elif reach.certainty is ReachCertainty.UNKNOWN:

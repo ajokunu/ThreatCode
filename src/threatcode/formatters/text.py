@@ -30,7 +30,8 @@ templates it could not analyse (``terminal_verdict``).
 An input with an AgentCore agent gets an Agents section after the findings: each agent with its
 roles, the agent paths it has (what it reaches that is not its own, with the finding's id), and a
 count of what else it reaches; a listing a cap cut short, a role not evaluated in full and an agent
-path left out of the report say so.
+path left out of the report say so, the last with the cause where the scan recorded it
+(``left out: suppressed``, ``left out: in the baseline``, ``left out: below high``).
 
 Colors are used only when ``RenderOptions.color`` is set (the CLI sets it for a terminal) and
 ``NO_COLOR`` is not, so redirected output and CI logs stay plain.
@@ -359,6 +360,10 @@ def _agent_lines(report: ThreatReport, width: int) -> list[str]:
     """Each agent: its roles, its agent paths one per line, and a count of the rest it reaches."""
     agents = report.agent_blast_radius
     shown = {threat.id for threat in report.threats}
+    why = {
+        threat_id: cause.words(report.coverage.min_severity or "")
+        for threat_id, cause in report.left_out_causes().items()
+    }
     paths = sum(1 for agent in agents for reach in agent.reach if reach.threat_id)
     lines = hanging(
         f"Agents ({len(agents)}), {plural(paths, 'agent path')} (what an agent taken to be "
@@ -378,9 +383,10 @@ def _agent_lines(report: ThreatReport, width: int) -> list[str]:
         )
         found = [reach for reach in agent.reach if reach.threat_id]
         for reach in found[:_LISTED_LIMIT]:
-            finding = (
-                reach.threat_id if reach.threat_id in shown else f"{reach.threat_id}, left out"
-            )
+            finding = reach.threat_id
+            if reach.threat_id not in shown:
+                cause = why.get(reach.threat_id)
+                finding += f", left out: {cause}" if cause else ", left out"
             lines.extend(
                 hanging(
                     f"{terminal_safe(reach.capability)} on {terminal_safe(reach.target)} "

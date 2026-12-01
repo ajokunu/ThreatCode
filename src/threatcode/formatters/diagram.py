@@ -2763,6 +2763,9 @@ class DiagramRenderer:
     def _svg_legend(self) -> str:
         """Render a four column legend: node shapes, edge types, attack paths and badges.
 
+        A diagram with the agent path panel also names its boxes and numbers (A1, A2) under the
+        attack path entries; any other legend is drawn as before.
+
         Every sample is drawn the way the diagram draws it, so the legend can be read against
         the picture.
         """
@@ -2854,7 +2857,7 @@ class DiagramRenderer:
 
         # -- Attack paths --
         x = columns[2]
-        title(x, "Attack Paths")
+        title(x, "Attack and Agent Paths" if self._agent_strips else "Attack Paths")
         cy = row_y(0) + 5
         red = SEVERITY_COLORS["critical"]
         parts.append(
@@ -2880,6 +2883,23 @@ class DiagramRenderer:
             f'font-size="8" font-weight="600" text-anchor="middle">A {ARROW} B</text>'
         )
         label(x, 2, "Trust boundary crossing (flow)")
+        if self._agent_strips:
+            # Only a diagram with the agent path panel names its boxes and numbers
+            cy = row_y(3)
+            parts.append(
+                f'<rect x="{x:.0f}" y="{cy - 1:.0f}" width="14" height="12" rx="3" '
+                f'fill="#ffffff" stroke="{red}" stroke-width="1.5"/>'
+                f'<rect x="{x + 18:.0f}" y="{cy - 1:.0f}" width="14" height="12" rx="3" '
+                f'fill="#ffffff" stroke="{red}" stroke-width="1.5" stroke-dasharray="3,2"/>'
+            )
+            label(x, 3, "Agent path box (dashed: not in input)")
+            cy = row_y(4)
+            ink = SEVERITY_TEXT_COLORS["critical"]
+            parts.append(
+                f'<text x="{x + 17:.0f}" y="{cy + 5:.0f}" fill="{ink}" '
+                f'font-size="10" font-weight="600" text-anchor="middle">A1</text>'
+            )
+            label(x, 4, "Agent path number (listed below)")
 
         # -- Severity badges --
         x = columns[3]

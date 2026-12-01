@@ -12,6 +12,11 @@ always did:
   (``NotEvaluableClass``): the input is there and could not be analyzed, or the answer
   lies outside the input. A report with an entry of the first class is incomplete
   (``ThreatReport.incomplete``). Filtering threats by severity leaves the list alone.
+
+A row of the blast radius whose finding the scan removed (a suppression, the baseline or
+``--min-severity``) keeps its ``threat_id`` and is written with ``left_out``, the cause
+(``LeftOut``); the report keeps the causes in ``ThreatReport.left_out``, which is not
+serialized and reaches no format except through those rows.
 """
 
 from __future__ import annotations
@@ -248,6 +253,32 @@ class NotEvaluable:
         }
 
 
+class LeftOut(str, Enum):
+    """Why a finding is not in the report: the step of the scan that removed it.
+
+    The scan removes findings in this order: suppressions, then the baseline (which sees only
+    what suppressions kept), then ``--min-severity``. A finding to which two causes apply is
+    removed by the first of them and carries that one, so each removed finding is counted once,
+    under the same cause, in the coverage block (``suppressed``, ``baselined``,
+    ``hidden_findings``).
+    """
+
+    # An entry of the ignore file matched it
+    SUPPRESSED = "suppressed"
+    # The baseline holds its fingerprint
+    BASELINED = "baselined"
+    # Its severity is below the one ``--min-severity`` names
+    MIN_SEVERITY = "min_severity"
+
+    def words(self, min_severity: str = "") -> str:
+        """The cause in words, as Markdown and text print it; ``min_severity`` is the minimum."""
+        if self is LeftOut.SUPPRESSED:
+            return "suppressed"
+        if self is LeftOut.BASELINED:
+            return "in the baseline"
+        return f"below {min_severity or 'the minimum severity'}"
+
+
 class EntryKind(str, Enum):
     """The kinds of entry point of the access analysis.
 
@@ -342,7 +373,8 @@ class Reach:
     own_named_by: tuple[OwnNamedBy, ...] = ()
     own_undetermined: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, left_out: LeftOut | None = None) -> dict[str, Any]:
+        """The row; ``left_out`` is why the report does not hold its finding, if it does not."""
         return {
             "capability": self.capability,
             "target": self.target,
@@ -352,6 +384,7 @@ class Reach:
             "own": self.own,
             "threat_id": self.threat_id,
             # Written only where it says something, so that every other row stays as it was
+            **({"left_out": left_out.value} if left_out is not None and self.threat_id else {}),
             **(
                 {"own_named_by": [named.to_dict() for named in self.own_named_by]}
                 if self.own_named_by
@@ -476,12 +509,13 @@ class AgentBlastRadius:
             grouped.setdefault(entry.capability, []).append(entry)
         return {capability: tuple(entries) for capability, entries in grouped.items()}
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, left_out: Mapping[str, LeftOut] = MappingProxyType({})) -> dict[str, Any]:
+        """The block; ``left_out`` maps the id of each finding the report does not hold to why."""
         data: dict[str, Any] = {
             "agent": self.agent,
             "kind": self.kind.value,
             "roles": list(self.roles),
-            "reach": [entry.to_dict() for entry in self.reach],
+            "reach": [entry.to_dict(left_out.get(entry.threat_id)) for entry in self.reach],
             "aggregated": [entry.to_dict() for entry in self.aggregated],
             "truncated": self.truncated,
             "not_evaluable": [entry.to_dict() for entry in self.not_evaluable],
@@ -602,6 +636,10 @@ class ThreatReport:
     # per reason, in the order of address, kind and reason. Serialized only when it is
     # not empty.
     not_evaluable: list[NotEvaluable] = field(default_factory=list)
+    # Why each finding the scan removed is not in ``threats``, by threat id (``LeftOut``),
+    # filled where the scan removes findings. Not serialized: it reaches a format only through
+    # the rows of ``agent_blast_radius`` that cite such a finding (``left_out_causes``).
+    left_out: dict[str, LeftOut] = field(default_factory=dict, repr=False, compare=False)
 
     def add(self, threat: Threat) -> None:
         self.threats.append(threat)
@@ -646,6 +684,18 @@ class ThreatReport:
         """The entries that make the scan incomplete, in the order of ``not_evaluable``."""
         return [entry for entry in self.not_evaluable if entry.leaves_scan_incomplete]
 
+    def left_out_causes(self) -> dict[str, LeftOut]:
+        """The cause of each removed finding whose id no threat of the report carries.
+
+        A row of ``agent_blast_radius`` that cites such an id says the cause; a finding of the
+        report is never said to be left out, and a removed finding without a recorded cause (a
+        report built outside the scan pipeline) gets no cause.
+        """
+        if not self.left_out:
+            return {}
+        shown = {threat.id for threat in self.threats}
+        return {key: cause for key, cause in self.left_out.items() if key not in shown}
+
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "schema_version": self.SCHEMA_VERSION,
@@ -665,7 +715,10 @@ class ThreatReport:
             }
         )
         if self.agent_blast_radius:
-            data["agent_blast_radius"] = [entry.to_dict() for entry in self.agent_blast_radius]
+            causes = self.left_out_causes()
+            data["agent_blast_radius"] = [
+                entry.to_dict(causes) for entry in self.agent_blast_radius
+            ]
         if self.not_evaluable:
             data["not_evaluable"] = [entry.to_dict() for entry in self.not_evaluable]
         # A skipped LLM phase is tracked in memory but not serialized.

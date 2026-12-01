@@ -2,6 +2,7 @@
 
 Port step 11: 1.0.0's diagram gets an agent path panel under its attack path panel, only when the
 report has agent paths, and a section of what the analysis did not evaluate above the legend.
+With the panel the legend names the agent path boxes and their numbers (port amendment A22).
 The branch also drew one summary edge per entry and target in the lanes, with a mark and a
 legend row; the plan gives the port the panel only, so 1.0.0's routing of the lanes stays as it
 is on every input, and those tests are not ported.
@@ -30,6 +31,8 @@ from threatcode.formatters.diagram import (
     AGENT_PATH_MAX_HOPS,
     AGENT_PATH_MAX_PATHS,
     CANVAS_PAD,
+    LEGEND_COL_W,
+    LEGEND_H,
     format_diagram,
 )
 from threatcode.ir.graph import InfraGraph
@@ -82,6 +85,48 @@ class TestReportWithoutAgentPaths:
         svg = format_diagram(report, agent_reports.agent_graph())
         assert "agent-path" not in svg
         assert 'data-id="SharedRole"' in svg
+
+
+class TestLegend:
+    AGENT_ROWS = ("Agent path box (dashed: not in input)", "Agent path number (listed below)")
+
+    @staticmethod
+    def _legend(report: ThreatReport) -> ElementTree.Element:
+        (legend,) = _by_class(_root(report), "g", "legend")
+        return legend
+
+    def test_a_diagram_with_agent_paths_names_their_boxes_and_numbers(self) -> None:
+        legend = self._legend(_one_path_report(agent_reports.escalation_path()))
+        texts = _texts(legend)
+        assert "Attack and Agent Paths" in texts and "Attack Paths" not in texts
+        assert [text for text in texts if text in self.AGENT_ROWS] == list(self.AGENT_ROWS)
+        assert "A1" in texts
+        dashed = [
+            rect for rect in legend.iter(f"{NS}rect") if rect.get("stroke-dasharray") == "3,2"
+        ]
+        assert len(dashed) == 1
+
+    def test_without_agent_paths_the_legend_is_1_0_0s(self) -> None:
+        """A report whose agent findings draw no path keeps the legend as it was."""
+        report = agent_reports.agent_report()
+        report.threats = report.threats[2:]
+        texts = _texts(self._legend(report))
+        assert "Attack Paths" in texts
+        assert not [text for text in texts if "Agent" in text or text == "A1"]
+
+    def test_the_new_rows_stay_inside_the_legend_and_their_column(self) -> None:
+        legend = self._legend(_one_path_report(agent_reports.escalation_path()))
+        (background, *_) = legend.iter(f"{NS}rect")
+        top = float(background.get("y", "0"))
+        (title,) = [t for t in legend.iter(f"{NS}text") if t.text == "Attack and Agent Paths"]
+        column = float(title.get("x", "0"))
+        rows = [t for t in legend.iter(f"{NS}text") if t.text in (*self.AGENT_ROWS, "A1")]
+        assert len(rows) == 3
+        for text in rows:
+            assert top + 20 < float(text.get("y", "0")) < top + LEGEND_H - 16
+            # 9 pt text is narrower than 5.2 px a character
+            right = float(text.get("x", "0")) + len(text.text or "") * 5.2
+            assert right < column + LEGEND_COL_W
 
 
 class TestAgentPathPanel:

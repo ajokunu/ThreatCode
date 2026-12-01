@@ -13,7 +13,8 @@
    line already reports dropped (``ingest.reconcile_native``), fingerprints and a deterministic
    order;
 7. suppressions, then the baseline (both cover findings and attack paths), then the gate, then the
-   ``--min-severity`` display filter;
+   ``--min-severity`` display filter; each of the three records why it removed a finding
+   (``ThreatReport.left_out``), so a row of the agent blast radius that cites one says so;
 8. the exit code.
 
 The pipeline never prints.
@@ -73,6 +74,7 @@ from threatcode.ir.addressing import split_location
 from threatcode.models.analysis import AnalysisResult
 from threatcode.models.report import (
     Coverage,
+    LeftOut,
     NotEvaluable,
     NotEvaluableKind,
     ThreatReport,
@@ -980,6 +982,7 @@ def _finish(
     outcome = suppressions.apply(report.threats, ignore, attack_paths=report.attack_paths)
     report.threats = outcome.kept
     report.attack_paths = outcome.kept_paths
+    _record_left_out(report, outcome.suppressed, LeftOut.SUPPRESSED)
     notices.extend(outcome.notices)
     suppressed_paths = len(outcome.suppressed_paths)
     coverage.suppressed = len(outcome.suppressed) + suppressed_paths
@@ -997,6 +1000,7 @@ def _finish(
         report.attack_paths, baselined_paths = suppressions.apply_baseline_paths(
             report.attack_paths, baseline_fingerprints
         )
+        _record_left_out(report, baselined, LeftOut.BASELINED)
     coverage.baselined = len(baselined) + len(baselined_paths)
     coverage.baselined_paths = len(baselined_paths)
 
@@ -1357,5 +1361,18 @@ def _apply_display_filter(report: ThreatReport, min_severity: str, coverage: Cov
     coverage.hidden_findings = len(report.threats) - len(shown)
     coverage.hidden_paths = len(report.attack_paths) - len(shown_paths)
     coverage.min_severity = min_severity
+    kept = {id(threat) for threat in shown}
+    _record_left_out(report, (t for t in report.threats if id(t) not in kept), LeftOut.MIN_SEVERITY)
     report.threats = shown
     report.attack_paths = shown_paths
+
+
+def _record_left_out(report: ThreatReport, removed: Iterable[Threat], cause: LeftOut) -> None:
+    """Record ``cause`` for each threat in ``removed``, which the scan has just taken out.
+
+    A threat keeps the first cause recorded for it: the scan removes by suppressions, the
+    baseline and ``--min-severity`` in that order, so that is the step that removed it
+    (``LeftOut``).
+    """
+    for threat in removed:
+        report.left_out.setdefault(threat.id, cause)
