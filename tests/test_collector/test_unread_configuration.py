@@ -94,9 +94,9 @@ def _scan(data: Json, tmp_path: Path) -> tuple[int, Json]:
 
 def _paths(report: Json) -> dict[tuple[str, str, str], Json]:
     return {
-        (threat["rule_id"], threat["path"]["entry"], threat["path"]["target"]): threat
+        (threat["rule_id"], threat["agent_path"]["entry"], threat["agent_path"]["target"]): threat
         for threat in report["threats"]
-        if threat.get("path")
+        if threat.get("agent_path")
     }
 
 
@@ -108,7 +108,7 @@ def _row(report: Json, agent: str, target: str, capability: str) -> Json:
 
 def _not_own(threat: Json) -> str:
     (text,) = (
-        a["text"] for a in threat["path"]["hops"][-1]["assumptions"] if a["kind"] == "not_own"
+        a["text"] for a in threat["agent_path"]["hops"][-1]["assumptions"] if a["kind"] == "not_own"
     )
     return str(text)
 
@@ -158,13 +158,13 @@ def test_a_memory_named_by_its_name_whose_read_was_denied_is_not_reported_as_not
     )
     assert "MEMORY_ID" not in runtime["data"].get("environmentVariables", {})
     code, report = _scan(written, tmp_path)
-    assert code == 3
+    assert code == 2  # 1.0.0's exit for an incomplete scan (the branch's 3)
     _, complete = _scan(json.loads(whole.raw), tmp_path)
     paths = _paths(report)
     assert set(paths) >= set(_paths(complete))
     for rule in ("AGENTCORE_PATH_MEMORY_READ", "AGENTCORE_PATH_MEMORY_WRITE"):
         threat = paths[(rule, BILLING, BILLING_MEMORY)]
-        assert threat["path"]["certainty"] == "conditional"
+        assert threat["agent_path"]["certainty"] == "conditional"
         assert threat["severity"] == "medium"
         text = _not_own(threat)
         assert text == (
@@ -180,7 +180,7 @@ def test_a_memory_named_by_its_name_whose_read_was_denied_is_not_reported_as_not
         # The support agent's own memory, named by its id, is its own still
         assert (rule, SUPPORT, SUPPORT_MEMORY) not in paths
         # And the other agent's memory, whose name was collected, is as it was
-        assert paths[(rule, BILLING, SUPPORT_MEMORY)]["path"]["certainty"] == "definite"
+        assert paths[(rule, BILLING, SUPPORT_MEMORY)]["agent_path"]["certainty"] == "definite"
 
 
 # -- The environment and the container URI withheld as a whole -------------------------------
@@ -190,18 +190,18 @@ def test_an_environment_not_collected_leaves_every_memory_s_owner_undetermined(
     tmp_path: Path,
 ) -> None:
     code, report = _scan(_withhold_in_runtimes(_fixture(), "environmentVariables"), tmp_path)
-    assert code == 3
+    assert code == 2  # 1.0.0's exit for an incomplete scan (the branch's 3)
     paths = _paths(report)
     for agent in (BILLING, SUPPORT):
         for memory in (BILLING_MEMORY, SUPPORT_MEMORY):
             threat = paths[("AGENTCORE_PATH_MEMORY_READ", agent, memory)]
-            assert threat["path"]["certainty"] == "conditional"
+            assert threat["agent_path"]["certainty"] == "conditional"
             assert _not_own(threat) == (
                 f"The environment variables of {agent} were not collected, so whether "
                 f"{memory} {TAKEN}"
             )
     # Nothing a value could name stays definite; an agent is never another's own
-    assert {key[0] for key, t in paths.items() if t["path"]["certainty"] == "definite"} == {
+    assert {key[0] for key, t in paths.items() if t["agent_path"]["certainty"] == "definite"} == {
         "AGENTCORE_PATH_RUNTIME_INVOKE"
     }
 
@@ -213,20 +213,20 @@ def test_a_container_uri_not_collected_leaves_every_repository_s_owner_undetermi
         _fixture(), "agentRuntimeArtifact.containerConfiguration.containerUri"
     )
     code, report = _scan(data, tmp_path)
-    assert code == 3
+    assert code == 2  # 1.0.0's exit for an incomplete scan (the branch's 3)
     paths = _paths(report)
     for agent in (BILLING, SUPPORT):
         for repository in REPOSITORIES:
             threat = paths[("AGENTCORE_PATH_IMAGE_PULL", agent, repository)]
-            assert threat["path"]["certainty"] == "conditional"
+            assert threat["agent_path"]["certainty"] == "conditional"
             assert _not_own(threat) == (
                 f"The container URI of {agent} was not collected, so whether {repository} {TAKEN}"
             )
     # The memories are told apart as before: the environment was collected
     _, complete = _scan(_fixture(), tmp_path)
     memory = {key: t for key, t in _paths(complete).items() if "MEMORY" in key[0]}
-    assert {key: paths[key]["path"]["certainty"] for key in memory} == {
-        key: t["path"]["certainty"] for key, t in memory.items()
+    assert {key: paths[key]["agent_path"]["certainty"] for key in memory} == {
+        key: t["agent_path"]["certainty"] for key, t in memory.items()
     }
 
 
@@ -236,8 +236,10 @@ def test_a_complete_snapshot_is_unchanged(tmp_path: Path) -> None:
     _, report = _scan(_fixture(), tmp_path)
     for (rule, _, _), threat in _paths(report).items():
         if "MEMORY" in rule or "IMAGE" in rule:
-            assert threat["path"]["certainty"] == "definite"
-        assert not [a for a in threat["path"]["hops"][-1]["assumptions"] if a["kind"] == "not_own"]
+            assert threat["agent_path"]["certainty"] == "definite"
+        assert not [
+            a for a in threat["agent_path"]["hops"][-1]["assumptions"] if a["kind"] == "not_own"
+        ]
 
 
 # -- What is not collected, and what is unknown for another reason -----------------------------

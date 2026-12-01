@@ -27,24 +27,26 @@ from threatcode.formatters.markdown import format_markdown
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableReason
 from threatcode.parsers import detect_and_parse
+from threatcode.values import is_unknown
 
 SNAPSHOTS = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore_snapshot"
-# 1.0.0's S3 rules read facts its enrichment derives from a configuration only
-# (derived.<fact>), which it never derives for a snapshot: on the branch before the port they
-# read the bucket's attributes, and S3_PUBLIC_ACCESS fired on a collected policy
+# 1.0.0's S3 rules read facts of its enrichment (derived.<fact>) that rest on the settings the
+# collector does not read, and its S3_PUBLIC_ACCESS also reads the public access block, a
+# resource of its own that the collector does not read either: so it is not evaluated, where on
+# the branch before the port it did not read the block and fired on a collected policy
 S3 = (
-    "the facts of S3 buckets that ThreatCode derives from a configuration (derived.acl, "
-    "derived.allows_any_principal, derived.logging_enabled, derived.public_access_block, "
-    "derived.sse_algorithm, derived.versioning_enabled) are not derived for a snapshot, which "
-    "holds what AWS answered, so the rules on them were not evaluated: S3_NO_ENCRYPTION, "
+    "the settings of S3 buckets (acl, logging, server_side_encryption_configuration, "
+    "versioning) are not in a snapshot, because the collector does not read them and the facts "
+    "of S3 buckets that ThreatCode derives from resources of their own "
+    "(derived.public_access_block) are unknown in a snapshot, because the collector does not "
+    "read those resources, so the rules on them were not evaluated: S3_NO_ENCRYPTION, "
     "S3_NO_LOGGING, S3_NO_VERSIONING, S3_PUBLIC_ACCESS"
 )
+# 1.0.0 has no LAMBDA_NO_DLQ; its LAMBDA_OVERPERMISSIVE_ROLE reads the policies of the role a
+# function runs as, which a snapshot holds
 LAMBDA = (
     "the settings of Lambda functions (vpc_config) are not in a snapshot, because the "
-    "collector does not read them and the facts of Lambda functions that ThreatCode derives "
-    "from a configuration (derived.role_attached_policy_arns, derived.role_policy_statements) "
-    "are not derived for a snapshot, which holds what AWS answered, so the rules on them were "
-    "not evaluated: LAMBDA_NO_VPC, LAMBDA_OVERPERMISSIVE_ROLE"
+    "collector does not read them, so the rules on them were not evaluated: LAMBDA_NO_VPC"
 )
 RUNTIMES = (
     "the values of the environment variables of AgentCore runtimes (environment_variables) "
@@ -56,34 +58,19 @@ RUNTIMES = (
 
 
 def test_the_lists_are_derived_from_the_rules() -> None:
-    # 1.0.0's rule set, which differs from the branch's: its DynamoDB, Lambda, S3, Secrets
-    # Manager, ECR and IAM rules, several of which read facts of its enrichment
+    # 1.0.0's rule set, which differs from the branch's: it has no DYNAMODB_NO_AUTOSCALING,
+    # LAMBDA_NO_DLQ or SM_LONG_ROTATION, it has ECR rules, and its S3 and Secrets Manager rules
+    # read facts of its enrichment that rest on settings a snapshot does not hold; its IAM and
+    # ECR policy rules read policies a snapshot holds, so they are in no entry
     derived = {
         type_name: (unread.not_evaluated, unread.on_collected)
         for type_name, unread in access_phase.settings_not_collected().items()
-        if unread.attributes or unread.facts
+        if unread.attributes
     }
     assert derived == {
         "aws_dynamodb_table": (("DYNAMODB_NO_ENCRYPTION", "DYNAMODB_NO_PITR"), ()),
-        "aws_ecr_repository": (
-            ("ECR_MUTABLE_TAGS", "ECR_NO_SCAN_ON_PUSH", "ECR_PUBLIC_POLICY"),
-            (),
-        ),
-        "aws_iam_policy": (
-            ("IAM_PASSROLE_WILDCARD", "IAM_SERVICE_WILDCARD", "IAM_WILDCARD_ACTION"),
-            (),
-        ),
-        "aws_iam_role": (
-            (
-                "IAM_ADMIN_POLICY_ATTACHED",
-                "IAM_OVERPERMISSIVE_ROLE",
-                "IAM_PASSROLE_WILDCARD",
-                "IAM_SERVICE_WILDCARD",
-                "IAM_WILDCARD_ACTION",
-            ),
-            (),
-        ),
-        "aws_lambda_function": (("LAMBDA_NO_VPC", "LAMBDA_OVERPERMISSIVE_ROLE"), ()),
+        "aws_ecr_repository": (("ECR_MUTABLE_TAGS", "ECR_NO_SCAN_ON_PUSH"), ()),
+        "aws_lambda_function": (("LAMBDA_NO_VPC",), ()),
         "aws_s3_bucket": (
             ("S3_NO_ENCRYPTION", "S3_NO_LOGGING", "S3_NO_VERSIONING", "S3_PUBLIC_ACCESS"),
             (),
@@ -145,10 +132,12 @@ def test_the_sentence_says_both_lists_and_nothing_of_an_empty_one() -> None:
 def test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires(
     tmp_path: Path,
 ) -> None:
-    """The archive bucket's policy, which the snapshot holds, also lets anyone in. 1.0.0's
-    S3_PUBLIC_ACCESS reads the fact its enrichment derives from a configuration, never
-    derived for a snapshot, so it does not fire, and the entry says it was not evaluated
-    (on the branch before the port it fired on the collected policy)."""
+    """The archive bucket's policy, which the snapshot holds, also lets anyone in, and the
+    analysis knows it (``derived.allows_any_principal``). 1.0.0's S3_PUBLIC_ACCESS fires only
+    where the public access block does not stop a public policy either, and the collector does
+    not read the public access block, so the rule cannot decide, does not fire, and the entry
+    says it was not evaluated (on the branch before the port the rule did not read the block
+    and fired on the collected policy)."""
     data = json.loads((SNAPSHOTS / "resource_policy_deny" / "snapshot.json").read_text())
     (call,) = [
         call
@@ -163,6 +152,9 @@ def test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires(
     path = tmp_path / "snapshot.json"
     path.write_text(json.dumps(data))
     graph = InfraGraph.from_parsed(detect_and_parse(str(path)))
+    derived = graph.nodes["aws_s3_bucket.agentcore_fixture_archive"].properties["derived"]
+    assert derived["allows_any_principal"] is True
+    assert is_unknown(derived["public_access_block"])
     report = HybridEngine().analyze(graph, input_file="snapshot.json")
     assert not [threat for threat in report.threats if threat.rule_id == "S3_PUBLIC_ACCESS"]
     (entry,) = [

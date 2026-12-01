@@ -34,8 +34,15 @@ from threatcode.agentcore.collector.allowlist import ALLOWLIST
 from threatcode.agentcore.collector.convert import UNKNOWN, convert
 from threatcode.agentcore.collector.snapshot import Page, load_snapshot
 from threatcode.engine.hybrid import HybridEngine
+from threatcode.engine.rules.loader import deprecated_rule_ids, load_builtin_rules
+from threatcode.engine.rules.matcher import Tri, evaluate_condition_tri
+from threatcode.ir.enrich import DERIVED, unknown_facts
 from threatcode.ir.graph import InfraGraph
+from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
 from threatcode.parsers import detect_and_parse
+from threatcode.parsers.base import Evidence
+from threatcode.values import Unknown as UnknownValue
+from threatcode.values import is_unknown
 
 Json = dict[str, Any]
 
@@ -246,7 +253,19 @@ def _prepared(case: Withheld) -> Json:
     return data
 
 
-@pytest.mark.parametrize("case", WITHHELD, ids=[case.name for case in WITHHELD])
+# 1.0.0 removed SM_NO_RESOURCE_POLICY (secrets_manager.yml, deprecated_ids): a secret without a
+# resource policy is the safest default, so the rule fired on every secret not opened up. Its
+# case stays for the converter's side: the withheld policy is unknown in the plan
+_REMOVED: frozenset[str] = frozenset({"SM_NO_RESOURCE_POLICY"})
+_FIRING = tuple(case for case in WITHHELD if case.rule not in _REMOVED)
+
+
+def test_the_rules_left_out_are_those_1_0_0_removed() -> None:
+    assert _REMOVED <= deprecated_rule_ids()
+    assert not _REMOVED & {rule.id for rule in load_builtin_rules()}
+
+
+@pytest.mark.parametrize("case", _FIRING, ids=[case.name for case in _FIRING])
 def test_the_rule_fires_on_the_complete_snapshot(case: Withheld, tmp_path: Path) -> None:
     assert (case.rule, case.address) in _scan(_prepared(case), tmp_path)
 
@@ -433,3 +452,127 @@ def test_a_live_version_aws_answered_none_of_is_none() -> None:
     assert "agent_runtime_version" in endpoint["after"]
     assert endpoint["after"]["agent_runtime_version"] is None
     assert "agent_runtime_version" not in endpoint["after_unknown"]
+
+
+# -- What 1.0.0's matcher and enrichment conclude on a snapshot --------------------------------
+#
+# A snapshot states null where AWS answered none and holds nothing of what the collector does
+# not read. On its nodes (evidence ``deployed``) the matcher decides a condition on a stated null
+# and leaves one on an absent key undecided, and enrichment concludes only from what is held:
+# what a configuration would take for the provider's default is unknown there. On ``config``
+# evidence both are 1.0.0's.
+
+_ABSENT = {"kms_key_id": {"not_exists": True}}
+
+
+@pytest.mark.parametrize(
+    ("evidence", "properties", "expected"),
+    [
+        ("deployed", {"kms_key_id": None}, Tri.TRUE),
+        ("deployed", {}, Tri.UNKNOWN),
+        ("deployed", {"kms_key_id": UnknownValue()}, Tri.UNKNOWN),
+        ("config", {"kms_key_id": None}, Tri.TRUE),
+        ("config", {}, Tri.TRUE),
+        ("design", {"kms_key_id": None}, Tri.UNKNOWN),
+        ("design", {}, Tri.UNKNOWN),
+    ],
+)
+def test_the_matcher_decides_a_stated_null_and_not_an_absent_key(
+    evidence: Evidence, properties: Json, expected: Tri
+) -> None:
+    node = InfraNode(
+        "aws_secretsmanager_secret.s",
+        "aws_secretsmanager_secret",
+        "s",
+        NodeCategory.SECRET,
+        TrustZone.DATA,
+        properties=properties,
+        evidence=evidence,
+    )
+    assert evaluate_condition_tri(_ABSENT, node) is expected
+
+
+def test_a_member_of_a_stated_null_is_decided_and_one_past_a_list_is_not() -> None:
+    def tri(properties: Json, path: str) -> Tri:
+        node = InfraNode(
+            "aws_s3_bucket.b",
+            "aws_s3_bucket",
+            "b",
+            NodeCategory.STORAGE,
+            TrustZone.DATA,
+            properties=properties,
+            evidence="deployed",
+        )
+        return evaluate_condition_tri({path: {"not_exists": True}}, node)
+
+    assert tri({"logging": None}, "logging.target_bucket") is Tri.TRUE
+    assert tri({"logging": []}, "logging.target_bucket") is Tri.TRUE
+    assert tri({"logging": [{"target_bucket": "x"}]}, "logging[1].target_bucket") is Tri.UNKNOWN
+    assert tri({"logging": {}}, "logging.target_bucket") is Tri.UNKNOWN
+
+
+def _graph(tmp_path: Path, text: str, evidence: Evidence, **set_properties: Json) -> InfraGraph:
+    """The graph of one Terraform file, its resources of ``evidence``; ``set_properties``
+    puts properties on a resource by its address, as a snapshot would state them."""
+    (tmp_path / "main.tf").write_text(text, encoding="utf-8")
+    parsed = detect_and_parse(tmp_path / "main.tf")
+    for resource in parsed.resources:
+        resource.evidence = evidence
+        resource.properties.update(set_properties.get(resource.address, {}))
+    return InfraGraph.from_parsed(parsed)
+
+
+def test_no_provider_default_fills_a_deployed_node(tmp_path: Path) -> None:
+    text = 'resource "aws_kms_key" "k" {\n  description = "k"\n}\n'
+    deployed = _graph(tmp_path, text, "deployed").nodes["aws_kms_key.k"]
+    assert "enable_key_rotation" not in deployed.properties
+    configured = _graph(tmp_path, text, "config").nodes["aws_kms_key.k"]
+    assert configured.properties["enable_key_rotation"] is False
+
+
+def test_a_companion_a_snapshot_never_holds_leaves_the_fact_unknown(tmp_path: Path) -> None:
+    text = 'resource "aws_s3_bucket" "b" {\n  bucket = "b"\n}\n'
+    derived = _graph(tmp_path, text, "deployed").nodes["aws_s3_bucket.b"].properties["derived"]
+    for fact in ("public_access_block", "versioning_enabled", "object_ownership"):
+        assert is_unknown(derived[fact]), fact
+    assert derived["policy_statements"] == []  # a snapshot states the policy on the bucket
+    configured = _graph(tmp_path, text, "config").nodes["aws_s3_bucket.b"].properties["derived"]
+    assert configured["public_access_block"] is None
+    assert configured["versioning_enabled"] is False
+
+
+def test_a_value_not_collected_is_never_a_value_the_provider_computes(tmp_path: Path) -> None:
+    """On a plan a reference-less unknown bucket policy is one the provider fills when nobody
+    set it, so a policy resource beside the bucket decides; on a snapshot it was not
+    collected, and whether anyone may come in stays unknown."""
+    text = (
+        'resource "aws_s3_bucket" "b" {\n  bucket = "b"\n}\n'
+        'resource "aws_s3_bucket_policy" "p" {\n  bucket = aws_s3_bucket.b.id\n'
+        '  policy = jsonencode({Version = "2012-10-17", Statement = [{Effect = "Allow",\n'
+        '    Principal = {AWS = "arn:aws:iam::123456789012:root"}, Action = "s3:GetObject",\n'
+        '    Resource = "arn:aws:s3:::b/*"}]})\n}\n'
+    )
+    inline = {"aws_s3_bucket.b": {"policy": UnknownValue()}}
+    deployed = _graph(tmp_path, text, "deployed", **inline).nodes["aws_s3_bucket.b"]
+    assert is_unknown(deployed.properties["derived"]["allows_any_principal"])
+    configured = _graph(tmp_path, text, "config", **inline).nodes["aws_s3_bucket.b"]
+    assert configured.properties["derived"]["allows_any_principal"] is False
+
+
+def test_a_repository_policy_not_collected_is_unknown() -> None:
+    held = {"repository_policy_text": UnknownValue()}
+    assert f"{DERIVED}.policy_statements" in unknown_facts(
+        "aws_ecr_repository", held, evidence="deployed"
+    )
+    assert f"{DERIVED}.policy_statements" not in unknown_facts(
+        "aws_ecr_repository", held, evidence="config"
+    )
+
+
+def test_the_role_of_a_function_the_snapshot_does_not_hold_is_unknown() -> None:
+    """A function that runs as a role the snapshot does not hold may hold any policy; a role
+    stated as null is none (the relation of 1.0.0's enrichment)."""
+    facts = f"{DERIVED}.role_policy_statements"
+    gone = {"role": "arn:aws:iam::123456789012:role/gone"}
+    assert facts in unknown_facts("aws_lambda_function", gone, evidence="deployed")
+    assert facts not in unknown_facts("aws_lambda_function", {"role": None}, evidence="deployed")

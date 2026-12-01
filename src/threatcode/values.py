@@ -59,9 +59,21 @@ def missing_is_unknown(evidence: str) -> bool:
     fact: the input would state it. For ``design`` (a diagram or a threat model) and
     ``deployed`` (a snapshot of an account, which holds only what the collector reads) it
     is a question. The rule matcher, ``tri_state`` and the LLM context read it here, so
-    they cannot disagree.
+    they cannot disagree. A property stated as null is apart: ``stated_null_is_unknown``.
     """
     return evidence in ("design", "deployed")
+
+
+def stated_null_is_unknown(evidence: str) -> bool:
+    """Whether a property that a resource of this evidence states as null is unknown.
+
+    Only for ``design``, where nothing a node states is a reading of the provider. A
+    ``config`` input states null for a setting it leaves unset, and a ``deployed`` snapshot
+    states null where AWS answered none (``parsers.agentcore_snapshot``): the setting is
+    known to be unset, though on ``deployed`` evidence a property the snapshot does not
+    state at all is still unknown (``missing_is_unknown``). The rule matcher reads both.
+    """
+    return evidence == "design"
 
 
 def is_unknown(value: object) -> TypeGuard[Unknown]:

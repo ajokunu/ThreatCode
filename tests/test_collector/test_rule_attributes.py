@@ -43,11 +43,12 @@ from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.engine.rules.loader import Rule, load_builtin_rules
 from threatcode.formatters.markdown import format_markdown
-from threatcode.ir.enrich import DERIVED
+from threatcode.ir.enrich import DERIVED, unknown_facts
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableClass, NotEvaluableReason, ThreatReport
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser
+from threatcode.values import Unknown as UnknownValue
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 REASON = NotEvaluableReason.SETTINGS_NOT_COLLECTED
@@ -59,8 +60,35 @@ def _applies(rule: Rule, type_name: str) -> bool:
     return rule.matches_type(type_name)
 
 
+UNKNOWN_VALUE = UnknownValue()
+
+# The settings that 1.0.0's enrichment reads into the facts its rules read, of the types the
+# converter writes, where a snapshot does not hold them: written down here, independently of
+# the probe ``unread_settings`` runs (``ir.enrich.unknown_facts``), so the two are held together
+FACT_SETTINGS: dict[tuple[str, str], frozenset[str]] = {
+    ("aws_s3_bucket", f"{DERIVED}.acl"): frozenset({"acl"}),
+    ("aws_s3_bucket", f"{DERIVED}.logging_enabled"): frozenset({"logging"}),
+    ("aws_s3_bucket", f"{DERIVED}.sse_algorithm"): frozenset(
+        {"server_side_encryption_configuration"}
+    ),
+    ("aws_s3_bucket", f"{DERIVED}.versioning_enabled"): frozenset({"versioning"}),
+    ("aws_secretsmanager_secret", f"{DERIVED}.rotation_enabled"): frozenset({"rotation_rules"}),
+}
+# The facts a snapshot never decides that rest on a resource of their own, which the collector
+# does not read, and on no setting of the resource itself
+FACTS_OF_THEIR_OWN: dict[str, frozenset[str]] = {
+    "aws_s3_bucket": frozenset({f"{DERIVED}.public_access_block"}),
+}
+
+
+def _fact(path: str) -> str | None:
+    parts = path.split(".")
+    return f"{DERIVED}.{parts[1]}" if parts[0] == DERIVED and len(parts) > 1 else None
+
+
 def rule_reads() -> dict[str, dict[str, set[str]]]:
-    """By type the converter writes, each attribute a builtin rule reads, with its rules."""
+    """By type the converter writes, each attribute a builtin rule reads, directly or through a
+    fact of 1.0.0's enrichment that rests on it (``FACT_SETTINGS``), with its rules."""
     found: dict[str, dict[str, set[str]]] = {}
     rules = load_builtin_rules()
     for type_name in ATTRIBUTES:
@@ -68,27 +96,62 @@ def rule_reads() -> dict[str, dict[str, set[str]]]:
             if not _applies(rule, type_name):
                 continue
             for path in paths_read(rule.condition):
-                attribute = path.split(".", 1)[0]
-                if attribute not in (TC_KEY, DERIVED):
+                fact = _fact(path)
+                if fact is not None:
+                    attributes = set(FACT_SETTINGS.get((type_name, fact), ()))
+                else:
+                    attributes = {path.split(".", 1)[0]} - {TC_KEY}
+                for attribute in attributes:
                     found.setdefault(type_name, {}).setdefault(attribute, set()).add(rule.id)
     return found
 
 
 def _derived_fact_reads() -> dict[str, dict[str, set[str]]]:
-    """By type the converter writes, each fact of 1.0.0's enrichment (``derived.<fact>``) a
-    builtin rule reads, with its rules: none is derived for a snapshot, whose nodes are of
-    evidence ``deployed`` (``ir.enrich.EnrichContext``)."""
+    """By type the converter writes, each fact of ``FACTS_OF_THEIR_OWN`` a builtin rule
+    reads, with its rules."""
     found: dict[str, dict[str, set[str]]] = {}
     for type_name in ATTRIBUTES:
         for rule in load_builtin_rules():
             if not _applies(rule, type_name):
                 continue
             for path in paths_read(rule.condition):
-                parts = path.split(".")
-                if parts[0] == DERIVED:
-                    fact = f"{DERIVED}.{parts[1]}"
+                fact = _fact(path)
+                if fact is not None and fact in FACTS_OF_THEIR_OWN.get(type_name, ()):
                     found.setdefault(type_name, {}).setdefault(fact, set()).add(rule.id)
     return found
+
+
+def test_the_facts_no_snapshot_decides_are_written_down() -> None:
+    """Every fact a builtin rule reads that 1.0.0's enrichment leaves unknown on a snapshot
+    that states every setting the collector reads, and only those, is in ``FACT_SETTINGS`` or
+    ``FACTS_OF_THEIR_OWN``; one of ``FACT_SETTINGS`` is unknown in a configuration where its
+    setting alone is, and decided where that setting is null."""
+    read: set[tuple[str, str]] = set()
+    for type_name in ATTRIBUTES:
+        for rule in load_builtin_rules():
+            if _applies(rule, type_name):
+                read |= {
+                    (type_name, fact)
+                    for fact in map(_fact, paths_read(rule.condition))
+                    if fact is not None
+                }
+    undecided = set()
+    for type_name in ATTRIBUTES:
+        stated = {
+            attribute: UNKNOWN_VALUE if attribute in NOT_READ[type_name] else None
+            for attribute in ATTRIBUTES[type_name]
+        }
+        undecided |= {
+            (type_name, fact) for fact in unknown_facts(type_name, stated, evidence="deployed")
+        }
+    own = {(type_name, fact) for type_name, facts in FACTS_OF_THEIR_OWN.items() for fact in facts}
+    assert read & undecided == set(FACT_SETTINGS) | own
+    for (type_name, fact), settings in FACT_SETTINGS.items():
+        nothing = dict.fromkeys(ATTRIBUTES[type_name])
+        assert fact not in unknown_facts(type_name, nothing, evidence="config")
+        for setting in settings:
+            one = {**nothing, setting: UNKNOWN_VALUE}
+            assert fact in unknown_facts(type_name, one, evidence="config"), (fact, setting)
 
 
 def _plans() -> Iterator[tuple[str, dict[str, Any]]]:
@@ -229,11 +292,9 @@ def test_the_kinds_of_today() -> None:
         "aws_secretsmanager_secret": "Secrets Manager secrets",
         "aws_bedrockagentcore_agent_runtime": "AgentCore runtimes",
         "aws_bedrockagentcore_harness": "AgentCore harnesses",
-        # 1.0.0's rules on these kinds read settings the collector does not read, or facts its
-        # enrichment derives from a configuration only
+        # 1.0.0 has rules on ECR repositories, two of which read settings the collector does
+        # not read
         "aws_ecr_repository": "ECR repositories",
-        "aws_iam_policy": "IAM policies",
-        "aws_iam_role": "IAM roles",
     }
     assert {name for name, unread in access_phase.settings_not_collected().items()} == set(
         SETTINGS_WORDS
@@ -479,6 +540,11 @@ def test_no_plan_or_template_names_a_kind() -> None:
             graph = InfraGraph.from_parsed(detect_and_parse(path))
         except Exception:  # noqa: BLE001 - not an input this test is about
             continue
-        assert not access_phase._settings_not_collected(graph), path
+        formats: dict[str, set[str]] = {}
+        for node_id, node in graph.nodes.items():
+            fmt = graph.node_formats.get(node_id, "")
+            formats.setdefault(fmt, set()).add(node.resource_type)
+        for fmt, types in formats.items():
+            assert not access_phase.settings_gaps(fmt, types), path
         scanned += 1
     assert scanned > 50
