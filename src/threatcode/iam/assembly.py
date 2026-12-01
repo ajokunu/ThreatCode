@@ -1355,14 +1355,59 @@ class _Assembler:
             # the placeholder of an unknown value, and is filed as not collected: the
             # input holds the resource, and collecting it again closes the gap
             missing = self.not_collected(node.id, path)
+            unreadable = self._unreadable_reads(node, path)
             if missing:
                 reason = NotEvaluableReason.NOT_COLLECTED
+            elif unreadable:
+                reason = NotEvaluableReason.PROPERTIES_UNREADABLE
             elif named.outside:
                 reason = NotEvaluableReason.ROLE_NOT_IN_INPUT
             else:
                 reason = NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
-            text = f"a value that was not collected ({missing})" if missing else named.text
+            if missing:
+                text = f"a value that was not collected ({missing})"
+            elif unreadable:
+                text = (
+                    f"{', '.join(unreadable)}, a resource the input holds and whose "
+                    "properties cannot be read"
+                )
+            else:
+                text = named.text
             self.unresolved.append(UnresolvedRole(node.id, path, reason, text, named.candidates))
+
+    def _unreadable_reads(self, node: ScopeNode, path: AttributePath) -> list[str]:
+        """The resources of the input that ``path`` of ``node`` names and that cannot be
+        read at all: a stand-in for an entry 1.0.0 skipped, or a resource whose entry is
+        malformed, each unknown as a whole with the reason "malformed_input". The role
+        such a resource stands for is in the input, so the resource that names it does
+        not say that its role is outside the input or merely unknown.
+
+        A reference to such an entry is a read of it where the resolver follows it, and
+        otherwise an unknown part whose detail is the reference as written
+        (``Queue.Arn``, ``aws_iam_role.queue.arn``): the entry is the one that
+        reference starts with.
+        """
+        unreadable = {
+            address
+            for address, held in self.graph.nodes.items()
+            if held.unresolved is not None
+            and held.unresolved.reason is ir.UnknownReason.MALFORMED_INPUT
+        }
+        if not unreadable:
+            return []
+        found: set[str] = set()
+        for read in node.reads(path):
+            address = getattr(read, "address", None)
+            if isinstance(address, str) and address in unreadable:
+                found.add(address)
+        for part in _unknown_parts(node.attribute(path)):
+            written = part.detail
+            found.update(
+                address
+                for address in unreadable
+                if written == address or written.startswith((f"{address}.", f"{address}["))
+            )
+        return sorted(found)
 
     def _role_property(self, node: ScopeNode) -> str:
         """The property of a node that names the role it runs as; empty when it has none."""

@@ -33,11 +33,7 @@ tests/test_parsers/test_loading.py::TestRuleAndConfigFiles::test_discovered_conf
 
 # Step 8: none left.
 
-# Step 9
-# A finding for the orchestrator, outside step 9's files: a plan whose configuration assigns
-# _tc an expression that reads another resource still makes 1.0.0's reference extraction add
-# a dependency edge (parsers/terraform_plan.py drops the argument for the resolver only)
-tests/test_agentcore/test_access_engine.py::TestAFactKeyTheConfigurationAssigns::test_it_adds_no_edge_and_no_finding
+# Step 9: none left
 
 # Step 10
 # Moved here by step 9: they rest on step 10's exit contract (an input the analysis left

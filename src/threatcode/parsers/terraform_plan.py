@@ -36,11 +36,11 @@ once per module instance, so a plan cannot make resolution exponential.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 from threatcode.agentcore.model import TERRAFORM_PREFIX
 from threatcode.agentcore.normalize import (
@@ -52,10 +52,11 @@ from threatcode.agentcore.normalize import (
 )
 from threatcode.diagnostics import Diagnostic, register_code
 from threatcode.exceptions import ParseError
-from threatcode.ir._build import budget_for
+from threatcode.ir._build import Unknowns, budget_for
 from threatcode.ir.addressing import base_address, components
-from threatcode.ir.attributes import Resolution, UnitResolution
-from threatcode.ir.resolved import Gap, GapReason
+from threatcode.ir.attributes import Resolution, StandIn, UnitResolution
+from threatcode.ir.iam import ROLE as IAM_ROLE
+from threatcode.ir.resolved import Gap, GapReason, UnknownReason
 from threatcode.parsers._json_lines import json_line_index
 from threatcode.parsers._text import decode_input
 from threatcode.parsers.base import BaseParser, Mode, ParsedOutput, ParsedResource
@@ -135,6 +136,18 @@ class _Planned:
     address: str
     resource: dict[str, Any]
     pointer: str
+
+
+@dataclass(frozen=True)
+class _Unread:
+    """What of planned_values 1.0.0 does not read, by where it is."""
+
+    # The address of each module nested too deeply to be read (its JSON pointer when it
+    # has none)
+    modules: list[str]
+    # The JSON pointer of each entry of a resources list that 1.0.0 drops: not an object,
+    # or one without an address and without a type and a name to make one from
+    entries: list[str]
 
 
 def _dicts(value: Any) -> list[dict[str, Any]]:
@@ -597,7 +610,9 @@ class TerraformPlanParser(BaseParser):
     A plan that holds an AgentCore resource is also resolved from ``configuration``,
     ``planned_values`` and ``after_unknown`` (``terraform_refs.PlanResolver``): each
     managed resource carries a ``resolution`` and the output a ``UnitResolution``, for the
-    AgentCore analysis. What the rules read is the same either way. ``resolve`` True
+    AgentCore analysis. So is one that holds an AgentCore execution role without an
+    AgentCore resource (``access_scope.resolved_for_its_roles``). What the rules read is
+    the same either way. ``resolve`` True
     resolves every plan and False none; ``budget_limit`` replaces the resolution budget
     sized by the plan.
     """
@@ -617,7 +632,8 @@ class TerraformPlanParser(BaseParser):
             raise ParseError("Terraform plan JSON must be an object")
 
         skipped: list[str] = []
-        planned = self._collect_planned(data, skipped)
+        dropped: list[str] = []
+        planned = self._collect_planned(data, skipped, dropped)
         config = _Config(data)
         resolver = _Resolver([p.address for p in planned], config)
         changes = self._index_changes(data)
@@ -677,12 +693,7 @@ class TerraformPlanParser(BaseParser):
                 )
             )
 
-        unit = None
-        if self._resolve if self._resolve is not None else _holds_agentcore(data, planned):
-            unit = _attach_resolution(data, planned, resources, skipped, self._budget_limit)
-        else:
-            drop_planted_facts(resources)
-        return ParsedOutput(
+        output = ParsedOutput(
             resources=resources,
             source_path=source_path,
             format_type="terraform_plan",
@@ -691,26 +702,48 @@ class TerraformPlanParser(BaseParser):
                 "terraform_version": data.get("terraform_version", ""),
             },
             diagnostics=diagnostics,
-            resolution=unit,
         )
+
+        def attach(target: ParsedOutput) -> None:
+            target.resolution = _attach_resolution(
+                data, planned, target.resources, skipped, self._budget_limit, dropped
+            )
+
+        if self._resolve if self._resolve is not None else _holds_agentcore(data, planned):
+            attach(output)
+            return output
+        if self._resolve is None and _holds_iam_role(data, planned):
+            from threatcode.agentcore import access_scope  # it imports the parsers
+
+            resolved = access_scope.resolved_for_its_roles(output, attach)
+            if resolved is not None:
+                return resolved
+        drop_planted_facts(resources)
+        return output
 
     # -- planned_values ---------------------------------------------------------------
 
-    def _collect_planned(self, data: dict[str, Any], skipped: list[str]) -> list[_Planned]:
+    def _collect_planned(
+        self, data: dict[str, Any], skipped: list[str], dropped: list[str] | None = None
+    ) -> list[_Planned]:
         """Every resource instance of planned_values, the root module first.
 
-        The address of each module nested too deeply to be read is added to ``skipped``.
+        The address of each module nested too deeply to be read is added to ``skipped``,
+        and the JSON pointer of each entry of a ``resources`` list that 1.0.0 drops (not
+        an object, or one without an address and without a type and a name to make one
+        from) to ``dropped`` when it is given.
         """
+        unread = _Unread(skipped, dropped if dropped is not None else [])
         planned_values = data.get("planned_values")
         found: list[_Planned] = []
         if isinstance(planned_values, dict):
             self._walk_module(
-                planned_values.get("root_module"), "/planned_values/root_module", found, 0, skipped
+                planned_values.get("root_module"), "/planned_values/root_module", found, 0, unread
             )
         return found
 
     def _walk_module(
-        self, module: Any, pointer: str, out: list[_Planned], depth: int, skipped: list[str]
+        self, module: Any, pointer: str, out: list[_Planned], depth: int, unread: _Unread
     ) -> None:
         if not isinstance(module, dict):
             return
@@ -719,20 +752,21 @@ class TerraformPlanParser(BaseParser):
                 "Module nesting depth %d exceeds limit %d - skipping", depth, MAX_MODULE_DEPTH
             )
             address = module.get("address")
-            skipped.append(address if isinstance(address, str) and address else pointer)
+            unread.modules.append(address if isinstance(address, str) and address else pointer)
             return
         resources = module.get("resources")
         if isinstance(resources, list):
             for position, res in enumerate(resources):
-                if isinstance(res, dict):
-                    address = self._address_of(res, module)
-                    if address:
-                        out.append(_Planned(address, res, f"{pointer}/resources/{position}"))
+                address = self._address_of(res, module) if isinstance(res, dict) else ""
+                if address:
+                    out.append(_Planned(address, res, f"{pointer}/resources/{position}"))
+                else:
+                    unread.entries.append(f"{pointer}/resources/{position}")
         children = module.get("child_modules")
         if isinstance(children, list):
             for position, child in enumerate(children):
                 self._walk_module(
-                    child, f"{pointer}/child_modules/{position}", out, depth + 1, skipped
+                    child, f"{pointer}/child_modules/{position}", out, depth + 1, unread
                 )
 
     @staticmethod
@@ -887,15 +921,28 @@ class TerraformPlanParser(BaseParser):
 
 def _holds_agentcore(data: dict[str, Any], planned: list[_Planned]) -> bool:
     """Whether the plan holds an AgentCore resource: planned, changed or configured."""
+    return _holds_a_type(data, planned, lambda kind: kind.startswith(TERRAFORM_PREFIX))
+
+
+def _holds_iam_role(data: dict[str, Any], planned: list[_Planned]) -> bool:
+    """Whether the plan holds an IAM role: planned, changed or configured."""
+    return _holds_a_type(data, planned, lambda kind: kind == IAM_ROLE)
+
+
+def _holds_a_type(
+    data: dict[str, Any], planned: list[_Planned], accepts: Callable[[str], bool]
+) -> bool:
+    """Whether the plan holds a resource of a type ``accepts`` takes: planned, changed or
+    configured."""
     types: list[object] = [p.resource.get("type") for p in planned]
     types += [entry.get("type") for entry in _dicts(data.get("resource_changes"))]
-    return any(isinstance(kind, str) and kind.startswith(TERRAFORM_PREFIX) for kind in types) or (
-        _configures_agentcore(data.get("configuration"))
+    return any(isinstance(kind, str) and accepts(kind) for kind in types) or (
+        _configures_a_type(data.get("configuration"), accepts)
     )
 
 
-def _configures_agentcore(configuration: object) -> bool:
-    """Whether a module of ``configuration`` declares an AgentCore resource."""
+def _configures_a_type(configuration: object, accepts: Callable[[str], bool]) -> bool:
+    """Whether a module of ``configuration`` declares a resource of a type ``accepts`` takes."""
     root = configuration.get("root_module") if isinstance(configuration, dict) else None
     stack: list[tuple[object, int]] = [(root, 0)]
     seen: set[int] = set()
@@ -906,7 +953,7 @@ def _configures_agentcore(configuration: object) -> bool:
         seen.add(id(module))
         for resource in _dicts(module.get("resources")):
             kind = resource.get("type")
-            if isinstance(kind, str) and kind.startswith(TERRAFORM_PREFIX):
+            if isinstance(kind, str) and accepts(kind):
                 return True
         calls = module.get("module_calls")
         for call in calls.values() if isinstance(calls, dict) else ():
@@ -1010,23 +1057,62 @@ def _attach_resolution(
     resources: list[ParsedResource],
     skipped: list[str],
     budget_limit: int | None,
+    dropped: Sequence[str] = (),
 ) -> UnitResolution:
     """Give every managed resource its resolution, and return the unit's.
 
     ``resources`` are built one per entry of ``planned``, in its order. A data source is
     context and gets none: what is read through it is followed by the resolver, and a
     policy document it renders is recovered for the attribute it is assigned to.
+
+    An entry of planned_values that does not state its address and its type as text
+    cannot be read, as a CloudFormation entry 1.0.0 skips (amendment A14 b of
+    plans/port-1.0.0.md): where 1.0.0 made a resource of it, that resource is unknown as
+    a whole with the reason "malformed_input"; where 1.0.0 dropped it, each resource
+    the plan changes into one that exists and planned_values does not hold gets a
+    stand-in (``_unread_changes``), so that an agent or a role that names it reads as
+    there and unreadable, never as missing. Either is a gap of the unit. ``skipped`` and
+    ``dropped`` are what ``_collect_planned`` found 1.0.0 does not read.
     """
-    instances = [planned_instance(p.resource) for p in planned]
+    # An entry that does not state its address as text is read at the address 1.0.0
+    # made of its type and name, so what names it finds it
+    instances = [
+        planned_instance(
+            p.resource
+            if isinstance(p.resource.get("address"), str) and p.resource["address"]
+            else {**p.resource, "address": p.address}
+        )
+        for p in planned
+    ]
     budget = budget_for(data, budget_limit)
+    # The resources whose entry 1.0.0 dropped are known to the resolver at their
+    # addresses, so a reference to one reads it (and finds it unreadable)
+    stand_ins = _unread_changes(data, planned, skipped) if dropped else []
+    known = [
+        *instances,
+        *(
+            planned_instance({"address": item.address, "type": item.input_type})
+            for item in stand_ins
+        ),
+    ]
     # A reserved key (_tc, _tc.<fact>) that the configuration assigns is no argument, so
     # the resolver does not see it: what it reads is no reference and no dependency
-    resolver = PlanResolver(_without_planted_arguments(data), instances, budget)
+    resolver = PlanResolver(_without_planted_arguments(data), known, budget)
     managed = 0
-    for resource, instance in zip(resources, instances, strict=True):
+    malformed: list[str] = []
+    for resource, instance, entry in zip(resources, instances, planned, strict=True):
         if resource.mode == "data" or instance.mode == "data":
             continue
         managed += 1
+        if not _states_address_and_type(entry.resource):
+            malformed.append(resource.address)
+            resource.resolution = Resolution(
+                address=resource.address,
+                resolved=Unknowns(resource.address).whole(
+                    UnknownReason.MALFORMED_INPUT, _NOT_STATED
+                ),
+            )
+            continue
         found = resolver.resolve(instance)
         resource.resolution = Resolution(
             address=resource.address,
@@ -1074,13 +1160,94 @@ def _attach_resolution(
                 count=len(skipped),
             )
         )
-    return UnitResolution(
+    not_resources = [*malformed, *dropped]
+    if not_resources:
+        gaps.append(
+            Gap(
+                GapReason.ENTRIES_NOT_RESOURCES,
+                f"{len(not_resources)} entries of planned_values do not state their address "
+                f"and type as text (the first is {not_resources[0]}): they cannot be read, "
+                "so these resources are reported as unknown",
+                detail=not_resources[0],
+                count=len(not_resources),
+            )
+        )
+    unit = UnitResolution(
         format_type="terraform_plan",
         gaps=gaps,
         truncated=resolver.truncated,
         steps=budget.spent,
         step_limit=budget.limit,
     )
+    unit.stand_ins.extend(stand_ins)
+    # The type of a resource whose entry leaves it out, read from its address where 1.0.0
+    # leaves it empty, so the analysis knows a role as a role
+    unit.input_types = {
+        resource.address: instance.type
+        for resource, instance, entry in zip(resources, instances, planned, strict=True)
+        if "type" not in entry.resource and not resource.resource_type and instance.type
+    }
+    return unit
+
+
+# Why a resource of a plan whose entry does not state its address and type is unknown
+_NOT_STATED: Final = (
+    "the entry of planned_values states its address or type as something else than text"
+)
+# The fields of an entry of planned_values that say which resource it is
+_ADDRESS_AND_TYPE: Final = ("address", "type")
+# The actions of a resource change after which the resource does not exist
+_GONE: Final = frozenset({"delete", "forget"})
+
+
+def _states_address_and_type(entry: Mapping[str, Any]) -> bool:
+    """Whether what an entry of planned_values states of its address and type is text.
+
+    A field the entry leaves out is read from the others, as 1.0.0 reads it and
+    ``terraform_addresses.planned_instance`` does (the type from the address, the
+    address from the type and the name); one it states as something else than text
+    cannot be read.
+    """
+    return all(
+        key not in entry or (isinstance(entry[key], str) and bool(entry[key]))
+        for key in _ADDRESS_AND_TYPE
+    )
+
+
+def _unread_changes(
+    data: dict[str, Any], planned: list[_Planned], skipped: list[str]
+) -> list[StandIn]:
+    """A stand-in for each managed resource the plan changes into one that exists and
+    whose entry planned_values does not hold.
+
+    Called for a plan of which planned_values holds entries that 1.0.0 drops: Terraform
+    writes an entry in planned_values for every resource that exists after the plan, so
+    such a resource is one of them. A resource of a module nested too deeply to be read
+    is the gap of that module, not one of them.
+    """
+    held = {entry.address for entry in planned}
+    found: dict[str, StandIn] = {}
+    for change in _dicts(data.get("resource_changes")):
+        address, kind = change.get("address"), change.get("type")
+        if not isinstance(address, str) or not address or address in held or address in found:
+            continue
+        if change.get("mode") == "data" or change.get("deposed"):
+            continue
+        if any(address.startswith(f"{module}.") for module in skipped):
+            continue
+        body = change.get("change")
+        actions = body.get("actions") if isinstance(body, dict) else None
+        if isinstance(actions, list) and actions and set(actions) <= _GONE:
+            continue
+        stated = kind if isinstance(kind, str) else ""
+        resolved = Unknowns(address).whole(UnknownReason.MALFORMED_INPUT, _NOT_STATED)
+        found[address] = StandIn(
+            address=address,
+            input_type=stated,
+            resource_type=stated,
+            resolution=Resolution(address=address, resolved=resolved),
+        )
+    return list(found.values())
 
 
 def _load_line_index(source_path: str, text: str | None) -> dict[str, int]:

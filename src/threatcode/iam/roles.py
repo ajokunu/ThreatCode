@@ -1120,9 +1120,11 @@ class UnresolvedRole:
     input holds there, for a report (``str`` of the converted value). ``reason`` is
     ``ROLE_NOT_IN_INPUT`` when the value names a role the input does not create (a
     literal ARN, a parameter, an import), ``ROLE_REFERENCE_UNKNOWN`` when it cannot be
-    resolved to one role, and ``NOT_COLLECTED`` when the value is one a read of the
+    resolved to one role, ``NOT_COLLECTED`` when the value is one a read of the
     account did not return (``threatcode.iam.assembly.not_collected_detail``): the
-    resource is in the input and was not collected. ``candidates`` are the addresses
+    resource is in the input and was not collected, and ``PROPERTIES_UNREADABLE`` when
+    the value names a resource of the input that cannot be read at all (an entry 1.0.0
+    skipped): the role is in the input and unreadable. ``candidates`` are the addresses
     of the roles it may be, as far as the input says (an ``AnyInstance`` read); the
     resource is bound to none of them.
     """
@@ -1138,11 +1140,12 @@ class UnresolvedRole:
             NotEvaluableReason.ROLE_NOT_IN_INPUT,
             NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
             NotEvaluableReason.NOT_COLLECTED,
+            NotEvaluableReason.PROPERTIES_UNREADABLE,
         )
         if self.reason not in allowed:
             raise ValueError(
                 "a role that cannot be named is not in the input or not resolved, "
-                "or was not collected"
+                "was not collected or cannot be read"
             )
 
 

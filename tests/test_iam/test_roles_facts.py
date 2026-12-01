@@ -90,11 +90,15 @@ class TestAnInputCannotStateTheFactsOfThePass:
     """``_tc`` is where the scanner writes what it derived; nothing an input puts there counts."""
 
     def test_a_reserved_key_that_holds_no_facts_is_left_alone(self) -> None:
+        """The pass writes nothing on such a node and does not raise. The view of a graph
+        node is a new mapping on each call (the review of port step 9, finding 1), so it
+        is compared by value."""
         properties = {"_tc": "text", "name": "p"}
         graph = graph_of(resource("aws_iam_instance_profile", "Profile", properties))
 
         node = graph.get_node("Profile")
-        assert node is not None and node.properties is properties
+        assert node is not None and node.properties == {"_tc": "text", "name": "p"}
+        assert properties == {"_tc": "text", "name": "p"}
 
 
 class TestANodeThatCouldNotBeRead:

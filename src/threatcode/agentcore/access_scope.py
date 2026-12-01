@@ -4,8 +4,9 @@
 address that several inputs use as ``<input>::<address>``. The analysis was written for
 one input, and its semantics rest on that: a grant on ``*`` reaches every resource of the
 input, a reference names a resource of the same input, and the role of an agent is found
-among the roles of its input. So it runs once per input that holds an AgentCore resource
-(``InfraGraph.unit_resolutions``), through an ``AccessScope``:
+among the roles of its input. So it runs once per resolved input
+(``InfraGraph.unit_resolutions``: one that holds an AgentCore resource, or an AgentCore
+execution role without one, see ``resolved_for_its_roles``), through an ``AccessScope``:
 
 - ``nodes`` are the resources of that input only, by their address inside it (the key
   1.0.0 binds the input's references with), each a ``ScopeNode`` that reads the
@@ -36,9 +37,10 @@ finding it belongs to names the input by its location.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, Final, TypeVar
@@ -46,7 +48,7 @@ from typing import Any, Final, TypeVar
 from threatcode.agentcore import model
 from threatcode.agentcore.model import RESERVED_KEY as TC_KEY
 from threatcode.agentcore.model import FactValue
-from threatcode.agentcore.normalize import link_facts, normalize, with_facts
+from threatcode.agentcore.normalize import is_reserved, link_facts, normalize, with_facts
 from threatcode.agentcore.tc_facts import Dialect
 from threatcode.iam.roles import RoleAssembly
 from threatcode.iam.supplied import SuppliedPolicies
@@ -57,12 +59,14 @@ from threatcode.ir._build import (
     budget_for,
     closed_list,
     closed_map,
+    literal_text,
     literal_value,
     unreadable_properties,
 )
 from threatcode.ir.attributes import Resolution, StandIn, UnitResolution
+from threatcode.ir.catalog.types import TrustZone
 from threatcode.ir.enrich import DERIVED
-from threatcode.ir.nodes import InfraNode
+from threatcode.ir.nodes import InfraNode, categorize_resource
 from threatcode.ir.policy_documents import PolicyDocument
 from threatcode.ir.resolved import (
     AnyInstance,
@@ -81,9 +85,18 @@ from threatcode.ir.resolved import (
 )
 from threatcode.models.threat import PathClass, path_rule_id, path_threat_id
 from threatcode.parsers._cfn_properties import RAW_KEY
+from threatcode.parsers.base import ParsedOutput
 from threatcode.values import is_unknown
 
-__all__ = ["AccessScope", "ScopeNode", "build_scopes", "qualify", "template_type"]
+__all__ = [
+    "AccessScope",
+    "ScopeNode",
+    "build_scopes",
+    "holds_execution_role",
+    "qualify",
+    "resolved_for_its_roles",
+    "template_type",
+]
 
 _CLOUDFORMATION: Final = "cloudformation"
 _TERRAFORM_HCL: Final = "terraform_hcl"
@@ -201,21 +214,32 @@ class ScopeNode:
     def properties(self) -> dict[str, Any]:
         """The properties as the input writes them, with the derived facts; see the class.
 
-        A new mapping on each call for a graph node: its raw properties, without what
-        1.0.0's enrichment adds under ``derived``, with the facts as they are now.
+        A new mapping on each call for a graph node: its raw properties (a template's
+        ``_cfn`` copy, what a raw Terraform file states, or the node's properties without
+        what 1.0.0's enrichment adds under ``derived``), without any reserved key of the
+        input (``normalize.is_reserved``: ``_tc`` and ``_tc.<fact>``), and with the
+        facts the normalizer and the role pass wrote, as they are now. A fact the input
+        plants never reaches the analysis, whichever copy of the properties it reads.
         """
         if self._node is None:
             return self._properties
         held = self._node.properties
         raw = held.get(RAW_KEY)
-        if isinstance(raw, dict) or self._stated_only:
-            view = dict(raw) if isinstance(raw, dict) else _stated_tree(self.resolution.resolved)
-            if TC_KEY in held:
-                view[TC_KEY] = held[TC_KEY]
-            return view
-        if DERIVED not in held:
-            return held
-        return {key: value for key, value in held.items() if key != DERIVED}
+        written: dict[str, Any]
+        if isinstance(raw, dict):
+            written = raw
+        elif self._stated_only:
+            written = _stated_tree(self.resolution.resolved, held)
+        else:
+            written = held
+        view = {
+            key: value
+            for key, value in written.items()
+            if not is_reserved(key) and (written is not held or key != DERIVED)
+        }
+        if TC_KEY in held:
+            view[TC_KEY] = held[TC_KEY]
+        return view
 
     def add_facts(self, facts: Mapping[str, FactValue]) -> None:
         """Store derived facts under ``_tc``: on the graph node, where the rules read them."""
@@ -385,32 +409,59 @@ def _stated_properties(address: str, properties: object) -> Resolution:
     return Resolution(address=address, resolved=resolved)
 
 
-def _stated(value: Value | None, depth: int, seen: dict[int, object]) -> object:
+def _stated(
+    value: Value | None, evaluated: object, depth: int, seen: dict[tuple[int, int], object]
+) -> object:
     """``value`` as plain data where the input states it as literal text; None elsewhere.
 
-    A value shared by several places is turned once (``seen``, by identity).
+    ``evaluated`` is what 1.0.0 made of the same place. A number or a boolean that the
+    input writes there keeps its kind: the resolution holds the literal's text, and
+    where 1.0.0 holds a number or a boolean of that very text the input wrote that
+    literal, so a property that takes one reference and holds a number or a boolean is
+    seen as such (``access_adapters.misread_references``). Where the resolution states
+    no literal (a variable, whatever its default) nothing is taken from 1.0.0.
+
+    A value shared by several places is turned once for each thing 1.0.0 made of it
+    (``seen``, by identity).
     """
     if depth > _STATED_DEPTH or value is None:
         return None
     if isinstance(value, Scalar):
-        return value.text
-    known = seen.get(id(value), seen)
+        text = value.text
+        if text is not None and _literal_of(evaluated, text):
+            return evaluated
+        return text
+    key = (id(value), id(evaluated))
+    known = seen.get(key, seen)
     if known is not seen:
         return known
     found: object = None
     if isinstance(value, ListValue):
-        found = [_stated(item, depth + 1, seen) for item in value.items]
+        items = evaluated if isinstance(evaluated, list) else []
+        found = [
+            _stated(item, items[i] if i < len(items) else None, depth + 1, seen)
+            for i, item in enumerate(value.items)
+        ]
     elif isinstance(value, MapValue):
-        entries = {key: _stated(child, depth + 1, seen) for key, child in value.entries}
-        found = {key: child for key, child in entries.items() if child is not None}
-    seen[id(value)] = found
+        by_key = evaluated if isinstance(evaluated, Mapping) else {}
+        entries = {
+            name: _stated(child, by_key.get(name), depth + 1, seen) for name, child in value.entries
+        }
+        found = {name: child for name, child in entries.items() if child is not None}
+    seen[key] = found
     return found
 
 
-def _stated_tree(resolved: MapValue) -> dict[str, Any]:
+def _literal_of(evaluated: object, text: str) -> bool:
+    """Whether 1.0.0 holds a number or a boolean whose text is ``text``."""
+    return isinstance(evaluated, (bool, int, float)) and literal_text(evaluated) == text
+
+
+def _stated_tree(resolved: MapValue, evaluated: Mapping[str, Any]) -> dict[str, Any]:
     """The properties a raw Terraform file states as literal text, as plain data: a value
-    the input leaves to a variable, a local or another resource is not in it."""
-    found = _stated(resolved, 0, {})
+    the input leaves to a variable, a local or another resource is not in it. A number or
+    a boolean keeps its kind (``_stated``)."""
+    found = _stated(resolved, evaluated, 0, {})
     return dict(found) if isinstance(found, dict) else {}
 
 
@@ -461,7 +512,8 @@ def _scope(
     def analysis_type(resource_type: str, input_type: str) -> str:
         if format_type == _CLOUDFORMATION and input_type:
             return template_type(input_type)
-        return resource_type
+        # A plan entry that leaves its type out: 1.0.0's is empty, the address states it
+        return resource_type or input_type
 
     nodes: dict[str, ScopeNode] = {}
     for address, node in by_key.items():
@@ -484,16 +536,105 @@ def build_scopes(
     units: Iterable[tuple[str, str, UnitResolution | None, Mapping[str, InfraNode]]],
     supplied: SuppliedPolicies,
 ) -> list[AccessScope]:
-    """One scope per input that holds an AgentCore resource, in input order.
+    """One scope per resolved input, in input order.
 
-    Each unit is its label, its format, its resolution (None for an input that holds no
-    AgentCore resource, which gets no scope) and its nodes by address inside it.
+    Each unit is its label, its format, its resolution (None for an input the parser did
+    not resolve, which gets no scope) and its nodes by address inside it.
+
+    A node of a scope that is no node of the graph (a stand-in, a block left out) is
+    qualified as the graph qualifies its nodes, ``<label>::<address>``, when another
+    input of the scan uses its address as well, so every id and fingerprint the
+    analysis writes is unique across the inputs (``AccessScope.renamed``).
     """
-    return [
+    listed = list(units)
+    scopes = [
         _scope(label, format_type, resolution, by_key, supplied)
-        for label, format_type, resolution, by_key in units
+        for label, format_type, resolution, by_key in listed
         if resolution is not None
     ]
+    held: dict[str, set[str]] = {}
+    for label, _, _, by_key in listed:
+        for address in by_key:
+            held.setdefault(address, set()).add(label)
+    for scope in scopes:
+        for address in scope.nodes:
+            held.setdefault(address, set()).add(scope.label)
+    for scope in scopes:
+        added = {
+            address: f"{scope.label}::{address}"
+            for address, node in scope.nodes.items()
+            if not node.graph_id and len(held[address]) > 1
+        }
+        if added:
+            scope.renamed = MappingProxyType({**scope.renamed, **added})
+    return scopes
+
+
+# The fact of the role pass that says a role is an AgentCore execution role
+_EXECUTION_ROLE_FACT: Final = "is_agentcore_execution_role"
+
+
+def resolved_for_its_roles(
+    output: ParsedOutput, attach: Callable[[ParsedOutput], None]
+) -> ParsedOutput | None:
+    """``output`` resolved, when it holds an AgentCore execution role; None otherwise.
+
+    For an input that holds an IAM role and no AgentCore resource: the execution role of
+    an agent often lives in another stack than the agent, and the role rules judge it all
+    the same. ``attach`` resolves a copy of ``output`` as the parser resolves an input
+    that holds an AgentCore resource; the copy is kept when the role pass, run on it
+    alone, finds that a role is an AgentCore execution role (``iam.assembly``: its trust
+    policy as the input writes it names the service, under a condition or not), and
+    dropped otherwise, so ``output`` stays as 1.0.0 made it. A trust policy that only
+    may name the service (an unknown principal, a parameter with a default) does not
+    make the role one.
+
+    The copy is of each resource and of the lists ``attach`` adds to, not of what they
+    hold: resolving and normalizing give a resource new properties, facts and a
+    resolution and never change the ones it has (``normalize.with_facts``), and a copy
+    of the input's values would cost a recursion as deep as the input nests them.
+    """
+    trial = dataclasses.replace(
+        output,
+        resources=[copy.copy(resource) for resource in output.resources],
+        diagnostics=list(output.diagnostics),
+        resolution=None,
+    )
+    attach(trial)
+    return trial if holds_execution_role(trial) else None
+
+
+def holds_execution_role(parsed: ParsedOutput) -> bool:
+    """Whether the role pass makes a role of one resolved input an AgentCore execution role.
+
+    The scope is built from the parsed resources as ``InfraGraph.from_units`` builds it
+    from the graph's nodes: by address inside the input, a repeated address numbered as
+    the graph numbers it. The scope reads neither the category nor the zone of a node.
+    """
+    from threatcode.iam.assembly import assemble  # the role pass imports this module
+
+    if parsed.resolution is None:
+        return False
+    by_key: dict[str, InfraNode] = {}
+    for resource in parsed.resources:
+        key, number = resource.address, 2
+        while key in by_key:
+            key, number = f"{resource.address}#{number}", number + 1
+        by_key[key] = InfraNode(
+            id=key,
+            resource_type=resource.resource_type,
+            name=resource.name,
+            category=categorize_resource(resource.resource_type),
+            trust_zone=TrustZone.PRIVATE,
+            properties=resource.properties,
+            mode=resource.mode,
+            resolution=resource.resolution,
+        )
+    scope = _scope(
+        parsed.source_path, parsed.format_type, parsed.resolution, by_key, SuppliedPolicies()
+    )
+    found = assemble(scope).facts
+    return any(facts.get(_EXECUTION_ROLE_FACT) is True for facts in found.values())
 
 
 # -- Qualifying what the analysis found ------------------------------------------------------

@@ -1151,7 +1151,14 @@ def test_a_resource_whose_address_is_not_text_is_not_linked_and_raises_nothing()
 
 
 def test_a_plan_with_an_address_that_is_not_text_does_not_fail_in_the_normalizer() -> None:
-    """The plan parser hands the address over as the plan writes it."""
+    """The plan parser hands the address over as the plan writes it.
+
+    1.0.0 makes the address of the resource from its type and name. The entry does not
+    state its address as text, so the resource is unknown as a whole and states no fact
+    (amendment A14 b of plans/port-1.0.0.md), as an entry of a template 1.0.0 skips; a
+    scan lists it as input that was not analyzed, where the branch before the port
+    (2a34042) refused the plan outright.
+    """
     plan = {
         "format_version": "1.2",
         "planned_values": {
@@ -1172,4 +1179,8 @@ def test_a_plan_with_an_address_that_is_not_text_does_not_fail_in_the_normalizer
     parsed = TerraformPlanParser(resolve=True).parse(plan)
 
     (gateway,) = parsed.resources
-    assert support.facts_in(gateway.properties)["inbound_auth"] == "none"
+    assert gateway.address == "aws_bedrockagentcore_gateway.g"
+    assert gateway.resolution is not None
+    unresolved = gateway.resolution.unresolved
+    assert unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT
+    assert support.facts_in(gateway.properties).get("inbound_auth") != "none"

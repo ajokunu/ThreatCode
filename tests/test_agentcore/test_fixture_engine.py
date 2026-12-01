@@ -868,9 +868,13 @@ def plan_with(field_: str, value: Any, address: str = "aws_iam_role.agent") -> d
 
 
 class TestAnAddressOrATypeThatIsNotText:
-    """1.0.0 leaves out a planned resource whose address or type is not text, and says
-    nothing of it. The agents that name such a role are still listed, and their role is
-    reported as not evaluated: it is never read as a role the input does not hold."""
+    """1.0.0 leaves out a planned resource whose address or type is not text, or keeps it
+    under a type that is no type, and says nothing of it. The agents that name such a
+    role are still listed, and their role is reported as not evaluated: it is never read
+    as a role the input does not hold. The role itself is listed as a resource that
+    cannot be read, as an entry of a template that 1.0.0 skips (amendment A14 b of
+    plans/port-1.0.0.md): input that was not analyzed, as the branch before the port
+    (2a34042) refused such a plan outright."""
 
     @pytest.mark.parametrize(("field_", "found"), STATED, ids=[f"{f}-{v}" for f, v in STATED])
     def test_the_agents_that_name_it_list_their_role_as_not_evaluated(
@@ -889,8 +893,13 @@ class TestAnAddressOrATypeThatIsNotText:
             "aws_bedrockagentcore_agent_runtime.support",
         ]
         listed = {(entry["address"], entry["reason"]) for entry in report["not_evaluable"]}
-        assert {address for address, _ in listed} == set(agents)
-        assert not [reason for _, reason in listed if reason == "role_not_in_input"]
+        assert ("aws_iam_role.agent", "properties_unreadable") in listed
+        assert {address for address, _ in listed} <= {*agents, "aws_iam_role.agent"}
+        # An agent bound to the unreadable role has no row of its own; one whose
+        # reference cannot reach it says that its role is in the input and unreadable
+        assert {reason for address, reason in listed if address in agents} <= {
+            "properties_unreadable"
+        }
 
     def test_text_is_taken_as_it_is(self) -> None:
         """The control: the same plan with nothing changed builds its graph."""

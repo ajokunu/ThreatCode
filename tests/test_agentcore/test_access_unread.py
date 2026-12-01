@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -1238,3 +1239,59 @@ def test_no_fixture_holds_a_reference_of_the_wrong_type() -> None:
             scope = only_scope(graph_of(load(name, file), file))
             for node in scope.nodes.values():
                 assert access_adapters.misread_references(node, scope) == (), (name, node.id)
+
+
+# -- The same in a raw Terraform file ---------------------------------------------------------
+
+# What the file writes where one reference belongs, and what the entry says it holds (None:
+# no reference of the wrong type). A number or a boolean is one; text is a name, and a
+# variable is no literal whatever its default
+_HCL_MISREAD = [
+    pytest.param("service_only_grant", "role_arn", "aws_iam_role.courier.arn", "5", "a number"),
+    pytest.param("service_only_grant", "role_arn", "aws_iam_role.courier.arn", "true", "a boolean"),
+    pytest.param("service_only_grant", "role_arn", "aws_iam_role.courier.arn", '"5"', None),
+    pytest.param("service_only_grant", "role_arn", "aws_iam_role.courier.arn", "var.five", None),
+    pytest.param(
+        "anonymous_gateway",
+        "gateway_identifier",
+        "aws_bedrockagentcore_gateway.tools.gateway_id",
+        "7",
+        "a number",
+    ),
+]
+_HCL_RESOURCE = {
+    "service_only_grant": "aws_bedrockagentcore_agent_runtime.courier",
+    "anonymous_gateway": "aws_bedrockagentcore_gateway_target.partner_tools",
+}
+
+
+@pytest.mark.parametrize(("fixture", "attribute", "written", "literal", "held"), _HCL_MISREAD)
+def test_a_raw_terraform_file_keeps_the_kind_of_a_literal_where_one_reference_belongs(
+    tmp_path: Path, fixture: str, attribute: str, written: str, literal: str, held: str | None
+) -> None:
+    """Amendment A14 d of plans/port-1.0.0.md: the analysis reads a raw Terraform file as
+    its resolution states it, which holds the text of a literal; a number or a boolean
+    keeps its kind, as on the branch before the port, so the resource is listed as input
+    that was not analyzed instead of naming a role or a gateway called "5"."""
+    text = (FIXTURES / fixture / "main.tf").read_text(encoding="utf-8")
+    line = re.compile(rf"^(\s*{attribute}\s*=\s*){re.escape(written)}\s*$", re.MULTILINE)
+    changed_text, count = line.subn(lambda match: match.group(1) + literal, text)
+    assert count == 1
+    changed_text += '\nvariable "five" {\n  default = 5\n}\n'
+    (tmp_path / "main.tf").write_text(changed_text, encoding="utf-8")
+
+    scope = only_scope(InfraGraph.from_parsed(detect_and_parse(tmp_path)))
+
+    node = scope.nodes[_HCL_RESOURCE[fixture]]
+    expected = () if held is None else ((attribute, held),)
+    assert access_adapters.misread_references(node, scope) == expected
+
+
+def test_no_raw_terraform_fixture_holds_a_reference_of_the_wrong_type() -> None:
+    for name in NAMES:
+        path = FIXTURES / name / "main.tf"
+        if not path.is_file():
+            continue
+        scope = only_scope(InfraGraph.from_parsed(detect_and_parse(path)))
+        for node in scope.nodes.values():
+            assert access_adapters.misread_references(node, scope) == (), (name, node.id)

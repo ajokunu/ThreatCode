@@ -749,18 +749,32 @@ def said_of(engine: HybridEngine, graph: InfraGraph) -> dict[str, Any]:
 
 
 class TestAFactKeyTheConfigurationAssigns:
-    """``_tc`` holds derived facts. An input that writes one adds no edge and no finding.
+    """``_tc`` holds derived facts. An input that writes one states no fact.
 
     The values under a ``_tc`` of the input are dropped by the normalizer. In a
     Terraform plan the configuration can assign the key as well, with an expression
-    that reads another resource. The resolver made a dependency of that read, the
-    graph an edge, and the engine a boundary finding for the edge. The plan parser now
-    takes such an argument out before the resolver reads the configuration.
+    that reads another resource. The plan parser takes such an argument out before the
+    resolver reads the configuration, so the resolution gets no dependency from it and
+    the analysis no fact. 1.0.0's reference extraction reads the plan as it is: the
+    expression stays in the references and makes 1.0.0's dependency edge, as on 1.0.0,
+    because an edge is not a fact (amendment A14 c of plans/port-1.0.0.md, as decided
+    for a template in ``test_reserved_keys``).
     """
 
     GATEWAY = "anonymous_gateway"
     ROLE = "aws_iam_role.gateway"
     TARGET = "aws_bedrockagentcore_gateway_target.partner_tools"
+    # The edges 1.0.0 (add7139) makes of the planted plan, the role's edge to the target
+    # among them
+    EDGES_1_0_0: tuple[tuple[str, str, str], ...] = (
+        ("aws_bedrockagentcore_gateway.tools", "aws_iam_role.gateway", "dependency"),
+        ("aws_bedrockagentcore_gateway.tools", "aws_iam_role.gateway", "iam_binding"),
+        (TARGET, "aws_bedrockagentcore_gateway.tools", "dependency"),
+        ("aws_iam_role.gateway", TARGET, "dependency"),
+        ("aws_iam_role.gateway", "aws_iam_role_policy.gateway", "iam_binding"),
+        ("aws_iam_role_policy.gateway", "aws_iam_role.gateway", "dependency"),
+        ("aws_iam_role_policy.gateway", "aws_iam_role.gateway", "iam_binding"),
+    )
 
     @staticmethod
     def _plan(name: str) -> dict[str, Any]:
@@ -769,10 +783,10 @@ class TestAFactKeyTheConfigurationAssigns:
         return support.loaded(name, "plan.json")
 
     @staticmethod
-    def _graph(plan: dict[str, Any]) -> InfraGraph:
+    def _graph(plan: dict[str, Any], *, resolve: bool = True) -> InfraGraph:
         from threatcode.parsers.terraform_plan import TerraformPlanParser
 
-        return InfraGraph.from_parsed(TerraformPlanParser(resolve=True).parse(plan))
+        return InfraGraph.from_parsed(TerraformPlanParser(resolve=resolve).parse(plan))
 
     def _planted(self) -> dict[str, Any]:
         """The role is given a ``_tc`` that reads the target: a read the stack does not have."""
@@ -789,13 +803,40 @@ class TestAFactKeyTheConfigurationAssigns:
                 change["change"]["after_unknown"][TC_KEY] = True
         return plan
 
-    def test_it_adds_no_edge_and_no_finding(self, engine: HybridEngine) -> None:
-        clean = self._graph(self._plan(self.GATEWAY))
-        planted = self._graph(self._planted())
+    @staticmethod
+    def _agentcore(said: dict[str, Any]) -> list[Any]:
+        """The findings of the AgentCore rules and of the agent analysis."""
+        return [
+            threat
+            for threat in said["threats"]
+            if threat[0].startswith("AGENTCORE_") or threat[0] == ThreatSource.AGENT_PATH.value
+        ]
 
-        assert said_of(engine, planted) == said_of(engine, clean)
-        assert (self.ROLE, self.TARGET) not in {(e.source, e.target) for e in planted.edges}
-        assert not [path for path in planted.nodes[self.ROLE].references if TC_KEY in path]
+    def test_it_states_no_fact_and_keeps_1_0_0s_edge(self, engine: HybridEngine) -> None:
+        from threatcode.parsers.terraform_plan import TerraformPlanParser
+
+        clean = said_of(engine, self._graph(self._plan(self.GATEWAY)))
+        output = TerraformPlanParser(resolve=True).parse(self._planted())
+        graph = InfraGraph.from_parsed(output)
+        planted = said_of(engine, graph)
+
+        assert self._agentcore(planted) == self._agentcore(clean)
+        assert planted["paths"] == clean["paths"]
+        assert sorted((e.source, e.target, e.edge_type.value) for e in graph.edges) == sorted(
+            self.EDGES_1_0_0
+        )
+        (role,) = [resource for resource in output.resources if resource.address == self.ROLE]
+        assert role.references[TC_KEY] == [self.TARGET]
+        assert role.resolution is not None
+        assert self.TARGET not in role.resolution.dependencies
+        assert not [path for path in role.resolution.reads if str(path[0]).startswith(TC_KEY)]
+
+    def test_the_edges_are_those_without_the_resolution(self) -> None:
+        resolved = self._graph(self._planted())
+        unresolved = self._graph(self._planted(), resolve=False)
+        assert sorted((e.source, e.target, e.edge_type.value) for e in resolved.edges) == sorted(
+            (e.source, e.target, e.edge_type.value) for e in unresolved.edges
+        )
 
     def test_a_real_argument_that_reads_the_same_resource_is_still_a_dependency(self) -> None:
         """The control: the read counts when an argument of the resource makes it."""

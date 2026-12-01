@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 import threatcode
+import threatcode.agentcore.access_scope as access_scope
 import threatcode.parsers.cloudformation as cloudformation
 import threatcode.parsers.terraform_hcl as terraform_hcl
 import threatcode.parsers.terraform_plan as terraform_plan
@@ -116,10 +117,11 @@ _EDGE_ZONES = ("source_zone", "target_zone", "crosses_boundary")
 
 
 def _gate_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Resolve no unit, as on an input without an AgentCore resource."""
+    """Resolve no unit, as on an input without an AgentCore resource or execution role."""
     monkeypatch.setattr(cloudformation, "holds_agentcore", lambda _template: False)
     monkeypatch.setattr(terraform_plan, "_holds_agentcore", lambda _data, _planned: False)
     monkeypatch.setattr(terraform_hcl, "_holds_agentcore", lambda _scope: False)
+    monkeypatch.setattr(access_scope, "resolved_for_its_roles", lambda _output, _attach: None)
 
 
 def _scan(path: Path) -> tuple[dict[str, Any], AnalysisResult]:

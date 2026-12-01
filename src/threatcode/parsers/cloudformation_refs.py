@@ -59,7 +59,7 @@ reached is unknown as a whole.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -822,8 +822,22 @@ class TemplateResolution:
     unit: UnitResolution
 
 
+# The type of the resource whose trust policy can let the AgentCore service in
+_IAM_ROLE: Final = "AWS::IAM::Role"
+
+
 def holds_agentcore(template: Mapping[str, Any]) -> bool:
-    """Whether ``Resources`` states an AgentCore resource.
+    """Whether ``Resources`` states an AgentCore resource; see ``_states_a_type``."""
+    return _states_a_type(template, lambda stated: stated.startswith(CLOUDFORMATION_PREFIX))
+
+
+def holds_iam_role(template: Mapping[str, Any]) -> bool:
+    """Whether ``Resources`` states an IAM role; see ``_states_a_type``."""
+    return _states_a_type(template, lambda stated: stated == _IAM_ROLE)
+
+
+def _states_a_type(template: Mapping[str, Any], accepts: Callable[[str], bool]) -> bool:
+    """Whether ``Resources`` states a resource of a type that ``accepts`` takes.
 
     Only where a resource type can stand is looked at: the ``Type`` of every entry,
     one that 1.0.0 skips included, and the entries of the body of every
@@ -845,7 +859,7 @@ def holds_agentcore(template: Mapping[str, Any]) -> bool:
                     stack.extend(part for part in definition if isinstance(part, Mapping))
                 continue
             stated = definition.get("Type") if isinstance(definition, Mapping) else None
-            if isinstance(stated, str) and stated.startswith(CLOUDFORMATION_PREFIX):
+            if isinstance(stated, str) and accepts(stated):
                 return True
     return False
 

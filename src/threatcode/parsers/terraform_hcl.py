@@ -74,6 +74,7 @@ from threatcode.ir._build import (
 )
 from threatcode.ir.addressing import strip_attribute_suffix
 from threatcode.ir.attributes import Resolution, StandIn, UnitResolution
+from threatcode.ir.iam import ROLE as IAM_ROLE
 from threatcode.ir.resolved import (
     Certainty,
     Gap,
@@ -595,7 +596,8 @@ class TerraformHCLParser(BaseParser):
 
     def __init__(self, budget_limit: int | None = None, resolve: bool | None = None) -> None:
         """``resolve`` True resolves every unit and False none; by default a unit is
-        resolved when it holds an AgentCore resource (see ``_resolve_unit``).
+        resolved when it holds an AgentCore resource (see ``_resolve_unit``), or an
+        AgentCore execution role without one (``access_scope.resolved_for_its_roles``).
         ``budget_limit`` replaces the resolution budget sized by the unit."""
         self._budget_limit = budget_limit
         self._resolve = resolve
@@ -669,18 +671,28 @@ class TerraformHCLParser(BaseParser):
             drop_planted_facts(output.resources)
             return output
         strict = _strict_scope(scope, documents)
-        if self._resolve or _holds_agentcore(scope) or _holds_agentcore(strict):
-            output.resolution = _resolve_unit(
-                output.resources, strict, _SourceTexts(texts), self._budget_limit
+
+        def attach(target: ParsedOutput) -> None:
+            target.resolution = _resolve_unit(
+                target.resources, strict, _SourceTexts(texts), self._budget_limit
             )
-            output.diagnostics.extend(
+            target.diagnostics.extend(
                 diagnostic
                 for diagnostic in strict.session.diagnostics
                 if (diagnostic.level == "error" and diagnostic.code == "parse.failed")
                 or diagnostic.code == _KEY_NOT_A_NAME
             )
-        else:
-            drop_planted_facts(output.resources)
+
+        if self._resolve or _holds_agentcore(scope) or _holds_agentcore(strict):
+            attach(output)
+            return output
+        if _holds_iam_role(scope) or _holds_iam_role(strict):
+            from threatcode.agentcore import access_scope  # it imports the parsers
+
+            resolved = access_scope.resolved_for_its_roles(output, attach)
+            if resolved is not None:
+                return resolved
+        drop_planted_facts(output.resources)
         return output
 
     # -- internals ------------------------------------------------------------------------
@@ -1469,12 +1481,24 @@ class _SourceTexts:
 def _holds_agentcore(scope: _Scope) -> bool:
     """Whether the module, or a module it follows, declares an AgentCore resource, one
     whose body is not an object included."""
+    return _holds_a_type(scope, lambda rtype: rtype.startswith(TERRAFORM_PREFIX))
+
+
+def _holds_iam_role(scope: _Scope) -> bool:
+    """Whether the module, or a module it follows, declares an IAM role, one whose body
+    is not an object included."""
+    return _holds_a_type(scope, lambda rtype: rtype == IAM_ROLE)
+
+
+def _holds_a_type(scope: _Scope, accepts: Callable[[str], bool]) -> bool:
+    """Whether the module, or a module it follows, declares a resource of a type
+    ``accepts`` takes, one whose body is not an object included."""
     stack = [scope]
     while stack:
         current = stack.pop()
-        if any(block.labels[0].startswith(TERRAFORM_PREFIX) for _, block in current.blocks):
+        if any(accepts(block.labels[0]) for _, block in current.blocks):
             return True
-        if any(rtype.startswith(TERRAFORM_PREFIX) for rtype, _ in current.unreadable):
+        if any(accepts(rtype) for rtype, _ in current.unreadable):
             return True
         stack.extend(current.children.values())
     return False

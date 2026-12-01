@@ -26,9 +26,10 @@ from typing import Any
 import pytest
 from click.testing import CliRunner, Result
 
-import threatcode
 from threatcode.cli import cli
 from threatcode.ir.resolved import GapReason, UnknownReason
+from threatcode.models.analysis import AnalysisResult
+from threatcode.pipeline import prepare_request, run_scan
 
 BUCKET: dict[str, Any] = {"Type": "AWS::S3::Bucket", "Properties": {"AccessControl": "PublicRead"}}
 RUNTIME: dict[str, Any] = {
@@ -81,6 +82,12 @@ def _scan(path: Path, *options: str) -> tuple[Result, dict[str, Any]]:
     return result, json.loads(result.stdout)
 
 
+def _analysis(path: Path) -> AnalysisResult:
+    """The analysis of a scan, also of one that reports an input it could not analyse
+    (``threatcode.analyze`` raises on such a scan; the pipeline returns its result)."""
+    return run_scan(prepare_request([path], llm=False, no_timestamp=True).request).analysis
+
+
 def _rule_ids(report: dict[str, Any], address: str) -> list[str]:
     return sorted(t["rule_id"] for t in report["threats"] if t["resource_address"] == address)
 
@@ -98,6 +105,15 @@ def _named_as_unreadable(report: dict[str, Any], address: str) -> None:
     found = {(entry["address"], entry["kind"], entry["reason"]) for entry in listed}
     assert (address, "resource", "properties_unreadable") in found, listed
     assert not [entry for entry in listed if entry["reason"] == "role_not_in_input"], listed
+    # The agent that names it agrees: its role is in the input and cannot be read, which
+    # is input that was not analyzed (the review of port step 9). An agent bound to a
+    # role of the input that cannot be read has no row of its own
+    agents = [entry for entry in listed if entry["kind"] == "role" and entry["address"] != address]
+    assert [(e["reason"], e["reason_class"]) for e in agents] in (
+        [],
+        [("properties_unreadable", "input_not_analyzed")] * len(agents),
+    ), listed
+    assert all(address in entry["detail"] for entry in agents), listed
 
 
 class TestThroughScan:
@@ -148,7 +164,7 @@ class TestThroughScan:
 class TestTheUnitResolution:
     @pytest.mark.parametrize("kind", sorted(TYPED))
     def test_an_entry_with_a_type_gets_a_stand_in(self, tmp_path: Path, kind: str) -> None:
-        analysis = threatcode.analyze(_write(tmp_path, kind, "json", agent=True), llm=False)
+        analysis = _analysis(_write(tmp_path, kind, "json", agent=True))
         graph = analysis.graph
         assert graph.get_node("Queue") is None
         (unit,) = graph.unit_resolutions.values()
@@ -170,7 +186,7 @@ class TestTheUnitResolution:
     def test_an_entry_that_is_not_a_mapping_is_a_stand_in_and_a_gap(
         self, tmp_path: Path, kind: str
     ) -> None:
-        analysis = threatcode.analyze(_write(tmp_path, kind, "json", agent=True), llm=False)
+        analysis = _analysis(_write(tmp_path, kind, "json", agent=True))
         (unit,) = analysis.graph.unit_resolutions.values()
         (stand_in,) = unit.stand_ins
         assert (stand_in.address, stand_in.input_type, stand_in.resource_type) == ("Queue", "", "")
@@ -181,7 +197,7 @@ class TestTheUnitResolution:
 
     @pytest.mark.parametrize("kind", sorted(set(ENTRIES) - TYPED - NOT_MAPPINGS))
     def test_an_entry_whose_type_is_not_text_is_a_stand_in(self, tmp_path: Path, kind: str) -> None:
-        analysis = threatcode.analyze(_write(tmp_path, kind, "json", agent=True), llm=False)
+        analysis = _analysis(_write(tmp_path, kind, "json", agent=True))
         graph = analysis.graph
         assert graph.get_node("Queue") is None
         (unit,) = graph.unit_resolutions.values()
@@ -200,13 +216,13 @@ class TestTheUnitResolution:
         runtime = {"Type": "AWS::BedrockAgentCore::Runtime", "Properties": ["a"]}
         template = {"Resources": {"Runtime": runtime, "Bucket": BUCKET}}
         path.write_text(json.dumps(template), encoding="utf-8")
-        graph = threatcode.analyze(path, llm=False).graph
+        graph = _analysis(path).graph
         (unit,) = graph.unit_resolutions.values()
         assert [stand_in.address for stand_in in unit.stand_ins] == ["Runtime"]
 
     @pytest.mark.parametrize("kind", sorted(ENTRIES))
     def test_a_template_without_an_agent_is_not_resolved(self, tmp_path: Path, kind: str) -> None:
-        graph = threatcode.analyze(_write(tmp_path, kind, "json", agent=False), llm=False).graph
+        graph = _analysis(_write(tmp_path, kind, "json", agent=False)).graph
         assert graph.unit_resolutions == {}
         assert all(node.resolution is None for node in graph.nodes.values())
 
@@ -257,7 +273,7 @@ class TestATerraformBodyThatIsNotAnObject:
     @pytest.mark.parametrize("kind", sorted(TF_BODIES))
     def test_the_resource_gets_a_stand_in(self, tmp_path: Path, kind: str) -> None:
         path = _write_tf(tmp_path, TF_BODIES[kind], agent=True)
-        graph = threatcode.analyze(path, llm=False).graph
+        graph = _analysis(path).graph
         assert graph.get_node("aws_iam_role.queue") is None
         (unit,) = graph.unit_resolutions.values()
         (stand_in,) = unit.stand_ins
@@ -271,7 +287,7 @@ class TestATerraformBodyThatIsNotAnObject:
         assert [gap.reason for gap in unit.gaps] == [GapReason.PROPERTIES_NOT_READABLE]
 
     def test_a_file_without_an_agent_is_not_resolved(self, tmp_path: Path) -> None:
-        graph = threatcode.analyze(_write_tf(tmp_path, 7, agent=False), llm=False).graph
+        graph = _analysis(_write_tf(tmp_path, 7, agent=False)).graph
         assert graph.unit_resolutions == {}
 
     def test_a_body_in_a_module_gets_a_stand_in_at_its_module_address(self, tmp_path: Path) -> None:
@@ -289,8 +305,156 @@ class TestATerraformBodyThatIsNotAnObject:
             },
         }
         (tmp_path / "main.tf.json").write_text(json.dumps(root), encoding="utf-8")
-        graph = threatcode.analyze(tmp_path, llm=False).graph
+        graph = _analysis(tmp_path).graph
         (unit,) = graph.unit_resolutions.values()
         assert [stand_in.address for stand_in in unit.stand_ins] == [
             "module.role.aws_iam_role.agent"
         ]
+
+
+# -- An entry of a plan's planned_values that does not state its address and type --------
+
+PLAN = Path(__file__).resolve().parent.parent / "fixtures/agentcore/service_only_grant/plan.json"
+PLAN_ROLE = "aws_iam_role.courier"
+PLAN_AGENT = "aws_bedrockagentcore_agent_runtime.courier"
+
+
+def _without(entry: dict[str, Any], *keys: str) -> None:
+    for key in keys:
+        del entry[key]
+
+
+# How the role's entry is spoiled. 1.0.0 keeps a resource of the first four (its address
+# is text, or it makes one from the type and the name) and drops the others without a word
+PLAN_ENTRIES: dict[str, Any] = {
+    "type_number": lambda entry: entry.update(type=5),
+    "type_list": lambda entry: entry.update(type=["aws_iam_role"]),
+    "type_null": lambda entry: entry.update(type=None),
+    "address_number": lambda entry: entry.update(address=5),
+    "address_and_type_numbers": lambda entry: entry.update(address=5, type=5),
+    "address_and_name_numbers": lambda entry: entry.update(address=5, name=7),
+    "address_and_type_missing": lambda entry: _without(entry, "address", "type"),
+    "not_an_object": None,
+}
+
+
+def _plan(kind: str, *, agent: bool = True, actions: list[str] | None = None) -> dict[str, Any]:
+    plan: dict[str, Any] = json.loads(PLAN.read_text(encoding="utf-8"))
+    resources = plan["planned_values"]["root_module"]["resources"]
+    (position,) = [i for i, entry in enumerate(resources) if entry["address"] == PLAN_ROLE]
+    spoil = PLAN_ENTRIES[kind]
+    if spoil is None:
+        resources[position] = 7
+    else:
+        spoil(resources[position])
+    if not agent:
+        resources[:] = [
+            e for e in resources if not isinstance(e, dict) or e.get("address") != PLAN_AGENT
+        ]
+        plan["resource_changes"] = [
+            c for c in plan["resource_changes"] if c["address"] != PLAN_AGENT
+        ]
+        plan["configuration"]["root_module"]["resources"] = [
+            r
+            for r in plan["configuration"]["root_module"]["resources"]
+            if r["address"] != PLAN_AGENT
+        ]
+    if actions is not None:
+        for change in plan["resource_changes"]:
+            if change["address"] == PLAN_ROLE:
+                change["change"]["actions"] = actions
+    return plan
+
+
+def _write_plan(directory: Path, plan: dict[str, Any]) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "plan.json"
+    path.write_text(json.dumps(plan, indent=1), encoding="utf-8")
+    return path
+
+
+class TestAPlanEntryThatDoesNotStateItsAddressAndType:
+    """Amendment A14 b: as a template entry 1.0.0 skips, the entry is there and unreadable."""
+
+    @pytest.mark.parametrize("kind", sorted(PLAN_ENTRIES))
+    def test_an_agent_that_names_it_as_its_role_reads_it_as_unreadable(
+        self, tmp_path: Path, kind: str
+    ) -> None:
+        _, report = _scan(_write_plan(tmp_path, _plan(kind)))
+        _named_as_unreadable(report, PLAN_ROLE)
+
+    @pytest.mark.parametrize("kind", sorted(PLAN_ENTRIES))
+    def test_the_entry_is_a_gap_of_the_unit(self, tmp_path: Path, kind: str) -> None:
+        graph = _analysis(_write_plan(tmp_path, _plan(kind))).graph
+        (unit,) = graph.unit_resolutions.values()
+        assert [gap.reason for gap in unit.gaps] == [GapReason.ENTRIES_NOT_RESOURCES]
+        role = graph.get_node(PLAN_ROLE)
+        resolution = role.resolution if role is not None else None
+        if resolution is None:
+            (stand_in,) = unit.stand_ins
+            assert (stand_in.address, stand_in.input_type) == (PLAN_ROLE, "aws_iam_role")
+            resolution = stand_in.resolution
+        else:
+            assert unit.stand_ins == []
+        unresolved = resolution.unresolved
+        assert unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT
+
+    def test_a_resource_the_plan_deletes_gets_no_stand_in(self, tmp_path: Path) -> None:
+        path = _write_plan(tmp_path, _plan("not_an_object", actions=["delete"]))
+        (unit,) = _analysis(path).graph.unit_resolutions.values()
+        assert unit.stand_ins == []
+        assert [gap.reason for gap in unit.gaps] == [GapReason.ENTRIES_NOT_RESOURCES]
+
+    @pytest.mark.parametrize("kind", sorted(PLAN_ENTRIES))
+    def test_a_plan_without_an_agent_is_not_resolved(self, tmp_path: Path, kind: str) -> None:
+        path = _write_plan(tmp_path, _plan(kind, agent=False))
+        graph = _analysis(path).graph
+        assert graph.unit_resolutions == {}
+        assert all(node.resolution is None for node in graph.nodes.values())
+
+
+def test_a_resource_of_a_module_too_deep_to_read_is_the_gap_of_that_module() -> None:
+    """Through the parser: a dropped entry and a module nested too deeply in one plan. The
+    resource the plan changes inside that module is the module's gap, not a stand-in."""
+    from threatcode.parsers.terraform_plan import MAX_MODULE_DEPTH, TerraformPlanParser
+
+    plan = _plan("not_an_object")
+    module: dict[str, Any] = {"address": "module.deep", "resources": []}
+    deepest = module
+    for _ in range(MAX_MODULE_DEPTH):
+        child: dict[str, Any] = {"address": "module.deep", "resources": []}
+        deepest["child_modules"] = [child]
+        deepest = child
+    plan["planned_values"]["root_module"].setdefault("child_modules", []).append(module)
+    plan["resource_changes"].append(
+        {
+            "address": "module.deep.aws_iam_role.hidden",
+            "mode": "managed",
+            "type": "aws_iam_role",
+            "name": "hidden",
+            "change": {"actions": ["create"], "after": {}, "after_unknown": {}},
+        }
+    )
+    unit = TerraformPlanParser().parse(plan).resolution
+    assert unit is not None
+    assert [gap.reason for gap in unit.gaps] == [
+        GapReason.MODULES_TOO_DEEP,
+        GapReason.ENTRIES_NOT_RESOURCES,
+    ]
+    assert [stand_in.address for stand_in in unit.stand_ins] == [PLAN_ROLE]
+
+
+@pytest.mark.parametrize("left_out", ["type", "address"])
+def test_a_field_an_entry_leaves_out_is_read_from_the_others(tmp_path: Path, left_out: str) -> None:
+    """The type from the address, the address from the type and the name: as 1.0.0 and
+    the branch before the port read them, the role is readable and the agent's path is
+    worked out."""
+    plan: dict[str, Any] = json.loads(PLAN.read_text(encoding="utf-8"))
+    (entry,) = [
+        e for e in plan["planned_values"]["root_module"]["resources"] if e["address"] == PLAN_ROLE
+    ]
+    del entry[left_out]
+    _, report = _scan(_write_plan(tmp_path, plan))
+    assert not [row for row in report.get("not_evaluable", []) if row["address"] == PLAN_ROLE]
+    clean = _scan(_write_plan(tmp_path / "clean", json.loads(PLAN.read_text(encoding="utf-8"))))[1]
+    assert report.get("agent_blast_radius") == clean.get("agent_blast_radius")

@@ -51,6 +51,7 @@ from threatcode.parsers.cloudformation_refs import (
     fill_dependency_certainty,
     generated_resolution,
     holds_agentcore,
+    holds_iam_role,
     resolve_template,
 )
 
@@ -199,9 +200,11 @@ class CloudFormationParser(BaseParser):
 
     A template that states an AgentCore resource is also resolved from the template as
     written (``cloudformation_refs.resolve_template``): each resource carries a
-    ``resolution`` and the output a ``UnitResolution``, for the AgentCore analysis. What
-    the rules read is the same either way. ``resolve`` True resolves every template and
-    False none; ``budget_limit`` replaces the resolution budget sized by the template.
+    ``resolution`` and the output a ``UnitResolution``, for the AgentCore analysis. So is
+    one that states an AgentCore execution role without an AgentCore resource
+    (``access_scope.resolved_for_its_roles``). What the rules read is the same either way.
+    ``resolve`` True resolves every template and False none; ``budget_limit`` replaces the
+    resolution budget sized by the template.
     """
 
     def __init__(self, budget_limit: int | None = None, resolve: bool | None = None) -> None:
@@ -257,8 +260,16 @@ class CloudFormationParser(BaseParser):
         output = run.output()
         if self._resolve if self._resolve is not None else holds_agentcore(data):
             _attach_resolution(output, data, self._budget_limit)
-        else:
-            drop_planted_facts(output.resources)
+            return output
+        if self._resolve is None and holds_iam_role(data):
+            from threatcode.agentcore import access_scope  # it imports the parsers
+
+            resolved = access_scope.resolved_for_its_roles(
+                output, lambda trial: _attach_resolution(trial, data, self._budget_limit)
+            )
+            if resolved is not None:
+                return resolved
+        drop_planted_facts(output.resources)
         return output
 
 
