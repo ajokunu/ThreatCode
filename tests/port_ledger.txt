@@ -59,14 +59,7 @@ tests/test_formatters/test_report_text.py
 tests/test_formatters/test_sarif_agents.py
 tests/test_formatters/test_set_aside.py
 
-# Step 12
-tests/test_lab/test_policy_docs_and_costs.py
-tests/test_lab/test_recorder_collector.py
-tests/test_lab/test_scan_with_the_boundary.py
-tests/test_lab/test_templates.py
-tests/test_lab/test_terraform.py
-tests/test_corpus/test_run.py::TestRun::test_an_input_that_the_scanner_cannot_read_is_not_a_clean_scan
-tests/test_corpus/test_run.py::TestRun::test_it_writes_a_summary_from_two_small_local_templates
+# Step 12: none left
 
 # Step 13
 # Moved here by step 7: it counts the AgentCore golden recordings

@@ -1,6 +1,6 @@
 # AgentCore proof lab: runbook
 
-This lab exists to show that every attack path ThreatCode reports for an AgentCore deployment is real, and that the fixed configuration denies each one.
+This lab exists to show that every agent path ThreatCode reports for an AgentCore deployment is real, and that the fixed configuration denies each one.
 It deploys two small stacks into your own AWS account, drives each reported path from inside an agent runtime, and records what happened.
 The kit was authored without being run: no script in it has been executed against AWS, and no Terraform command has been run on its configurations.
 Read "Decide before the first run" and "What is not yet known" before the first run.
@@ -188,9 +188,15 @@ The scan is given the document of the permissions boundary, which is not in the 
 It runs with `--no-llm`, so that it reads the files on this machine and sends nothing to a language model, whatever API key the environment holds.
 
 ```bash
-.venv/bin/threatcode scan lab/agentcore/cloudformation/vulnerable.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json
+cd ../..
+.venv/bin/threatcode scan lab/agentcore/cloudformation/vulnerable.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json; echo "exit code: $?"
+cd lab/agentcore
 ```
 
+It writes the report and then exits 0, because nothing it finds in the lab template is at or above `high`, the level a scan fails on by default.
+The line just above `exit code: 0` must read `2 agents, 14 agent paths (0 definite), 0 roles not evaluable`.
+Exit code 1 or a different count means the scan does not report what this kit was measured with: keep the report and do not go on to step 3.
+Exit code 2 means the scan is incomplete, and the lines above it say what it could not read: do not go on to step 3.
 The paths the scan reports are the ones the proofs in step 3 must reproduce.
 The deploy checked that the boundary in the account is the one this file holds, so the document the scan is given is the one deployed.
 Read "The permissions boundary and the scanner" first.
@@ -220,7 +226,7 @@ From `lab/agentcore`, record; then, from the repository root and with the same p
 bin/record-collector.sh "${LAB[@]}"; echo "exit code: $?"
 cd ../..
 .venv/bin/threatcode agentcore snapshot --profile tc-lab --region us-west-2 --output ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json; echo "exit code: $?"
-.venv/bin/threatcode scan ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json --no-llm --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-snapshot.json
+.venv/bin/threatcode scan ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json --no-llm --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-snapshot.json; echo "exit code: $?"
 THREATCODE_LAB_RECORDING=~/threatcode-lab-runs/agentcore/r1a/collector .venv/bin/pytest -q -p no:cacheprovider tests/test_lab/test_recorder_collector.py -k recorded_run; echo "exit code: $?"
 cd lab/agentcore
 ```
@@ -229,6 +235,10 @@ All four only read.
 The recorder makes the calls `threatcode agentcore snapshot` makes, in its order, through the AWS CLI, about the resources of this run only, and writes them scrubbed to `collector/account.json`, in the format of the collector's test fixture, with `collector/index.json`, which also names the version of the AWS CLI.
 Beside them, and not in them, it keeps the record of the run's stack and, after a Terraform deploy, the run's Terraform state, both scrubbed (see "What is recorded, and where").
 The snapshot is what the collector itself reads from the whole account; the scan reads the boundary from it, so it needs no `--managed-policy`.
+The snapshot command exits 0 when every call was answered, and 2 when it wrote a snapshot that is incomplete; in both cases it prints the path of the file it wrote, and only then.
+Exit code 2 with nothing printed means it wrote nothing, because it refused to start or failed; the lines it printed say why.
+The scan of the snapshot writes its report in every case.
+It exits 2 when the snapshot was incomplete, as in an account with a role outside the lab, and otherwise 0 or 1.
 The last command replays the recording through the collector offline, with botocore's Stubber and no edit, compares the replay with the snapshot call by call, and reads the gaps of the snapshot; it fails, and does not skip, where botocore is missing.
 `NOT_COMPARED` in `tests/test_lab/test_recorder_collector.py` lists what the comparison leaves out, and why.
 
@@ -236,7 +246,8 @@ What counts as a pass, all of it:
 
 - The recorder exits 0, and `index.json` lists no problem.
   A problem names the call: an `AccessDeniedException` means a statement is missing from the lab identity, and "the scrubber changed a value", "withheld the name of a member" or "a key of" means that the recording cannot stand for that answer; keep the files and report it.
-- `threatcode agentcore snapshot` exits 0 or 3, and every gap it lists is a denial of a read about something that is not the lab's.
+- `threatcode agentcore snapshot` exits 0, or exits 2 and prints the path of `snapshot.json`, and every gap it lists is a denial of a read about something that is not the lab's.
+  Exit code 2 with no path printed is a failure: no snapshot was written.
   In an account that holds nothing but the lab, every gap line reads `iam GetPolicy: denied (AccessDenied)`: one for each AWS managed policy that a role outside the lab attaches and ThreatCode does not ship, such as those of the service-linked roles AWS makes and of the lab identity's own role, which the lab identity may not read.
   A bucket, a table, a secret or a repository of the account that is not the lab's adds a `denied` line of its own, of `s3 GetBucketPolicy`, `dynamodb GetResourcePolicy`, `secretsmanager GetResourcePolicy` or `ecr GetRepositoryPolicy`.
   A gap line names no resource, so the last command reads the snapshot itself, call by call, and fails on a gap of any other kind (`failed`, `throttled`, `truncated`, `not_made`, `withheld`, `left out`) and on a denial of a read about the run's own resources, with the line as the snapshot command printed it.
@@ -264,9 +275,12 @@ bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed $ACK
 
 The stack is updated in place: the two per-agent roles replace the shared role and nothing else is replaced.
 Scan `cloudformation/fixed.yml` from the repository root as in step 2, with the same `--managed-policy`; it must report no path.
+It exits 0, and the line just above `exit code: 0` must read `2 agents, 0 agent paths, 0 roles not evaluable`; any other line or exit code is a finding to report.
 
 ```bash
-.venv/bin/threatcode scan lab/agentcore/cloudformation/fixed.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-fixed-cloudformation.json
+cd ../..
+.venv/bin/threatcode scan lab/agentcore/cloudformation/fixed.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-fixed-cloudformation.json; echo "exit code: $?"
+cd lab/agentcore
 ```
 
 ### 6. Run the seven proofs again
@@ -308,10 +322,14 @@ The deploy shows the output of `terraform plan`, scrubbed, before it asks for th
 Scan that file in step 2 instead of the template, with the same `--managed-policy`.
 
 ```bash
-.venv/bin/threatcode scan ~/threatcode-lab-runs/agentcore/r1a/scan-inputs/terraform-plan.vulnerable.json --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-terraform.json
+cd ../..
+.venv/bin/threatcode scan ~/threatcode-lab-runs/agentcore/r1a/scan-inputs/terraform-plan.vulnerable.json --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-terraform.json; echo "exit code: $?"
+cd lab/agentcore
 ```
 
-For the fixed stack, scan `terraform-plan.fixed.json` the same way.
+The scan writes its report and exits 0 or 1; exit code 2 means it is incomplete, and the lines above it say why.
+It must report, for `agent_a` and `agent_b`, the agent paths of step 2, with the same capability and target; a path it reports that step 2 does not, or one it leaves out, is a finding to report.
+For the fixed stack, scan `terraform-plan.fixed.json` the same way; it must report no agent path.
 Run step 4 before the teardown: `bin/record-collector.sh` also keeps a scrubbed copy of the Terraform state.
 Use a new run id, or move the directory `collector` of the run away first: neither the recorder nor `threatcode agentcore snapshot` writes over what it wrote before.
 
@@ -363,9 +381,9 @@ The key is the name of the policy, which matches the ARN the templates write wit
 
 What the scan of the CloudFormation templates then reports, measured with this kit (`tests/test_lab/test_scan_with_the_boundary.py` holds it):
 
-- `cloudformation/vulnerable.yml`: 32 threats, every role evaluated in full, and the 14 attack paths of the seven proofs in both directions, each conditional.
-  Without the document it is 35 threats, the three more being one finding for each role that could not be evaluated in full.
-- `cloudformation/fixed.yml`: 12 threats and no attack path, every role evaluated in full; without the document 14.
+- `cloudformation/vulnerable.yml`: 34 threats, every role evaluated in full, and the 14 agent paths of the seven proofs in both directions, each conditional.
+  Without the document it is 37 threats, the three more being one finding for each role that could not be evaluated in full.
+- `cloudformation/fixed.yml`: 14 threats and no agent path, every role evaluated in full; without the document 16.
 
 The paths stay conditional for reasons that are true of the template, and not because the boundary could not be read.
 The runtimes exist only under the condition `WithRuntimes`, which the deploy sets in its second step, so every hop from a runtime holds under that condition.
@@ -377,7 +395,7 @@ The grant that needs no name, `ecr:GetAuthorizationToken` on `*`, is let through
 
 The Terraform plan of step 9 names the boundary by an ARN that Terraform reads at plan time, with the account the scrubber writes in its place; the same key matches it.
 What the scan of that plan reports could not be measured here, because the plan reads the caller identity from AWS: compare its paths with the CloudFormation ones above on the first Terraform run.
-Scan the plan and not `main.tf`: in a `.tf` file every expression is unknown, so the boundary's ARN is too, the key matches nothing, and the scan stops with exit code 2.
+Scan the plan and not `main.tf`: in a `.tf` file every expression is unknown, so the boundary's ARN is too, the key matches nothing, and the scan writes its report and exits 2, naming the key as an input error.
 The lab cannot do without the boundary as long as the lab identity is to stay short of an administrator.
 
 ## How to stop at any point

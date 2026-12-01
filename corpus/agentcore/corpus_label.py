@@ -101,6 +101,9 @@ _PREFIX_UNSCOPED: Final = "AGENTCORE_UNSCOPED_"
 _PREFIX_ROLE: Final = "AGENTCORE_ROLE_"
 _PREFIX_AGENTCORE: Final = "AGENTCORE_"
 _RULE_NOT_EVALUABLE: Final = "AGENTCORE_ROLE_NOT_EVALUABLE"
+# Since the port onto ThreatCode 1.0.0 these two ids are 1.0.0's rules, which read the
+# role's facts its own way: a finding of theirs from a scan before the port is not the
+# same claim, and is labelled again (LABELLING.md, "How the sample is drawn").
 _IAM_ROLE_RULES: Final = frozenset({"IAM_WILDCARD_ACTION", "IAM_OVERPERMISSIVE_ROLE"})
 _DATE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -143,6 +146,13 @@ def finding_key(result: Mapping[str, Any], scanned_input: str, threat: Mapping[s
     )
 
 
+def agent_path(threat: Mapping[str, Any]) -> object:
+    """The path block of a finding: ``agent_path`` since ThreatCode 1.0.0, ``path`` in the
+    reports of the scans before it."""
+    found = threat.get("agent_path")
+    return found if found is not None else threat.get("path")
+
+
 def findings(results: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Every finding of the scan results that falls in a stratum, as a label record."""
     found = []
@@ -155,7 +165,7 @@ def findings(results: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 stratum = stratum_of(threat) if isinstance(threat, dict) else None
                 if stratum is None:
                     continue
-                path = threat.get("path")
+                path = agent_path(threat)
                 found.append(
                     {
                         "record": "finding",
@@ -366,7 +376,8 @@ def draw_errors(
         )
     if len(sample) != len(again):
         errors.append(f"the file holds {len(sample)} findings, the draw has {len(again)}")
-    for number, (held, drawn) in enumerate(zip(sample, again), 1):
+    # zip stops at the shorter list on purpose: a difference in length is reported above
+    for number, (held, drawn) in enumerate(zip(sample, again, strict=False), 1):
         written = {name: value for name, value in held.items() if name not in LABELLER_FIELDS}
         expected = {name: value for name, value in drawn.items() if name not in LABELLER_FIELDS}
         if written != expected:
@@ -417,7 +428,7 @@ def cluster_bootstrap(
     """
     if sum(trials for _, trials in clusters) == 0:
         return None
-    generator = random.Random(seed)
+    generator = random.Random(seed)  # noqa: S311 - a draw that must repeat, not a secret
     count = len(clusters)
     values: list[float] = []
     while len(values) < replicates:

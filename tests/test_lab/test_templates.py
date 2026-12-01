@@ -19,7 +19,8 @@ from labkit import costs, naming
 from tests.test_lab.conftest import LAB_DIR
 from threatcode.agentcore import facts, snapshots
 from threatcode.parsers import detect_and_parse
-from threatcode.parsers.loading import load_yaml
+from threatcode.parsers._yaml import load_yaml_documents
+from threatcode.parsers.loading import node_budget, to_plain_tree
 
 TEMPLATES = {variant: LAB_DIR / "cloudformation" / f"{variant}.yml" for variant in naming.VARIANTS}
 RUN = "r1a"
@@ -56,9 +57,10 @@ UNVENDORED_ACTIONS = {
 
 def _load(variant: str) -> dict[str, Any]:
     path = TEMPLATES[variant]
-    documents = load_yaml(path.read_text(encoding="utf-8"), source_name=str(path))
+    content = path.read_text(encoding="utf-8")
+    documents = load_yaml_documents(content, source=str(path))
     assert len(documents) == 1
-    template: dict[str, Any] = documents[0]
+    template: dict[str, Any] = to_plain_tree(documents[0], max_nodes=node_budget(len(content)))
     return template
 
 

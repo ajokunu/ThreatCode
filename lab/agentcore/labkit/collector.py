@@ -748,7 +748,8 @@ class Recorder:
     def _cut(self, call: Call, answer: dict[str, Any]) -> dict[str, Any]:
         """A list answer with nothing but its lists, and of an account-wide listing, only
         the entries of the run. Paging tokens and every other member are dropped."""
-        assert call.paging is not None
+        if call.paging is None:
+            raise ValueError(f"{call.key} is not a paged call")
         if call.key == ("iam", "GetAccountAuthorizationDetails"):
             return self._cut_iam(answer)
         kept: dict[str, Any] = {}
@@ -1148,7 +1149,8 @@ def unreplayable(
     does not call with when the recording is replayed, so that call would be left over."""
     keys = {(call.cli_service, call.cli_operation): call.key for call in CALLS.values()}
     found: list[str] = []
-    for raw, kept in zip(entries, scrubbed):
+    # The scrubbed list is the rendering of the same entries, one for one
+    for raw, kept in zip(entries, scrubbed, strict=True):
         where = f"{raw['service']} {raw['operation']}"
         expected = [
             argument.replace(account, scrub.DOCUMENTATION_ACCOUNTS[0])
@@ -1253,7 +1255,7 @@ def answer_changes(key: tuple[str, str], raw: Any, kept: Any, path: str = "") ->
             return [f"the scrubber changed the list {path}, so the recording cannot replay it"]
         return [
             change
-            for raw_item, kept_item in zip(raw, kept)
+            for raw_item, kept_item in zip(raw, kept, strict=True)
             for change in answer_changes(key, raw_item, kept_item, f"{path}[]")
         ]
     return []

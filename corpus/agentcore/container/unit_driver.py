@@ -66,7 +66,7 @@ NEEDS_LIVE_ACCOUNT: Final = "needs live account"
 
 # Not credentials: fixed strings that let the AWS providers start without an account.
 MOCK_ACCESS_KEY: Final = "mock_access_key"
-MOCK_SECRET_KEY: Final = "mock_secret_key"
+MOCK_SECRET_KEY: Final = "mock_secret_key"  # noqa: S105 - a fixed stand-in, as said above
 MOCK_REGION: Final = "us-east-1"
 # The account id AWS reserves for documentation, for a file that must name an account.
 PLACEHOLDER_ACCOUNT: Final = "123456789012"
@@ -119,7 +119,7 @@ def base_environment() -> dict[str, str]:
     return {
         "PATH": f"{VENV}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "HOME": str(HOME),
-        "TMPDIR": "/tmp",
+        "TMPDIR": "/tmp",  # noqa: S108 - the container's own tmpfs, of this one unit
         "LANG": "C.UTF-8",
         "CI": "true",
         "NO_COLOR": "1",
@@ -159,7 +159,7 @@ def run(
     log(f"\n$ (in {cwd}) {' '.join(command)}")
     started = time.monotonic()
     try:
-        finished = subprocess.run(
+        finished = subprocess.run(  # noqa: S603 - an argument list of this driver, no shell
             list(command),
             cwd=cwd,
             env=environment,
@@ -230,7 +230,7 @@ def tool_versions() -> dict[str, str]:
         ("python", ["python3", "--version"]),
     ):
         try:
-            done = subprocess.run(
+            done = subprocess.run(  # noqa: S603 - a fixed version query, no shell
                 command, capture_output=True, env=base_environment(), check=False, timeout=60
             )
             versions[name] = done.stdout.decode("utf-8", "replace").splitlines()[0].strip()
@@ -1161,7 +1161,7 @@ class StsStandIn:
                 self.end_headers()
                 self.wfile.write(answer)
 
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002, ARG002 - the signature of BaseHTTPRequestHandler
                 return
 
         self.server = ThreadingHTTPServer((STS_HOST, STS_PORT), Handler)

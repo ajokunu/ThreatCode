@@ -55,10 +55,16 @@ dev = [
     "types-PyYAML>=6.0",
     "anthropic>=0.39,<2",
     "jsonschema>=4.0",
-    "hypothesis>=6.0",
+    "hypothesis>=6.100",
     "build>=1.0",
     # The tests read pyproject.toml; the standard library has tomllib from Python 3.11
     "tomli>=2.0,<3;python_version<'3.11'",
+]
+# The AgentCore collector (`threatcode agentcore snapshot`) reads an account through botocore;
+# nothing else needs it, so a scan never imports it.
+aws = [
+    "boto3>=1.44.9,<2",
+    "botocore>=1.44.9,<2",
 ]
 # mkdocs.yml enables the search plugin only and no page uses a mkdocstrings directive, so the
 # docs build needs MkDocs and the Material theme. Both are capped below their next major: the
@@ -78,29 +84,16 @@ version = { attr = "threatcode.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-threatcode = ["py.typed", "engine/rules/builtin/**/*.yml"]
+threatcode = [
+    "py.typed",
+    "engine/rules/builtin/**/*.yml",
+    "agentcore/data/*.json",
+    "agentcore/data/snapshots/**/*.json",
+]
 
 [tool.ruff]
 target-version = "py310"
 line-length = 100
-# Port ledger (temporary, plans/port-1.0.0.md step 2): branch files that fail the widened
-# lint until their port step brings them in. Step 14 removes the list.
-extend-exclude = [
-    "corpus/agentcore/container/unit_driver.py",
-    "corpus/agentcore/corpus_common.py",
-    "corpus/agentcore/corpus_discover.py",
-    "corpus/agentcore/corpus_fetch.py",
-    "corpus/agentcore/corpus_label.py",
-    "corpus/agentcore/corpus_run.py",
-    "corpus/agentcore/corpus_synthesize.py",
-    "corpus/agentcore/corpus_units.py",
-    "lab/agentcore/agent/lab_whoami.py",
-    "lab/agentcore/agent/proof_agent.py",
-    "lab/agentcore/labkit/collector.py",
-    "lab/agentcore/labkit/inventory.py",
-    "lab/agentcore/labkit/runner.py",
-    "lab/agentcore/labkit/scrub.py",
-]
 
 [tool.ruff.lint]
 # src/ runs under the widest set: a security tool should not carry blind excepts, bare asserts

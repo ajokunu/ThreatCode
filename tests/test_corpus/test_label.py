@@ -192,6 +192,18 @@ class TestStrata:
         ]
         assert all(record["label"] is None and record["stratum"] == "role" for record in found)
 
+    def test_the_certainty_is_read_from_agent_path_and_from_path_before_the_port(self) -> None:
+        found = label.findings(
+            results(
+                [
+                    path_threat(1, source="agent_path", agent_path={"certainty": "conditional"}),
+                    path_threat(2, path={"certainty": "definite"}),
+                    path_threat(3),
+                ]
+            )
+        )
+        assert [record["certainty"] for record in found] == ["conditional", "definite", ""]
+
     def test_what_is_outside_the_strata_is_counted_by_kind(self) -> None:
         scan = results(
             [

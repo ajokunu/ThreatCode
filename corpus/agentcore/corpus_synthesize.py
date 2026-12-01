@@ -228,7 +228,7 @@ def run_arguments(*, name: str, sample: Path, volume: str, limits: Limits) -> li
         str(limits.processes),
         "--read-only",
         "--tmpfs",
-        f"/tmp:rw,exec,nosuid,nodev,size={limits.temporary}",
+        f"/tmp:rw,exec,nosuid,nodev,size={limits.temporary}",  # noqa: S108 - a tmpfs of the container
         "--mount",
         f"type=bind,source={_mountable(sample)},target=/sample,readonly",
         "--mount",
@@ -707,7 +707,7 @@ class Docker:
         if self.verbose:
             print("  $ " + " ".join(command), file=sys.stderr)
         try:
-            return subprocess.run(
+            return subprocess.run(  # noqa: S603 - docker with an argument list, no shell
                 list(command),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
@@ -775,7 +775,9 @@ class Docker:
     def build(self, tag: str) -> None:
         # The build runs the Dockerfile of this project only. It keeps the client
         # configuration, where the build plugin is found.
-        done = subprocess.run(build_command(tag), stdin=subprocess.DEVNULL, check=False)
+        done = subprocess.run(  # noqa: S603 - docker with an argument list, no shell
+            build_command(tag), stdin=subprocess.DEVNULL, check=False
+        )
         if done.returncode != 0:
             raise CorpusError("docker build failed")
 
@@ -823,7 +825,7 @@ class Docker:
     @staticmethod
     def _start(words: Sequence[str], stderr: int) -> subprocess.Popen[bytes]:
         try:
-            return subprocess.Popen(
+            return subprocess.Popen(  # noqa: S603 - docker with an argument list, no shell
                 list(words), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr
             )
         except OSError as error:
@@ -843,7 +845,8 @@ class Docker:
             print("  $ " + " ".join(words), file=sys.stderr)
         process = self._start(words, subprocess.STDOUT)
         try:
-            assert process.stdout is not None
+            if process.stdout is None:
+                raise CorpusError("the output of the container was not piped")
             console = _Console(process.stdout, console_bytes)
             ended = console.done.wait(timeout)
             if not ended or console.over:
@@ -876,7 +879,8 @@ class Docker:
         timer = threading.Timer(300, process.kill)
         timer.start()
         try:
-            assert process.stdout is not None
+            if process.stdout is None:
+                raise CorpusError("the output of the copy was not piped")
             problem = extract_output(process.stdout, destination, limits)
         finally:
             timer.cancel()

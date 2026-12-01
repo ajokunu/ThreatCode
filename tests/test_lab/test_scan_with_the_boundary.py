@@ -6,6 +6,12 @@ The scan step of the runbook gives the scanner that file with ``--managed-policy
 This holds what it then reports, as "The permissions boundary and the scanner" in
 ``RUNBOOK.md`` says, and that the runbook passes the option at each scan. Nothing here
 deploys anything or calls AWS: it scans the files of the kit.
+
+The counts of findings are those of ThreatCode 1.0.0's rules (port step 12): against the
+branch before the port, the agent paths are the same 14 with the same hops, the two
+``SM_NO_RESOURCE_POLICY`` findings are gone (1.0.0 deprecates the rule) and 1.0.0 adds
+``ECR_MUTABLE_TAGS`` and ``ECR_NO_SCAN_ON_PUSH`` on each of the two repositories, which the
+templates write as ``MUTABLE`` and without scan on push: two more on each template.
 """
 
 from __future__ import annotations
@@ -21,7 +27,6 @@ import pytest
 
 import threatcode
 from tests.test_lab.conftest import LAB_DIR
-from threatcode.iam.supplied import SuppliedPolicyError
 
 BOUNDARY_FILE = LAB_DIR / "iam" / "lab-permissions-boundary.json"
 SUPPLIED = {"tc_aclab_permissions_boundary": BOUNDARY_FILE}
@@ -46,7 +51,7 @@ def scan(stack: str, supplied: bool = True) -> dict[str, Any]:
 
 
 def paths(report: dict[str, Any]) -> list[dict[str, Any]]:
-    return [threat["path"] for threat in report["threats"] if threat.get("path")]
+    return [threat["agent_path"] for threat in report["threats"] if threat.get("agent_path")]
 
 
 def not_evaluable(report: dict[str, Any]) -> list[str]:
@@ -63,16 +68,16 @@ def vulnerable() -> dict[str, Any]:
 def test_the_vulnerable_template_reports_the_paths_of_the_seven_proofs(
     vulnerable: dict[str, Any],
 ) -> None:
-    found = collections.Counter(t["rule_id"] for t in vulnerable["threats"] if t.get("path"))
+    found = collections.Counter(t["rule_id"] for t in vulnerable["threats"] if t.get("agent_path"))
     assert dict(found) == PATHS
-    assert len(vulnerable["threats"]) == 32
+    assert len(vulnerable["threats"]) == 34
     assert not_evaluable(vulnerable) == []
 
 
 def test_without_the_document_every_lab_role_is_not_evaluated_in_full() -> None:
     bare = scan("vulnerable", supplied=False)
     assert len(not_evaluable(bare)) == 3
-    assert len(bare["threats"]) == 35
+    assert len(bare["threats"]) == 37
     assert len(paths(bare)) == 14
 
 
@@ -96,12 +101,26 @@ def test_the_paths_are_conditional_for_what_the_template_leaves_open(
     assert any("may allow it, but does not allow it for certain" in text for text in texts)
 
 
-def test_a_terraform_file_is_no_input_for_the_key() -> None:
+@pytest.mark.parametrize("stack", ["vulnerable", "fixed"])
+def test_a_terraform_file_is_no_input_for_the_key(
+    stack: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Every expression of a .tf file is unknown: the boundary's ARN too, so the key of
-    # the scan step matches nothing there, and the scan says so instead of ignoring it
-    for stack in ("vulnerable", "fixed"):
-        with pytest.raises(SuppliedPolicyError, match="no role of the input names"):
-            threatcode.scan(LAB_DIR / "terraform" / stack / "main.tf", managed_policies=SUPPLIED)
+    # the scan step matches nothing there, and the scan says so instead of ignoring it:
+    # an input error, with the report written and exit code 2, as RUNBOOK.md tells
+    from click.testing import CliRunner
+
+    from threatcode.cli import cli
+
+    monkeypatch.chdir(LAB_DIR.parents[1])
+    output = tmp_path / "scan.json"
+    main = f"lab/agentcore/terraform/{stack}/main.tf"
+    result = CliRunner().invoke(
+        cli, ["scan", main, "--no-llm", *shlex.split(OPTION), "--output", str(output)]
+    )
+    assert result.exit_code == 2, result.output
+    errors = json.loads(output.read_text(encoding="utf-8"))["coverage"]["errors"]
+    assert [error["code"] for error in errors] == ["agentcore.managed_policy_unmatched"]
 
 
 def test_the_evidence_names_the_boundary_file(vulnerable: dict[str, Any]) -> None:
@@ -123,9 +142,9 @@ def test_the_fixed_template_reports_no_path() -> None:
     fixed = scan("fixed")
     assert paths(fixed) == []
     assert not_evaluable(fixed) == []
-    assert len(fixed["threats"]) == 12
+    assert len(fixed["threats"]) == 14
     bare = scan("fixed", supplied=False)
-    assert len(bare["threats"]) == 14
+    assert len(bare["threats"]) == 16
     assert len(not_evaluable(bare)) == 2
 
 
@@ -139,7 +158,7 @@ def test_the_runbook_gives_the_scan_the_boundary_document() -> None:
     for scanned in ("cloudformation/fixed.yml", "terraform-plan.<stack>.json"):
         assert scanned in runbook
     assert runbook.count("with the same `--managed-policy`") == 2
-    assert "32 threats" in runbook and "12 threats" in runbook
+    assert "34 threats" in runbook and "14 threats" in runbook
     assert "Scan the plan and not `main.tf`" in runbook
     assert Path(BOUNDARY_FILE).is_file()
 
@@ -187,18 +206,19 @@ def test_the_runbook_scan_command_builds_no_language_model_client(
     from click.testing import CliRunner
 
     from threatcode import cli
+    from threatcode.engine.llm import factory
 
     def no_client(*arguments: Any, **options: Any) -> Any:
         raise AssertionError("the scan built a language model client")
 
-    monkeypatch.setattr(cli, "_build_llm_client", no_client)
+    monkeypatch.setattr(factory, "build_client", no_client)
     runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
     line = next(
         line
         for line in runbook.splitlines()
         if line.startswith(".venv/bin/threatcode scan lab/agentcore/")
     )
-    arguments = shlex.split(line)[2:]
+    arguments = shlex.split(line.split(";", 1)[0])[2:]
     output = tmp_path / "scan.json"
     arguments[arguments.index("--output") + 1] = str(output)
     repository = LAB_DIR.parents[1]
@@ -209,5 +229,6 @@ def test_the_runbook_scan_command_builds_no_language_model_client(
         env={"ANTHROPIC_API_KEY": "not-a-key-of-anybody"},
         catch_exceptions=False,
     )
-    assert result.exit_code in (0, 1), result.output
+    # Nothing of the lab template is at or above high, the default gate (RUNBOOK step 2)
+    assert result.exit_code == 0, result.output
     assert json.loads(output.read_text(encoding="utf-8"))["threats"]

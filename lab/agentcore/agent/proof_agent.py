@@ -41,7 +41,7 @@ PORT: Final = 8080
 MAX_BODY_BYTES: Final = 4096
 MAX_PROMPT_CHARS: Final = 1024
 MAX_TEXT_CHARS: Final = 2000
-STATE_FILE: Final = "/tmp/tc-lab-agent.json"
+STATE_FILE: Final = "/tmp/tc-lab-agent.json"  # noqa: S108 - the runtime's own container
 
 PROJECT_TAG: Final = ("Project", "threatcode-agentcore-lab")
 RUN_TAG_KEY: Final = "RunId"
@@ -57,7 +57,7 @@ WHOAMI_COMMAND: Final = "/usr/local/bin/python3 /app/lab_whoami.py"
 # second asks for the name of the secret only: the value is never printed.
 INTERPRETER_IDENTITY_COMMAND: Final = "aws sts get-caller-identity --query Arn --output text"
 INTERPRETER_SECRET_COMMAND: Final = (
-    "aws secretsmanager get-secret-value --secret-id {secret_arn} --query Name --output text"
+    "aws secretsmanager get-secret-value --secret-id {secret_arn} --query Name --output text"  # noqa: S105 - prints a name
 )
 
 _RUN_ID = re.compile(r"[a-z][a-z0-9]{2,9}")
@@ -324,11 +324,11 @@ def _interpreter_created(response: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _get_caller_identity(env: Environment, values: dict[str, str]) -> PlannedCall:
+def _get_caller_identity(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
     return PlannedCall("sts:GetCallerIdentity", "sts", "get_caller_identity", {}, _identity)
 
 
-def _invoke_agent_runtime(env: Environment, values: dict[str, str]) -> PlannedCall:
+def _invoke_agent_runtime(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
     return PlannedCall(
         "bedrock-agentcore:InvokeAgentRuntime",
         "bedrock-agentcore",
@@ -346,7 +346,7 @@ def _invoke_agent_runtime(env: Environment, values: dict[str, str]) -> PlannedCa
     )
 
 
-def _invoke_agent_runtime_command(env: Environment, values: dict[str, str]) -> PlannedCall:
+def _invoke_agent_runtime_command(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
     return PlannedCall(
         "bedrock-agentcore:InvokeAgentRuntimeCommand",
         "bedrock-agentcore",
@@ -363,7 +363,7 @@ def _invoke_agent_runtime_command(env: Environment, values: dict[str, str]) -> P
     )
 
 
-def _list_events(env: Environment, values: dict[str, str]) -> PlannedCall:
+def _list_events(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
     return PlannedCall(
         "bedrock-agentcore:ListEvents",
         "bedrock-agentcore",
@@ -413,7 +413,7 @@ def _batch_get_image(env: Environment, values: dict[str, str]) -> PlannedCall:
     )
 
 
-def _get_download_url_for_layer(env: Environment, values: dict[str, str]) -> PlannedCall:
+def _get_download_url_for_layer(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
     return PlannedCall(
         "ecr:GetDownloadUrlForLayer",
         "ecr",
@@ -423,7 +423,7 @@ def _get_download_url_for_layer(env: Environment, values: dict[str, str]) -> Pla
     )
 
 
-def _start_code_interpreter_session(env: Environment, values: dict[str, str]) -> PlannedCall:
+def _start_code_interpreter_session(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
     return PlannedCall(
         "bedrock-agentcore:StartCodeInterpreterSession",
         "bedrock-agentcore",
@@ -437,7 +437,7 @@ def _start_code_interpreter_session(env: Environment, values: dict[str, str]) ->
     )
 
 
-def _invoke_code_interpreter(env: Environment, values: dict[str, str]) -> PlannedCall:
+def _invoke_code_interpreter(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
     if values["command"] == "identity":
         if "secret_arn" in values:
             raise Refused("command=identity takes no secret_arn")
@@ -460,7 +460,7 @@ def _invoke_code_interpreter(env: Environment, values: dict[str, str]) -> Planne
     )
 
 
-def _stop_code_interpreter_session(env: Environment, values: dict[str, str]) -> PlannedCall:
+def _stop_code_interpreter_session(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
     return PlannedCall(
         "bedrock-agentcore:StopCodeInterpreterSession",
         "bedrock-agentcore",
@@ -587,7 +587,7 @@ def answer(
         client = factory(planned.client, env.region)
         response = getattr(client, planned.method)(**planned.arguments)
         return {**base, "ok": True, "denied": False, "result": planned.summarize(response)}
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - every outcome of a call is the proof's to report
         return {**base, **_error_summary(exc)}
 
 
@@ -654,7 +654,7 @@ class Handler(BaseHTTPRequestHandler):
         sys.stdout.write(f"tc-lab call={reply.get('call', '-')} outcome={_outcome(reply)}\n")
         sys.stdout.flush()
 
-    def log_message(self, format: str, *args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: ARG002 - the base signature
         return  # the line written in do_POST is the only log
 
 
@@ -666,7 +666,7 @@ def main() -> int:
     except OSError:
         pass  # lab_whoami.py then reads the environment
     Handler.environment = env
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)  # noqa: S104 - AgentCore's contract
     sys.stdout.write(f"tc-lab proof agent {env.agent} of run {env.run_id} listening on {PORT}\n")
     sys.stdout.flush()
     server.serve_forever()

@@ -104,12 +104,12 @@ def search(search_block: Mapping[str, Any]) -> dict[str, Any]:
         page = 1
         while True:
             url = search_url(search_block["api"], search_block["query"], organization, page)
-            request = urllib.request.Request(
+            request = urllib.request.Request(  # noqa: S310 - search_url allows https to one host
                 url, headers={"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT}
             )
             for attempt in range(5):
                 try:
-                    with urllib.request.urlopen(request, timeout=60) as response:
+                    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
                         found = json.load(response)
                     break
                 except urllib.error.HTTPError as error:
@@ -190,7 +190,7 @@ class Prober:
         self.home.mkdir(parents=True, exist_ok=True)
 
     def _git(self, repo: Path, *arguments: str, stdin: bytes | None = None) -> bytes:
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603 - git with an argument list, no shell
             corpus_fetch.git_command(*arguments, git_dir=repo),
             input=stdin,
             stdin=None if stdin is not None else subprocess.DEVNULL,

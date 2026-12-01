@@ -50,6 +50,26 @@ Resources:
     Type: AWS::S3::Bucket
 """
 
+# An agent whose role entry is in the template but cannot be read: the scanner parses the
+# template, reports what it can, and exits 2 with the role as an input error
+UNREADABLE_ROLE_TEMPLATE = """\
+AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  AgentRole:
+    Type: AWS::IAM::Role
+    Properties: [not, a, mapping]
+  Runtime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: agent
+      RoleArn: !GetAtt AgentRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: 123456789012.dkr.ecr.us-east-1.amazonaws.com/agent:latest
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+"""
+
 AS_IS = {"state": "as_is", "date": "2026-11-22"}
 
 
@@ -158,8 +178,34 @@ class TestRun:
         broken = [unit for unit in corpus.units() if unit.path == "c/broken.yaml"]
         summary = run.run(corpus, cache, SCANNER, broken)
         (entry,) = summary["not_evaluated_units"]
-        assert entry["cause"] == run.CAUSE_SCANNER and entry["detail"]
+        assert entry["cause"] == run.CAUSE_SCANNER
+        # 1.0.0 writes a report and exits 2: the detail is its coverage error
+        assert entry["detail"].startswith("parse.failed: ")
         assert summary["totals"]["findings"] == 0
+        assert summary["coverage_errors_by_code"] == {"parse.failed": 1}
+        stored = json.loads(cache.scan(broken[0]).read_text(encoding="utf-8"))
+        assert stored["inputs"][0]["exit_code"] == 2
+        assert "report" not in stored["inputs"][0]
+
+    def test_an_input_scanned_in_part_is_scanned_with_its_coverage_errors(
+        self, corpus: Any, cache: Any, scanner_can_start: None
+    ) -> None:
+        worktree = cache.worktree(corpus.repositories[0])
+        (worktree / "b" / "small.yaml").write_text(UNREADABLE_ROLE_TEMPLATE, encoding="utf-8")
+        unit = [unit for unit in corpus.units() if unit.path == "b/small.yaml"]
+        summary = run.run(corpus, cache, SCANNER, unit)
+        assert summary["units_by_kind_and_status"] == {"cloudformation-template": {"scanned": 1}}
+        assert summary["totals"]["inputs_scanned_with_coverage_errors"] == 1
+        assert summary["totals"]["findings"] > 0
+        assert summary["coverage_errors_by_code"] == {"agentcore.properties_unreadable": 2}
+        (entry,) = json.loads(cache.scan(unit[0]).read_text(encoding="utf-8"))["inputs"]
+        assert entry["exit_code"] == 2 and entry["report"]["threats"]
+        assert {error["code"] for error in entry["coverage_errors"]} == {
+            "agentcore.properties_unreadable"
+        }
+        assert "| agentcore.properties_unreadable | 2 |" in cache.summary.with_suffix(
+            ".md"
+        ).read_text(encoding="utf-8")
 
     def test_an_input_behind_a_link_is_not_handed_to_the_scanner(
         self, corpus: Any, cache: Any, tmp_path: Path, scanner_can_start: None
@@ -208,6 +254,84 @@ def result(threats: list[dict[str, Any]], **report: Any) -> dict[str, Any]:
             }
         ],
     }
+
+
+FAKE_SCANNER = """\
+import json, os, sys
+if sys.argv[1:] == ["--version"]:
+    print("threatcode, version fake")
+    raise SystemExit(0)
+report = os.environ.get("FAKE_REPORT")
+if report is not None:
+    out = sys.argv[sys.argv.index("--output") + 1]
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write(report)
+print("the fake scanner ends", file=sys.stderr)
+raise SystemExit(int(os.environ["FAKE_EXIT"]))
+"""
+
+
+class TestExitCodes:
+    """What a scan's exit code and report make of an input, with a stand-in scanner."""
+
+    @pytest.fixture
+    def scan(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+        program = tmp_path / "fake_scanner.py"
+        program.write_text(FAKE_SCANNER, encoding="utf-8")
+        target = tmp_path / "input.yaml"
+        target.write_text("Resources: {}\n", encoding="utf-8")
+        work = tmp_path / "work"
+        work.mkdir()
+
+        def scan(code: int, report: dict[str, Any] | None) -> dict[str, Any]:
+            monkeypatch.setenv("FAKE_EXIT", str(code))
+            if report is None:
+                monkeypatch.delenv("FAKE_REPORT", raising=False)
+            else:
+                monkeypatch.setenv("FAKE_REPORT", json.dumps(report))
+            result: dict[str, Any] = run.scan_input([sys.executable, str(program)], target, work)
+            return result
+
+        return scan
+
+    def report(self, parsed: int, errors: list[dict[str, str]]) -> dict[str, Any]:
+        return {
+            "threats": [{"rule_id": "X"}] if parsed else [],
+            "coverage": {"units_parsed": parsed, "errors": errors},
+        }
+
+    @pytest.mark.parametrize("code", [0, 1])
+    def test_a_complete_scan_with_a_report_is_scanned(self, scan: Any, code: int) -> None:
+        found = scan(code, self.report(1, []))
+        assert found["status"] == run.SCANNED and found["exit_code"] == code
+        assert "coverage_errors" not in found
+
+    def test_an_incomplete_scan_that_parsed_something_is_scanned_with_its_errors(
+        self, scan: Any
+    ) -> None:
+        error = {"code": "agentcore.policy_opaque", "message": "role R was not evaluated"}
+        found = scan(2, self.report(1, [error]))
+        assert found["status"] == run.SCANNED and found["report"]["threats"]
+        assert found["coverage_errors"] == [error]
+
+    def test_an_incomplete_scan_that_parsed_nothing_is_a_scanner_error(self, scan: Any) -> None:
+        error = {"code": "parse.failed", "message": "Invalid YAML"}
+        found = scan(2, self.report(0, [error]))
+        assert found["status"] == "error" and "report" not in found
+        assert found["error"] == "parse.failed: Invalid YAML"
+        assert found["coverage_errors"] == [error]
+
+    @pytest.mark.parametrize("code", [0, 1, 2])
+    def test_no_report_is_a_scanner_error(self, scan: Any, code: int) -> None:
+        found = scan(code, None)
+        assert found["status"] == "error"
+        assert found["error"] == "the fake scanner ends"
+
+    def test_an_exit_code_the_scanner_does_not_give_is_an_error_even_with_a_report(
+        self, scan: Any
+    ) -> None:
+        found = scan(3, self.report(1, []))
+        assert found["status"] == "error" and "report" not in found
 
 
 class TestSummaryOfFutureReports:
@@ -289,6 +413,24 @@ class TestSummaryOfFutureReports:
         assert text.index("| AGENTCORE_PATH_MEMORY_READ |", attack) < role
         assert role < text.index("| AGENTCORE_UNSCOPED_RUNTIME_INVOKE |", role) < unevaluated
         assert "| AGENTCORE_ROLE_NOT_EVALUABLE |" in text[unevaluated:]
+
+    def test_the_certainty_is_read_from_agent_path_and_from_path_before_the_port(self) -> None:
+        threats = [
+            {
+                "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+                "source": "agent_path",
+                "agent_path": {"certainty": "conditional", "hops": []},
+            },
+            {
+                "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+                "source": "path",
+                "path": {"certainty": "definite", "hops": []},
+            },
+        ]
+        summary = run.summarize([result(threats)])
+        assert summary["access_findings_by_kind_class_and_certainty"][run.ATTACK_PATHS] == {
+            "AGENTCORE_PATH_RUNTIME_INVOKE": {"conditional": 1, "definite": 1}
+        }
 
     def test_the_kind_is_the_rule_family_that_corpus_label_reads(self) -> None:
         label = load_corpus_script("corpus_label")

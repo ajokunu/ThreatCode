@@ -13,7 +13,7 @@ import os
 import re
 import sys
 
-STATE_FILE = "/tmp/tc-lab-agent.json"
+STATE_FILE = "/tmp/tc-lab-agent.json"  # noqa: S108 - the runtime's own container
 _ACCOUNT = re.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])")
 _NAME = re.compile(r"[a-z0-9_]{1,40}")
 _REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}")
@@ -48,7 +48,7 @@ def main() -> int:
 
         arn = boto3.client("sts", region_name=region).get_caller_identity()["Arn"]
         identity = _ACCOUNT.sub("<account>", str(arn))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - whatever fails, the answer says so
         response = getattr(exc, "response", None)
         code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
         identity = f"unavailable:{code or type(exc).__name__}"

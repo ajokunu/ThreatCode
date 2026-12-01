@@ -161,7 +161,7 @@ class Fetcher:
             print("  $ git " + " ".join(arguments), file=sys.stderr)
         self.home.mkdir(parents=True, exist_ok=True)
         try:
-            finished = subprocess.run(
+            finished = subprocess.run(  # noqa: S603 - git with an argument list, no shell
                 command,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,

@@ -251,6 +251,19 @@ def cdk_units(
     return units
 
 
+def _outside_references(directory: str, files: Mapping[str, str]) -> set[str]:
+    """The directories outside ``directory`` that its files name by a relative path."""
+    references: set[str] = set()
+    for path, body in files.items():
+        for relative in [*_PATH_MODULE.findall(body), *_RELATIVE.findall(body)]:
+            target = resolve(directory_of(path), relative)
+            if target is not None and not (
+                target == directory or inside(target, directory) or directory == "."
+            ):
+                references.add(target)
+    return references
+
+
 def terraform_units(
     blobs: Mapping[str, bytes], patterns: Mapping[str, re.Pattern[bytes]], *, partial: bool
 ) -> list[dict[str, Any]]:
@@ -275,14 +288,7 @@ def terraform_units(
             and "/" in source
             and not _PROVIDER_SOURCE.fullmatch(source)
         )
-        references: set[str] = set()
-        for path, body in files.items():
-            for relative in [*_PATH_MODULE.findall(body), *_RELATIVE.findall(body)]:
-                target = resolve(directory_of(path), relative)
-                if target is not None and not (
-                    target == directory or inside(target, directory) or directory == "."
-                ):
-                    references.add(target)
+        references = _outside_references(directory, files)
         modules[directory] = {
             "local": sorted(local),
             "remote": remote,

@@ -24,8 +24,14 @@ a finding of the access analysis is comes from its rule family, as
 ``corpus_label.classify`` reads it from the rule id (the one place that does); its
 class is its rule id and its certainty is what the finding states.
 
-``threatcode scan`` exits 1 both when it finds something and when it fails, so a scan
-counts as done when it left a JSON report, whatever its exit code.
+``threatcode scan`` writes its report in every case and exits 0 when nothing is at or
+above its gate, 1 when something is, and 2 when the scan is incomplete or failed. An
+input scanned with 0 or 1 and a report is scanned. With 2 the report says why in its
+coverage errors, which the result keeps: an input of which the scanner parsed something
+is scanned, with those errors beside its findings (an AgentCore role it could not
+evaluate is one), and an input it parsed nothing of (a file that is not valid YAML) is
+a scanner error whose detail is the errors. Any other exit, or no report, is a scanner
+error too.
 
 The scanner reads files that came out of a container or a clone. They are passed as
 paths only, and only when they are regular files reached through no link.
@@ -53,6 +59,11 @@ SCAN_TIMEOUT_SECONDS: Final = 600
 MAX_INPUT_BYTES: Final = 100_000_000
 NOT_STATED: Final = "not stated"
 SEVERITIES: Final = ("critical", "high", "medium", "low", "info")
+# The exit codes of ``threatcode scan`` that leave a complete report, and the one of an
+# incomplete or failed scan, whose report says why in its coverage errors.
+EXITS_COMPLETE: Final = (0, 1)
+EXIT_INCOMPLETE: Final = 2
+MAX_ERROR_TEXT: Final = 300
 
 # Unit statuses.
 SCANNED: Final = "scanned"
@@ -93,7 +104,7 @@ def scanner_environment() -> dict[str, str]:
 
 def scanner_version(scanner: Sequence[str]) -> str:
     try:
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603 - the scanner command the caller named, no shell
             [*scanner, "--version"],
             capture_output=True,
             timeout=120,
@@ -137,7 +148,7 @@ def scan_input(scanner: Sequence[str], path: Path, workdir: Path) -> dict[str, A
         "--no-llm",
     ]
     try:
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603 - the scanner command the caller named, no shell
             command,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -156,12 +167,51 @@ def scan_input(scanner: Sequence[str], path: Path, workdir: Path) -> dict[str, A
         report = common.safe_json(json.loads(report_path.read_text(encoding="utf-8")))
     except (OSError, ValueError, RecursionError):
         report = None
-    if isinstance(report, dict) and isinstance(report.get("threats"), list):
+    if not isinstance(report, dict) or not isinstance(report.get("threats"), list):
+        report = None
+    if report is not None and done.returncode in EXITS_COMPLETE:
         result.update(status=SCANNED, report=report)
+    elif report is not None and done.returncode == EXIT_INCOMPLETE:
+        errors = coverage_errors(report)
+        result["coverage_errors"] = errors
+        if parsed_anything(report):
+            result.update(status=SCANNED, report=report)
+        else:
+            detail = " | ".join(f"{error['code']}: {error['message']}" for error in errors)
+            result.update(status="error", error=common.tail(detail, 1000) or "nothing was parsed")
     else:
         text = common.safe_text(done.stderr.decode("utf-8", "replace")).strip()
-        result.update(status="error", error=common.tail(text, 1000) or "no report was written")
+        written = "a report" if report is not None else "no report"
+        result.update(
+            status="error",
+            error=common.tail(text, 1000) or f"exit code {done.returncode} with {written}",
+        )
     return result
+
+
+def coverage_errors(report: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The coverage errors of a report, each as its code and message."""
+    coverage = report.get("coverage")
+    errors = coverage.get("errors") if isinstance(coverage, dict) else None
+    found = []
+    for error in errors if isinstance(errors, list) else []:
+        if isinstance(error, dict):
+            code = error.get("code")
+            message = error.get("message")
+            found.append(
+                {
+                    "code": code if isinstance(code, str) and code else NOT_STATED,
+                    "message": common.tail(str(message or ""), MAX_ERROR_TEXT),
+                }
+            )
+    return found
+
+
+def parsed_anything(report: Mapping[str, Any]) -> bool:
+    """Whether the scanner parsed any of the input, as the report's coverage counts it."""
+    coverage = report.get("coverage")
+    parsed = coverage.get("units_parsed") if isinstance(coverage, dict) else None
+    return isinstance(parsed, int) and not isinstance(parsed, bool) and parsed > 0
 
 
 def scan_unit(
@@ -190,7 +240,7 @@ def scan_unit(
 
     base = cache.worktree(repo) if outcome["state"] == common.STATE_AS_IS else cache.output(unit)
     paths = common.scanner_inputs(cache, manifest, unit)
-    for label, path in zip(outcome["inputs"], paths):
+    for label, path in zip(outcome["inputs"], paths, strict=True):
         if not is_plain_file(path, base):
             entry: dict[str, Any] = {
                 "status": "missing",
@@ -240,8 +290,9 @@ def access_kind(threat: Mapping[str, Any]) -> str | None:
 
 
 def path_certainty(threat: Mapping[str, Any]) -> str:
-    """The certainty a finding of the access analysis states, wherever the report puts it."""
-    for holder in (threat.get("path"), threat.get("metadata")):
+    """The certainty a finding of the access analysis states, wherever the report puts it:
+    ``agent_path`` since ThreatCode 1.0.0, ``path`` in the reports of the scans before it."""
+    for holder in (threat.get("agent_path"), threat.get("path"), threat.get("metadata")):
         if isinstance(holder, dict):
             certainty = holder.get("certainty")
             if isinstance(certainty, str) and certainty:
@@ -270,9 +321,11 @@ def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[s
     findings: dict[str, dict[str, int]] = {}
     access: dict[str, dict[str, dict[str, int]]] = {kind: {} for kind in ACCESS_HEADINGS}
     not_evaluable: dict[str, dict[str, int]] = {}
+    errors_by_code: dict[str, int] = {}
     totals = {
         "units": 0,
         "inputs_scanned": 0,
+        "inputs_scanned_with_coverage_errors": 0,
         "inputs_not_scanned": 0,
         "resources": 0,
         "findings": 0,
@@ -297,11 +350,16 @@ def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[s
                 }
             )
         for entry in result["inputs"]:
+            for error in entry.get("coverage_errors", []):
+                code = str(error.get("code") or NOT_STATED)
+                errors_by_code[code] = errors_by_code.get(code, 0) + 1
             report = entry.get("report")
             if entry["status"] != SCANNED or not isinstance(report, dict):
                 totals["inputs_not_scanned"] += 1
                 continue
             totals["inputs_scanned"] += 1
+            if entry.get("coverage_errors"):
+                totals["inputs_scanned_with_coverage_errors"] += 1
             resources = report.get("scanned_resources")
             totals["resources"] += resources if isinstance(resources, int) else 0
             for threat in report.get("threats", []):
@@ -335,6 +393,7 @@ def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[s
         "findings_by_rule_and_severity": findings,
         "access_findings_by_kind_class_and_certainty": access,
         "not_evaluable_by_kind_and_reason": not_evaluable,
+        "coverage_errors_by_code": errors_by_code,
     }
 
 
@@ -371,6 +430,12 @@ def render_summary(summary: Mapping[str, Any]) -> str:
     lines += ["", "## Units that could not be evaluated, by cause", ""]
     causes = summary["not_evaluated_by_cause"]
     lines += _table(["cause", "units"], [[cause, causes[cause]] for cause in sorted(causes)])
+    lines += ["", "## Coverage errors by code", ""]
+    errors = summary.get("coverage_errors_by_code") or {}
+    if errors:
+        lines += _table(["code", "errors"], [[code, errors[code]] for code in sorted(errors)])
+    else:
+        lines.append("None: every scan that left a report was complete.")
     lines += ["", "## Findings by rule and severity", ""]
     findings = summary["findings_by_rule_and_severity"]
     extra = sorted({name for row in findings.values() for name in row} - set(SEVERITIES))

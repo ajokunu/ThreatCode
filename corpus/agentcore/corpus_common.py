@@ -170,40 +170,68 @@ def schema_errors(
         errors.append(f"{where}: {instance!r} is not one of {schema['enum']}")
 
     if isinstance(instance, str):
-        if "pattern" in schema and re.search(schema["pattern"], instance) is None:
-            errors.append(f"{where}: {instance!r} does not match {schema['pattern']!r}")
-        if len(instance) < schema.get("minLength", 0):
-            errors.append(f"{where}: shorter than {schema['minLength']} characters")
-        if "maxLength" in schema and len(instance) > schema["maxLength"]:
-            errors.append(f"{where}: longer than {schema['maxLength']} characters")
+        errors += _string_errors(instance, schema, where)
     elif isinstance(instance, (int, float)) and not isinstance(instance, bool):
-        if "minimum" in schema and instance < schema["minimum"]:
-            errors.append(f"{where}: less than {schema['minimum']}")
-        if "maximum" in schema and instance > schema["maximum"]:
-            errors.append(f"{where}: more than {schema['maximum']}")
+        errors += _number_errors(instance, schema, where)
     elif isinstance(instance, list):
-        if len(instance) < schema.get("minItems", 0):
-            errors.append(f"{where}: fewer than {schema['minItems']} items")
-        if schema.get("uniqueItems"):
-            seen = [json.dumps(item, sort_keys=True) for item in instance]
-            if len(set(seen)) != len(seen):
-                errors.append(f"{where}: holds the same item twice")
-        if "items" in schema:
-            for index, item in enumerate(instance):
-                errors += schema_errors(item, schema["items"], root=root, where=f"{where}[{index}]")
+        errors += _list_errors(instance, schema, root, where)
     elif isinstance(instance, dict):
-        properties = schema.get("properties", {})
-        for name in schema.get("required", []):
-            if name not in instance:
-                errors.append(f"{where}: {name!r} is missing")
-        extra = schema.get("additionalProperties", True)
-        for name, value in instance.items():
-            if name in properties:
-                errors += schema_errors(value, properties[name], root=root, where=f"{where}.{name}")
-            elif extra is False:
-                errors.append(f"{where}: {name!r} is not a property the schema knows")
-            elif isinstance(extra, dict):
-                errors += schema_errors(value, extra, root=root, where=f"{where}.{name}")
+        errors += _object_errors(instance, schema, root, where)
+    return errors
+
+
+def _string_errors(instance: str, schema: Mapping[str, Any], where: str) -> list[str]:
+    errors = []
+    if "pattern" in schema and re.search(schema["pattern"], instance) is None:
+        errors.append(f"{where}: {instance!r} does not match {schema['pattern']!r}")
+    if len(instance) < schema.get("minLength", 0):
+        errors.append(f"{where}: shorter than {schema['minLength']} characters")
+    if "maxLength" in schema and len(instance) > schema["maxLength"]:
+        errors.append(f"{where}: longer than {schema['maxLength']} characters")
+    return errors
+
+
+def _number_errors(instance: float, schema: Mapping[str, Any], where: str) -> list[str]:
+    errors = []
+    if "minimum" in schema and instance < schema["minimum"]:
+        errors.append(f"{where}: less than {schema['minimum']}")
+    if "maximum" in schema and instance > schema["maximum"]:
+        errors.append(f"{where}: more than {schema['maximum']}")
+    return errors
+
+
+def _list_errors(
+    instance: list[Any], schema: Mapping[str, Any], root: Mapping[str, Any], where: str
+) -> list[str]:
+    errors = []
+    if len(instance) < schema.get("minItems", 0):
+        errors.append(f"{where}: fewer than {schema['minItems']} items")
+    if schema.get("uniqueItems"):
+        seen = [json.dumps(item, sort_keys=True) for item in instance]
+        if len(set(seen)) != len(seen):
+            errors.append(f"{where}: holds the same item twice")
+    if "items" in schema:
+        for index, item in enumerate(instance):
+            errors += schema_errors(item, schema["items"], root=root, where=f"{where}[{index}]")
+    return errors
+
+
+def _object_errors(
+    instance: dict[str, Any], schema: Mapping[str, Any], root: Mapping[str, Any], where: str
+) -> list[str]:
+    errors = []
+    properties = schema.get("properties", {})
+    for name in schema.get("required", []):
+        if name not in instance:
+            errors.append(f"{where}: {name!r} is missing")
+    extra = schema.get("additionalProperties", True)
+    for name, value in instance.items():
+        if name in properties:
+            errors += schema_errors(value, properties[name], root=root, where=f"{where}.{name}")
+        elif extra is False:
+            errors.append(f"{where}: {name!r} is not a property the schema knows")
+        elif isinstance(extra, dict):
+            errors += schema_errors(value, extra, root=root, where=f"{where}.{name}")
     return errors
 
 

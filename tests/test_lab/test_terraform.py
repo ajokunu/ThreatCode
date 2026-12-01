@@ -14,13 +14,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-import hcl2
 import pytest
 from labkit import naming
 
 from tests.test_lab.conftest import LAB_DIR
 from tests.test_lab.test_templates import _actions, _resources, _statements
 from threatcode.agentcore import snapshots
+from threatcode.parsers._hcl_adapter import load_attributes
 
 TERRAFORM = LAB_DIR / "terraform"
 FILES = ("versions.tf", "variables.tf", "main.tf", "outputs.tf")
@@ -94,9 +94,9 @@ DATA_SOURCES = {"aws_caller_identity", "aws_partition", "aws_iam_policy_document
 
 
 def _parse(variant: str, name: str) -> dict[str, Any]:
-    with (TERRAFORM / variant / name).open(encoding="utf-8") as stream:
-        parsed: dict[str, Any] = hcl2.load(stream)
-    return parsed
+    """The file as ThreatCode's HCL reader hands it on, the same under python-hcl2 4.x and 8.x."""
+    path = TERRAFORM / variant / name
+    return load_attributes(path.read_text(encoding="utf-8"), name=str(path))
 
 
 def _blocks(parsed: dict[str, Any], kind: str) -> dict[str, dict[str, Any]]:

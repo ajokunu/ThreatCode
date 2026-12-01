@@ -58,7 +58,7 @@ REDACTED: Final = "<redacted>"
 REQUEST_ID_PLACEHOLDER: Final = "<request-id>"
 UUID_PLACEHOLDER: Final = "<uuid>"
 KEY_ID_PLACEHOLDER: Final = "<key-id>"
-TOKEN_PLACEHOLDER: Final = "<token>"
+TOKEN_PLACEHOLDER: Final = "<token>"  # noqa: S105 - what is written in place of a token
 LONG_VALUE_PLACEHOLDER: Final = "<redacted-long-value>"
 EMAIL_PLACEHOLDER: Final = "<email>"
 PRINCIPAL_PLACEHOLDER: Final = "<non-lab-principal>"
@@ -390,6 +390,20 @@ class Scrubber:
 
     def leaks(self, text: str) -> list[str]:
         """What still identifies someone in ``text``; names the kind, never the value."""
+        found = self._number_leaks(text) + self._credential_leaks(text)
+        if _EMAIL.search(text):
+            found.append("an e-mail address")
+        if any(
+            _looks_opaque(match.group(0))
+            for part, known in self._allowlist.segments(text)
+            if not known
+            for match in _LONG_VALUE.finditer(part)
+        ):
+            found.append("a long opaque value")
+        return found
+
+    def _number_leaks(self, text: str) -> list[str]:
+        """The account ids and long numbers ``leaks`` finds."""
         found: list[str] = []
         if self.account is not None and self.account in text:
             found.append("the account id of the run")
@@ -405,6 +419,11 @@ class Scrubber:
             if digits not in DOCUMENTATION_ACCOUNTS:
                 found.append("twelve or more digits in a row")
                 break
+        return found
+
+    def _credential_leaks(self, text: str) -> list[str]:
+        """The caller's texts, keys, tokens and signed values ``leaks`` finds."""
+        found: list[str] = []
         if any(caller_text in text for caller_text in self.caller_texts):
             found.append("a text that names the caller")
         if _KEY_ID.search(text):
@@ -421,15 +440,6 @@ class Scrubber:
             if not assigned.group(0).endswith(REDACTED):
                 found.append("a credential in a key = value line")
                 break
-        if _EMAIL.search(text):
-            found.append("an e-mail address")
-        if any(
-            _looks_opaque(match.group(0))
-            for part, known in self._allowlist.segments(text)
-            if not known
-            for match in _LONG_VALUE.finditer(part)
-        ):
-            found.append("a long opaque value")
         return found
 
     def strangers(self, value: Any) -> bool:

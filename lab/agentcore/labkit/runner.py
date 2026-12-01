@@ -302,7 +302,7 @@ class Aws:
         if self.log is not None:
             self.log(f"aws {service} {operation}")
         try:
-            finished = subprocess.run(
+            finished = subprocess.run(  # noqa: S603 - the AWS CLI with an argument list, no shell
                 command,
                 env=guard.child_environment("aws"),
                 stdin=subprocess.DEVNULL,
@@ -338,8 +338,8 @@ class Aws:
         CLI prints the members of its own models, which may be newer than botocore's."""
         require_tool("aws")
         try:
-            finished = subprocess.run(
-                ["aws", "--version"],
+            finished = subprocess.run(  # noqa: S603 - found on PATH by require_tool
+                ["aws", "--version"],  # noqa: S607
                 env=guard.child_environment("aws"),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
@@ -399,7 +399,7 @@ def run_tool(
     environment = guard.child_environment(tool, dict(extra_environment or {}))
     if capture:
         try:
-            finished = subprocess.run(
+            finished = subprocess.run(  # noqa: S603 - a lab tool with an argument list, no shell
                 [tool, *arguments],
                 cwd=cwd,
                 env=environment,
@@ -421,7 +421,7 @@ def run_tool(
         return finished.stdout or ""
 
     shown = guard.say if show is None else show
-    process = subprocess.Popen(
+    process = subprocess.Popen(  # noqa: S603 - a lab tool with an argument list, no shell
         [tool, *arguments],
         cwd=cwd,
         env=environment,
@@ -472,7 +472,7 @@ def docker_login_to_ecr(aws: Aws, registry: str) -> None:
     require_tool("docker")
     get_password = aws.command("ecr", "get-login-password", [])
     aws.calls.append(("ecr", "get-login-password"))
-    producer = subprocess.Popen(
+    producer = subprocess.Popen(  # noqa: S603 - the AWS CLI with an argument list, no shell
         get_password,
         env=guard.child_environment("aws"),
         stdin=subprocess.DEVNULL,
@@ -480,8 +480,8 @@ def docker_login_to_ecr(aws: Aws, registry: str) -> None:
         stderr=subprocess.PIPE,
     )
     try:
-        consumer = subprocess.run(
-            ["docker", "login", "--username", "AWS", "--password-stdin", registry],
+        consumer = subprocess.run(  # noqa: S603 - found on PATH by require_tool
+            ["docker", "login", "--username", "AWS", "--password-stdin", registry],  # noqa: S607
             env=guard.child_environment("docker"),
             stdin=producer.stdout,
             capture_output=True,
