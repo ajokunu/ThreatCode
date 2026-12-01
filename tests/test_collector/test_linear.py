@@ -351,8 +351,8 @@ def test_values_not_collected_are_placed_in_work_linear_in_their_number(
     role = next(
         resource for resource in parsed.resources if resource.resource_type == "aws_iam_role"
     )
-    assert role.resolved is not None
-    text = repr(role.resolved)
+    assert role.resolution.resolved is not None
+    text = repr(role.resolution.resolved)
     assert text.count("an inline policy of the role, which was not collected") >= 9_990
 
 
@@ -368,6 +368,6 @@ def test_a_later_value_not_collected_is_placed_over_an_earlier_one() -> None:
     missed = snapshot_parser.mark_not_collected(parsed, values)
     assert missed == (again,)
     resource = next(item for item in parsed.resources if item.address == role.address)
-    text = repr(resource.resolved)
+    text = repr(resource.resolution.resolved)
     assert "the policy again, which was not collected: a test" in text
     assert "the whole role, which was not collected: a test" in text

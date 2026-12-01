@@ -28,6 +28,7 @@ from threatcode.parsers import detect_and_parse
 from threatcode.parsers._yaml import load_yaml_documents
 from threatcode.parsers.loading import load_json_text
 from threatcode.parsers.terraform_addresses import tokenize
+from threatcode.pipeline import EXIT_USAGE
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
 
@@ -239,10 +240,11 @@ def test_a_surrogate_in_nested_json_is_an_unreadable_document(
 ROLE = "OpsAgentRole123AD4A9"
 POLICY = "OpsAgentRoleDefaultPolicy5478E692"
 REASON = "policy_unreadable"
-# What the scan exits with: incomplete (3), and with --allow-unanalyzed what its
-# findings give (1, since runtime_exec has findings)
-EXIT_INCOMPLETE = 3
-EXIT_FINDINGS = 1
+# What the scan exits with: incomplete, an input error (2), whatever --fail-on says, though
+# runtime_exec has findings (pipeline.compute_exit_code)
+EXIT_INCOMPLETE = EXIT_USAGE
+# The input error that names the role, on stderr (pipeline._agent_coverage)
+NOT_EVALUATED = f"role {ROLE} was not evaluated ({REASON})"
 # The ATT&CK layer lists an entry of what was not evaluated as its address, kind and
 # reason (``threatcode.formatters.coverage``), without the detail that names the policy
 NAMES_NO_POLICY = frozenset({"matrix"})
@@ -293,16 +295,16 @@ def test_the_reported_reproduction_writes_a_report_in_every_format(
     text = out.read_bytes().decode("utf-8")
     assert "ud800" not in text and "\ufffd" not in text
     assert "1 role not evaluable" in result.stderr
-    assert f"1 role could not be evaluated: {ROLE} ({REASON})" in result.stderr
+    assert NOT_EVALUATED in result.stderr
     if output_format in ("json", "sarif", "bitbucket", "matrix"):
         _strict_strings(json.loads(text))
     _assert_the_role_and_the_policy_are_named(text, output_format)
 
-    allowed = tmp_path / "allowed.out"
-    result = _scan(path, output_format, allowed, "--allow-unanalyzed")
+    ungated = tmp_path / "ungated.out"
+    result = _scan(path, output_format, ungated, "--fail-on", "none")
 
-    assert result.exit_code == EXIT_FINDINGS, result.output
-    _assert_the_role_and_the_policy_are_named(allowed.read_bytes().decode("utf-8"), output_format)
+    assert result.exit_code == EXIT_INCOMPLETE, result.output
+    _assert_the_role_and_the_policy_are_named(ungated.read_bytes().decode("utf-8"), output_format)
 
 
 def test_the_same_policy_text_in_yaml_is_unreadable_too(tmp_path: Path) -> None:
@@ -313,9 +315,9 @@ def test_the_same_policy_text_in_yaml_is_unreadable_too(tmp_path: Path) -> None:
 
     assert result.exit_code == EXIT_INCOMPLETE, result.output
     assert "1 role not evaluable" in result.stderr
-    assert f"1 role could not be evaluated: {ROLE} ({REASON})" in result.stderr
+    assert NOT_EVALUATED in result.stderr
     _assert_the_role_and_the_policy_are_named(out.read_text(encoding="utf-8"), "markdown")
-    assert _scan(path, "markdown", out, "--allow-unanalyzed").exit_code == EXIT_FINDINGS
+    assert _scan(path, "markdown", out, "--fail-on", "none").exit_code == EXIT_INCOMPLETE
 
 
 # -- Surrogate pairs in YAML ---------------------------------------------------------------

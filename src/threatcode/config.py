@@ -50,6 +50,7 @@ from pydantic import (
 from threatcode._paths import is_absolute
 from threatcode.exceptions import ConfigError, UsageError
 from threatcode.models.threat import Severity
+from threatcode.parsers._yaml import MergeBudgetLoader
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +286,7 @@ def load_config(
 
 def _load_from_file(path: Path, *, trusted: bool) -> LoadedConfig:
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = _load_yaml(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         raise ConfigError(f"Failed to load config from {path}: {e}") from e
     if raw is None:
@@ -346,6 +347,20 @@ def _load_from_file(path: Path, *, trusted: bool) -> LoadedConfig:
         ignored=ignored,
         notices=tuple(notices),
     )
+
+
+def _load_yaml(text: str) -> Any:
+    """The one YAML document of a config file, read with ``MergeBudgetLoader``.
+
+    It is a safe loader that resolves merge keys (``<<``) itself under a budget, so a
+    merge means the same on every PyYAML and a file of a few hundred bytes cannot make
+    merges copy millions of pairs.
+    """
+    loader = MergeBudgetLoader(text)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
 
 
 def _yaml_kind(value: object) -> str:

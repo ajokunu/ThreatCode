@@ -227,9 +227,9 @@ def test_a_member_below_a_structure_the_answer_does_not_hold_is_not_asked_for() 
 def _definite(report: ThreatReport) -> set[tuple[str, str, str]]:
     """The paths a scan reports as definite: what an agent reaches for certain."""
     return {
-        (threat.rule_id, threat.resource_address, threat.path.hops[-1].destination)
+        (threat.rule_id, threat.resource_address, threat.agent_path.hops[-1].destination)
         for threat in report.threats
-        if threat.path is not None and threat.path.certainty.value == "definite"
+        if threat.agent_path is not None and threat.agent_path.certainty.value == "definite"
     }
 
 

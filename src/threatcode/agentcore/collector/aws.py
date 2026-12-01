@@ -126,13 +126,16 @@ from threatcode.agentcore.collector.snapshot import (
 )
 from threatcode.exceptions import ThreatCodeError
 
+# ThreatCode 1.0.0's exit contract: 0 for a complete result, 2 for an incomplete one or an
+# error. Only standard output tells the two kinds of 2 apart: the path of the snapshot when
+# one was written, nothing otherwise. A scan of an incomplete snapshot exits 2 as well.
 EXIT_COMPLETE: Final = 0
 """The snapshot was written and every call answered."""
-EXIT_FAILED: Final = 1
+EXIT_FAILED: Final = 2
 """Nothing was written."""
 EXIT_REFUSED: Final = 2
 """The run was refused before any AWS call, or the caller is the root user."""
-EXIT_INCOMPLETE: Final = 3
+EXIT_INCOMPLETE: Final = 2
 """The snapshot was written, and a call was denied, throttled, failed or truncated."""
 
 INSTALL_HINT: Final = "pip install 'threatcode[aws]'"
@@ -757,7 +760,7 @@ class _Run:
             )
         return self._clients[key]
 
-    def call(
+    def call(  # noqa: C901 - one branch per outcome of an AWS call; step 14 splits it
         self, service: str, operation: str, *, in_region: str | None = None, **parameters: Any
     ) -> _Made:
         """Make one call (every page of a paged one) and record its outcome.
@@ -1399,7 +1402,7 @@ def _take_snapshot(
     except (AllowlistError, RedactionError) as exc:
         # Their messages name operations, parameters and paths only
         raise CollectorError(f"{exc}; nothing was written") from None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - reported by its class, never its message
         # Any other error may carry a value of an answer in its message: the class only
         raise CollectorError(
             f"the collection stopped ({type(exc).__name__}); nothing was written"

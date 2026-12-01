@@ -57,7 +57,7 @@ from threatcode.agentcore.collector.snapshot import (
     replace_account_ids,
 )
 from threatcode.agentcore.normalize import TC_KEY
-from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
+from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.exceptions import ParseError
 from threatcode.iam import identity
@@ -65,6 +65,8 @@ from threatcode.ir.graph import MAX_NODES, InfraGraph
 from threatcode.models.report import NotEvaluableReason, ThreatReport
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.agentcore_snapshot import FORMAT_TYPE, AgentCoreSnapshotParser
+from threatcode.pipeline import EXIT_USAGE as EXIT_INCOMPLETE_SCAN
+from threatcode.values import is_unknown
 
 AC = cases.AC
 UPDATE_ENV = "THREATCODE_UPDATE_SNAPSHOTS"
@@ -201,7 +203,9 @@ def facts_of(plan: dict[str, Any], address: str) -> Mapping[str, Any]:
     assert node is not None, address
     facts = node.properties.get(TC_KEY)
     assert isinstance(facts, dict)
-    return facts
+    # The normalizer writes an unknown fact as values.Unknown("_tc.<fact>"), which 1.0.0's
+    # matcher decides as unknown (port step 7); read back as the model's "unknown"
+    return {key: "unknown" if is_unknown(value) else value for key, value in facts.items()}
 
 
 # -- The fixture files ---------------------------------------------------------------------------
@@ -1288,7 +1292,7 @@ def test_a_target_naming_an_arn_the_collector_does_not_read_is_a_gap_not_a_crash
         calls.append(call)
     raw = dump_snapshot(snapshot.model_copy(update={"calls": tuple(calls)}))
     parsed = AgentCoreSnapshotParser().parse(raw)
-    subjects = {gap.not_collected.subject for gap in parsed.gaps if gap.not_collected}
+    subjects = {gap.not_collected.subject for gap in parsed.resolution.gaps if gap.not_collected}
     assert "aws_bedrockagentcore_gateway_target.tools_gateway__ORDLK12345" in subjects
     assert not [r for r in parsed.resources if r.resource_type == "aws_lambda_function"]
 
@@ -1444,7 +1448,9 @@ def test_a_snapshot_larger_than_a_scan_keeps_agents_roles_and_named_resources_fi
             assert change["address"] in graph.nodes, change["address"]
     arns = {node.properties.get("arn") for node in graph.nodes.values()}
     assert named in arns
-    (gap,) = [g for g in parsed.gaps if "more resources than one scan takes" in g.sentence]
+    (gap,) = [
+        g for g in parsed.resolution.gaps if "more resources than one scan takes" in g.sentence
+    ]
     assert gap.not_collected is not None
     assert gap.not_collected.subject == (
         f"the aws_secretsmanager_secret resources of the snapshot ({cases.REGION})"

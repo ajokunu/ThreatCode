@@ -279,15 +279,7 @@ class SuppliedPolicies:
         The file is what follows the last ``=``: a policy name may hold one, and a key
         never ends in one.
         """
-        documents: dict[str, str] = {}
-        for pair in pairs:
-            key, separator, file = pair.rpartition("=")
-            if not separator or not key or not file:
-                raise SuppliedPolicyError(f"{pair!r} is not KEY=FILE")
-            if key in documents:
-                raise SuppliedPolicyError(f"the policy {key} is given twice")
-            documents[key] = file
-        return cls.load(documents)
+        return cls.load(documents_of_pairs(pairs))
 
     def __bool__(self) -> bool:
         return bool(self.entries)
@@ -333,6 +325,24 @@ class SuppliedPolicies:
                     f"the key {key} matches the policy in the accounts "
                     f"{', '.join(written)}; give the full ARN of each"
                 )
+
+
+def documents_of_pairs(pairs: Sequence[str]) -> dict[str, str]:
+    """The file of each key, from ``KEY=FILE`` texts as the command line takes them.
+
+    The file is what follows the last ``=``: a policy name may hold one, and a key never
+    ends in one. ``SuppliedPolicyError`` for a text that is not ``KEY=FILE`` and for a key
+    given twice; no file is read.
+    """
+    documents: dict[str, str] = {}
+    for pair in pairs:
+        key, separator, file = pair.rpartition("=")
+        if not separator or not key or not file:
+            raise SuppliedPolicyError(f"{pair!r} is not KEY=FILE")
+        if key in documents:
+            raise SuppliedPolicyError(f"the policy {key} is given twice")
+        documents[key] = file
+    return documents
 
 
 def _input_arn(value: ir.Scalar) -> _InputArn | None:

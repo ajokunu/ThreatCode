@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from threatcode._paths import posix_separators
 from threatcode.diagnostics import Diagnostic
 from threatcode.ir.attributes import Resolution, UnitResolution
 
 # Where a resource's properties come from; see ParsedResource.evidence
-Evidence = Literal["config", "design"]
+Evidence = Literal["config", "design", "deployed"]
+EVIDENCE_VALUES: tuple[str, ...] = get_args(Evidence)
+
 
 # "managed" resources are created by the input; "data" resources are looked up
 # (a Terraform data source) and give context rather than being deployed
@@ -38,7 +40,8 @@ class ParsedResource:
     boundary: str = ""
     # "config" when properties come from deployable configuration (IaC), where a
     # missing property is a fact; "design" when they come from a diagram or
-    # threat model, where a missing property is unknown
+    # threat model, and "deployed" when they come from a snapshot of a deployed
+    # account, where a missing property is unknown (threatcode.values.missing_is_unknown)
     evidence: Evidence = "config"
     # Attribute path -> the raw reference strings the format expresses there.
     # Paths use "." for nesting and "[]" for every list level, for example

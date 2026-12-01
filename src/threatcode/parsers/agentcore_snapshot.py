@@ -4,23 +4,25 @@ A ``threatcode.agentcore.snapshot`` file holds the kept answers of read calls to
 AWS account and one Region (``threatcode.agentcore.collector.snapshot``). This parser
 loads it with ``load_snapshot`` (bounded in size and nesting, duplicate keys refused,
 every call checked against the allowlist), turns it in memory into a no-op Terraform
-plan (``threatcode.agentcore.collector.convert``), hands that plan to
-``TerraformPlanParser``, and then:
+plan (``threatcode.agentcore.collector.convert``), drops every reserved key of the input
+from it (``normalize.is_reserved``: no input states a fact), hands that plan to
+``TerraformPlanParser`` with its resolution on, and then:
 
 - sets ``format_type`` to ``agentcore_snapshot``, which every analysis reads in the
-  plan dialect;
+  plan dialect, and the evidence of every resource to ``deployed``: a property the
+  snapshot does not hold is unknown to every rule (``values.missing_is_unknown``);
 - adds the gaps of what the snapshot does not hold (a read that was denied, throttled,
-  failed or cut short), so that the report lists each with
-  ``NotEvaluableReason.NOT_COLLECTED`` and the scan ends with code 3. A snapshot in
-  which every listing was denied holds no resource and is scanned all the same: its
-  gaps are what keeps ``require_resources`` from refusing it;
+  failed or cut short) to the unit's resolution, so that the report lists each with
+  ``NotEvaluableReason.NOT_COLLECTED`` and the scan ends as incomplete, with exit code
+  2. A snapshot in which every listing was denied holds no resource and is scanned all
+  the same: its gaps are what is reported;
 - gives each value the converter wrote as unknown because it was not collected
   (``convert.NotCollectedValue``: a read that was denied, throttled, failed, cut short
   or not made, or a value redaction withheld) the reason
   ``UnknownReason.NOT_COLLECTED``, with what it is and why, in place of the plan
   parser's "known only after apply": the value is unknown because the collector did
   not collect it, not because a plan leaves it to the provider. Each goes with a
-  not-collected gap, so the scan ends with code 3. Every other unknown value, one the
+  not-collected gap, so the scan is incomplete. Every other unknown value, one the
   snapshot does not hold by design, gets the same reason (``no_plan_reasons``), so that
   no unknown value of a snapshot carries a plan's reason;
 - opens the resolved properties of every resource and every block in them
@@ -35,14 +37,18 @@ plan (``threatcode.agentcore.collector.convert``), hands that plan to
   partition, the collection time and whether account ids were replaced.
 
 It is given the text of the file, not a tree another loader made, so that the
-snapshot's own decoder decides. No message of an error raised here holds a value of
-the file.
+snapshot's own decoder decides (duplicate keys are refused, which a loader would have
+merged). No message of an error raised here holds a value of the file.
+
+The rules read 1.0.0's properties of the plan: a value the converter wrote as unknown
+is a ``values.Unknown`` there, so 1.0.0's matcher decides a condition on it as unknown.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from types import MappingProxyType
 from typing import Any, Final
 
 from threatcode.agentcore.collector.convert import (
@@ -52,6 +58,7 @@ from threatcode.agentcore.collector.convert import (
     extent_at,
 )
 from threatcode.agentcore.collector.snapshot import SnapshotError, load_snapshot
+from threatcode.agentcore.normalize import is_reserved
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import Complete, opened_list, opened_map
 from threatcode.ir.resolved import (
@@ -68,12 +75,26 @@ from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 FORMAT_TYPE = "agentcore_snapshot"
 
+# Every property the parser synthesizes, by resource type, for the provenance gate
+# (tests/test_engine/test_rule_property_provenance.py). None: a snapshot is read as the
+# converter's plan, whose properties are the provider's attributes under their own names,
+# and the facts under _tc are the normalizer's (agentcore.normalize.PRODUCED).
+PRODUCED: Mapping[str, frozenset[str]] = MappingProxyType({})
+
 
 class AgentCoreSnapshotParser(BaseParser):
     """Parse a snapshot of the AgentCore collector; see the module docstring."""
 
-    def parse(self, data: Any, source_path: str = "") -> ParsedOutput:
-        if isinstance(data, str):
+    def parse(self, data: Any, source_path: str = "", text: str | None = None) -> ParsedOutput:
+        """Parse the text of a snapshot file.
+
+        ``data`` is that text (``str`` or ``bytes``); a registry that loaded the file
+        passes the tree it made as ``data`` and the text as ``text``, which is what is
+        read, so that the snapshot's own decoder decides.
+        """
+        if text is not None:
+            raw = text.encode("utf-8")
+        elif isinstance(data, str):
             raw = data.encode("utf-8")
         elif isinstance(data, (bytes, bytearray)):
             raw = bytes(data)
@@ -84,17 +105,19 @@ class AgentCoreSnapshotParser(BaseParser):
             converted = convert(snapshot)
         except (SnapshotError, ConvertError) as error:
             raise ParseError(f"the AgentCore snapshot cannot be read: {error}") from None
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - said by its type only
             # A mistake of the converter on a snapshot that validated: its message may
             # hold a value of the file, so only its type is said
             raise ParseError(
                 f"the AgentCore snapshot cannot be converted ({type(error).__name__})"
             ) from None
-        parsed = TerraformPlanParser().parse(converted.plan, source_path=source_path)
+        # The text "" gives no line index: the plan was written here, not read from a file
+        parsed = TerraformPlanParser(resolve=True).parse(
+            without_reserved_keys(converted.plan), source_path=source_path, text=""
+        )
         read_as_snapshot(parsed, converted.not_collected)
-        parsed.gaps.extend(converted.gaps)
-        if parsed.gaps:
-            parsed.metadata["resolution_gaps"] = [gap.sentence for gap in parsed.gaps]
+        if parsed.resolution is not None:
+            parsed.resolution.gaps.extend(converted.gaps)
         source = snapshot.source
         parsed.metadata["agentcore_snapshot"] = {
             "region": source.region,
@@ -120,6 +143,51 @@ def read_as_snapshot(parsed: ParsedOutput, values: Sequence[NotCollectedValue]) 
     no_plan_reasons(parsed)
     open_every_map(parsed)
     parsed.format_type = FORMAT_TYPE
+    if parsed.resolution is not None:
+        parsed.resolution.format_type = FORMAT_TYPE
+    for resource in parsed.resources:
+        resource.evidence = "deployed"
+
+
+# Where the converter's plan holds a resource's arguments, each a list of mappings
+# whose keys are the arguments (``convert``): the values of planned_values, the change's
+# after and after_unknown, and the configuration's expressions
+_ARGUMENT_MAPS: Final = (
+    ("planned_values", "root_module", "resources", "values"),
+    ("resource_changes", "change", "after"),
+    ("resource_changes", "change", "after_unknown"),
+    ("configuration", "root_module", "resources", "expressions"),
+)
+
+
+def without_reserved_keys(plan: dict[str, Any]) -> dict[str, Any]:
+    """The converter's plan with every reserved key (``_tc``, ``_tc.<fact>``) of a
+    resource's arguments dropped, by the one predicate ``normalize.is_reserved``.
+
+    No call the collector makes answers such a key, and the snapshot's model keeps only
+    the fields of its keep-lists, so a planted key should never get this far; should one,
+    it is no argument and states no fact. Only the facts the normalizer writes are read.
+    """
+    for path in _ARGUMENT_MAPS:
+        for holder in _holders(plan, path[:-1]):
+            arguments = holder.get(path[-1])
+            if isinstance(arguments, dict) and any(is_reserved(key) for key in arguments):
+                holder[path[-1]] = {
+                    key: value for key, value in arguments.items() if not is_reserved(key)
+                }
+    return plan
+
+
+def _holders(tree: Any, path: Sequence[str]) -> list[dict[str, Any]]:
+    """The mappings at ``path`` of ``tree``, every member of a list on the way."""
+    found: list[Any] = [tree]
+    for key in path:
+        nxt: list[Any] = []
+        for item in found:
+            value = item.get(key) if isinstance(item, dict) else None
+            nxt.extend(value if isinstance(value, list) else [value])
+        found = nxt
+    return [item for item in found if isinstance(item, dict)]
 
 
 PLAN_REASONS: Final = frozenset(
@@ -149,10 +217,10 @@ def no_plan_reasons(parsed: ParsedOutput) -> None:
     because the collector did not collect it. The one place that makes that true; the
     values ``mark_not_collected`` placed keep their own detail."""
     for resource in parsed.resources:
-        if resource.resolved is not None:
-            relabelled = _relabel_plan_reasons(resource.resolved)
+        if resource.resolution is not None:
+            relabelled = _relabel_plan_reasons(resource.resolution.resolved)
             if isinstance(relabelled, MapValue):
-                resource.resolved = relabelled
+                resource.resolution.resolved = relabelled
 
 
 def _relabel_plan_scalar(value: Scalar) -> Scalar:
@@ -230,12 +298,12 @@ def open_every_map(parsed: ParsedOutput) -> None:
     incomplete, and is matched as a resource of a plan on which the budget ran out is.
     """
     for resource in parsed.resources:
-        resolved = resource.resolved
-        if resolved is None or resolved.rest is not None:
+        resolution = resource.resolution
+        if resolution is None or resolution.resolved.rest is not None:
             continue
-        opened = _opened(resolved, resource.properties, resource, ())
+        opened = _opened(resolution.resolved, resource.properties, resource, ())
         if isinstance(opened, MapValue):  # a map stays a map
-            resource.resolved = opened
+            resolution.resolved = opened
 
 
 def _opened(value: Value, raw: object, resource: ParsedResource, path: AttributePath) -> Value:
@@ -263,7 +331,7 @@ def _opened(value: Value, raw: object, resource: ParsedResource, path: Attribute
     if isinstance(value, ListValue) and isinstance(raw, list) and len(raw) == len(value.items):
         items = tuple(
             _opened(item, member, resource, (*path, index))
-            for index, (item, member) in enumerate(zip(value.items, raw))
+            for index, (item, member) in enumerate(zip(value.items, raw, strict=True))
         )
         kept_list = replace(value, items=items)
         if (
@@ -300,19 +368,20 @@ def mark_not_collected(
     missed: list[NotCollectedValue] = []
     for value in values:
         resource = by_address.get(value.address)
-        if resource is None or resource.resolved is None:
+        if resource is None or resource.resolution is None:
             # A value not collected of a resource the plan does not hold
             missed.append(value)
             continue
         root = opened.get(value.address)
         if root is None:
-            root = opened[value.address] = _Open(resource.resolved)
+            root = opened[value.address] = _Open(resource.resolution.resolved)
         if not root.relabel(value.path, not_collected_detail(value)):
             missed.append(value)
     for address, root in opened.items():
         resolved = root.closed()
-        if isinstance(resolved, MapValue):  # a map stays a map
-            by_address[address].resolved = resolved
+        resolution = by_address[address].resolution
+        if isinstance(resolved, MapValue) and resolution is not None:  # a map stays a map
+            resolution.resolved = resolved
     return tuple(missed)
 
 
@@ -348,7 +417,8 @@ class _Open:
                 value = replace(
                     value,
                     entries=tuple(
-                        (key, part.closed()) for (key, _), part in zip(value.entries, parts)
+                        (key, part.closed())
+                        for (key, _), part in zip(value.entries, parts, strict=True)
                     ),
                 )
             elif isinstance(value, ListValue):

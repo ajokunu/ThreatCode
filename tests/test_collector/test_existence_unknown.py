@@ -27,11 +27,19 @@ from threatcode.agentcore.collector.convert import convert
 from threatcode.agentcore.collector.snapshot import Absent, Call, Denied, Snapshot, dump_snapshot
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.nodes import ATTACHED_DOCUMENTS, TrustZone
+from threatcode.ir.nodes import TrustZone
 from threatcode.models.report import ThreatReport
 from threatcode.parsers import detect_and_parse
 
 GATEWAY_POLICY = "aws_bedrockagentcore_resource_policy.tools_gateway"
+# The resources that only hold a document attached to another, by the attribute that holds
+# it. The branch before the port kept this table in ir.nodes; the port keeps no such marker on
+# the node (1.0.0's model has none), so the table is the test's own
+ATTACHED_DOCUMENTS = {
+    "aws_bedrockagentcore_resource_policy": "policy",
+    "aws_dynamodb_resource_policy": "policy",
+    "aws_ecr_repository_policy": "policy",
+}
 
 
 def _with(snapshot: Snapshot, index: int, call: Call) -> Snapshot:

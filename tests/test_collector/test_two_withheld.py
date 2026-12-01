@@ -179,7 +179,7 @@ def check(
     reasons = {
         part.reason
         for resource in parsed.resources
-        for part in unknowns(resource.resolved)
+        for part in unknowns(resource.resolution.resolved)
         if part.reason is not UnknownReason.NOT_COLLECTED
     }
     assert not reasons, reasons

@@ -42,7 +42,7 @@ from threatcode.ir.references import (
     type_endswith,
     type_is,
 )
-from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
+from threatcode.parsers.base import EVIDENCE_VALUES, ParsedEdge, ParsedOutput, ParsedResource
 from threatcode.values import is_unknown
 
 if TYPE_CHECKING:
@@ -737,10 +737,10 @@ class InfraGraph:
                 f"max_nodes in .threatcode.yml or the {MAX_NODES_ENV} environment variable."
             )
 
-        if resource.evidence not in ("config", "design"):
+        if resource.evidence not in EVIDENCE_VALUES:
             raise ThreatCodeError(
                 f"Resource {resource.address} has unknown evidence '{resource.evidence}'. "
-                "Valid: config, design"
+                f"Valid: {', '.join(EVIDENCE_VALUES)}"
             )
         if resource.mode not in ("managed", "data"):
             raise ThreatCodeError(

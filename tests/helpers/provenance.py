@@ -182,6 +182,7 @@ PARSER_MODULES = (
     "threatcode.agentcore.normalize",
     # The role pass of InfraGraph.from_units: the facts under _tc of an IAM role
     "threatcode.iam.assembly",
+    "threatcode.parsers.agentcore_snapshot",
     "threatcode.parsers.cloudformation",
     "threatcode.parsers.dockerfile",
     "threatcode.parsers.helm",

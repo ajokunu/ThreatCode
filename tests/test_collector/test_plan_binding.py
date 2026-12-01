@@ -220,14 +220,19 @@ def outcome(report: ThreatReport, names: Mapping[str, str] | None = None) -> Out
     unscoped: dict[tuple[str, str], str] = {}
     conditions: set[tuple[str, str]] = set()
     for threat in report.threats:
-        if threat.path is not None:
+        if threat.agent_path is not None:
             assert threat.rule_id.startswith(PATH_RULE_PREFIX)
             hops = tuple(
                 (name(hop.source), name(hop.destination), hop.kind.value, hop.capability)
-                for hop in threat.path.hops
+                for hop in threat.agent_path.hops
             )
-            key = (threat.rule_id, name(threat.path.entry), name(threat.path.target), hops)
-            paths[key] = threat.path.certainty.value
+            key = (
+                threat.rule_id,
+                name(threat.agent_path.entry),
+                name(threat.agent_path.target),
+                hops,
+            )
+            paths[key] = threat.agent_path.certainty.value
         elif threat.rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX):
             unscoped[threat.rule_id, name(threat.resource_address)] = str(
                 threat.metadata["certainty"]

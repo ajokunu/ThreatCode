@@ -346,7 +346,8 @@ def compile_keep(keep: Iterable[Keep]) -> Struct:
 def _freeze(level: dict[str, object]) -> Struct:
     members: dict[str, Node] = {}
     for name, slot in level.items():
-        assert isinstance(slot, tuple)
+        if not isinstance(slot, tuple):
+            raise TypeError(f"the keep-list slot {name} is not a (listed, inner) pair")
         listed, inner = slot
         node: Node = inner if isinstance(inner, Leaf) else _freeze(inner)
         members[name] = ListOf(node) if listed else node

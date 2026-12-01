@@ -182,7 +182,9 @@ def _containers(raw: bytes) -> Iterator[tuple[ParsedResource, tuple[Any, ...], A
     written = _written(raw)
     for resource in _parse(raw).resources:
         after, marks = written[resource.address]
-        stack: list[tuple[tuple[Any, ...], Any, Any, Any]] = [((), resource.resolved, after, marks)]
+        stack: list[tuple[tuple[Any, ...], Any, Any, Any]] = [
+            ((), resource.resolution.resolved, after, marks)
+        ]
         while stack:
             path, value, plain, marked = stack.pop()
             if isinstance(value, MapValue):
@@ -210,7 +212,7 @@ def test_every_container_holds_what_was_written_and_its_rest_was_not_collected(
         seen += 1
         where = (resource.address, path)
         extent = extent_at(resource.resource_type, path)
-        never = resource.attribute((*path, "attribute_no_snapshot_holds"))
+        never = resource.resolution.attribute((*path, "attribute_no_snapshot_holds"))
         if isinstance(value, MapValue):
             flags = marked if isinstance(marked, dict) else {}
             stated = {key for key, item in plain.items() if item is not None}
@@ -218,7 +220,7 @@ def test_every_container_holds_what_was_written_and_its_rest_was_not_collected(
             assert set(value.keys()) == stated | unknown, where
             assert value.unset == {key for key, item in plain.items() if item is None}, where
             for key in value.unset:
-                assert resource.attribute((*path, key)) is None, (where, key)
+                assert resource.resolution.attribute((*path, key)) is None, (where, key)
             if extent == "whole":
                 assert value.rest is None and not value.unset and never is None, where
             else:
@@ -232,7 +234,7 @@ def test_every_container_holds_what_was_written_and_its_rest_was_not_collected(
                 assert set(value.keys()) | value.unset == ATTRIBUTES[resource.resource_type]
         else:
             assert isinstance(value, ListValue) and len(value.items) == len(plain), where
-            past = resource.attribute((*path, len(value.items)))
+            past = resource.resolution.attribute((*path, len(value.items)))
             if extent == "at_least" and value.items:
                 assert value.rest is not None, where
                 assert _is_rest(value.rest, resource.address, path, NOT_COUNTED), where
@@ -433,7 +435,9 @@ def test_the_cases_hold_keys_written_as_null() -> None:
         for resource in AgentCoreSnapshotParser()
         .parse(snapshot.read_text(encoding="utf-8"))
         .resources
-        for key in (resource.resolved.unset if resource.resolved is not None else ())
+        for key in (
+            resource.resolution.resolved.unset if resource.resolution.resolved is not None else ()
+        )
     }
     assert {(SECRET, "kms_key_id"), (SECRET, "policy")} <= nulls
     assert ("aws_iam_role", "permissions_boundary") in nulls
@@ -479,7 +483,7 @@ def test_an_attribute_written_as_null_is_known_not_set(attribute: str) -> None:
     graph = InfraGraph.from_parsed(snapshot)
     (address,) = _addresses(snapshot, SECRET)
     node = graph.nodes[address]
-    assert node.attribute(attribute) is None and node.holds_not_collected
+    assert node.resolution.attribute(attribute) is None and node.holds_not_collected
     fires = Rule(
         "CUSTOM", "t", "d", "repudiation", "low", SECRET, {attribute: {"not_exists": True}}
     )
@@ -527,14 +531,14 @@ def test_relabelling_an_opened_resource_keeps_the_keys_known_not_set() -> None:
 
     parsed = _snapshot(CASE)
     (resource,) = [r for r in parsed.resources if r.resource_type == SECRET]
-    before = resource.resolved
+    before = resource.resolution.resolved
     assert before is not None and before.unset
     no_plan_reasons(parsed)
     (listed, *_) = before.keys()
     value = NotCollectedValue(resource.address, (listed,), "the value", "a test")
     mark_not_collected(parsed, [value])
     mark_not_collected(parsed, [NotCollectedValue(resource.address, (), "all", "a test")])
-    after = resource.resolved
+    after = resource.resolution.resolved
     assert after is not None and after is not before
     assert after.unset == before.unset and after.rest is not None
 

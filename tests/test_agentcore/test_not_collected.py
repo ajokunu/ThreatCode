@@ -28,12 +28,12 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
+from tests.test_agentcore.scope_support import resolved_graph
 from threatcode.agentcore.model import UNKNOWN
 from threatcode.agentcore.normalize import TC_KEY
-from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
+from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.policy import OpaquePolicy
-from threatcode.iam.roles import ALL_ACTIONS_FACT
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.resolved import Gap, GapReason, NotCollected
 from threatcode.models.report import (
@@ -46,6 +46,7 @@ from threatcode.models.report import (
 from threatcode.models.threat import ReachCertainty
 from threatcode.parsers.base import ParsedOutput
 from threatcode.parsers.terraform_plan import TerraformPlanParser
+from threatcode.pipeline import EXIT_USAGE as EXIT_INCOMPLETE_SCAN
 
 FIXTURE = "deployed_stack"
 PLAN = "plan.json"
@@ -72,7 +73,9 @@ def resource_gap(subject: str = LEDGER) -> Gap:
 def parsed(*gaps: Gap) -> ParsedOutput:
     """The fixture's plan with ``gaps`` added, on a copy: the parsed plan is shared."""
     found = support.parsed(FIXTURE, PLAN)
-    return replace(found, gaps=[*found.gaps, *gaps])
+    assert found.resolution is not None
+    resolution = replace(found.resolution, gaps=[*found.resolution.gaps, *gaps])
+    return replace(found, resolution=resolution)
 
 
 def graph(*gaps: Gap) -> InfraGraph:
@@ -226,8 +229,8 @@ class TestTheRoles:
 
         before, after = facts(graph()), facts(graph(role_gap()))
 
-        assert before.get(ALL_ACTIONS_FACT, False) is not UNKNOWN
-        assert after[ALL_ACTIONS_FACT] == UNKNOWN
+        # The fact grants_all_actions is gone with the branch's iam.yml (port step 7):
+        # 1.0.0's IAM rules read its enrichment's derived.allows_all_actions instead
         assert before.get("attaches_full_access_policy") is False
         assert after["attaches_full_access_policy"] == UNKNOWN
 
@@ -315,7 +318,7 @@ class TestTheReport:
         self, engine: HybridEngine, gap: Gap
     ) -> None:
         """No resource, no role, no agent: the read that failed is still a visible gap."""
-        report = engine.analyze(InfraGraph.from_parsed(ParsedOutput(gaps=[gap])))
+        report = engine.analyze(resolved_graph([], "agentcore_snapshot", gaps=[gap]))
 
         assert len(listed(report)) == 1
         assert report.incomplete

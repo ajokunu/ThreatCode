@@ -448,3 +448,47 @@ def test_a_parameter_that_differs_from_the_case_s_makes_the_run_fail(
     with pytest.raises(AssertionError) as raised:
         collect(monkeypatch, out, "shared_wildcard_role")
     assert caught in str(raised.value)
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_snapshot_command_exits_2_exactly_when_a_scan_of_its_file_is_incomplete(
+    monkeypatch: pytest.MonkeyPatch, out: Path, case: str
+) -> None:
+    """1.0.0's exit contract (plans/port-1.0.0.md step 10): the command exits 0 for a
+    complete snapshot and 2 for an incomplete one, with the path on standard output either
+    way, and a scan of the file is incomplete (input errors, exit 2) exactly then. A scan of
+    a complete snapshot exits on its findings, 0 or 1, never 2."""
+    raw = cases.CASES[case]().raw_answers()
+    answers = Answers([answer for answer in raw if not answer.not_made])
+    answers.install(monkeypatch)
+    path = out / f"{case}.json"
+    done = CliRunner().invoke(
+        cli,
+        [
+            "agentcore",
+            "snapshot",
+            "--profile",
+            PROFILE,
+            "--region",
+            cases.REGION,
+            "--output",
+            str(path),
+            "--keep-account-ids",
+        ],
+    )
+    assert done.exit_code in (0, 2), done.output
+    assert done.stdout == f"{path}\n"
+    scanned = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "-f", "json"])
+    errors = json.loads(scanned.stdout)["coverage"]["errors"]
+    assert (done.exit_code == 2) is bool(errors), errors
+    assert (scanned.exit_code == 2) is (done.exit_code == 2), scanned.output
+
+
+def test_a_refused_run_writes_nothing_to_standard_output(out: Path) -> None:
+    done = CliRunner().invoke(
+        cli,
+        ["agentcore", "snapshot", "--profile", "default", "--region", cases.REGION],
+    )
+    assert done.exit_code == 2, done.output
+    assert done.stdout == ""
+    assert done.stderr.startswith("Error: ")

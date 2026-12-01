@@ -31,7 +31,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
-from threatcode.values import Unknown, is_unknown
+from threatcode.values import Unknown, is_unknown, missing_is_unknown
 from threatcode.vocab import is_world_source
 
 if TYPE_CHECKING:
@@ -135,7 +135,7 @@ def evaluate_condition_tri(condition: Mapping[str, Any], node: InfraNode, _depth
     """Evaluate a rule condition against a node, keeping UNKNOWN apart from FALSE."""
     scope = _Scope(
         node.properties,
-        getattr(node, "evidence", "config") == "design",
+        missing_is_unknown(getattr(node, "evidence", "config")),
         getattr(node, "exposure", None),
     )
     return _eval(condition, scope, _depth)

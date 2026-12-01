@@ -238,7 +238,8 @@ def _environment(raw: object, path: str, walk: _Walk) -> object:
         where = f"{path}.{name}"
         walk.withheld.append(where)
         if walk.fingerprint is not None and _could_name_a_resource(value):
-            assert isinstance(value, str)
+            if not isinstance(value, str):
+                raise TypeError(f"{where}: only text can name a resource")
             walk.pending.append(PendingValue(where, walk.fingerprint(value)))
     return {}
 
@@ -276,8 +277,9 @@ def _leaf(leaf: Leaf, raw: object, siblings: Mapping[str, object]) -> object:
     if pattern.fullmatch(raw) is None:
         return WITHHELD
     if kind is LeafKind.NAME_IN_ARN:
-        assert leaf.arn_sibling is not None
-        arn = siblings.get(leaf.arn_sibling)
+        # A keep-list entry of this kind always names its sibling; without one the name
+        # cannot be checked against an ARN and is withheld
+        arn = siblings.get(leaf.arn_sibling) if leaf.arn_sibling is not None else None
         if not isinstance(arn, str) or _ARN.fullmatch(arn) is None:
             return WITHHELD
         if not arn.endswith(f"/{raw}"):
@@ -672,7 +674,8 @@ class IdReplacer:
             if found in self._mapping:
                 continue
             group = match.lastgroup
-            assert group is not None
+            if group is None:
+                raise TypeError("every alternative of the account id pattern is a named group")
             self._mapping[found] = _FORMS[group](self._counts[group])
             self._counts[group] += 1
 

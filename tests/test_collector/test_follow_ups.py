@@ -240,7 +240,7 @@ Finding = tuple[str, str, str, str, tuple[tuple[str, str, str, str], ...]]
 
 
 def _key(threat: Any) -> Finding:
-    path = threat.path
+    path = threat.agent_path
     hops = (
         tuple(
             (hop.source, hop.destination, hop.kind.value, str(hop.capability)) for hop in path.hops
@@ -425,7 +425,7 @@ def certain(report: ThreatReport) -> set[FindingAt]:
     return {
         (
             _key(threat),
-            f"{threat.path.certainty.value if threat.path is not None else ''} {threat.severity}",
+            f"{threat.agent_path.certainty.value if threat.agent_path else ''} {threat.severity}",
         )
         for threat in report.threats
     }
@@ -490,7 +490,7 @@ def hold_to_the_lists(
     assert any(gain.definite for gain in listed) or not [
         threat
         for threat in gained
-        if threat.path is not None and threat.path.certainty.value == "definite"
+        if threat.agent_path is not None and threat.agent_path.certainty.value == "definite"
     ], gained
     listed_gaps = {item.address for item in report.not_evaluable}
     for threat in report.threats:
@@ -524,7 +524,7 @@ def test_a_withheld_value_leaves_the_collection_and_its_scan_in_agreement(
     reasons = {
         part.reason
         for resource in parsed.resources
-        for part in unknowns(resource.resolved)
+        for part in unknowns(resource.resolution.resolved)
         if part.reason is not UnknownReason.NOT_COLLECTED
     }
     assert not reasons, reasons
@@ -888,12 +888,17 @@ def paths_held_but_doubted(
     assert not risen(expected, after)
     assert {(key[2], key[3]) for key, _ in after - expected} == doubted
     for threat in report.threats:
-        if threat.path is None or (threat.path.entry, threat.path.target) not in doubted:
+        if (
+            threat.agent_path is None
+            or (threat.agent_path.entry, threat.agent_path.target) not in doubted
+        ):
             continue
-        assert threat.path.certainty.value == "conditional"
-        (assumption,) = (a for a in threat.path.hops[-1].assumptions if a.kind.value == "not_own")
+        assert threat.agent_path.certainty.value == "conditional"
+        (assumption,) = (
+            a for a in threat.agent_path.hops[-1].assumptions if a.kind.value == "not_own"
+        )
         assert "was not collected" in assumption.text, assumption.text
-        assert f"neither was the name of {threat.path.target}" in assumption.text
+        assert f"neither was the name of {threat.agent_path.target}" in assumption.text
 
 
 def own(report: ThreatReport, agent: str, target: str) -> bool:
@@ -955,7 +960,7 @@ def test_two_memories_whose_names_are_not_collected_are_each_their_agent_s_own(
     run = collect(monkeypatch, out, "shared_wildcard_role", None, WithholdEvery(MEMORY_NAME))
     report, parsed = scan(run.raw, scans)
     names = [
-        resource.resolved.get("name")
+        resource.resolution.resolved.get("name")
         for resource in parsed.resources
         if resource.resource_type == "aws_bedrockagentcore_memory"
     ]

@@ -17,7 +17,7 @@ from typing import Any
 
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.nodes import TrustZone, infer_trust_zone, trust_zone_alternatives
+from threatcode.ir.nodes import TrustZone, infer_trust_zone
 from threatcode.parsers import detect_and_parse
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "agentcore"
@@ -75,7 +75,6 @@ def test_a_gateway_whose_authorizer_type_a_plan_computes_claims_no_crossing_to_a
     assert gateway.properties["_tc"]["inbound_auth"] == "unknown"
     # Not placed in the internet zone on that ground, and not certainly outside it
     assert gateway.trust_zone is TrustZone.DMZ
-    assert gateway.zone_alternatives == frozenset({TrustZone.INTERNET})
     assert target.possible_zones == frozenset({TrustZone.INTERNET})
     # The target and the gateway may be in the same zone: no crossing is claimed
     assert not _crossing(graph, TARGET, GATEWAY)
@@ -98,7 +97,6 @@ def test_a_target_whose_configuration_a_plan_computes_is_not_treated_as_a_remote
     target = graph.nodes[TARGET]
     assert target.properties["_tc"]["target_kind"] == "unknown"
     assert target.trust_zone is TrustZone.PRIVATE
-    assert target.zone_alternatives == frozenset({TrustZone.INTERNET})
     # The gateway authenticates nobody for certain: it is in the internet zone, and the
     # target may be too
     assert graph.nodes[GATEWAY].possible_zones == frozenset({TrustZone.INTERNET})
@@ -124,23 +122,19 @@ def test_a_gateway_whose_authorizer_type_is_a_template_parameter_has_an_uncertai
     gateway = graph.nodes[gateways[0]]
     assert gateway.properties["_tc"]["inbound_auth"] == "unknown"
     assert gateway.trust_zone is TrustZone.DMZ
-    assert gateway.zone_alternatives == frozenset({TrustZone.INTERNET})
 
 
 def test_a_definite_value_places_the_node_as_before(tmp_path: Path) -> None:
     anonymous = _graph(tmp_path, _load("anonymous_gateway", "plan.json"), "anonymous.json")
     # A gateway with a definite NONE is in the internet zone, with no alternative
     assert anonymous.nodes[GATEWAY].trust_zone is TrustZone.INTERNET
-    assert anonymous.nodes[GATEWAY].zone_alternatives == frozenset()
     assert anonymous.nodes[TARGET].trust_zone is TrustZone.INTERNET
-    assert anonymous.nodes[TARGET].zone_alternatives == frozenset()
     assert _crossing(anonymous, GATEWAY, ROLE)
     assert not _crossing(anonymous, TARGET, GATEWAY)
     hardened = _graph(tmp_path, _load("hardened_gateway", "plan.json"), "hardened.json")
     # A gateway that authenticates its callers is in its zone by kind, for certain, and
     # the crossing from the remote server in front of it stays
     assert hardened.nodes[GATEWAY].trust_zone is TrustZone.DMZ
-    assert hardened.nodes[GATEWAY].zone_alternatives == frozenset()
     assert _crossing(hardened, TARGET, GATEWAY)
 
 
@@ -151,11 +145,10 @@ def test_a_kind_whose_zone_rests_on_no_fact_has_no_alternative() -> None:
         "aws_iam_role",
         "aws_s3_bucket",
     ):
-        assert trust_zone_alternatives(resource_type, {}) == frozenset(), resource_type
+        assert infer_trust_zone(resource_type, {}) is not TrustZone.INTERNET, resource_type
     # A gateway or a target without the fact is in its zone by kind or in the internet
     for resource_type, zone in (
         ("aws_bedrockagentcore_gateway", TrustZone.DMZ),
         ("aws_bedrockagentcore_gateway_target", TrustZone.PRIVATE),
     ):
         assert infer_trust_zone(resource_type, {}) is zone
-        assert trust_zone_alternatives(resource_type, {}) == frozenset({TrustZone.INTERNET})

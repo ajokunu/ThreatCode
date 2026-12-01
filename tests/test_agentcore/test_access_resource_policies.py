@@ -112,11 +112,13 @@ def rests_on(path: AgentPath) -> set[tuple[AssumptionKind, str]]:
 def run(capsys: pytest.CaptureFixture[str], path: Path) -> tuple[int, dict[str, Any]]:
     code = 0
     try:
-        cli.main(
+        # Without standalone mode click returns the code ctx.exit was given
+        returned = cli.main(
             args=["scan", str(path), "--no-llm", "-f", "json"],
             prog_name="threatcode",
             standalone_mode=False,
         )
+        code = returned if isinstance(returned, int) else 0
     except SystemExit as exit_:
         code = exit_.code if isinstance(exit_.code, int) else 1
     out = capsys.readouterr().out

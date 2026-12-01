@@ -1,20 +1,18 @@
-"""A resource that was not evaluated must not let a scan pass.
+"""A resource or a role the AgentCore analysis could not evaluate must not let a scan pass.
 
-The merge of the reference-resolution branch brought two guarantees together. One side:
-a file ThreatCode could not analyze never reads as clean (``fs`` exits with 3 and names
-it). The other: a resource whose ``Properties`` are not a mapping no longer stops the
-scan; it is reported as ``RESOURCE_NOT_EVALUABLE`` at severity info. Together, a
-severity filter dropped that finding and the scan exited 0 with nothing reported.
+On the branch before the port a scan that left such a thing out ended with its own code,
+3, unless ``--allow-unanalyzed`` waived it. ThreatCode 1.0.0 already has the meaning: 2
+is an input error, a scan that is incomplete (``pipeline.compute_exit_code``). So each
+entry of ``ThreatReport.not_evaluable`` whose reason is of the class
+``input_not_analyzed`` becomes an input error under the code ``agentcore.<reason>``
+(``pipeline._agent_coverage``), ahead of every finding and under any filter, and an entry
+whose answer lies outside the input becomes a warning gap, which fails only ``--strict``.
+There is no waiver, as 1.0.0 has none for input errors.
 
-Both hold now that a resource that is not evaluable ends the scan with the
-scan-incomplete code (``threatcode.cli._scan_exit_code``): the exit code rests on
-``ThreatReport.not_evaluable``, which no severity filter touches and which the engine
-fills itself (``threatcode.engine.hybrid``).
-
-A second merge brought a third guarantee: the rules are evaluated on such a resource as
-on one that sets nothing, so that no finding it always had is lost. The findings do not
-make the scan complete: ``TestThroughTheInstalledCommand`` runs the command as a user
-does, in a process of its own, and holds it to the exit code.
+A resource of an input without AgentCore whose ``Properties`` are not a mapping is 1.0.0's
+``cfn.skipped_resource`` gap, as it always was; only an agent or its role may not vanish
+quietly. ``TestThroughTheInstalledCommand`` runs the command as a user does, in a process
+of its own.
 """
 
 from __future__ import annotations
@@ -24,77 +22,127 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
 
-from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
+from threatcode.cli import cli
+from threatcode.pipeline import EXIT_FINDINGS, EXIT_OK, EXIT_USAGE
+
+FIXTURES = Path(__file__).parent.parent / "fixtures" / "agentcore"
+SHARED = FIXTURES / "shared_wildcard_role" / "template.json"
+ROLE = "AgentRoleF4A42D6B"
+# The input error that names the role, as coverage.errors and stderr say it
+NAMED = f"role {ROLE} was not evaluated (properties_unreadable)"
 
 # Recognized as CloudFormation; the one resource has properties that cannot be read
-UNREADABLE_PROPERTIES = (
+UNREADABLE_QUEUE = (
     'AWSTemplateFormatVersion: "2010-09-09"\n'
     "Resources:\n"
     "  Queue:\n"
     "    Type: AWS::SQS::Queue\n"
     "    Properties:\n"
-    "      - QueueName: jobs\n"
+    "      QueueName: jobs\n"
+    "  Broken:\n"
+    "    Type: AWS::SQS::Queue\n"
+    "    Properties:\n"
+    "      - QueueName: other\n"
 )
 
 
-def _template(tmp_path: Path) -> Path:
-    path = tmp_path / "stack.yml"
-    path.write_text(UNREADABLE_PROPERTIES, encoding="utf-8")
+def _unreadable_role(tmp_path: Path) -> Path:
+    """The shared role fixture with the role both agents run as made unreadable."""
+    data: dict[str, Any] = json.loads(SHARED.read_text(encoding="utf-8"))
+    data["Resources"][ROLE]["Properties"] = [1]
+    path = tmp_path / "template.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
 
-def test_the_scan_reports_the_resource_it_could_not_evaluate(tmp_path: Path) -> None:
-    """What holds today, and the setup of the tests below: the gap is a finding."""
+def _invoke(*args: str) -> Any:
+    return CliRunner().invoke(cli, ["scan", *args, "--no-llm"])
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        [],
+        ["--min-severity", "critical"],
+        ["--fail-on", "none"],
+        ["--fail-on", "critical", "--min-severity", "critical"],
+    ],
+    ids=["unfiltered", "min_severity", "fail_on_none", "both"],
+)
+def test_no_filter_makes_the_scan_pass(tmp_path: Path, flags: list[str]) -> None:
     out = tmp_path / "report.json"
-    result = CliRunner().invoke(
-        cli, ["scan", str(_template(tmp_path)), "--no-llm", "--output", str(out)]
-    )
+    result = _invoke(str(_unreadable_role(tmp_path)), "-f", "json", "-o", str(out), *flags)
 
-    assert result.exit_code != 0, result.output
-    assert "RESOURCE_NOT_EVALUABLE" in out.read_text(encoding="utf-8")
+    assert result.exit_code == EXIT_USAGE, result.output
+    report = json.loads(out.read_text(encoding="utf-8"))
+    errors = report["coverage"]["errors"]
+    assert {error["code"] for error in errors} == {"agentcore.properties_unreadable"}
+    assert any(error["message"].startswith(NAMED) for error in errors)
+    assert all(error["file"] == "template.json" for error in errors)
+    assert "scan incomplete" in result.stderr
+    assert NAMED in result.stderr
 
 
-def test_scan_does_not_exit_clean_when_a_severity_filter_hides_the_gap(tmp_path: Path) -> None:
+def test_the_readable_fixture_exits_on_its_findings(tmp_path: Path) -> None:
     out = tmp_path / "report.json"
-    result = CliRunner().invoke(
-        cli,
-        [
-            "scan",
-            str(_template(tmp_path)),
-            "--no-llm",
-            "--min-severity",
-            "critical",
-            "--output",
-            str(out),
-        ],
+    result = _invoke(str(SHARED), "-f", "json", "-o", str(out))
+
+    assert result.exit_code == EXIT_FINDINGS, result.output
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["coverage"]["errors"] == []
+    assert "not_evaluable" not in report
+
+
+def test_a_baseline_of_an_incomplete_scan_is_not_written(tmp_path: Path) -> None:
+    baseline = tmp_path / "baseline.json"
+    result = _invoke(
+        str(_unreadable_role(tmp_path)),
+        "-f",
+        "json",
+        "-o",
+        os.devnull,
+        "--write-baseline",
+        str(baseline),
     )
 
-    assert result.exit_code == EXIT_INCOMPLETE_SCAN, result.output
+    assert result.exit_code == EXIT_USAGE, result.output
+    assert not baseline.exists()
 
 
-def test_fs_does_not_exit_clean_when_a_severity_filter_hides_the_gap(tmp_path: Path) -> None:
-    _template(tmp_path)
-    out = tmp_path.parent / f"{tmp_path.name}-fs.json"
-    result = CliRunner().invoke(
-        cli,
-        [
-            "fs",
-            str(tmp_path),
-            "--scanners",
-            "misconfig",
-            "--no-llm",
-            "--severity",
-            "critical",
-            "--output",
-            str(out),
-        ],
-    )
+def test_what_lies_outside_the_input_is_a_gap_that_fails_only_strict(tmp_path: Path) -> None:
+    """computed_policy: each role's policy is a parameter, set when the stack is deployed."""
+    path = FIXTURES / "computed_policy" / "template.json"
+    out = tmp_path / "report.json"
 
-    assert result.exit_code == EXIT_INCOMPLETE_SCAN, result.output
+    result = _invoke(str(path), "-f", "json", "-o", str(out))
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert result.exit_code == EXIT_OK, result.output
+    assert report["coverage"]["errors"] == []
+    gaps = [gap for gap in report["coverage"]["gaps"] if gap["code"].startswith("agentcore.")]
+    assert [(gap["code"], gap["level"], gap["file"]) for gap in gaps] == [
+        ("agentcore.policy_opaque", "warning", "template.json")
+    ]
+
+    strict = _invoke(str(path), "-f", "json", "-o", str(out), "--strict")
+    assert strict.exit_code == EXIT_USAGE, strict.output
+
+
+def test_an_unreadable_resource_without_agentcore_stays_a_coverage_gap(tmp_path: Path) -> None:
+    path = tmp_path / "stack.yml"
+    path.write_text(UNREADABLE_QUEUE, encoding="utf-8")
+    out = tmp_path / "report.json"
+
+    result = _invoke(str(path), "-f", "json", "-o", str(out), "--fail-on", "none")
+
+    assert result.exit_code == EXIT_OK, result.output
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert [gap["code"] for gap in report["coverage"]["gaps"]] == ["cfn.skipped_resource"]
+    assert "not_evaluable" not in report
 
 
 SOURCE = Path(__file__).parent.parent.parent / "src"
@@ -110,60 +158,22 @@ def _scan(template: Path, *flags: str) -> subprocess.CompletedProcess[str]:
 
 
 class TestThroughTheInstalledCommand:
-    """A resource whose ``Properties`` are not a mapping, from the command line to the exit code."""
+    """The role both agents run as cannot be read, from the command line to the exit code."""
 
     @pytest.mark.parametrize(
-        ("flags", "expected"),
-        [
-            # The filter keeps the findings the rules make on a queue that sets nothing
-            # and drops the info finding about the gap: the scan is incomplete all the same
-            (["--min-severity", "low"], EXIT_INCOMPLETE_SCAN),
-            (["--min-severity", "critical"], EXIT_INCOMPLETE_SCAN),
-            ([], EXIT_INCOMPLETE_SCAN),
-            # Allowed: the exit code is that of the findings that are left
-            (["--min-severity", "low", "--allow-unanalyzed"], 1),
-            (["--min-severity", "critical", "--allow-unanalyzed"], 0),
-        ],
-        ids=["low", "critical", "unfiltered", "low_allowed", "critical_allowed"],
+        "flags",
+        [["--min-severity", "low"], ["--min-severity", "critical"], []],
+        ids=["low", "critical", "unfiltered"],
     )
-    def test_the_exit_code(self, tmp_path: Path, flags: list[str], expected: int) -> None:
-        done = _scan(_template(tmp_path), *flags)
+    def test_the_exit_code(self, tmp_path: Path, flags: list[str]) -> None:
+        done = _scan(_unreadable_role(tmp_path), "-f", "json", *flags)
 
-        assert done.returncode == expected, done.stderr
+        assert done.returncode == EXIT_USAGE, done.stderr
         report = json.loads(done.stdout)
-        # Whatever the flags, the resource is listed in the output and named on stderr
-        assert report["not_evaluable"] == [
-            {
-                "address": "Queue",
-                "kind": "resource",
-                "reason": "properties_unreadable",
-                "reason_class": "input_not_analyzed",
-                "detail": "Properties is not a mapping",
-            }
-        ]
-        assert "1 resource could not be evaluated: Queue (properties_unreadable)" in done.stderr
-        incomplete = "The scan is incomplete, so the exit code is 3." in done.stderr
-        assert incomplete is (expected == EXIT_INCOMPLETE_SCAN)
-
-    def test_the_findings_the_resource_always_had_are_reported_beside_the_gap(
-        self, tmp_path: Path
-    ) -> None:
-        done = _scan(_template(tmp_path), "--min-severity", "low")
-
-        found = {threat["rule_id"] for threat in json.loads(done.stdout)["threats"]}
-        # Evaluated as a queue that sets nothing; the info finding about the gap is filtered
-        assert "SQS_NO_ENCRYPTION" in found
-        assert "RESOURCE_NOT_EVALUABLE" not in found
-
-    def test_a_template_that_can_be_read_is_not_incomplete(self, tmp_path: Path) -> None:
-        path = tmp_path / "stack.yml"
-        path.write_text(
-            UNREADABLE_PROPERTIES.replace("      - QueueName: jobs", "      QueueName: jobs"),
-            encoding="utf-8",
-        )
-
-        done = _scan(path, "--min-severity", "low")
-
-        assert done.returncode == 1, done.stderr
-        assert "not_evaluable" not in json.loads(done.stdout)
-        assert "could not be evaluated" not in done.stderr
+        # Whatever the flags, the role is listed in the output and named on stderr
+        assert {
+            (entry["address"], entry["kind"], entry["reason"], entry["reason_class"])
+            for entry in report["not_evaluable"]
+        } >= {(ROLE, "role", "properties_unreadable", "input_not_analyzed")}
+        assert NAMED in done.stderr
+        assert done.stderr.rstrip().splitlines()[-1].startswith("Error: scan incomplete")

@@ -587,12 +587,12 @@ def test_the_summary_line_does_not_count_such_a_path_as_definite(
     complete.write_text(json.dumps(plan_of()))
     before = "".join(_run(complete, "--format", "json", "-o", str(tmp_path / "a.json")))
     after = "".join(_run(undetermined_plan, "--format", "json", "-o", str(tmp_path / "b.json")))
-    line = next(line for line in before.splitlines() if "attack path" in line)
-    assert "10 attack paths (10 definite)" in line, line
+    line = next(line for line in before.splitlines() if "agent path" in line)
+    assert "10 agent paths (10 definite)" in line, line
     # Six paths more: the support agent's two to the copy, which is not its own, definite,
     # and the billing agent's four to the two memories that state its id, conditional
-    line = next(line for line in after.splitlines() if "attack path" in line)
-    assert "16 attack paths (12 definite)" in line, line
+    line = next(line for line in after.splitlines() if "agent path" in line)
+    assert "16 agent paths (12 definite)" in line, line
 
 
 def test_the_rival_of_a_value_is_the_node_whose_name_could_be_it() -> None:

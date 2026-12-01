@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_collector import snapshot_cases as cases
 from tests.test_collector.test_aws import (  # noqa: F401 - fixtures, used by name
     home,
@@ -41,6 +42,7 @@ from threatcode.agentcore.access import (
     TargetKind,
     unread_configuration,
 )
+from threatcode.agentcore.access_scope import AccessScope
 from threatcode.agentcore.collector.allowlist import RESOURCE_NAMES
 from threatcode.cli import cli
 from threatcode.ir.graph import InfraGraph
@@ -241,10 +243,11 @@ def test_a_complete_snapshot_is_unchanged(tmp_path: Path) -> None:
 # -- What is not collected, and what is unknown for another reason -----------------------------
 
 
-def _runtime_graph(data: Json, tmp_path: Path) -> InfraGraph:
+def _runtime_graph(data: Json, tmp_path: Path) -> AccessScope:
+    """The snapshot's input as the analysis reads it (``InfraGraph.access_scopes``)."""
     path = tmp_path / "graph.json"
     path.write_text(json.dumps(data), encoding="utf-8")
-    return InfraGraph.from_parsed(detect_and_parse(path))
+    return only_scope(InfraGraph.from_parsed(detect_and_parse(path)))
 
 
 def _with_reason(value: Value | None, reason: UnknownReason) -> Value | None:
@@ -279,8 +282,8 @@ def test_a_value_unknown_for_another_reason_changes_nothing(
     graph = _runtime_graph(data, tmp_path)
     node = graph.nodes[BILLING]
     assert unread_configuration(BILLING, node, graph) is not None
-    assert node.resolved is not None
-    node.resolved = _with_reason(node.resolved, reason)  # type: ignore[assignment]
+    assert node.resolution.resolved is not None
+    node.resolution.resolved = _with_reason(node.resolution.resolved, reason)  # type: ignore[assignment]
     assert unread_configuration(BILLING, node, graph) is None
 
 

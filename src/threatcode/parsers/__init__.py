@@ -36,6 +36,7 @@ __all__ = [
     "ParseFileParser",
     "ParserEntry",
     "ParserPriority",
+    "begins_as_a_snapshot",
     "detect_and_parse",
     "is_dockerfile_name",
     "looks_like_infrastructure",
@@ -47,6 +48,7 @@ class ParserPriority(IntEnum):
     """Order in which detectors run; a lower number is checked first."""
 
     HELM = 8
+    AGENTCORE_SNAPSHOT = 9
     TERRAFORM_PLAN = 10
     MCP_CONFIG = 15
     CLOUDFORMATION = 20
@@ -130,6 +132,7 @@ _SUPPORTED_INPUTS = (
     "Helm charts (Chart.yaml)",
     "Dockerfile and Containerfile",
     "MCP client configs (.mcp.json, .vscode/mcp.json, claude_desktop_config.json)",
+    "AgentCore snapshots (threatcode agentcore snapshot)",
 )
 
 # Extensions that hold JSON or YAML, told apart by the first character.
@@ -154,6 +157,8 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
         raise FileNotFoundError(f"Input file not found: {path}")
     if path.is_dir():
         return _parse_directory(path)
+    if path.suffix.lower() == ".json" and begins_as_a_snapshot(path):
+        return _parse_snapshot(path)
 
     text = decode_input(path)
     data = _preparse(path, text)
@@ -506,6 +511,82 @@ def _factory_terraform_hcl() -> BaseParser:
 
     return TerraformHCLParser()
 
+
+# ── AgentCore snapshots ───────────────────────────────────────────────
+
+# How much of a JSON file is read to tell whether it is a snapshot
+_SNAPSHOT_HEAD_BYTES = 4096
+_SNAPSHOT_HEAD = re.compile(rb'\A(?:\xef\xbb\xbf)?\s*\{\s*"format"\s*:\s*"([^"\\]{1,64})"')
+
+
+def begins_as_a_snapshot(path: Path) -> bool:
+    """Whether a file begins as the collector writes a snapshot: an object whose first key
+    is the snapshot's format (``collector.snapshot.dump_snapshot``).
+
+    Only the first 4 KiB are read, whatever the size of the file, so that the scan reads a
+    snapshot up to the collector's own limit (``collector.snapshot.MAX_SNAPSHOT_BYTES``)
+    and reads nothing more of any other large file. False for a file it cannot read.
+    """
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(_SNAPSHOT_HEAD_BYTES)
+    except OSError:
+        return False
+    found = _SNAPSHOT_HEAD.match(head)
+    if found is None:
+        return False
+    from threatcode.agentcore.collector.snapshot import FORMAT
+
+    return found.group(1) == FORMAT.encode()
+
+
+def _parse_snapshot(path: Path) -> ParsedOutput:
+    """A snapshot, read from the bytes of its file by the snapshot's own loader.
+
+    Up to the collector's limit, 256 MiB, and not the 50 MiB of every other input: the
+    collector writes snapshots up to it, and a scan reads every snapshot it writes. A byte
+    order mark is dropped, as for any other input.
+    """
+    from threatcode.agentcore.collector.snapshot import MAX_SNAPSHOT_BYTES, beyond_the_limit
+
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_SNAPSHOT_BYTES + 1)
+    except OSError as exc:
+        raise ParseError(f"Cannot read {path.name}: {exc.strerror or exc}") from exc
+    beyond = beyond_the_limit(len(raw))
+    if beyond is not None:
+        raise ParseError(f"Input file {path.name} is {beyond}.")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    return _call_parser(
+        "agentcore_snapshot",
+        path,
+        lambda: _factory_agentcore_snapshot().parse(raw, source_path=str(path)),
+    )
+
+
+def _detect_agentcore_snapshot(path: Path, content: str, data: Any) -> bool:
+    """A snapshot whose format key is not its first: read from its text all the same."""
+    from threatcode.agentcore.collector.snapshot import FORMAT
+
+    return isinstance(data, dict) and data.get("format") == FORMAT
+
+
+def _factory_agentcore_snapshot() -> BaseParser:
+    from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser
+
+    return AgentCoreSnapshotParser()
+
+
+# A snapshot names its format in a key no other input has, so it is claimed before a plan
+register_parser(
+    name="agentcore_snapshot",
+    detector=_detect_agentcore_snapshot,
+    factory=_factory_agentcore_snapshot,
+    extensions=frozenset({".json"}),
+    priority=ParserPriority.AGENTCORE_SNAPSHOT,
+)
 
 register_parser(
     name="terraform_plan",

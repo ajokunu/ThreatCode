@@ -525,7 +525,7 @@ the converter writes. A rule that reads one decides nothing on it
 (``parsers.agentcore_snapshot.open_every_map``), so the matcher does not need the table;
 it is what a scan of a snapshot names once per kind, the settings a builtin rule reads
 that the snapshot does not hold (``SETTINGS_WORDS``,
-``access_phase.settings_not_collected``)."""
+``unread_settings.settings_not_collected``)."""
 
 WITHHELD_BY_DESIGN: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
@@ -541,7 +541,7 @@ kind an agent can own that the same run collected (``allowlist.RESOURCE_NAMES``)
 other value is withheld by design: unknown at its place, never stated as not collected,
 so a complete collection stays complete. A rule that reads such a value is evaluated on
 the values the snapshot holds only, and a scan of a snapshot says so once per kind
-(``access_phase.settings_not_collected``). The tests derive the table from the
+(``unread_settings.settings_not_collected``). The tests derive the table from the
 keep-lists through the converter (tests/test_collector/test_rule_attributes.py)."""
 
 SETTINGS_WORDS: Final[Mapping[str, str]] = MappingProxyType(
@@ -552,6 +552,11 @@ SETTINGS_WORDS: Final[Mapping[str, str]] = MappingProxyType(
         "aws_secretsmanager_secret": "Secrets Manager secrets",
         "aws_bedrockagentcore_agent_runtime": "AgentCore runtimes",
         "aws_bedrockagentcore_harness": "AgentCore harnesses",
+        # 1.0.0's rules on these kinds read settings the collector does not read, or facts
+        # its enrichment derives from a configuration only (``derived.<fact>``)
+        "aws_ecr_repository": "ECR repositories",
+        "aws_iam_policy": "IAM policies",
+        "aws_iam_role": "IAM roles",
     }
 )
 """The words a report uses for a kind whose settings a builtin rule reads and a snapshot
@@ -727,7 +732,7 @@ BLOCK_ATTRIBUTES: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
 
 def _block(name: str) -> list[object]:
     """A nested block that is set, with every attribute of it unknown."""
-    return [{attribute: UNKNOWN for attribute in BLOCK_ATTRIBUTES.get(name, ())}]
+    return [dict.fromkeys(BLOCK_ATTRIBUTES.get(name, ()), UNKNOWN)]
 
 
 def _presence(view: _View, name: str, block: str) -> object:
@@ -1345,7 +1350,7 @@ class _Converter:
         unexpected = set(values) - ATTRIBUTES[kind]
         if unexpected:
             raise AssertionError(f"{kind} written with attributes it does not have")
-        completed: dict[str, object] = {name: UNKNOWN for name in sorted(ATTRIBUTES[kind])}
+        completed: dict[str, object] = dict.fromkeys(sorted(ATTRIBUTES[kind]), UNKNOWN)
         completed.update(values)
         if "region" in ATTRIBUTES[kind] and "region" not in values:
             completed["region"] = self.source.region
@@ -1447,7 +1452,9 @@ class _Converter:
 
     def run(self) -> Converted:
         roots = {key: self.answer(*key) for key in ROOT_CALLS}
-        for (service, operation), label in zip(ROOT_CALLS, (row[2] for row in _ROOT_LISTS)):
+        for (service, operation), label in zip(
+            ROOT_CALLS, (row[2] for row in _ROOT_LISTS), strict=True
+        ):
             answer = roots[(service, operation)]
             if not answer.complete and operation != "GetAccountAuthorizationDetails":
                 self.not_collected(
@@ -1956,7 +1963,7 @@ class _Converter:
                 "the Cedar statement of the policy",
             )
 
-    def runtimes(self, listed: _Answer) -> None:
+    def runtimes(self, listed: _Answer) -> None:  # noqa: C901 - one branch per part of a runtime's answer; step 14 splits it
         for item in self._identity(
             listed,
             "agentRuntimes",
@@ -2250,7 +2257,7 @@ class _Converter:
                 (view for view in self.listed(targets, "items") if view is not None),
                 key=lambda view: str(view.text("targetId")),
             ):
-                self.gateway_target(gateway, name, gateway_id, target)
+                self.gateway_target(name, gateway_id, target)
             if any(
                 view is None or not isinstance(view.text("targetId"), str)
                 for view in self.listed(targets, "items")
@@ -2291,9 +2298,7 @@ class _Converter:
             [],
         )
 
-    def gateway_target(
-        self, gateway: _Instance, gateway_name: str, gateway_id: str, item: _View
-    ) -> None:
+    def gateway_target(self, gateway_name: str, gateway_id: str, item: _View) -> None:
         target_id = item.text("targetId")
         if not isinstance(target_id, str):
             return
@@ -2571,7 +2576,7 @@ class _Converter:
 
     # -- IAM ----------------------------------------------------------------------------
 
-    def iam(self, answer: _Answer) -> None:
+    def iam(self, answer: _Answer) -> None:  # noqa: C901 - one branch per part of the IAM answer; step 14 splits it
         """Roles and policies; stubs for what an incomplete read leaves out."""
         read: dict[str, _Instance] = {}
         withheld_roles = False
@@ -3120,7 +3125,8 @@ def _set_read(reads: dict[str, object], path: Sequence[str | int], expression: o
     for index, part in enumerate(path):
         last = index == len(path) - 1
         if isinstance(part, int):
-            assert isinstance(current, list)
+            if not isinstance(current, list):
+                raise TypeError(f"the path {path!r} indexes a value that is not a list")
             while len(current) <= part:
                 current.append({})
             if last:
@@ -3128,7 +3134,8 @@ def _set_read(reads: dict[str, object], path: Sequence[str | int], expression: o
             else:
                 current = current[part]
             continue
-        assert isinstance(current, dict)
+        if not isinstance(current, dict):
+            raise TypeError(f"the path {path!r} names a key of a value that is not a mapping")
         if last:
             current[part] = expression
         else:

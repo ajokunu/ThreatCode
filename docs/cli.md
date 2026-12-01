@@ -90,6 +90,7 @@ cat examples/aws-webapp/tfplan.json | threatcode scan - --stdin-name plan.json -
 | `--diagram-detail` | auto \\| full \\| collapsed | -f diagram: auto collapses nodes by zone and type once the graph is large (default), full never collapses, collapsed always does. |
 | `--max-nodes` | N | Graph node limit (default 10,000). |
 | `--max-edges` | N | Graph edge limit (default 50,000). |
+| `--managed-policy` | KEY=FILE | The document of a customer managed policy that an AgentCore input names by ARN and does not define, as a permissions boundary or an attached policy of a role. KEY is the policy name, or its full ARN when the input names it in several accounts; FILE is the policy JSON. A key that matches nothing in the input, or names a policy the input defines or an AWS managed policy, ends the scan with exit 2. (repeatable) |
 | `-v`, `--verbose` |  | More log detail on stderr (-vv for debug). Also works before the command. |
 | `-q`, `--quiet` |  | Hide progress and notices; errors and coverage gaps stay. Also works before the command. |
 | `--no-color` |  | Never use colors (NO_COLOR does the same). Also works before the command. |

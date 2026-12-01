@@ -191,4 +191,7 @@ def test_a_fact_unknown_because_input_was_not_analyzed_lists_the_resource(
     threats, gaps = said(report)
     assert RULE not in {rule for rule, _ in threats}
     assert [(gap["address"], gap["reason"]) for gap in gaps] == [("Open", "properties_unreadable")]
-    assert code == 3
+    # An input error: the scan is incomplete (pipeline.compute_exit_code)
+    assert code == 2
+    (error,) = report["coverage"]["errors"]
+    assert error["code"] == "agentcore.properties_unreadable"

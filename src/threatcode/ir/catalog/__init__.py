@@ -57,7 +57,7 @@ from typing import Any, Literal
 
 from threatcode.ir.catalog import aws, azure, dependency, docker, gcp, kubernetes, mcp
 from threatcode.ir.catalog.types import NodeCategory, TrustZone
-from threatcode.values import is_unknown
+from threatcode.values import is_unknown, missing_is_unknown
 
 ZoneOverride = Callable[[str, dict[str, Any]], TrustZone | None]
 CategoryOverride = Callable[[str], NodeCategory | None]
@@ -176,8 +176,9 @@ def tri_state(value: Any, evidence: str = "config") -> TriState:
     any other string, number, list          unknown
     a mapping (``{"Ref": ...}``)            unknown
     ``None`` (the property is absent)       false for ``config`` evidence, because a missing
-                                            property is a fact there; unknown for ``design``,
-                                            where a missing property is a question
+                                            property is a fact there; unknown for ``design``
+                                            and ``deployed``, where a missing property is a
+                                            question (``values.missing_is_unknown``)
     ======================================  =========
 
     Only ``"true"`` selects an exposure.
@@ -185,7 +186,7 @@ def tri_state(value: Any, evidence: str = "config") -> TriState:
     if isinstance(value, bool):
         return "true" if value else "false"
     if value is None:
-        return "unknown" if evidence == "design" else "false"
+        return "unknown" if missing_is_unknown(evidence) else "false"
     if is_unknown(value):
         return "unknown"
     if isinstance(value, str):

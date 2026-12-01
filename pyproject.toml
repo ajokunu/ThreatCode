@@ -100,13 +100,6 @@ extend-exclude = [
     "lab/agentcore/labkit/inventory.py",
     "lab/agentcore/labkit/runner.py",
     "lab/agentcore/labkit/scrub.py",
-    "src/threatcode/agentcore/collector/allowlist.py",
-    "src/threatcode/agentcore/collector/aws.py",
-    "src/threatcode/agentcore/collector/convert.py",
-    "src/threatcode/agentcore/collector/redact.py",
-    "src/threatcode/agentcore/collector/snapshot.py",
-    "src/threatcode/parsers/agentcore_snapshot.py",
-    "tests/test_scanner/test_fs_cdk_out.py",
 ]
 
 [tool.ruff.lint]
@@ -159,6 +152,5 @@ warn_unused_configs = true
 module = [
     "threatcode.formatters.coverage",
     "threatcode.formatters.severity_filter",
-    "threatcode.parsers.agentcore_snapshot",
 ]
 ignore_errors = true

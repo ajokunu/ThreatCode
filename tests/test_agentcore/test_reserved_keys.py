@@ -46,7 +46,10 @@ def _scan(path: Path) -> tuple[set[tuple[str, str]], list[str]]:
         for threat in report["threats"]
         if threat["source"] == "rule" and str(threat["rule_id"]).startswith("AGENTCORE_")
     }
-    return findings, [gap["code"] for gap in report["coverage"]["gaps"]]
+    # The parsers' gaps only: what the access analysis did not evaluate is projected into
+    # coverage under agentcore.<reason> (port step 10) and is not about the key read here
+    gaps = report["coverage"]["gaps"]
+    return findings, [gap["code"] for gap in gaps if not gap["code"].startswith("agentcore.")]
 
 
 def _write(tmp_path: Path, label: str, name: str, text: str) -> Path:

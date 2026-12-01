@@ -216,10 +216,10 @@ def _function_path(raw: bytes) -> tuple[set[str], list[tuple[str, str]]]:
         if resource.resource_type == "aws_iam_role"
     }
     paths = [
-        (threat.rule_id, threat.path.certainty.value)
+        (threat.rule_id, threat.agent_path.certainty.value)
         for threat in report.threats
-        if threat.path is not None
-        and any("aws_lambda_function" in hop.destination for hop in threat.path.hops)
+        if threat.agent_path is not None
+        and any("aws_lambda_function" in hop.destination for hop in threat.agent_path.hops)
     ]
     return roles, paths
 
@@ -457,11 +457,19 @@ def _scan(data: Json) -> tuple[set[str], list[tuple[str, str, str]], list[str]]:
     report = HybridEngine().analyze(InfraGraph.from_parsed(parsed), input_file="budget")
     addresses = {resource.address for resource in parsed.resources}
     paths = sorted(
-        (threat.severity.value, threat.path.certainty.value, threat.path.hops[-1].destination)
+        (
+            threat.severity.value,
+            threat.agent_path.certainty.value,
+            threat.agent_path.hops[-1].destination,
+        )
         for threat in report.threats
-        if threat.path is not None and threat.rule_id == "AGENTCORE_PATH_SECRETS_READ"
+        if threat.agent_path is not None and threat.rule_id == "AGENTCORE_PATH_SECRETS_READ"
     )
-    gaps = [gap.sentence for gap in parsed.gaps if "more resources than one scan" in gap.sentence]
+    gaps = [
+        gap.sentence
+        for gap in parsed.resolution.gaps
+        if "more resources than one scan" in gap.sentence
+    ]
     return addresses, paths, gaps
 
 

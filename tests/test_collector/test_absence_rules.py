@@ -352,13 +352,17 @@ def _image_pulls(data: Json, tmp_path: Path) -> list[tuple[str, str, str]]:
     path.write_text(json.dumps(data))
     parsed = detect_and_parse(path)
     report = HybridEngine().analyze(InfraGraph.from_parsed(parsed), input_file=str(path))
-    assert not parsed.gaps
+    assert not parsed.resolution.gaps
     return sorted(
-        (threat.severity.value, threat.path.certainty.value, threat.path.hops[-1].destination)
+        (
+            threat.severity.value,
+            threat.agent_path.certainty.value,
+            threat.agent_path.hops[-1].destination,
+        )
         for threat in report.threats
-        if threat.path is not None
+        if threat.agent_path is not None
         and threat.rule_id == "AGENTCORE_PATH_IMAGE_PULL"
-        and threat.path.hops[0].source.endswith("billing_agent")
+        and threat.agent_path.hops[0].source.endswith("billing_agent")
     )
 
 

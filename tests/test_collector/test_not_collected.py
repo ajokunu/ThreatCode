@@ -44,7 +44,7 @@ from threatcode.ir.resolved import (
     Value,
 )
 from threatcode.models.report import ThreatReport
-from threatcode.models.threat import AssumptionKind, AttackPath, ReachCertainty
+from threatcode.models.threat import AgentPath, AssumptionKind, ReachCertainty
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser, mark_not_collected
 from threatcode.parsers.terraform_plan import TerraformPlanParser
@@ -73,16 +73,17 @@ def scan(engine: HybridEngine, snapshot: Json, tmp_path: Path) -> ThreatReport:
     return engine.analyze(InfraGraph.from_parsed(detect_and_parse(path)), input_file=str(path))
 
 
-def path_to(report: ThreatReport, entry: str, target: str) -> AttackPath:
+def path_to(report: ThreatReport, entry: str, target: str) -> AgentPath:
     (found,) = [
-        threat.path
+        threat.agent_path
         for threat in report.threats
-        if threat.path is not None and (threat.path.entry, threat.path.target) == (entry, target)
+        if threat.agent_path is not None
+        and (threat.agent_path.entry, threat.agent_path.target) == (entry, target)
     ]
     return found
 
 
-def rests_on(path: AttackPath) -> set[tuple[AssumptionKind, str]]:
+def rests_on(path: AgentPath) -> set[tuple[AssumptionKind, str]]:
     return {(entry.kind, entry.subject) for hop in path.hops for entry in hop.assumptions}
 
 
@@ -174,7 +175,7 @@ def unknowns_of(raw: bytes) -> dict[Position, Unknown]:
     return {
         (resource.address, *where): part
         for resource in parsed.resources
-        for where, part in unknown_parts(resource.resolved)
+        for where, part in unknown_parts(resource.resolution.resolved)
     }
 
 

@@ -52,6 +52,18 @@ UNKNOWN = Unknown()
 """The Unknown that carries no reference."""
 
 
+def missing_is_unknown(evidence: str) -> bool:
+    """Whether a property that a resource of this evidence does not state is unknown.
+
+    ``evidence`` is ``ParsedResource.evidence``. For ``config`` a missing property is a
+    fact: the input would state it. For ``design`` (a diagram or a threat model) and
+    ``deployed`` (a snapshot of an account, which holds only what the collector reads) it
+    is a question. The rule matcher, ``tri_state`` and the LLM context read it here, so
+    they cannot disagree.
+    """
+    return evidence in ("design", "deployed")
+
+
 def is_unknown(value: object) -> TypeGuard[Unknown]:
     """True for an :class:`Unknown`, and for nothing else, including the same text."""
     return isinstance(value, Unknown)

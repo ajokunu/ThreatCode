@@ -488,15 +488,14 @@ class Snapshot(BaseModel):
                 continue
             refused = scope.refusal(call.spec, call.parameters)
             expected = result.reason if isinstance(result, NotMade) else None
-            if expected in SCOPE_REFUSALS or refused is not None:
-                if refused != expected:
-                    raise ValueError(
-                        f"{call.service} {call.operation}: an ARN a call carries is "
-                        "not of the account, Region and partition of the snapshot"
-                        if expected is None
-                        else f"{call.service} {call.operation}: a call not made for its "
-                        "scope carries no ARN of that scope"
-                    )
+            if (expected in SCOPE_REFUSALS or refused is not None) and refused != expected:
+                raise ValueError(
+                    f"{call.service} {call.operation}: an ARN a call carries is "
+                    "not of the account, Region and partition of the snapshot"
+                    if expected is None
+                    else f"{call.service} {call.operation}: a call not made for its "
+                    "scope carries no ARN of that scope"
+                )
         return self
 
     @property

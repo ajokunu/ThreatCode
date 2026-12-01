@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.test_agentcore.scope_support import only_scope
 from tests.test_collector import snapshot_cases as cases
 from threatcode.agentcore import access_adapters
 from threatcode.agentcore.access import StatedNames
@@ -90,11 +91,11 @@ def own_row(report: ThreatReport) -> Reach:
 
 def memory_paths(report: ThreatReport) -> set[str]:
     return {
-        threat.path.target
+        threat.agent_path.target
         for threat in report.threats
-        if threat.path is not None
-        and threat.path.entry == AGENT
-        and threat.path.capability == "memory.read"
+        if threat.agent_path is not None
+        and threat.agent_path.entry == AGENT
+        and threat.agent_path.capability == "memory.read"
     }
 
 
@@ -121,7 +122,7 @@ def test_a_value_equal_to_the_memory_s_id_arn_or_name_makes_it_the_agent_s_own(
     engine: HybridEngine, value: str, what: OwnNamedWith
 ) -> None:
     plan = with_environment(value)
-    assert StatedNames(graph_of(plan)).named_with(value) == ((MEMORY, what),)
+    assert StatedNames(only_scope(graph_of(plan))).named_with(value) == ((MEMORY, what),)
     report = scan(engine, plan)
     row = own_row(report)
     assert (row.own, row.own_named_by) == (True, by_memory_id(what))
@@ -135,9 +136,9 @@ def test_the_snapshot_as_collected_names_each_agent_s_memory_by_its_id(
     parsed = detect_and_parse(cases.path_of("shared_wildcard_role"))
     report = engine.analyze(InfraGraph.from_parsed(parsed), input_file="snapshot.json")
     targets = {
-        (threat.path.entry, threat.path.target)
+        (threat.agent_path.entry, threat.agent_path.target)
         for threat in report.threats
-        if threat.path is not None and threat.path.capability.startswith("memory.")
+        if threat.agent_path is not None and threat.agent_path.capability.startswith("memory.")
     }
     assert targets == {
         (AGENT, OTHER),
@@ -174,7 +175,7 @@ def test_a_value_that_is_not_the_whole_id_or_arn_names_nothing(
     engine: HybridEngine, value: str
 ) -> None:
     plan = with_environment(value)
-    assert StatedNames(graph_of(plan)).named_with(value) == ()
+    assert StatedNames(only_scope(graph_of(plan))).named_with(value) == ()
     report = scan(engine, plan)
     assert (own_row(report).own, own_row(report).own_named_by) == (False, ())
     assert memory_paths(report) == {MEMORY, OTHER}
@@ -211,7 +212,7 @@ def test_a_second_memory_that_states_the_identifier_keeps_it_from_naming(
 ) -> None:
     plan = with_environment(value)
     change(change_of(plan, OTHER))
-    assert StatedNames(graph_of(plan)).named_with(value) == ()
+    assert StatedNames(only_scope(graph_of(plan))).named_with(value) == ()
     report = scan(engine, plan)
     assert own_row(report).own is False
 
@@ -239,7 +240,7 @@ def test_what_a_second_memory_does_not_state_cannot_be_the_identifier(
     always does. What the second memory does not state is no rival."""
     plan = with_environment(value)
     change(change_of(plan, OTHER))
-    assert StatedNames(graph_of(plan)).named_with(value) == ((MEMORY, what),)
+    assert StatedNames(only_scope(graph_of(plan))).named_with(value) == ((MEMORY, what),)
     report = scan(engine, plan)
     assert (own_row(report).own, own_row(report).own_named_by) == (True, by_memory_id(what))
     assert memory_paths(report) == {OTHER}
@@ -256,16 +257,18 @@ def test_an_unknown_identifier_of_the_other_kind_does_not_block(
     """An id never holds a colon and an ARN always does: neither could be the other."""
     plan = with_environment(value)
     _unknown(attribute)(change_of(plan, OTHER))
-    assert StatedNames(graph_of(plan)).named_with(value) == ((MEMORY, what),)
+    assert StatedNames(only_scope(graph_of(plan))).named_with(value) == ((MEMORY, what),)
 
 
 def test_an_agent_and_another_agent_s_memory_are_never_own_by_identifier() -> None:
     plan = with_environment(f"{cases.AGENTCORE}runtime/support_agent-Ui56Op78As")
     assert (
-        StatedNames(graph_of(plan)).named_with(f"{cases.AGENTCORE}runtime/support_agent-Ui56Op78As")
+        StatedNames(only_scope(graph_of(plan))).named_with(
+            f"{cases.AGENTCORE}runtime/support_agent-Ui56Op78As"
+        )
         == ()
     )
-    assert StatedNames(graph_of(plan)).named_with("support_memory-GhIjKl5678") == (
+    assert StatedNames(only_scope(graph_of(plan))).named_with("support_memory-GhIjKl5678") == (
         (OTHER, OwnNamedWith.ID),
     )
 
@@ -279,7 +282,7 @@ def test_an_agent_and_another_agent_s_memory_are_never_own_by_identifier() -> No
     ids=lambda path: f"{path.parent.name}/{path.name}",
 )
 def test_a_template_states_no_identifier(path: Path) -> None:
-    graph = InfraGraph.from_parsed(detect_and_parse(path))
+    graph = only_scope(InfraGraph.from_parsed(detect_and_parse(path)))
     for node in graph.nodes.values():
         for _, value in access_adapters.identifier_values_of(node):
             assert not isinstance(value, Scalar) or not value.text, node.address
@@ -287,8 +290,8 @@ def test_a_template_states_no_identifier(path: Path) -> None:
 
 
 def test_a_plan_that_creates_its_resources_states_no_identifier_of_an_agentcore_target() -> None:
-    graph = InfraGraph.from_parsed(
-        detect_and_parse(FIXTURES / "shared_wildcard_role" / "plan.json")
+    graph = only_scope(
+        InfraGraph.from_parsed(detect_and_parse(FIXTURES / "shared_wildcard_role" / "plan.json"))
     )
     names = StatedNames(graph)
     memories = [a for a in graph.nodes if a.startswith("aws_bedrockagentcore_memory.")]

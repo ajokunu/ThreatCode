@@ -36,7 +36,7 @@ from threatcode.ir.edges import InfraEdge
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
 from threatcode.models.threat import Threat, ThreatSource
-from threatcode.values import UNKNOWN_TEXT, is_unknown
+from threatcode.values import UNKNOWN_TEXT, is_unknown, missing_is_unknown
 
 logger = logging.getLogger(__name__)
 
@@ -584,7 +584,7 @@ def _node_entry(
     }
     if node.exposure != "unknown":
         entry["exposure"] = node.exposure
-    if node.evidence != "config":
+    if missing_is_unknown(node.evidence):
         entry["evidence"] = node.evidence
     if node.mode != "managed":
         entry["mode"] = node.mode

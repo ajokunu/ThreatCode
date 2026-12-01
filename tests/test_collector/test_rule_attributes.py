@@ -24,8 +24,8 @@ import pytest
 from click.testing import CliRunner
 
 from tests.test_collector import snapshot_cases as cases
-from threatcode.agentcore import access_phase, tc_facts
-from threatcode.agentcore.access_phase import paths_read
+from threatcode.agentcore import tc_facts
+from threatcode.agentcore import unread_settings as access_phase
 from threatcode.agentcore.collector import convert as converter
 from threatcode.agentcore.collector.allowlist import ALLOWLIST, LeafKind
 from threatcode.agentcore.collector.convert import (
@@ -38,10 +38,12 @@ from threatcode.agentcore.collector.convert import (
 )
 from threatcode.agentcore.collector.snapshot import Call, Ok, Snapshot, dump_snapshot
 from threatcode.agentcore.normalize import TC_KEY
+from threatcode.agentcore.unread_settings import paths_read
 from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.engine.rules.loader import Rule, load_builtin_rules
 from threatcode.formatters.markdown import format_markdown
+from threatcode.ir.enrich import DERIVED
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableClass, NotEvaluableReason, ThreatReport
 from threatcode.parsers import detect_and_parse
@@ -53,8 +55,8 @@ SECRET_IN_ENV = "AGENTCORE_RUNTIME_SECRET_IN_ENV"
 
 
 def _applies(rule: Rule, type_name: str) -> bool:
-    """As ``matches_rule`` compares a rule's resource type with a node's: by prefix."""
-    return type_name.startswith(rule.resource_type)
+    """As 1.0.0's matcher compares a rule's resource types with a node's: exactly."""
+    return rule.matches_type(type_name)
 
 
 def rule_reads() -> dict[str, dict[str, set[str]]]:
@@ -67,8 +69,25 @@ def rule_reads() -> dict[str, dict[str, set[str]]]:
                 continue
             for path in paths_read(rule.condition):
                 attribute = path.split(".", 1)[0]
-                if attribute != TC_KEY:
+                if attribute not in (TC_KEY, DERIVED):
                     found.setdefault(type_name, {}).setdefault(attribute, set()).add(rule.id)
+    return found
+
+
+def _derived_fact_reads() -> dict[str, dict[str, set[str]]]:
+    """By type the converter writes, each fact of 1.0.0's enrichment (``derived.<fact>``) a
+    builtin rule reads, with its rules: none is derived for a snapshot, whose nodes are of
+    evidence ``deployed`` (``ir.enrich.EnrichContext``)."""
+    found: dict[str, dict[str, set[str]]] = {}
+    for type_name in ATTRIBUTES:
+        for rule in load_builtin_rules():
+            if not _applies(rule, type_name):
+                continue
+            for path in paths_read(rule.condition):
+                parts = path.split(".")
+                if parts[0] == DERIVED:
+                    fact = f"{DERIVED}.{parts[1]}"
+                    found.setdefault(type_name, {}).setdefault(fact, set()).add(rule.id)
     return found
 
 
@@ -184,15 +203,19 @@ def test_the_kinds_are_derived_and_each_has_words() -> None:
     derived = _derived_kinds()
     withheld = _withheld_reads()
     settings = access_phase.settings_not_collected()
-    assert set(derived) | set(withheld) == set(SETTINGS_WORDS) == set(settings)
+    facts = _derived_fact_reads()
+    assert set(derived) | set(withheld) | set(facts) == set(SETTINGS_WORDS) == set(settings)
     for type_name, unread in settings.items():
         assert unread.kind == SETTINGS_WORDS[type_name]
         assert set(unread.attributes) == derived.get(type_name, set())
+        assert set(unread.facts) == set(facts.get(type_name, {}))
         assert set(unread.withheld) == set(withheld.get(type_name, {}))
         reads = rule_reads().get(type_name, {})
-        assert set(unread.rules) == {
-            rule for attribute in derived.get(type_name, ()) for rule in reads[attribute]
-        } | {rule for rules in withheld.get(type_name, {}).values() for rule in rules}
+        assert set(unread.rules) == (
+            {rule for attribute in derived.get(type_name, ()) for rule in reads[attribute]}
+            | {rule for rules in facts.get(type_name, {}).values() for rule in rules}
+            | {rule for rules in withheld.get(type_name, {}).values() for rule in rules}
+        )
         assert set(unread.on_withheld) == {
             rule for rules in withheld.get(type_name, {}).values() for rule in rules
         }
@@ -206,6 +229,11 @@ def test_the_kinds_of_today() -> None:
         "aws_secretsmanager_secret": "Secrets Manager secrets",
         "aws_bedrockagentcore_agent_runtime": "AgentCore runtimes",
         "aws_bedrockagentcore_harness": "AgentCore harnesses",
+        # 1.0.0's rules on these kinds read settings the collector does not read, or facts its
+        # enrichment derives from a configuration only
+        "aws_ecr_repository": "ECR repositories",
+        "aws_iam_policy": "IAM policies",
+        "aws_iam_role": "IAM roles",
     }
     assert {name for name, unread in access_phase.settings_not_collected().items()} == set(
         SETTINGS_WORDS

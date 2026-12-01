@@ -16,12 +16,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 
 from tests.test_collector import snapshot_cases as cases
 from threatcode import parsers
 from threatcode.agentcore.collector import snapshot as snapshot_module
 from threatcode.agentcore.collector.snapshot import SnapshotError, load_snapshot
+from threatcode.cli import cli
 from threatcode.exceptions import ParseError
+from threatcode.parsers import _text as text_module
 from threatcode.parsers import detect_and_parse
 
 Json = dict[str, Any]
@@ -94,10 +97,6 @@ def test_the_limit_is_not_less_than_what_a_scan_of_the_measured_size_needs() -> 
     assert snapshot_module.MAX_SNAPSHOT_BYTES == 256 * MIB
     assert snapshot_module.MAX_SNAPSHOT_BYTES > parsers.MAX_INPUT_SIZE_BYTES
     # The help of the snapshot command and the docs name it as the code holds it
-    from click.testing import CliRunner
-
-    from threatcode.cli import cli
-
     shown = CliRunner().invoke(cli, ["agentcore", "snapshot", "--help"]).output
     named = f"the limit of a snapshot, {snapshot_module.MAX_SNAPSHOT_BYTES // MIB} MiB"
     assert named in " ".join(shown.split())
@@ -114,7 +113,7 @@ def test_the_loader_and_the_scan_name_the_one_limit(
     path.write_bytes(raw)
     limit = len(raw) - 1
     monkeypatch.setattr(snapshot_module, "MAX_SNAPSHOT_BYTES", limit)
-    monkeypatch.setattr(parsers, "MAX_INPUT_SIZE_BYTES", 100)
+    monkeypatch.setattr(text_module, "MAX_INPUT_SIZE_BYTES", 100)
     words = f"{len(raw)} bytes, more than the limit of a snapshot, {limit} bytes"
     with pytest.raises(SnapshotError) as loaded:
         load_snapshot(raw)
@@ -132,7 +131,7 @@ def test_a_large_snapshot_with_a_byte_order_mark_is_read_as_a_small_one_is(
     path = tmp_path / "marked.json"
     path.write_bytes(b"\xef\xbb\xbf" + cases.path_of("deployed_stack").read_bytes())
     small = detect_and_parse(path)
-    monkeypatch.setattr(parsers, "MAX_INPUT_SIZE_BYTES", 100)
+    monkeypatch.setattr(text_module, "MAX_INPUT_SIZE_BYTES", 100)
     large = detect_and_parse(path)
     assert [r.address for r in large.resources] == [r.address for r in small.resources]
 
@@ -161,6 +160,77 @@ def test_any_other_input_over_its_limit_is_refused_as_before(
     limit (lowered here); every other one is refused before it is read."""
     path = tmp_path / name
     path.write_text(text)
-    monkeypatch.setattr(parsers, "MAX_INPUT_SIZE_BYTES", 100)
+    monkeypatch.setattr(text_module, "MAX_INPUT_SIZE_BYTES", 100)
     with pytest.raises(ParseError, match=f"Input file {name} is 0.0 MB, exceeding the 0 MB limit"):
         detect_and_parse(path)
+
+
+# -- Discovery: a snapshot named as a path, and one a directory walk finds ---------------------
+
+
+def _scan(*args: str) -> Any:
+    return CliRunner().invoke(cli, ["scan", *args, "--no-llm", "-f", "json"])
+
+
+def test_a_named_snapshot_over_the_cap_of_other_inputs_is_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through ``scan``: a snapshot named as a path is read past the cap of a file (lowered
+    here), by the head of the file, as ``detect_and_parse`` reads it."""
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(cases.path_of("deployed_stack").read_bytes())
+    monkeypatch.setattr(text_module, "MAX_INPUT_SIZE_BYTES", 100)
+    done = _scan(str(path), "--fail-on", "none")
+    assert done.exit_code == 0, done.output
+    report = json.loads(done.stdout)
+    assert report["coverage"]["errors"] == []
+    assert report["coverage"]["units_parsed"] == 1
+
+
+def test_a_walked_snapshot_over_the_cap_is_a_gap_that_names_it_and_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory walk keeps the cap of every file: the snapshot is not read, and a coverage
+    gap names it and says how to scan it. A plan beside it is scanned as before."""
+    from threatcode import discovery
+
+    (tmp_path / "account").mkdir()
+    snapshot = tmp_path / "account" / "snapshot.json"
+    plan = Path(__file__).parents[1] / "fixtures" / "agentcore" / "deployed_stack" / "plan.json"
+    (tmp_path / "plan.json").write_bytes(plan.read_bytes())
+    cap = (tmp_path / "plan.json").stat().st_size
+    # Trailing white space, which JSON allows, takes the snapshot over the cap
+    snapshot.write_bytes(cases.path_of("deployed_stack").read_bytes() + b" " * (cap + 1))
+    assert snapshot.stat().st_size > cap
+    original = discovery.discover
+
+    def capped(*args: Any, **kwargs: Any) -> Any:
+        return original(*args, **{**kwargs, "max_file_bytes": cap})
+
+    # The pipeline's discovery, with the cap of a walked file lowered so the file stays small
+    monkeypatch.setattr("threatcode.pipeline.discover", capped)
+    done = _scan(str(tmp_path), "--fail-on", "none")
+    report = json.loads(done.stdout)
+    gaps = [
+        gap for gap in report["coverage"]["gaps"] if gap["code"] == "discovery.snapshot_too_large"
+    ]
+    assert [gap["file"] for gap in gaps] == ["account/snapshot.json"], report["coverage"]
+    assert "name it as a path" in gaps[0]["message"]
+    assert report["coverage"]["units_parsed"] == 1
+    assert report["coverage"]["not_iac"]["count"] == 0
+    assert done.exit_code == 0, done.output
+    strict = _scan(str(tmp_path), "--fail-on", "none", "--strict")
+    assert strict.exit_code == 2, strict.output
+
+
+def test_a_named_file_over_the_cap_that_is_no_snapshot_is_an_input_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "plan.json"
+    plan = Path(__file__).parents[1] / "fixtures" / "agentcore" / "deployed_stack" / "plan.json"
+    path.write_bytes(plan.read_bytes())
+    monkeypatch.setattr(text_module, "MAX_INPUT_SIZE_BYTES", 100)
+    done = _scan(str(path))
+    assert done.exit_code == 2, done.output
+    (error,) = json.loads(done.stdout)["coverage"]["errors"]
+    assert "exceeding the 0 MB limit" in error["message"]

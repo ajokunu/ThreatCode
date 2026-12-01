@@ -35,6 +35,7 @@ A file that a parser claims but cannot parse is an input error and exit 2, never
 | Parser | Priority | File extensions |
 | --- | --- | --- |
 | `helm` | 8 | `.yaml`, `.yml` |
+| `agentcore_snapshot` | 9 | `.json` |
 | `terraform_plan` | 10 | `.json` |
 | `mcp_config` | 15 | `.json` |
 | `cloudformation` | 20 | `.cfn`, `.json`, `.template`, `.yaml`, `.yml` |

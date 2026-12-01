@@ -29,10 +29,11 @@ from tests.test_collector import snapshot_cases as cases
 from threatcode.agentcore.collector.allowlist import NAMING, leaf_paths, spec_for
 from threatcode.agentcore.collector.convert import WITHHELD, convert
 from threatcode.agentcore.collector.snapshot import load_snapshot
-from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
+from threatcode.cli import cli
 from threatcode.ir.resolved import ListValue, MapValue, Scalar, Unknown, UnknownReason, Value
 from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser, mark_not_collected
 from threatcode.parsers.terraform_plan import TerraformPlanParser
+from threatcode.pipeline import EXIT_USAGE as EXIT_INCOMPLETE_SCAN
 
 ACCOUNT = cases.ACCOUNT
 POLICY_ARN = f"arn:aws:iam::{ACCOUNT}:policy/research-extra"
@@ -233,7 +234,7 @@ def test_a_needed_value_withheld_is_a_first_class_gap_and_never_plan_wording(
     parsed = AgentCoreSnapshotParser().parse(raw)
     by_address = {resource.address: resource for resource in parsed.resources}
     for value in converted.not_collected:
-        found = list(unknowns(by_address[value.address].attribute(value.path)))
+        found = list(unknowns(by_address[value.address].resolution.attribute(value.path)))
         assert found, value
         assert all(part.reason is UnknownReason.NOT_COLLECTED for part in found), value
         assert all(PLAN_WORDING not in part.explanation for part in found)

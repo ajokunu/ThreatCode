@@ -20,8 +20,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from threatcode.agentcore import access_phase
-from threatcode.agentcore.access_phase import UnreadSettings
+from threatcode.agentcore import unread_settings as access_phase
+from threatcode.agentcore.unread_settings import UnreadSettings
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.formatters.markdown import format_markdown
 from threatcode.ir.graph import InfraGraph
@@ -29,17 +29,22 @@ from threatcode.models.report import NotEvaluableReason
 from threatcode.parsers import detect_and_parse
 
 SNAPSHOTS = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore_snapshot"
+# 1.0.0's S3 rules read facts its enrichment derives from a configuration only
+# (derived.<fact>), which it never derives for a snapshot: on the branch before the port they
+# read the bucket's attributes, and S3_PUBLIC_ACCESS fired on a collected policy
 S3 = (
-    "the settings of S3 buckets (acl, logging, server_side_encryption_configuration, "
-    "versioning) are not in a snapshot, because the collector does not read them, so the "
-    "rules on them were not evaluated: S3_NO_ENCRYPTION, S3_NO_LOGGING, S3_NO_VERSIONING; the "
-    "rules on them that can also fire on collected settings were evaluated on the collected "
-    "values only: S3_PUBLIC_ACCESS"
+    "the facts of S3 buckets that ThreatCode derives from a configuration (derived.acl, "
+    "derived.allows_any_principal, derived.logging_enabled, derived.public_access_block, "
+    "derived.sse_algorithm, derived.versioning_enabled) are not derived for a snapshot, which "
+    "holds what AWS answered, so the rules on them were not evaluated: S3_NO_ENCRYPTION, "
+    "S3_NO_LOGGING, S3_NO_VERSIONING, S3_PUBLIC_ACCESS"
 )
 LAMBDA = (
-    "the settings of Lambda functions (dead_letter_config, vpc_config) are not in a snapshot, "
-    "because the collector does not read them, so the rules on them were not evaluated: "
-    "LAMBDA_NO_DLQ, LAMBDA_NO_VPC"
+    "the settings of Lambda functions (vpc_config) are not in a snapshot, because the "
+    "collector does not read them and the facts of Lambda functions that ThreatCode derives "
+    "from a configuration (derived.role_attached_policy_arns, derived.role_policy_statements) "
+    "are not derived for a snapshot, which holds what AWS answered, so the rules on them were "
+    "not evaluated: LAMBDA_NO_VPC, LAMBDA_OVERPERMISSIVE_ROLE"
 )
 RUNTIMES = (
     "the values of the environment variables of AgentCore runtimes (environment_variables) "
@@ -51,22 +56,39 @@ RUNTIMES = (
 
 
 def test_the_lists_are_derived_from_the_rules() -> None:
+    # 1.0.0's rule set, which differs from the branch's: its DynamoDB, Lambda, S3, Secrets
+    # Manager, ECR and IAM rules, several of which read facts of its enrichment
     derived = {
         type_name: (unread.not_evaluated, unread.on_collected)
         for type_name, unread in access_phase.settings_not_collected().items()
-        if unread.attributes
+        if unread.attributes or unread.facts
     }
     assert derived == {
-        "aws_dynamodb_table": (
-            ("DYNAMODB_NO_AUTOSCALING", "DYNAMODB_NO_ENCRYPTION", "DYNAMODB_NO_PITR"),
+        "aws_dynamodb_table": (("DYNAMODB_NO_ENCRYPTION", "DYNAMODB_NO_PITR"), ()),
+        "aws_ecr_repository": (
+            ("ECR_MUTABLE_TAGS", "ECR_NO_SCAN_ON_PUSH", "ECR_PUBLIC_POLICY"),
             (),
         ),
-        "aws_lambda_function": (("LAMBDA_NO_DLQ", "LAMBDA_NO_VPC"), ()),
-        "aws_s3_bucket": (
-            ("S3_NO_ENCRYPTION", "S3_NO_LOGGING", "S3_NO_VERSIONING"),
-            ("S3_PUBLIC_ACCESS",),
+        "aws_iam_policy": (
+            ("IAM_PASSROLE_WILDCARD", "IAM_SERVICE_WILDCARD", "IAM_WILDCARD_ACTION"),
+            (),
         ),
-        "aws_secretsmanager_secret": (("SM_LONG_ROTATION", "SM_NO_ROTATION"), ()),
+        "aws_iam_role": (
+            (
+                "IAM_ADMIN_POLICY_ATTACHED",
+                "IAM_OVERPERMISSIVE_ROLE",
+                "IAM_PASSROLE_WILDCARD",
+                "IAM_SERVICE_WILDCARD",
+                "IAM_WILDCARD_ACTION",
+            ),
+            (),
+        ),
+        "aws_lambda_function": (("LAMBDA_NO_VPC", "LAMBDA_OVERPERMISSIVE_ROLE"), ()),
+        "aws_s3_bucket": (
+            ("S3_NO_ENCRYPTION", "S3_NO_LOGGING", "S3_NO_VERSIONING", "S3_PUBLIC_ACCESS"),
+            (),
+        ),
+        "aws_secretsmanager_secret": (("SM_NO_ROTATION",), ()),
     }
     withheld = {
         type_name: (unread.withheld, unread.on_withheld)
@@ -120,9 +142,13 @@ def test_the_sentence_says_both_lists_and_nothing_of_an_empty_one() -> None:
     assert "were not evaluated:" not in alone.detail
 
 
-def test_the_entry_in_json_and_markdown_and_the_rule_that_still_fires(tmp_path: Path) -> None:
-    """The archive bucket's policy, which the snapshot holds, also lets anyone in: the rule
-    the entry names as evaluated on the collected values fires on it."""
+def test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires(
+    tmp_path: Path,
+) -> None:
+    """The archive bucket's policy, which the snapshot holds, also lets anyone in. 1.0.0's
+    S3_PUBLIC_ACCESS reads the fact its enrichment derives from a configuration, never
+    derived for a snapshot, so it does not fire, and the entry says it was not evaluated
+    (on the branch before the port it fired on the collected policy)."""
     data = json.loads((SNAPSHOTS / "resource_policy_deny" / "snapshot.json").read_text())
     (call,) = [
         call
@@ -138,9 +164,7 @@ def test_the_entry_in_json_and_markdown_and_the_rule_that_still_fires(tmp_path: 
     path.write_text(json.dumps(data))
     graph = InfraGraph.from_parsed(detect_and_parse(str(path)))
     report = HybridEngine().analyze(graph, input_file="snapshot.json")
-    assert [
-        threat.resource_address for threat in report.threats if threat.rule_id == "S3_PUBLIC_ACCESS"
-    ] == ["aws_s3_bucket.agentcore_fixture_archive"]
+    assert not [threat for threat in report.threats if threat.rule_id == "S3_PUBLIC_ACCESS"]
     (entry,) = [
         entry
         for entry in report.to_dict()["not_evaluable"]
