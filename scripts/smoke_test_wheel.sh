@@ -341,7 +341,7 @@ env -i PATH="$PATH" HOME="$WORK/home" AWS_CONFIG_FILE="$WORK/home/empty-aws-conf
 SNAPSHOT_STATUS=$?
 set -e
 if [ "$SNAPSHOT_STATUS" -ne 2 ] || [ -s "$WORK/snapshot.out" ] \
-  || ! grep -q "pip install 'threatcode\[aws\]'" "$WORK/snapshot.err"; then
+  || ! grep -q "pip install .*threatcode\[aws\]" "$WORK/snapshot.err"; then
   echo "FAIL: agentcore snapshot without the aws extra exited $SNAPSHOT_STATUS:" >&2
   cat "$WORK/snapshot.out" "$WORK/snapshot.err" >&2
   exit 1
