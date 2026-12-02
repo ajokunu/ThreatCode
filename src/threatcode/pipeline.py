@@ -936,6 +936,16 @@ def _localize_parsed(parsed: ParsedOutput, unit: ScanUnit, paths: ReportPaths) -
     parsed.source_path = unit.relpath
     for resource in parsed.resources:
         resource.source_location = _map_location(resource.source_location, unit, paths)
+    if parsed.resolution is not None:
+        # A block left out is judged by the AgentCore rules where the input writes it
+        parsed.resolution.left_out = [
+            dataclasses.replace(
+                record, source_location=_map_location(record.source_location, unit, paths)
+            )
+            if record.source_location
+            else record
+            for record in parsed.resolution.left_out
+        ]
     parsed.diagnostics = [
         dataclasses.replace(d, file=_map_path(d.file, unit, paths)) if d.file else d
         for d in parsed.diagnostics

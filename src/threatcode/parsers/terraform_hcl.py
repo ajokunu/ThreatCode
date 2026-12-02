@@ -1574,11 +1574,13 @@ def _resolve_unit(
     blocks = list(_resource_blocks(scope))
     budget = budget_for([block.body for _, _, block in blocks], budget_limit)
     found: dict[str, tuple[Resolution, str]] = {}
+    written: dict[str, tuple[_Scope, str, HclBlock]] = {}
     for owner, label, block in blocks:
         address = _address(owner, block)
         if address not in found and not _instances(owner, block.body).drop:
             resolution = _resolve_block(owner, address, block, budget, texts.heredocs(label, block))
             found[address] = (resolution, block.labels[0])
+            written[address] = (owner, label, block)
     for resource in resources:
         if resource.mode == "data":
             continue
@@ -1596,7 +1598,7 @@ def _resolve_unit(
         )
     parsed_addresses = {resource.address for resource in resources}
     left_out = [
-        StandIn(address, rtype, rtype, replace(resolution, existence=Certainty.CONDITIONAL))
+        _left_out(address, rtype, resolution, *written[address])
         for address, (resolution, rtype) in found.items()
         if address not in parsed_addresses
     ]
@@ -1646,6 +1648,60 @@ def _stand_ins(scope: _Scope) -> list[StandIn]:
     return found
 
 
+def _left_out(
+    address: str, rtype: str, resolution: Resolution, owner: _Scope, label: str, block: HclBlock
+) -> StandIn:
+    """The record of a block 1.0.0 left out: its resolution, where it is, what switches it."""
+    return StandIn(
+        address,
+        rtype,
+        rtype,
+        replace(resolution, existence=Certainty.CONDITIONAL),
+        source_location=label,
+        start_line=block.start_line,
+        end_line=block.end_line,
+        switched_by="; ".join(_switches(owner, block.body)),
+    )
+
+
+def _switches(scope: _Scope, body: Mapping[str, Any]) -> list[str]:
+    """What may leave a block out, as the input writes it: what ``_existence`` reads.
+
+    The ``count`` or ``for_each`` of each module call on the way to the block whose
+    instances are not known, outermost first, then the block's own when it is not known
+    to create an instance.
+    """
+    found: list[str] = []
+    current = scope
+    while current.parent is not None:
+        parent = current.parent
+        if current.call_instances_unknown:
+            name = next(key for key, child in parent.children.items() if child is current)
+            call = next((block for _, block in parent.calls if block.labels[0] == name), None)
+            for key in ("count", "for_each"):
+                if call is not None and key in call.body:
+                    found.append(f"{key} of {current.path} = {_as_written(call.body[key])}")
+        current = parent
+    found.reverse()
+    if _own_existence(scope, body) is Certainty.CONDITIONAL:
+        for key in ("count", "for_each"):
+            if key in body:
+                found.append(f"{key} = {_as_written(body[key])}")
+    return found
+
+
+def _as_written(raw: object) -> str:
+    """An expression as the file writes it: ``${...}`` around a whole expression taken off."""
+    if isinstance(raw, str):
+        inner = raw[2:-1]
+        if raw.startswith("${") and raw.endswith("}") and "${" not in inner:
+            return inner
+        return raw
+    import json
+
+    return json.dumps(raw, default=str)
+
+
 def _resource_blocks(scope: _Scope) -> Iterator[tuple[_Scope, str, HclBlock]]:
     """Every resource block of ``scope`` and of the modules it follows, in parse order."""
     for label, block in scope.blocks:
@@ -1667,11 +1723,20 @@ def _resolve_block(
     budget: ResolutionBudget,
     heredocs: frozenset[str],
 ) -> Resolution:
-    """The resolution of one resource block, read in the mode that resolves no variable."""
-    body = {key: value for key, value in block.body.items() if key not in _META_ARGUMENTS}
+    """The resolution of one resource block, read in the mode that resolves no variable.
+
+    The whole body is resolved in the order of the input, its meta-arguments included,
+    so that each unknown part has the number the branch gave it (``Unknowns``); the
+    meta-arguments are then taken out, so that they are neither attributes nor reads.
+    """
     unknowns = Unknowns(address)
     resolver = _BodyResolver(scope, budget, unknowns, heredocs, json_syntax=block.json_syntax)
-    resolved = unknowns.whole(UnknownReason.BUDGET) if budget.exhausted else resolver.body(body)
+    if budget.exhausted:
+        resolved = unknowns.whole(UnknownReason.BUDGET)
+    else:
+        whole = resolver.body(block.body)
+        entries = tuple(entry for entry in whole.entries if entry[0] not in _META_ARGUMENTS)
+        resolved = replace(whole, entries=entries)
     return Resolution(
         address=address,
         resolved=resolved,
@@ -1688,6 +1753,11 @@ def _existence(scope: _Scope, body: Mapping[str, Any]) -> Certainty:
         if current.call_instances_unknown:
             return Certainty.CONDITIONAL
         current = current.parent
+    return _own_existence(scope, body)
+
+
+def _own_existence(scope: _Scope, body: Mapping[str, Any]) -> Certainty:
+    """Definite when the block's own count or for_each is known not to be 0 or empty."""
     if "count" in body:
         number = _as_int(evaluate_value(body["count"], scope))
         return Certainty.DEFINITE if number is not None and number > 0 else Certainty.CONDITIONAL

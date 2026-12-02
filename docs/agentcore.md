@@ -45,6 +45,17 @@ In Terraform source, the facts the AgentCore rules read are taken only from what
 A policy written wholly in literals, such as a `jsonencode()` of literal values, is evaluated, so a resource policy open to everyone is reported there as it is in a template.
 A policy, or any other value, that reads a variable, a local, a module output or a data source is not evaluated, even where the variable has a default, because the default is not what every deployment uses.
 
+The same holds for whether a block exists.
+ThreatCode's own reading of Terraform source evaluates `count` and `for_each` with variable defaults, leaves out a block that comes to nothing by them, and says so with the `hcl.default_disabled` gap; its own rules, the graph, the boundaries and the attack paths do not see such a block, and the diagram draws no box for it.
+The AgentCore analysis reads it as a resource that exists under a condition, also inside a module call that a default switches off.
+An agent in it is analyzed, and a hop into it or out of it is conditional, as for a resource under a `Condition` in a template.
+The rules of `bedrock_agentcore.yml`, the resource rules and the role rules, judge it as it is written, from the facts the file states, with each rule's own id and severity, so such a finding counts for the gate like any other.
+Its description ends with the condition, in the words the agent paths use, and names what may switch the block off as the file writes it, for example "aws_bedrockagentcore_gateway.tools is created only when a count or for_each that the input does not settle creates it (count = var.on ? 1 : 0)."
+The JSON report also marks it with `"existence": "conditional"` and the same sentence under `"condition"` in its `metadata`, and the SARIF message carries the sentence.
+The text output, the Bitbucket annotations and the findings table of the diagram show such a finding as they show every rule finding, without the condition, which is read in the JSON, Markdown or SARIF report.
+A block whose `count` or `for_each` the file itself shows to be 0 or empty, such as `count = 0`, is absent and gets no finding.
+A Terraform plan needs none of this: it is made with the values of one deployment, and a block it does not hold is not created with those values.
+
 Each input of a scan is analyzed by itself.
 A directory that holds a template and a plan gives the agent paths of each, and a role that one file defines is outside the input of another file.
 
@@ -1165,7 +1176,8 @@ Some come from static analysis in general, and some from what has not been built
 - In Terraform source, a policy is evaluated for the rules only when it is written wholly in literals, such as a `jsonencode()` of literal values.
   One that reads a variable, a local, a module output or a data source is not, and neither is a trust policy written as one escaped string, such as `"{\"Version\": ...}"`, because the HCL reader keeps the backslash escapes as written and the scan does not take such text as proof.
   Write the policy with `jsonencode()`, or scan the plan.
-- A Terraform module that a variable default switches off, and whose only file fails to parse, is not known to hold an agent, so no agent of it is analyzed or listed as not evaluated.
+- A Terraform module that a variable default switches off, and whose only file fails to parse, is not known to hold an agent, so no agent of it is analyzed, judged by a rule or listed as not evaluated.
+  Where the rest of the input holds an AgentCore resource, the file that fails to parse is a `parse.failed` error and the scan exits with code 2; otherwise the scan stays silent about it, as ThreatCode's own reading of the source does.
 - Terraform state is not an input yet.
   Scan the plan JSON.
 - A pattern such as `secret:name-*` can name other secrets and is reported as a wildcard.

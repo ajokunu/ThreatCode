@@ -323,6 +323,16 @@ class AccessScope:
         self.supplied_policies = supplied_policies
         self.roles = RoleAssembly()
         self.not_evaluable: tuple[NotEvaluable, ...] = ()
+        # The blocks left out that are nodes of the scope, by address: the AgentCore rules
+        # judge them from the facts of their nodes (``agentcore.left_out_rules``), which
+        # the role pass completes for a role as it does for a node of the graph
+        self.left_out: Mapping[str, StandIn] = MappingProxyType(
+            {
+                record.address: record
+                for record in resolution.left_out
+                if (node := nodes.get(record.address)) is not None and not node.graph_id
+            }
+        )
         # The address of each node whose graph id is another, by that address
         self.renamed: Mapping[str, str] = MappingProxyType(
             {

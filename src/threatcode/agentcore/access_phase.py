@@ -11,7 +11,9 @@ deployed account every read that did not return its answer
 (``NotEvaluableReason.NOT_COLLECTED``) and each kind of resource whose settings the
 builtin rules read and the snapshot does not hold in full
 (``NotEvaluableReason.SETTINGS_NOT_COLLECTED``, ``unread_settings.settings_gaps``).
-Everything it writes names the graph's ids (``access_scope.qualify``).
+Everything it writes names the graph's ids (``access_scope.qualify``). It also runs the
+AgentCore rules on the blocks of each input that 1.0.0 left out
+(``agentcore.left_out_rules``), which are no nodes of the graph.
 
 For a graph without an AgentCore entry point the analysis finds nothing and asks
 nothing, so the phase changes a report only where a resource was not evaluated; a graph
@@ -44,7 +46,7 @@ from collections.abc import Mapping
 from typing import Final
 
 from threatcode.agentcore import access_adapters as adapters
-from threatcode.agentcore import access_threats, unread_settings
+from threatcode.agentcore import access_threats, left_out_rules, unread_settings
 from threatcode.agentcore.access import (
     AccessAnalysis,
     CapabilityCatalog,
@@ -245,7 +247,10 @@ def run(graph: InfraGraph, report: ThreatReport) -> list[Threat]:
     Returns the threats it added, input by input in the order of the inputs, each in the
     order of ``access.threats``. The blast radius lists the agents of each input in that
     order, and ``not_evaluable`` is merged over all of them. Never raises: the module
-    docstring says what a failure of each stage leaves on the report.
+    docstring says what a failure of each stage leaves on the report. The one exception
+    is an AgentCore rule that raises on a block left out under
+    ``THREATCODE_STRICT_RULES=1``, which re-raises as 1.0.0's rule phase does
+    (``left_out_rules.findings``).
     """
     found: list[Threat] = []
     radius: list[AgentBlastRadius] = []
@@ -261,6 +266,9 @@ def run(graph: InfraGraph, report: ThreatReport) -> list[Threat]:
         # input it holds for (``pipeline._agent_coverage``)
         scope.not_evaluable = merge_gaps(listed)
         found.extend(threats)
+        # The AgentCore rules on the blocks of the input that 1.0.0 left out; after the
+        # rule phase, so no pass of 1.0.0 rescales their severities
+        found.extend(left_out_rules.findings(scope, report))
         radius.extend(agents)
         gaps.extend(listed)
     for threat in found:

@@ -438,6 +438,11 @@ def _threat_rule(rule_id: str, threats: Sequence[Threat]) -> dict[str, Any]:
         mitigation = "Review the finding against the configuration and decide whether it applies."
     else:
         title, description, mitigation = first.title, first.description, first.mitigation
+        # A finding on a block that exists under a condition ends its description with
+        # that condition, which is said of the instance (``_message``), not of the rule
+        condition = _condition_of(first)
+        if condition:
+            description = description.removesuffix(condition).rstrip()
     one_line = collapse_whitespace(description)
     help_text = collapse_whitespace(mitigation) or "See the description."
     rule: dict[str, Any] = {
@@ -731,6 +736,19 @@ def first_sentence(text: str, limit: int) -> str:
     return truncate(flat[: match.start() + 1] if match else flat, limit)
 
 
+def _condition_of(threat: Threat) -> str:
+    """The condition under which the block of a rule finding exists; empty for most.
+
+    Set on a finding on a block 1.0.0 left out (``agentcore.left_out_rules``): its
+    description ends with the sentence, which is said of the instance, not of the rule.
+    """
+    meta = threat.metadata
+    condition = meta.get("condition")
+    if meta.get("existence") != "conditional" or not isinstance(condition, str):
+        return ""
+    return condition
+
+
 def _message(threat: Threat, gateways: frozenset[str] = frozenset()) -> dict[str, str]:
     """The instance-specific headline of a result: one sentence on one line.
 
@@ -748,6 +766,10 @@ def _message(threat: Threat, gateways: frozenset[str] = frozenset()) -> dict[str
     address = threat.resource_address
     if threat.source is ThreatSource.RULE:
         text = f"{title} on {address}" if address and address not in title else title
+        condition = _condition_of(threat)
+        if condition:
+            # A block that 1.0.0 left out: the finding holds where the block is created
+            text += f". {collapse_whitespace(condition)}"
     else:
         detail = first_sentence(threat.description, _MAX_DETAIL)
         head = title if not address or address in title else f"{title} on {address}"

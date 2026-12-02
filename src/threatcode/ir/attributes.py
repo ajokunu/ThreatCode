@@ -179,6 +179,14 @@ class StandIn:
     input_type: str
     resource_type: str
     resolution: Resolution
+    # Of a Terraform block left out: where the input writes it, as a resource's
+    # ``source_location``, ``start_line`` and ``end_line`` say it, and what may switch it
+    # off as the input writes it (``count = var.on ? 1 : 0``, ``for_each of module.agent =
+    # var.agents``); empty where the input does not say
+    source_location: str = ""
+    start_line: int | None = None
+    end_line: int | None = None
+    switched_by: str = ""
 
 
 @dataclass
