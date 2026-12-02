@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from threatcode._paths import posix_separators
 from threatcode.diagnostics import Diagnostic
-from threatcode.ir.attributes import Resolution, UnitResolution
+
+if TYPE_CHECKING:
+    # The resolution a parser attaches for the AgentCore analysis is the IR's model
+    # (``threatcode.ir.attributes``), which the graph and the analysis read; a parser
+    # only carries it, so the base of the parsers names it for its types alone
+    from threatcode.ir.attributes import Resolution, UnitResolution
 
 # Where a resource's properties come from; see ParsedResource.evidence
 Evidence = Literal["config", "design", "deployed"]

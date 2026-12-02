@@ -100,6 +100,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from threatcode.agentcore.model import (
     AGENTCORE_SERVICE_PRINCIPAL,
@@ -123,7 +124,11 @@ from threatcode.agentcore.model import (
     resource_type,
     terraform_documentation,
 )
-from threatcode.agentcore.validators import Citation, SchemaRow
+
+if TYPE_CHECKING:
+    # Imported where they are built: the validators load the rule files and the vendored
+    # service reference, which a scan without AgentCore does not need (amendment A29 C1)
+    from threatcode.agentcore.validators import Citation, SchemaRow
 
 TRUE = "true"
 FALSE = "false"
@@ -1871,6 +1876,8 @@ def schema_rows() -> tuple[SchemaRow, ...]:
 
     One row per property path a derivation reads, and one per literal it maps.
     """
+    from threatcode.agentcore.validators import SchemaRow
+
     rows: list[SchemaRow] = []
     for item in ALL_FACTS:
         for derivation in item.derivations:
@@ -1886,6 +1893,8 @@ def schema_rows() -> tuple[SchemaRow, ...]:
 
 def citations() -> tuple[Citation, ...]:
     """The registry facts each derived fact cites, for ``validators.check_citations``."""
+    from threatcode.agentcore.validators import Citation
+
     return tuple(Citation(item.key, item.facts, item.either) for item in FACTS)
 
 

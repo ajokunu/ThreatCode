@@ -1180,7 +1180,7 @@ Some come from static analysis in general, and some from what has not been built
 **Cost**
 
 - The walk builds every path of an entry before it cuts at the limits above, so its time grows with the number of entries times the reach of each.
-- An input without an AgentCore resource that holds IAM roles is checked for an AgentCore execution role (see [The single-resource rules](#the-single-resource-rules)), which costs time on inputs with many roles: 1.2 to 2.0 times as long on the role-heavy inputs of a review, and about 0.1 seconds on ThreatCode's own test inputs, with the same output.
+- An input without an AgentCore resource that holds IAM roles is checked for an AgentCore execution role (see [The single-resource rules](#the-single-resource-rules)) by reading the trust policies of its roles alone, with the same output: in CPU time, 1.05 to 1.2 times as long as on 1.0.0 on inputs of 2,000 resources and 400 roles, and about 0.05 to 0.1 seconds more on a small input, most of it for loading the normalizer and the IAM model.
 - A snapshot is bounded in bytes (256 MiB) and not in memory: it is parsed whole before anything is checked, so a snapshot of many small values needs many times its size in memory.
 
 **Not covered here**

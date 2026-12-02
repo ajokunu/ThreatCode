@@ -95,6 +95,7 @@ __all__ = [
     "ScopeNode",
     "build_scopes",
     "holds_execution_role",
+    "may_hold_execution_role",
     "qualify",
     "resolved_for_its_roles",
     "template_type",
@@ -621,6 +622,7 @@ def build_scopes(
 
 # The fact of the role pass that says a role is an AgentCore execution role
 _EXECUTION_ROLE_FACT: Final = "is_agentcore_execution_role"
+_IAM_ROLE: Final = "aws_iam_role"
 
 
 def resolved_for_its_roles(
@@ -651,6 +653,30 @@ def resolved_for_its_roles(
     )
     attach(trial)
     return trial if holds_execution_role(trial) else None
+
+
+def may_hold_execution_role(format_type: str, roles: Iterable[Resolution]) -> bool:
+    """Whether one of ``roles`` may be an AgentCore execution role: the first half of the gate.
+
+    ``roles`` are the resolutions of the IAM roles of one input, each resolved alone by the
+    resolver and the budget that resolve the whole input (the parsers'
+    ``_role_resolutions``), and nothing else of the input is resolved. False only when
+    the trust policy of none of them may let the AgentCore service in
+    (``iam.assembly.may_trust_the_service``); the role pass then finds no execution role
+    in the input either, so ``resolved_for_its_roles`` would return None, and an input
+    the gate does not admit pays only for reading the trust policies of its roles. True
+    leaves the answer to ``resolved_for_its_roles``, which decides as before. A role
+    whose resolution the budget cut short may be one, since the input resolved as a
+    whole spends at least as much of the budget before it reaches the role.
+    """
+    from threatcode.iam.assembly import may_trust_the_service  # it imports this module
+
+    scope = AccessScope(
+        "", format_type, UnitResolution(format_type=format_type), {}, SuppliedPolicies()
+    )
+    return any(
+        may_trust_the_service(ScopeNode(found.address, _IAM_ROLE, found), scope) for found in roles
+    )
 
 
 def holds_execution_role(parsed: ParsedOutput) -> bool:

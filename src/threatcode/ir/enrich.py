@@ -111,14 +111,14 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol
 
 from threatcode.diagnostics import Diagnostic, register_code
 from threatcode.ir.references import ReferenceIndex, Resolution, TypeMatcher
 from threatcode.values import Unknown, is_unknown
 
 if TYPE_CHECKING:
-    from threatcode.ir.graph import InfraGraph
+    from threatcode.ir.edges import InfraEdge
     from threatcode.ir.nodes import InfraNode
     from threatcode.parsers.base import Evidence
 
@@ -357,10 +357,28 @@ def _unit_prefix(node_id: str) -> str:
     return head if separator else ""
 
 
+class EnrichedGraph(Protocol):
+    """What enrichment reads of a graph: ``InfraGraph``, or the lone node of ``unknown_facts``.
+
+    The units and formats of the nodes (``node_units``, ``node_formats``) are read where a
+    graph has them, and are absent from a graph of one node.
+    """
+
+    @property
+    def nodes(self) -> dict[str, InfraNode]: ...
+
+    @property
+    def diagnostics(self) -> list[Diagnostic]: ...
+
+    def edges_from(self, node_id: str) -> list[InfraEdge]: ...
+
+    def get_node(self, node_id: str) -> InfraNode | None: ...
+
+
 class EnrichContext:
     """The graph, the enrichable nodes and reference resolution scoped to a node's input."""
 
-    def __init__(self, graph: InfraGraph, index: ReferenceIndex) -> None:
+    def __init__(self, graph: EnrichedGraph, index: ReferenceIndex) -> None:
         self.graph = graph
         self._index = index
         self.nodes: list[InfraNode] = [
@@ -783,7 +801,7 @@ def apply_defaults(node: InfraNode, table: Mapping[str, Mapping[str, Any]]) -> l
     return filled
 
 
-def _node_format(graph: InfraGraph, node: InfraNode) -> str | None:
+def _node_format(graph: EnrichedGraph, node: InfraNode) -> str | None:
     formats = getattr(graph, "node_formats", None)
     if isinstance(formats, Mapping):
         found = formats.get(node.id)
@@ -805,7 +823,7 @@ def enrichment_modules() -> list[ModuleType]:
     return [importlib.import_module(f"{package.__name__}.{name}") for name in names]
 
 
-def enrich(graph: InfraGraph, index: ReferenceIndex) -> None:
+def enrich(graph: EnrichedGraph, index: ReferenceIndex) -> None:
     """Add context to the nodes of a built graph; see the module docstring."""
     ctx = EnrichContext(graph, index)
     for node in graph.nodes.values():
@@ -976,7 +994,7 @@ class _LoneNode:
         self.node_formats: dict[str, str] = {}
         self.diagnostics: list[Diagnostic] = []
 
-    def edges_from(self, _node_id: str) -> list[Any]:
+    def edges_from(self, _node_id: str) -> list[InfraEdge]:
         return []
 
     def get_node(self, node_id: str) -> InfraNode | None:
@@ -1016,7 +1034,6 @@ def unknown_facts(
         properties=copy.deepcopy(dict(properties)),
         evidence=evidence,
     )
-    lone = _LoneNode(node)
-    enrich(cast("InfraGraph", lone), ReferenceIndex(lone.nodes))
+    enrich(_LoneNode(node), ReferenceIndex({node.id: node}))
     derived = node.properties.get(DERIVED, {})
     return frozenset(f"{DERIVED}.{key}" for key, value in derived.items() if _holds_unknown(value))

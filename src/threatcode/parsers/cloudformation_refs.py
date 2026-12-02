@@ -865,7 +865,9 @@ def _states_a_type(template: Mapping[str, Any], accepts: Callable[[str], bool]) 
 
 
 def resolve_template(
-    template: Mapping[str, Any], budget_limit: int | None = None
+    template: Mapping[str, Any],
+    budget_limit: int | None = None,
+    only: Callable[[str, Mapping[str, Any]], bool] | None = None,
 ) -> TemplateResolution:
     """Resolve every resource a template states, from the template as written.
 
@@ -888,7 +890,10 @@ def resolve_template(
       was not resolved in full has ``truncated`` set.
 
     ``budget_limit`` replaces the resolution budget that is sized by the template, in
-    units; see ``threatcode.ir._build``.
+    units; see ``threatcode.ir._build``. ``only``, given the logical id and the
+    definition of an entry, picks the resources that are resolved; the others are left
+    out of ``resources``, and each picked one is resolved as it is without ``only``
+    (the role-only gate, ``access_scope.may_hold_execution_role``).
     """
     budget = budget_for(template, budget_limit)
     resolver = TemplateResolver(template, budget)
@@ -920,6 +925,8 @@ def resolve_template(
         if not isinstance(definition, Mapping):
             # Not a resource that can be read; 1.0.0 skips it, and the gap says so
             unreadable.append(address)
+            continue
+        if only is not None and not only(address, definition):
             continue
         resolved = _resolve_resource(
             resolver,

@@ -168,6 +168,7 @@ __all__ = [
     "Dialect",
     "assemble",
     "dialect_of",
+    "may_trust_the_service",
     "role_facts",
 ]
 
@@ -1872,6 +1873,39 @@ def _for_the_service(document: PolicyDocument, met: _Met) -> tuple[TrustDecision
         met.append(str(limit))
         return None, False
     return trusted, names_service
+
+
+def may_trust_the_service(role: ScopeNode, graph: AccessScope) -> bool:
+    """Whether the trust policy of ``role`` may let the AgentCore service in.
+
+    The first half of the role-only gate (``access_scope.may_hold_execution_role``). False
+    only where the role pass cannot find the role to be an execution role by its trust
+    policy (``_role_facts``: ``names_service``): the role is unknown as a whole for
+    another reason than the resolution budget, which the pass reads as an opaque
+    policy that names nothing; its trust policy is opaque and the pass's own rule
+    (``_for_the_service``) finds that it does not name the service; or its trust policy
+    is read in full and no statement of it may let the service in, under any condition
+    (``TrustDecision.certainty`` None). Every other role, one that the budget cut short
+    and a question that met a limit of the evaluator, may be one. ``graph`` may hold fewer
+    nodes than the input: a value that reads a node it does not hold is one that may be
+    anything, which lets the service in where a node of a known type would, and more.
+    """
+    if role.truncated:
+        return True
+    unresolved = role.unresolved
+    if unresolved is not None:
+        return unresolved.reason is ir.UnknownReason.BUDGET
+    policy = read_policy(role, (_SHAPES[dialect_of(graph)].trust,), graph)
+    if not isinstance(policy.document, Policy):
+        # Read with the pass's own rule: what the input does not show names nothing
+        met: _Met = []
+        _, names_service = _for_the_service(policy.document, met)
+        return names_service or bool(met)
+    try:
+        trusted = trust(policy.document, ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL))
+    except MatchLimitError:
+        return True
+    return trusted.certainty is not None
 
 
 def _source_pinned(

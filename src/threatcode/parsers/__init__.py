@@ -597,10 +597,16 @@ def _parse_snapshot(path: Path, *, limit: int | None = None) -> ParsedOutput:
 
 
 def _detect_agentcore_snapshot(path: Path, content: str, data: Any) -> bool:
-    """A snapshot whose format key is not its first: read from its text all the same."""
+    """A snapshot whose format key is not its first: read from its text all the same.
+
+    The collector's modules are imported only for an object with a format text, so that
+    detecting any other input does not load them.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("format"), str):
+        return False
     from threatcode.agentcore.collector.snapshot import FORMAT
 
-    return isinstance(data, dict) and data.get("format") == FORMAT
+    return bool(data["format"] == FORMAT)
 
 
 def _factory_agentcore_snapshot() -> BaseParser:

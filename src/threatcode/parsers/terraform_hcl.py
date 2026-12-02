@@ -689,9 +689,13 @@ class TerraformHCLParser(BaseParser):
         if _holds_iam_role(scope) or _holds_iam_role(strict):
             from threatcode.agentcore import access_scope  # it imports the parsers
 
-            resolved = access_scope.resolved_for_its_roles(output, attach)
-            if resolved is not None:
-                return resolved
+            roles = _role_resolutions(
+                output.resources, strict, _SourceTexts(texts), self._budget_limit
+            )
+            if access_scope.may_hold_execution_role(output.format_type, roles):
+                resolved = access_scope.resolved_for_its_roles(output, attach)
+                if resolved is not None:
+                    return resolved
         drop_planted_facts(output.resources)
         return output
 
@@ -1488,6 +1492,32 @@ def _holds_iam_role(scope: _Scope) -> bool:
     """Whether the module, or a module it follows, declares an IAM role, one whose body
     is not an object included."""
     return _holds_a_type(scope, lambda rtype: rtype == IAM_ROLE)
+
+
+def _role_resolutions(
+    resources: list[ParsedResource], scope: _Scope, texts: _SourceTexts, budget_limit: int | None
+) -> list[Resolution]:
+    """The resolution of each IAM role block of the strict reading, as ``_resolve_unit``
+    makes it: the first block of an address that creates something, by the same budget.
+
+    Only the roles are resolved, for the first half of the role-only gate
+    (``access_scope.may_hold_execution_role``): the blocks of the type, those left out
+    by a count or for_each included, and every block at the address of a role of
+    1.0.0. A role of 1.0.0 that the strict reading does not have is unknown as a whole
+    in ``_resolve_unit`` and names no service.
+    """
+    roles = {r.address for r in resources if r.mode != "data" and r.resource_type == IAM_ROLE}
+    blocks = list(_resource_blocks(scope))
+    budget = budget_for([block.body for _, _, block in blocks], budget_limit)
+    found: dict[str, Resolution] = {}
+    for owner, label, block in blocks:
+        address = _address(owner, block)
+        if block.labels[0] != IAM_ROLE and address not in roles:
+            continue
+        if address not in found and not _instances(owner, block.body).drop:
+            heredocs = texts.heredocs(label, block)
+            found[address] = _resolve_block(owner, address, block, budget, heredocs)
+    return list(found.values())
 
 
 def _holds_a_type(scope: _Scope, accepts: Callable[[str], bool]) -> bool:

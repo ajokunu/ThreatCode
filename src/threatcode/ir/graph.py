@@ -366,6 +366,10 @@ class InfraGraph:
         A supplied document that applies to no role of any input is refused
         (``SuppliedPolicies.unmatched``), never silently ignored.
         """
+        if not managed_policies and all(unit.parsed.resolution is None for unit in units):
+            # No AgentCore input and nothing supplied: nothing to assemble or refuse, and
+            # the modules of the pass are not imported (amendment A29 C1)
+            return
         # Imported here: the pass reads the graph's nodes, and its modules import this one
         from threatcode.agentcore.access_scope import build_scopes
         from threatcode.iam.assembly import assemble

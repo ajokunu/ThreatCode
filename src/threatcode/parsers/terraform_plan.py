@@ -52,7 +52,7 @@ from threatcode.agentcore.normalize import (
 )
 from threatcode.diagnostics import Diagnostic, register_code
 from threatcode.exceptions import ParseError
-from threatcode.ir._build import Unknowns, budget_for
+from threatcode.ir._build import ResolutionBudget, Unknowns, budget_for
 from threatcode.ir.addressing import base_address, components
 from threatcode.ir.attributes import Resolution, StandIn, UnitResolution
 from threatcode.ir.iam import ROLE as IAM_ROLE
@@ -726,9 +726,13 @@ class TerraformPlanParser(BaseParser):
         if self._resolve is None and _holds_iam_role(data, planned):
             from threatcode.agentcore import access_scope  # it imports the parsers
 
-            resolved = access_scope.resolved_for_its_roles(output, attach)
-            if resolved is not None:
-                return resolved
+            roles = _role_resolutions(
+                data, planned, resources, skipped, self._budget_limit, dropped
+            )
+            if access_scope.may_hold_execution_role(output.format_type, roles):
+                resolved = access_scope.resolved_for_its_roles(output, attach)
+                if resolved is not None:
+                    return resolved
         drop_planted_facts(resources)
         return output
 
@@ -1066,29 +1070,14 @@ def _resource_without_planted_arguments(resource: Any) -> Any:
     return {**resource, "expressions": kept}
 
 
-def _attach_resolution(
+def _plan_resolver(
     data: dict[str, Any],
     planned: list[_Planned],
-    resources: list[ParsedResource],
     skipped: list[str],
     budget_limit: int | None,
-    dropped: Sequence[str] = (),
-) -> UnitResolution:
-    """Give every managed resource its resolution, and return the unit's.
-
-    ``resources`` are built one per entry of ``planned``, in its order. A data source is
-    context and gets none: what is read through it is followed by the resolver, and a
-    policy document it renders is recovered for the attribute it is assigned to.
-
-    An entry of planned_values that does not state its address and its type as text
-    cannot be read, as a CloudFormation entry 1.0.0 skips (amendment A14 b of
-    plans/port-1.0.0.md): where 1.0.0 made a resource of it, that resource is unknown as
-    a whole with the reason "malformed_input"; where 1.0.0 dropped it, each resource
-    the plan changes into one that exists and planned_values does not hold gets a
-    stand-in (``_unread_changes``), so that an agent or a role that names it reads as
-    there and unreadable, never as missing. Either is a gap of the unit. ``skipped`` and
-    ``dropped`` are what ``_collect_planned`` found 1.0.0 does not read.
-    """
+    dropped: Sequence[str],
+) -> tuple[list[PlannedInstance], PlanResolver, ResolutionBudget, list[StandIn]]:
+    """The instance of each entry of ``planned``, the plan's resolver, its budget, the stand-ins."""
     # An entry that does not state its address as text is read at the address 1.0.0
     # made of its type and name, so what names it finds it
     instances = [
@@ -1113,6 +1102,72 @@ def _attach_resolution(
     # A reserved key (_tc, _tc.<fact>) that the configuration assigns is no argument, so
     # the resolver does not see it: what it reads is no reference and no dependency
     resolver = PlanResolver(_without_planted_arguments(data), known, budget)
+    return instances, resolver, budget, stand_ins
+
+
+def _role_resolutions(
+    data: dict[str, Any],
+    planned: list[_Planned],
+    resources: list[ParsedResource],
+    skipped: list[str],
+    budget_limit: int | None,
+    dropped: Sequence[str] = (),
+) -> list[Resolution]:
+    """The resolution of each managed IAM role of the plan, as ``_attach_resolution`` makes it.
+
+    Only the roles are resolved, by the same resolver over the same plan, for the first
+    half of the role-only gate (``access_scope.may_hold_execution_role``). A role whose
+    entry ``_attach_resolution`` reads as unknown as a whole is left out: it names no
+    service. An entry that states its type as something else than text is such a one.
+    """
+    instances, resolver, _, _ = _plan_resolver(data, planned, skipped, budget_limit, dropped)
+    found: list[Resolution] = []
+    for resource, instance, entry in zip(resources, instances, planned, strict=True):
+        if resource.mode == "data" or instance.mode == "data":
+            continue
+        if resource.resource_type != IAM_ROLE or not _states_address_and_type(entry.resource):
+            continue
+        if resolver.may_be_configured_unread(instance):
+            continue
+        resolved = resolver.resolve(instance)
+        found.append(
+            Resolution(
+                address=resource.address,
+                resolved=resolved.resolved,
+                reads=resolved.references,
+                recovered_policies=resolved.recovered,
+                truncated=resolved.truncated,
+            )
+        )
+    return found
+
+
+def _attach_resolution(
+    data: dict[str, Any],
+    planned: list[_Planned],
+    resources: list[ParsedResource],
+    skipped: list[str],
+    budget_limit: int | None,
+    dropped: Sequence[str] = (),
+) -> UnitResolution:
+    """Give every managed resource its resolution, and return the unit's.
+
+    ``resources`` are built one per entry of ``planned``, in its order. A data source is
+    context and gets none: what is read through it is followed by the resolver, and a
+    policy document it renders is recovered for the attribute it is assigned to.
+
+    An entry of planned_values that does not state its address and its type as text
+    cannot be read, as a CloudFormation entry 1.0.0 skips (amendment A14 b of
+    plans/port-1.0.0.md): where 1.0.0 made a resource of it, that resource is unknown as
+    a whole with the reason "malformed_input"; where 1.0.0 dropped it, each resource
+    the plan changes into one that exists and planned_values does not hold gets a
+    stand-in (``_unread_changes``), so that an agent or a role that names it reads as
+    there and unreadable, never as missing. Either is a gap of the unit. ``skipped`` and
+    ``dropped`` are what ``_collect_planned`` found 1.0.0 does not read.
+    """
+    instances, resolver, budget, stand_ins = _plan_resolver(
+        data, planned, skipped, budget_limit, dropped
+    )
     managed = 0
     malformed: list[str] = []
     unconfigured: list[str] = []

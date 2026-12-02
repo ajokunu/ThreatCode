@@ -31,6 +31,7 @@ from threatcode.diagnostics import Diagnostic
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import Unknowns
 from threatcode.ir.attributes import Resolution, StandIn
+from threatcode.ir.iam import ROLE as IAM_ROLE
 from threatcode.ir.resolved import UnknownReason
 from threatcode.parsers import _sam
 from threatcode.parsers._cfn_properties import (
@@ -264,11 +265,13 @@ class CloudFormationParser(BaseParser):
         if self._resolve is None and holds_iam_role(data):
             from threatcode.agentcore import access_scope  # it imports the parsers
 
-            resolved = access_scope.resolved_for_its_roles(
-                output, lambda trial: _attach_resolution(trial, data, self._budget_limit)
-            )
-            if resolved is not None:
-                return resolved
+            roles = _role_resolutions(output, data, self._budget_limit)
+            if access_scope.may_hold_execution_role(output.format_type, roles):
+                resolved = access_scope.resolved_for_its_roles(
+                    output, lambda trial: _attach_resolution(trial, data, self._budget_limit)
+                )
+                if resolved is not None:
+                    return resolved
         drop_planted_facts(output.resources)
         return output
 
@@ -565,6 +568,33 @@ def _attach_resolution(
         if isinstance(stated_type, str)
     }
     output.resolution = resolution.unit
+
+
+def _role_resolutions(
+    output: ParsedOutput, template: Mapping[str, Any], budget_limit: int | None
+) -> list[Resolution]:
+    """The resolution of each entry that the analysis may take for an IAM role, alone.
+
+    The entries are resolved as ``_attach_resolution`` resolves them, by the same resolver
+    over the same template, for the first half of the role-only gate
+    (``access_scope.may_hold_execution_role``). An entry is taken whose ``Type`` the
+    analysis reads as a role (``access_scope.template_type``), or that states no type
+    and that 1.0.0 made a role. A role that only 1.0.0's expansion of AWS SAM wrote is
+    unknown as a whole and names no service, so it is not one of them.
+    """
+    from threatcode.agentcore.access_scope import template_type  # it imports the parsers
+
+    roles = {
+        resource.address for resource in output.resources if resource.resource_type == IAM_ROLE
+    }
+
+    def is_role(address: str, definition: Mapping[str, Any]) -> bool:
+        stated = definition.get("Type")
+        if isinstance(stated, str) and stated:
+            return template_type(stated) == IAM_ROLE
+        return address in roles
+
+    return list(resolve_template(template, budget_limit, is_role).resources.values())
 
 
 def _stand_in(
