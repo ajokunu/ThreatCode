@@ -96,6 +96,7 @@ from typing import TYPE_CHECKING, Final
 
 from threatcode.agentcore import model as typed_model
 from threatcode.agentcore import snapshots, tc_facts
+from threatcode.agentcore.existence import why_it_may_not_exist
 from threatcode.agentcore.normalize import KIND_FACT, TC_KEY, UNKNOWN, FactValue
 from threatcode.iam import documents
 from threatcode.iam.evaluate import (
@@ -665,11 +666,8 @@ class _Assembler:
         """
         if node.existence is not ir.Certainty.CONDITIONAL or not named.links:
             return named
-        condition = f"the condition {node.condition}" if node.condition else "a condition"
         assumption = _assume(
-            AssumptionKind.CONDITIONAL_REFERENCE,
-            node.id,
-            f"{node.id} is created only when {condition} of the template holds.",
+            AssumptionKind.CONDITIONAL_REFERENCE, node.id, f"{why_it_may_not_exist(node)}."
         )
         links: list[_Link] = []
         for link in named.links:

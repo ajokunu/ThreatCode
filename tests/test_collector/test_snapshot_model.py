@@ -319,7 +319,7 @@ class TestLoader:
         document["calls"][3]["result"]["pages"][0]["data"]["policies"][0]["definition"]["cedar"][
             "statement"
         ] = "[" * 200 + '\\"' + "{" * 200
-        load_snapshot(raw(document))
+        assert as_json(load_snapshot(raw(document))) == document
 
     def test_a_deep_policy_document_is_refused(self) -> None:
         document = as_json(sample())

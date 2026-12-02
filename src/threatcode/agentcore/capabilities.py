@@ -1911,11 +1911,23 @@ def _has_resource_type(name: str) -> bool:
     return snapshots.iam_resource_type(service, short) is not None
 
 
-def _requirement_problems(item: Capability, requirement: Requirement) -> list[str]:  # noqa: C901 - one check per field of a requirement
-    problems: list[str] = []
+def _requirement_problems(item: Capability, requirement: Requirement) -> list[str]:
     where = f"{item.id}: {' or '.join(requirement.any_of)}"
     if not requirement.any_of:
         return [f"{item.id}: a requirement names no action"]
+    scopes, problems = _action_scopes(item, requirement)
+    problems.extend(_pass_role_problems(requirement, where))
+    problems.extend(_resource_type_problems(requirement, where))
+    problems.extend(_scope_problems(item, requirement, where, scopes))
+    return problems
+
+
+def _action_scopes(
+    item: Capability, requirement: Requirement
+) -> tuple[dict[str, tuple[str, ...]], list[str]]:
+    """The resource types each action of a requirement applies to, by action, for the
+    actions the vendored reference lists; and a problem for each it does not."""
+    problems: list[str] = []
     scopes: dict[str, tuple[str, ...]] = {}
     for action in requirement.any_of:
         applies = _applies_to(action)
@@ -1923,6 +1935,11 @@ def _requirement_problems(item: Capability, requirement: Requirement) -> list[st
             problems.append(f"{item.id}: {action} is not in the vendored service reference")
         else:
             scopes[action] = applies
+    return scopes, problems
+
+
+def _pass_role_problems(requirement: Requirement, where: str) -> list[str]:
+    problems: list[str] = []
     stray = sorted(set(requirement.with_pass_role) - set(requirement.any_of))
     if stray:
         problems.append(f"{where}: with_pass_role names {', '.join(stray)}, not among its actions")
@@ -1933,12 +1950,28 @@ def _requirement_problems(item: Capability, requirement: Requirement) -> list[st
             problems.append(f"{where}: the reference lists no iam:PassRole for {action}")
     if requirement.without_pass_role is not None and not requirement.with_pass_role:
         problems.append(f"{where}: without_pass_role goes with actions that name a role")
+    return problems
+
+
+def _resource_type_problems(requirement: Requirement, where: str) -> list[str]:
+    problems: list[str] = []
     needs_types = requirement.on in (On.NEW_RESOURCE, On.CALLER_WORKLOAD_IDENTITY)
     if needs_types != bool(requirement.resource_types):
         problems.append(f"{where}: resource types go with a new resource or the caller's identity")
     for wanted in requirement.resource_types:
         if not _has_resource_type(wanted):
             problems.append(f"{where}: {wanted} is not a resource type of the reference")
+    return problems
+
+
+def _scope_problems(
+    item: Capability,
+    requirement: Requirement,
+    where: str,
+    scopes: dict[str, tuple[str, ...]],
+) -> list[str]:
+    """Whether what each action applies to fits where the requirement asks for it."""
+    problems: list[str] = []
     if requirement.unlisted is not None:
         if requirement.on not in (On.TARGET, On.NEW_RESOURCE):
             problems.append(
@@ -1962,26 +1995,38 @@ def _requirement_problems(item: Capability, requirement: Requirement) -> list[st
                 "counts as (unlisted), or ask for it on any resource"
             )
     if requirement.on is On.TARGET:
-        for target in item.targets:
-            fitting = [a for a, applies in scopes.items() if target.resource_type in applies]
-            if not fitting and target.assumed is None:
-                problems.append(f"{where}: no action applies to {target.resource_type}")
-            if fitting and target.assumed is not None:
-                problems.append(
-                    f"{where}: the reference lists {target.resource_type} for "
-                    f"{', '.join(fitting)}, so the target needs no assumption"
-                )
-            for action in fitting:
-                for extra in target.also:
-                    if extra not in scopes[action]:
-                        problems.append(f"{where}: {action} does not apply to {extra}")
-            if not actions_on(requirement, target):
-                problems.append(f"{where}: no action counts on {target.resource_type}")
+        problems.extend(_target_scope_problems(item, requirement, where, scopes))
     else:
         for action, applies in scopes.items():
             for wanted in requirement.resource_types:
                 if applies and wanted not in applies:
                     problems.append(f"{where}: {action} does not apply to {wanted}")
+    return problems
+
+
+def _target_scope_problems(
+    item: Capability,
+    requirement: Requirement,
+    where: str,
+    scopes: dict[str, tuple[str, ...]],
+) -> list[str]:
+    """Whether the actions of a requirement on the target apply to each target."""
+    problems: list[str] = []
+    for target in item.targets:
+        fitting = [a for a, applies in scopes.items() if target.resource_type in applies]
+        if not fitting and target.assumed is None:
+            problems.append(f"{where}: no action applies to {target.resource_type}")
+        if fitting and target.assumed is not None:
+            problems.append(
+                f"{where}: the reference lists {target.resource_type} for "
+                f"{', '.join(fitting)}, so the target needs no assumption"
+            )
+        for action in fitting:
+            for extra in target.also:
+                if extra not in scopes[action]:
+                    problems.append(f"{where}: {action} does not apply to {extra}")
+        if not actions_on(requirement, target):
+            problems.append(f"{where}: no action counts on {target.resource_type}")
     return problems
 
 
@@ -2012,7 +2057,15 @@ def _target_problems(item: Capability, target: Target) -> list[str]:
     return problems
 
 
-def _gate_problems() -> list[str]:  # noqa: C901 - one check per gate of the catalog
+def _gate_problems() -> list[str]:
+    problems = _gate_table_problems()
+    problems.extend(_resource_policy_problems())
+    problems.extend(_service_policy_problems())
+    return problems
+
+
+def _gate_table_problems() -> list[str]:
+    """Whether every gate is described and the fact a gate rests on stores its value."""
     problems: list[str] = []
     for gate in Gate:
         info = GATES.get(gate)
@@ -2034,6 +2087,12 @@ def _gate_problems() -> list[str]:  # noqa: C901 - one check per gate of the cat
                 problems.append(
                     f"gate {gate.value}: {info.value!r} is not a value {entry.key} is stored with"
                 )
+    return problems
+
+
+def _resource_policy_problems() -> list[str]:
+    """Whether the description of the AgentCore resource policy fits the vendored data."""
+    problems: list[str] = []
     policy = RESOURCE_POLICY
     for name in policy.resource_types:
         if not _has_resource_type(name):
@@ -2054,7 +2113,6 @@ def _gate_problems() -> list[str]:  # noqa: C901 - one check per gate of the cat
         problems.append("resource policy: names no document or no caller pin")
     if any(operator != operator.lower() for operator in policy.caller_pin_operators):
         problems.append("resource policy: caller pin operators are written in lower case")
-    problems.extend(_service_policy_problems())
     return problems
 
 
@@ -2145,7 +2203,7 @@ def _marks(found: facts.Fact, entry: FurtherAction) -> bool:
     )
 
 
-def further_action_problems() -> list[str]:  # noqa: C901 - one check per field of a further action
+def further_action_problems() -> list[str]:
     """Problems with ``FURTHER_ACTIONS`` against the vendored service reference.
 
     Every further action the reference lists for the operation of a counted action is
@@ -2158,8 +2216,17 @@ def further_action_problems() -> list[str]:  # noqa: C901 - one check per field 
     those the fact is about (``further``); a deny-only entry is asked on the action's
     own places.
     """
-    problems: list[str] = []
     registry = facts.load_facts()
+    problems, counted = _unaccounted_further_actions()
+    for entry in FURTHER_ACTIONS:
+        problems.extend(_further_entry_problems(entry, counted, registry))
+    return problems
+
+
+def _unaccounted_further_actions() -> tuple[list[str], set[str]]:
+    """A problem for each further action the reference lists for a counted action that
+    the catalog neither asks for nor records; and every counted action, in lower case."""
+    problems: list[str] = []
     counted: set[str] = set()
     for item in CAPABILITIES:
         for index, requirement in enumerate(item.needs):
@@ -2182,58 +2249,80 @@ def further_action_problems() -> list[str]:  # noqa: C901 - one check per field 
                         f"{item.id}: the reference lists {further} for {action}, and the "
                         "catalog neither asks for it nor records why not"
                     )
-    for entry in FURTHER_ACTIONS:
-        where = f"further action {entry.further} of {entry.action}"
-        if entry.action.lower() not in counted:
-            problems.append(f"{where}: no capability counts {entry.action}")
-        operation = _operation_actions(entry.action)
-        if operation is None or entry.further not in operation:
-            problems.append(f"{where}: the reference does not list it for the operation")
-        if not entry.second:
-            if not entry.fact or not entry.caveat:
-                problems.append(f"{where}: an {entry.kind.value} entry names a fact and a caveat")
-            if entry.fact not in entry.caveat:
-                problems.append(f"{where}: the caveat names no fact {entry.fact}")
-            found = registry.get(entry.fact)
-            if found is None:
-                problems.append(f"{where}: the registry has no fact {entry.fact}")
-            elif not found.verified:
-                problems.append(f"{where}: the fact {entry.fact} is not verified")
-            elif not _marks(found, entry):
-                problems.append(f"{where}: the fact {entry.fact} is not about {entry.further}")
-            if entry.kind is FurtherKind.DENY_ONLY and (
-                entry.asked_on is not AskedOn.THE_TARGET or entry.resource_type
-            ):
-                problems.append(f"{where}: a Deny of it is asked on the action's own places")
-            if entry.stops is not DenyStops.EVERY and (
-                entry.kind is not FurtherKind.DENY_ONLY or entry.action != "s3:DeleteObject"
-            ):
-                problems.append(f"{where}: only a deny-only entry of s3:DeleteObject is narrowed")
-            if entry.kind is FurtherKind.EXCEPTION:
-                continue
-        elif entry.fact or entry.caveat or entry.stops is not DenyStops.EVERY:
-            problems.append(f"{where}: a second permission rests on no fact and carries no caveat")
-        own = set(_resource_types_of(entry.action) or ())
-        types = _resource_types_of(entry.further)
-        if entry.asked_on is AskedOn.THE_TARGET and types is not None and not own & set(types):
-            problems.append(f"{where}: applies to no resource type of {entry.action}")
-        if entry.asked_on is AskedOn.ANY_RESOURCE and types != ():
-            problems.append(f"{where}: is asked on * but takes a resource type")
-        if entry.asked_on is AskedOn.ITS_OWN_TYPE:
-            service, _, name = entry.resource_type.partition(":")
-            if (
-                types is None
-                or name not in types
-                or service != entry.further.partition(":")[0]
-                or snapshots.iam_resource_type(service, name) is None
-            ):
-                problems.append(f"{where}: {entry.resource_type} is not a type it applies to")
-        elif entry.resource_type:
-            problems.append(f"{where}: a resource type goes with ITS_OWN_TYPE only")
+    return problems, counted
+
+
+def _further_entry_problems(
+    entry: FurtherAction, counted: set[str], registry: facts.FactRegistry
+) -> list[str]:
+    problems: list[str] = []
+    where = f"further action {entry.further} of {entry.action}"
+    if entry.action.lower() not in counted:
+        problems.append(f"{where}: no capability counts {entry.action}")
+    operation = _operation_actions(entry.action)
+    if operation is None or entry.further not in operation:
+        problems.append(f"{where}: the reference does not list it for the operation")
+    if not entry.second:
+        problems.extend(_further_fact_problems(entry, where, registry))
+        if entry.kind is FurtherKind.EXCEPTION:
+            return problems
+    elif entry.fact or entry.caveat or entry.stops is not DenyStops.EVERY:
+        problems.append(f"{where}: a second permission rests on no fact and carries no caveat")
+    problems.extend(_further_place_problems(entry, where))
     return problems
 
 
-def check_catalog() -> list[str]:  # noqa: C901 - one check per table of the catalog
+def _further_fact_problems(
+    entry: FurtherAction, where: str, registry: facts.FactRegistry
+) -> list[str]:
+    """Whether an exception or a deny-only entry rests on a verified fact about it."""
+    problems: list[str] = []
+    if not entry.fact or not entry.caveat:
+        problems.append(f"{where}: an {entry.kind.value} entry names a fact and a caveat")
+    if entry.fact not in entry.caveat:
+        problems.append(f"{where}: the caveat names no fact {entry.fact}")
+    found = registry.get(entry.fact)
+    if found is None:
+        problems.append(f"{where}: the registry has no fact {entry.fact}")
+    elif not found.verified:
+        problems.append(f"{where}: the fact {entry.fact} is not verified")
+    elif not _marks(found, entry):
+        problems.append(f"{where}: the fact {entry.fact} is not about {entry.further}")
+    if entry.kind is FurtherKind.DENY_ONLY and (
+        entry.asked_on is not AskedOn.THE_TARGET or entry.resource_type
+    ):
+        problems.append(f"{where}: a Deny of it is asked on the action's own places")
+    if entry.stops is not DenyStops.EVERY and (
+        entry.kind is not FurtherKind.DENY_ONLY or entry.action != "s3:DeleteObject"
+    ):
+        problems.append(f"{where}: only a deny-only entry of s3:DeleteObject is narrowed")
+    return problems
+
+
+def _further_place_problems(entry: FurtherAction, where: str) -> list[str]:
+    """Whether where a further action is asked fits the resource types it applies to."""
+    problems: list[str] = []
+    own = set(_resource_types_of(entry.action) or ())
+    types = _resource_types_of(entry.further)
+    if entry.asked_on is AskedOn.THE_TARGET and types is not None and not own & set(types):
+        problems.append(f"{where}: applies to no resource type of {entry.action}")
+    if entry.asked_on is AskedOn.ANY_RESOURCE and types != ():
+        problems.append(f"{where}: is asked on * but takes a resource type")
+    if entry.asked_on is AskedOn.ITS_OWN_TYPE:
+        service, _, name = entry.resource_type.partition(":")
+        if (
+            types is None
+            or name not in types
+            or service != entry.further.partition(":")[0]
+            or snapshots.iam_resource_type(service, name) is None
+        ):
+            problems.append(f"{where}: {entry.resource_type} is not a type it applies to")
+    elif entry.resource_type:
+        problems.append(f"{where}: a resource type goes with ITS_OWN_TYPE only")
+    return problems
+
+
+def check_catalog() -> list[str]:
     """Problems with the catalog; an empty list means it agrees with the vendored data.
 
     For every capability: its id, its family and its mappings are well formed; an
@@ -2256,51 +2345,66 @@ def check_catalog() -> list[str]:  # noqa: C901 - one check per table of the cat
     if len(listed) != len(ASSUMED):
         problems.append("two open points share an id")
     for item in CAPABILITIES:
-        if not _ID_RE.fullmatch(item.id):
-            problems.append(f"{item.id!r} is not a capability id such as runtime.exec")
-        if item.family and (item.family in ids or not item.id.startswith(f"{item.family}.")):
-            problems.append(
-                f"{item.id}: a family is no capability's id and is the start of its members' ids"
-            )
-        if not item.summary.strip() or not item.needs or not item.targets or not item.facts:
-            problems.append(f"{item.id}: needs a summary, actions, targets and facts")
-        if (item.hop is HopKind.ASSUME) != (item.gains is not None):
-            problems.append(f"{item.id}: an assume hop, and only an assume hop, gains a role")
-        for owasp in item.owasp_agentic:
-            if not _ASI_RE.fullmatch(owasp):
-                problems.append(f"{item.id}: {owasp} is not an OWASP Agentic id")
-        if not item.owasp_agentic or not item.attack:
-            problems.append(f"{item.id}: needs an OWASP Agentic id and an ATT&CK id")
-        for technique in item.attack:
-            if technique not in TECHNIQUE_DB:
-                problems.append(f"{item.id}: {technique} is not in threatcode.engine.mitre")
-        for assumed in item.assumptions:
-            if assumed.id not in listed:
-                problems.append(f"{item.id}: the open point {assumed.id} is not in ASSUMED")
-        kinds = {target.kind for target in item.targets}
-        for gate in item.gates:
-            if gate not in GATES:
-                problems.append(f"{item.id}: the gate {gate} is not described")
-        if len(set(item.gates)) != len(item.gates):
-            problems.append(f"{item.id}: names a gate twice")
-        if Gate.TARGET_HAS_EXECUTION_ROLE in item.gates and not kinds <= set(OPTIONAL_ROLE_KINDS):
-            problems.append(f"{item.id}: only a code interpreter or a browser may lack a role")
-        if Gate.TARGET_USES_IAM_INBOUND_AUTH in item.gates and not kinds <= {
-            Kind.RUNTIME,
-            Kind.HARNESS,
-            Kind.GATEWAY,
-        }:
-            problems.append(f"{item.id}: only a runtime, a harness or a gateway has inbound auth")
-        if {Gate.TARGET_IS_OWN, Gate.TARGET_IS_NOT_OWN} <= set(item.gates):
-            problems.append(f"{item.id}: a target cannot be own and not own")
-        gated = Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in item.gates
-        if gated != _governed_by_resource_policy(item):
-            problems.append(
-                f"{item.id}: the resource policy gate goes with, and only with, an action a "
-                "resource policy governs on a target that can carry one"
-            )
+        problems.extend(_capability_label_problems(item, ids, listed))
+        problems.extend(_capability_gate_problems(item))
         for requirement in item.needs:
             problems.extend(_requirement_problems(item, requirement))
         for target in item.targets:
             problems.extend(_target_problems(item, target))
+    return problems
+
+
+def _capability_label_problems(item: Capability, ids: list[str], listed: set[str]) -> list[str]:
+    """Whether a capability's id, family, summary, hop, mappings and open points are well
+    formed; ``ids`` are the ids of the catalog and ``listed`` those of ``ASSUMED``."""
+    problems: list[str] = []
+    if not _ID_RE.fullmatch(item.id):
+        problems.append(f"{item.id!r} is not a capability id such as runtime.exec")
+    if item.family and (item.family in ids or not item.id.startswith(f"{item.family}.")):
+        problems.append(
+            f"{item.id}: a family is no capability's id and is the start of its members' ids"
+        )
+    if not item.summary.strip() or not item.needs or not item.targets or not item.facts:
+        problems.append(f"{item.id}: needs a summary, actions, targets and facts")
+    if (item.hop is HopKind.ASSUME) != (item.gains is not None):
+        problems.append(f"{item.id}: an assume hop, and only an assume hop, gains a role")
+    for owasp in item.owasp_agentic:
+        if not _ASI_RE.fullmatch(owasp):
+            problems.append(f"{item.id}: {owasp} is not an OWASP Agentic id")
+    if not item.owasp_agentic or not item.attack:
+        problems.append(f"{item.id}: needs an OWASP Agentic id and an ATT&CK id")
+    for technique in item.attack:
+        if technique not in TECHNIQUE_DB:
+            problems.append(f"{item.id}: {technique} is not in threatcode.engine.mitre")
+    for assumed in item.assumptions:
+        if assumed.id not in listed:
+            problems.append(f"{item.id}: the open point {assumed.id} is not in ASSUMED")
+    return problems
+
+
+def _capability_gate_problems(item: Capability) -> list[str]:
+    """Whether the gates of a capability are described and fit its targets."""
+    problems: list[str] = []
+    kinds = {target.kind for target in item.targets}
+    for gate in item.gates:
+        if gate not in GATES:
+            problems.append(f"{item.id}: the gate {gate} is not described")
+    if len(set(item.gates)) != len(item.gates):
+        problems.append(f"{item.id}: names a gate twice")
+    if Gate.TARGET_HAS_EXECUTION_ROLE in item.gates and not kinds <= set(OPTIONAL_ROLE_KINDS):
+        problems.append(f"{item.id}: only a code interpreter or a browser may lack a role")
+    if Gate.TARGET_USES_IAM_INBOUND_AUTH in item.gates and not kinds <= {
+        Kind.RUNTIME,
+        Kind.HARNESS,
+        Kind.GATEWAY,
+    }:
+        problems.append(f"{item.id}: only a runtime, a harness or a gateway has inbound auth")
+    if {Gate.TARGET_IS_OWN, Gate.TARGET_IS_NOT_OWN} <= set(item.gates):
+        problems.append(f"{item.id}: a target cannot be own and not own")
+    gated = Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in item.gates
+    if gated != _governed_by_resource_policy(item):
+        problems.append(
+            f"{item.id}: the resource policy gate goes with, and only with, an action a "
+            "resource policy governs on a target that can carry one"
+        )
     return problems

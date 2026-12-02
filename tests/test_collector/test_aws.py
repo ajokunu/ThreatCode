@@ -1995,7 +1995,8 @@ class TestCommandLine:
         assert done.stdout == shipped_policy_text()
         plan = ROOT / "tests" / "fixtures" / "agentcore" / "deployed_stack" / "plan.json"
         done = without_extra(tmp_path, "scan", str(plan), "--no-llm", "--format", "json")
-        assert done.returncode in (0, 1), done.stderr
+        # 1: the deployed stack's high findings meet the default gate
+        assert done.returncode == 1, done.stderr
         assert json.loads(done.stdout)
 
     # 2 is 1.0.0's code of an incomplete scan (step 10 of the port; the branch's 3)

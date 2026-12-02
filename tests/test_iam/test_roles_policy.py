@@ -158,7 +158,7 @@ class TestRenderedTemplateDocument:
         }
         assert not statement.condition_unresolved
         service = iam.ServiceCaller("bedrock-agentcore.amazonaws.com")
-        assert iam.trust(policy.document, service).source_account is True
+        assert iam.trust(policy.document, service).guarded_by("aws:SourceAccount") is True
 
 
 class TestChoices:
@@ -662,7 +662,7 @@ class TestTheMarkOfAnAssumption:
         decision = iam.trust(marked, iam.ServiceCaller("bedrock-agentcore.amazonaws.com"))
 
         assert decision.certainty is iam.Certainty.CONDITIONAL
-        assert decision.source_account is False
+        assert decision.guarded_by("aws:SourceAccount") is False
         assert decision.source_arn is False
 
 

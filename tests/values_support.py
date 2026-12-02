@@ -109,7 +109,7 @@ def graph_truncated(graph: InfraGraph) -> bool:
 
 def graph_sentences(graph: InfraGraph) -> list[str]:
     """The gaps of every resolved unit of the graph, in words, in unit order."""
-    return [sentence for unit in graph.unit_resolutions.values() for sentence in unit.sentences]
+    return [gap.sentence for unit in graph.unit_resolutions.values() for gap in unit.gaps]
 
 
 def truncated_nodes(graph: InfraGraph) -> list[InfraNode]:

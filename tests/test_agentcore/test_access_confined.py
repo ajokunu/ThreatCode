@@ -639,7 +639,7 @@ def every_fixture_form() -> list[tuple[str, str]]:
 class TestAConditionalRoleFindingSaysWhatItRestsOn:
     """Its metadata lists every open point under ``assumptions``, whatever kind it is."""
 
-    def check(self, finding: Threat) -> None:
+    def assert_rests_on_what_it_says(self, finding: Threat) -> None:
         """On the finding, or on a statement it cites: never on nothing, and never when definite."""
         metadata = finding.metadata
         listed = metadata.get(access.METADATA_ASSUMPTIONS, [])
@@ -658,7 +658,7 @@ class TestAConditionalRoleFindingSaysWhatItRestsOn:
         report = scan(engine, template(Role=grant, Data=bucket(), Agent=runtime("Role")))
 
         (finding,) = role_findings(report)
-        self.check(finding)
+        self.assert_rests_on_what_it_says(finding)
         (open_point,) = [
             entry
             for entry in finding.metadata[access.METADATA_ASSUMPTIONS]
@@ -673,7 +673,7 @@ class TestAConditionalRoleFindingSaysWhatItRestsOn:
         graph = InfraGraph.from_parsed(detect_and_parse(FIXTURES / name / file))
 
         for finding in role_findings(engine.analyze(graph, input_file=file)):
-            self.check(finding)
+            self.assert_rests_on_what_it_says(finding)
 
 
 AGENTS = 50

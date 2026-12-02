@@ -474,9 +474,9 @@ def _snapshot_scan(tmp_path: Path, data: Json) -> Json:
     path = tmp_path / f"snapshot-{len(list(tmp_path.iterdir()))}.json"
     path.write_text(json.dumps(data))
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
-    # 1 on its findings, or 2 (1.0.0's, the branch's 3) for a scan left incomplete
-    assert result.exit_code in (1, 2), result.output
     report: Json = json.loads(result.stdout)
+    # 2 (1.0.0's, the branch's 3) for a scan left incomplete, else 1 on its findings
+    assert result.exit_code == (2 if report["coverage"]["errors"] else 1), result.output
     return report
 
 

@@ -667,16 +667,6 @@ class TestBlastRadius:
             "not_evaluable": [],
         }
 
-    def test_reach_groups_by_capability_in_order(self) -> None:
-        grouped = self.radius().by_capability()
-
-        assert list(grouped) == ["memory.read", "secrets.read"]
-        assert [entry.target for entry in grouped["memory.read"]] == [
-            "MemoryA",
-            "MemoryB",
-            "external:arn:aws:x",
-        ]
-
     def test_the_entry_kinds(self) -> None:
         assert [kind.value for kind in EntryKind] == ["runtime", "harness", "gateway"]
 
@@ -757,7 +747,7 @@ class TestReport:
         report.not_evaluable.append(cut_short)
 
         assert report.incomplete
-        assert report.unanalyzed() == [cut_short]
+        assert [e for e in report.not_evaluable if e.leaves_scan_incomplete] == [cut_short]
 
     def test_a_gap_whose_answer_lies_outside_the_input_leaves_the_report_complete(self) -> None:
         """It is listed and serialized all the same; it is not a reason to fail a scan."""
@@ -766,7 +756,7 @@ class TestReport:
         report.not_evaluable.append(outside)
 
         assert not report.incomplete
-        assert report.unanalyzed() == []
+        assert [e for e in report.not_evaluable if e.leaves_scan_incomplete] == []
         assert report.to_dict()["not_evaluable"] == [outside.to_dict()]
 
     def test_one_entry_of_the_first_class_among_others_makes_the_report_incomplete(self) -> None:
@@ -776,7 +766,7 @@ class TestReport:
         report.not_evaluable.extend([outside, limit])
 
         assert report.incomplete
-        assert report.unanalyzed() == [limit]
+        assert [e for e in report.not_evaluable if e.leaves_scan_incomplete] == [limit]
 
     def test_a_severity_filter_does_not_make_a_report_complete(self) -> None:
         """The info finding about a gap can be filtered out; the gap stays on the report."""

@@ -6,6 +6,8 @@ import time
 
 import pytest
 
+from tests.helpers.work import lines_executed
+from threatcode.parsers import _dockerfile_lexer as lexer_module
 from threatcode.parsers._dockerfile_lexer import (
     Instruction,
     command_name,
@@ -372,10 +374,14 @@ class TestShell:
         assert all(not ins.heredoc_body for ins in result.instructions)
 
     def test_many_distinct_unterminated_markers_are_linear(self) -> None:
-        text = "".join(f"RUN <<W{n}\nx\n" for n in range(20_000))
-        started = time.perf_counter()
-        lex(text)
-        assert time.perf_counter() - started < 1.0
+        # Counted in lines of the lexer executed, never timed: four times the markers is
+        # about four times the work when it is linear, and sixteen when it is quadratic
+        def work(markers: int) -> int:
+            text = "".join(f"RUN <<W{n}\nx\n" for n in range(markers))
+            return lines_executed(lambda: lex(text), [lexer_module])
+
+        small, large = work(2_000), work(8_000)
+        assert large < 6 * small, (small, large)
 
     def test_terminated_heredocs_still_read_their_bodies(self) -> None:
         instructions = lex("RUN <<A <<-B\none\nA\n\ttwo\n\tB\nRUN <<C\n").instructions

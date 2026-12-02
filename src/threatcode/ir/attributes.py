@@ -210,8 +210,3 @@ class UnitResolution:
     # ``AWS::IAM::Policy``, which 1.0.0 both types ``aws_iam_policy``. The AgentCore
     # analysis tells them apart by it (``threatcode.agentcore.access_scope``)
     input_types: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def sentences(self) -> list[str]:
-        """The gaps in words, in their order."""
-        return [gap.sentence for gap in self.gaps]

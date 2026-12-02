@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 
 from tests.helpers.scan import scan_text
+from tests.helpers.work import lines_executed
 from threatcode.ir import enrich as enrich_module
 from threatcode.ir.enrich import (
     CompanionSpec,
@@ -20,6 +22,8 @@ from threatcode.ir.enrich import (
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.values import Unknown, is_unknown
+
+IR_PACKAGE = Path(enrich_module.__file__).parent
 
 
 def _resource(rtype: str, label: str, /, **properties: Any) -> ParsedResource:
@@ -1749,8 +1753,6 @@ class TestLiteralLinkScaling:
     def test_thousands_of_literal_linked_companions_enrich_in_linear_time(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import time
-
         builds = {"group": 0}
         original = enrich_module.EnrichContext._group
 
@@ -1759,18 +1761,17 @@ class TestLiteralLinkScaling:
             return original(self, prefix, resource_type)
 
         monkeypatch.setattr(enrich_module.EnrichContext, "_group", counting)
-        # An absolute wall-clock bound fails on a loaded machine, so compare two sizes measured
-        # back to back: linear growth scales about 4x for 4x the input, quadratic about 16x.
-        started = time.perf_counter()
-        self._plan_graph(self.BUCKETS // 4)
-        small = time.perf_counter() - started
-        started = time.perf_counter()
+
+        # Counted in lines of the IR package executed, never timed (a wall-clock bound fails
+        # on a loaded machine): four times the companions is about four times the work
+        # when it is linear, and sixteen when it is quadratic
+        def work(buckets: int) -> int:
+            return lines_executed(lambda: self._plan_graph(buckets), [IR_PACKAGE])
+
+        small, large = work(self.BUCKETS // 16), work(self.BUCKETS // 4)
+        assert large < 6 * small, (small, large)
+        builds["group"] = 0
         graph = self._plan_graph()
-        elapsed = time.perf_counter() - started
-        assert elapsed < 10 * max(small, 0.01), (
-            f"enrichment took {elapsed:.1f}s for {len(graph.nodes)} nodes, "
-            f"{small:.1f}s for a quarter of them"
-        )
         # Candidate lists and literal indexes are built once per type, never once per companion
         assert builds["group"] < 100
         for i in (0, self.BUCKETS // 2, self.BUCKETS - 1):

@@ -608,9 +608,12 @@ def scan_file(path: Path) -> dict[str, Any]:
 
     from threatcode.cli import cli
 
-    result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
-    assert result.exit_code in (0, 1), result.output
+    result = CliRunner().invoke(
+        cli, ["scan", str(path), "--no-llm", "--format", "json", "--fail-on", "none"]
+    )
     found: dict[str, Any] = json.loads(result.stdout)
+    # Under --fail-on none findings do not gate: 0, and never an input error
+    assert result.exit_code == 0, (found["coverage"]["errors"], result.output)
     return found
 
 

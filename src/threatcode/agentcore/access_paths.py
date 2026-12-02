@@ -71,6 +71,7 @@ from threatcode.agentcore.access import (
     EntryPoint,
     Gate,
     GrantScope,
+    Ownership,
     StatedNames,
     Target,
     TargetKind,
@@ -365,6 +366,77 @@ class _EntryResult:
     gained: dict[str, tuple[ThroughHop, ...]] = field(default_factory=dict)
     gaps: list[NotEvaluable] = field(default_factory=list)
     unread: dict[_Part, list[str]] = field(default_factory=dict)
+
+
+# A path a threat reports: its order key, the path, the row of the blast radius it is
+# listed in (capability, target and role), and how severe its capability is
+_Found = tuple[_OrderKey, AgentPath, tuple[str, str, str], int]
+
+
+@dataclass
+class _Walk:
+    """What the walk of one entry has found so far (``_Walker._walk``)."""
+
+    entry: EntryPoint
+    own: Ownership
+    gaps: list[NotEvaluable]
+    # Why each own target the walk meets is the entry's own, by target address
+    own_named_by: dict[str, tuple[OwnNamedBy, ...]] = field(default_factory=dict)
+    queue: list[tuple[_StateKey, int, _State]] = field(default_factory=list)
+    pushed: int = 0
+    settled: dict[str, _State] = field(default_factory=dict)
+    candidates: list[_Candidate] = field(default_factory=list)
+    unknown: list[tuple[Held, _State, bool]] = field(default_factory=list)
+    cut: set[str] = field(default_factory=set)
+    # The policies that could not be read, each with what it leaves open here
+    unread: dict[_Part, list[str]] = field(default_factory=dict)
+    # The hops a trust policy that could not be read leaves open: the role, the hop
+    blocked: list[tuple[RoleModel, str]] = field(default_factory=list)
+
+    def push(self, state: _State) -> None:
+        # The order key of the path that leads to the state, then the role, so that
+        # the order is total; the count only keeps states from being compared
+        last = state.prefix[-1] if state.prefix else None
+        key = (
+            -state.path_certainty.rank,
+            len(state.prefix),
+            last.destination if last is not None else "",
+            last.capability if last is not None else "",
+            state.destinations,
+            state.role.address,
+        )
+        heapq.heappush(self.queue, (key, self.pushed, state))
+        self.pushed += 1
+
+
+def _kept_paths(
+    entry: EntryPoint, found: list[_Found]
+) -> tuple[list[AgentPath], dict[tuple[str, str, str], str]]:
+    """The paths a threat reports, up to the cap, and the threat id of each, by its row.
+
+    Past the cap, what is kept is what matters most: the most severe capability first,
+    then the surest path, then the shortest. Among equals the capabilities take turns,
+    the first path of each before the second of any, each in the order of the order key,
+    which ends in the addresses. An entry on a wildcard reaches every node of every kind,
+    and a cut by address alone would keep fifty ways to run a command in another agent
+    and drop the one path that reads a secret. The paths that are kept are reported in
+    the order they always were.
+    """
+    turns: dict[tuple[str, int, int], int] = {}
+    weighed: list[tuple[tuple[int, int, int, int], int]] = []
+    for index, (order, path, _, severity) in enumerate(found):
+        level = (path.capability, order[0], order[1])
+        turns[level] = turns.get(level, 0) + 1
+        weighed.append(((-severity, order[0], order[1], turns[level]), index))
+    first = sorted(index for _, index in sorted(weighed)[:MAX_PATH_THREATS_PER_ENTRY])
+    kept = [found[index] for index in first]
+    paths: list[AgentPath] = []
+    threat_ids: dict[tuple[str, str, str], str] = {}
+    for _, path, listed_as, _ in kept:
+        paths.append(path)
+        rule_id = path_rule_id(PathClass.PATH, path.capability)
+        threat_ids[listed_as] = path_threat_id(rule_id, entry.address, path.target, path.capability)
+    return paths, threat_ids
 
 
 def merge_gaps(gaps: Iterable[NotEvaluable]) -> tuple[NotEvaluable, ...]:
@@ -676,40 +748,43 @@ class _Walker:
             set_aside=held.set_aside,
         )
 
-    def _walk(self, entry: EntryPoint) -> _EntryResult:  # noqa: C901 - the walk of the hops, one branch per kind of hop and gap
-        own = ownership(entry, self._graph, self._names)
-        # Why each own target the walk meets is the entry's own, by target address
-        own_named_by: dict[str, tuple[OwnNamedBy, ...]] = {}
-        gaps: list[NotEvaluable] = self._unnamed(entry.address)
-        queue: list[tuple[_StateKey, int, _State]] = []
-        pushed = 0
+    def _walk(self, entry: EntryPoint) -> _EntryResult:
+        walk = _Walk(
+            entry, ownership(entry, self._graph, self._names), self._unnamed(entry.address)
+        )
+        self._start(walk)
+        while walk.queue:
+            _, _, state = heapq.heappop(walk.queue)
+            if state.role.address in walk.settled:
+                continue
+            walk.settled[state.role.address] = state
+            self._visit(walk, state)
+        for open_role, how in walk.blocked:
+            # A role the entry acts with already is not one it has yet to gain
+            if open_role.address not in walk.settled:
+                trust = self._trust_part(open_role)
+                self._note(walk, open_role, (), "", trust.replaces)
+                walk.unread.setdefault(trust, []).append(how)
+        found, opened = self._found_paths(entry, self._findings(walk.candidates))
+        paths, threat_ids = _kept_paths(entry, found)
+        radius = self._radius(walk, found, opened, threat_ids)
+        settled = walk.settled
+        through = {address: state.chain for address, state in settled.items() if state.prefix}
+        return _EntryResult(radius, paths, list(settled), through, walk.gaps, walk.unread)
 
-        def push(state: _State) -> None:
-            # The order key of the path that leads to the state, then the role, so that
-            # the order is total; the count only keeps states from being compared
-            nonlocal pushed
-            last = state.prefix[-1] if state.prefix else None
-            key = (
-                -state.path_certainty.rank,
-                len(state.prefix),
-                last.destination if last is not None else "",
-                last.capability if last is not None else "",
-                state.destinations,
-                state.role.address,
-            )
-            heapq.heappush(queue, (key, pushed, state))
-            pushed += 1
-
+    def _start(self, walk: _Walk) -> None:
+        """Queue the roles the entry runs as; a gap where the input binds none."""
+        entry = walk.entry
         tool = self._through_a_tool(entry)
         for role, binding in self._roles.roles_of(entry.address):
             certainty, assumptions = _running_as(role, binding.certainty, binding.assumptions)
             if tool is not None:
                 certainty = ReachCertainty.CONDITIONAL
                 assumptions = (*assumptions, tool)
-            push(_State(role, entry.address, (), certainty, assumptions))
-        if not queue and not gaps and not self._misread(entry.address):
+            walk.push(_State(role, entry.address, (), certainty, assumptions))
+        if not walk.queue and not walk.gaps and not self._misread(entry.address):
             # A role property of the wrong type is listed with the resource already
-            gaps.append(
+            walk.gaps.append(
                 NotEvaluable(
                     entry.address,
                     NotEvaluableKind.ROLE,
@@ -718,155 +793,160 @@ class _Walker:
                 )
             )
 
-        settled: dict[str, _State] = {}
-        candidates: list[_Candidate] = []
-        unknown: list[tuple[Held, _State, bool]] = []
-        cut: set[str] = set()
-        # The policies that could not be read, each with what it leaves open here
-        unread: dict[_Part, list[str]] = {}
-        # The hops a trust policy that could not be read leaves open: the role, the hop
-        blocked: list[tuple[RoleModel, str]] = []
+    def _note(
+        self,
+        walk: _Walk,
+        role: RoleModel,
+        slots: tuple[str, ...],
+        left_open: str,
+        without: NotEvaluable | None = None,
+    ) -> None:
+        """List a role with its gaps; its unread policies of ``slots`` leave ``left_open``.
 
-        def note(
-            role: RoleModel,
-            slots: tuple[str, ...],
-            left_open: str,
-            without: NotEvaluable | None = None,
-        ) -> None:
-            """List a role with its gaps; its unread policies of ``slots`` leave ``left_open``.
+        ``without`` is a gap of the role that another entry stands in for.
+        """
+        plain, parts = self._gaps_of(role)
+        walk.gaps.extend(gap for gap in plain if gap != without)
+        for key, part in parts.items():
+            noted = walk.unread.setdefault(part, [])
+            if key.startswith(slots):
+                noted.append(left_open)
 
-            ``without`` is a gap of the role that another entry stands in for.
-            """
-            plain, parts = self._gaps_of(role)
-            gaps.extend(gap for gap in plain if gap != without)
-            for key, part in parts.items():
-                noted = unread.setdefault(part, [])
-                if key.startswith(slots):
-                    noted.append(left_open)
+    def _visit(self, walk: _Walk, state: _State) -> None:
+        """What a role the walk settled reaches: a candidate per hop, and the roles it gains."""
+        entry = walk.entry
+        reach = self._reaches.of(state.role)
+        # What the role holds is a lower bound where a policy of it could not be read
+        self._note(
+            walk, state.role, (_IDENTITY, _BOUNDARY), f"what {entry.address} reaches with this role"
+        )
+        if unread_trust(state.role) is not None:
+            runs = "runs" if state.source == entry.address else "gains"
+            self._note(
+                walk,
+                state.role,
+                (_TRUST,),
+                f"whether {entry.address} {runs} this role at all, which is reported "
+                "as conditional",
+            )
+        walk.gaps.extend(reach.gaps)
+        self.visits += len(reach.held)
+        # What every hop from this state is at most: the binding of its source to
+        # the role, and for the first hop the entry; and what every path through it
+        # is at most: that and the hops that led here
+        hop_limit = _rank(state.certainty)
+        if not state.prefix:
+            hop_limit = min(hop_limit, _rank(entry.certainty))
+        path_limit = min(hop_limit, _rank(state.path_certainty))
+        for held in reach.held:
+            self._consider(walk, state, held, hop_limit, path_limit)
 
-        while queue:
-            _, _, state = heapq.heappop(queue)
-            if state.role.address in settled:
+    def _consider(
+        self, walk: _Walk, state: _State, held: Held, hop_limit: int, path_limit: int
+    ) -> None:
+        """One hop of a settled role: a candidate, a row of unknown certainty, or nothing."""
+        entry = walk.entry
+        own = walk.own
+        depth = len(state.prefix)
+        target = held.target.address
+        is_own = own.owns(held.target)
+        if is_own:
+            walk.own_named_by[target] = own.reason(held.target)
+        # A target whose owner cannot be told is taken not to be the entry's own,
+        # under an assumption that bounds what ends in it at conditional
+        doubt = None if is_own else own.doubt(held.target)
+        only_own, only_others = self._whose(held)
+        if (only_own and not is_own) or (only_others and is_own):
+            return
+        held_rank = _rank(held.certainty)
+        if held_rank == 0:
+            walk.unknown.append((held, state, is_own))
+            self._block(walk, state, held, path_limit)
+            return
+        for part in held.unread:
+            if part.kind is UnreadKind.RESOURCE_POLICY:
+                # The hop is conditional on a policy that could not be read
+                why = part.policy.document
+                reason = why.reason if isinstance(why, OpaquePolicy) else ""
+                policy = _Part(
+                    state.role.address,
+                    NotEvaluableReason.POLICY_UNREADABLE,
+                    f"the {_RESOURCE_POLICY} {part.policy.label} is in the input and "
+                    f"cannot be read ({reason})",
+                )
+                walk.unread.setdefault(policy, []).append(
+                    f"whether {entry.address} may use {held.capability.id} on {target}, "
+                    "which is reported as conditional"
+                )
+        through_rank = min(held_rank, hop_limit)
+        if doubt is not None:
+            held_rank = min(held_rank, _rank(ReachCertainty.CONDITIONAL))
+        path_rank = min(held_rank, path_limit)
+        key = (
+            -path_rank,
+            depth + 1,
+            entry.address,
+            target,
+            held.capability.id,
+            (*state.destinations, target),
+        )
+        candidate = _Candidate(
+            key,
+            held,
+            state,
+            _BY_RANK[min(held_rank, hop_limit)],
+            _BY_RANK[path_rank],
+            is_own,
+            depth + 1,
+            doubt,
+            _BY_RANK[through_rank],
+        )
+        walk.candidates.append(candidate)
+        if held.capability.hop is HopKind.ASSUME:
+            self._gain(walk, state, candidate)
+
+    def _block(self, walk: _Walk, state: _State, held: Held, path_limit: int) -> None:
+        """List the role a hop of unknown certainty would gain where its trust policy
+        could not be read, with the hop it leaves open: neither followed nor dropped."""
+        entry = walk.entry
+        for part in held.unread:
+            open_role = self._roles.get(held.target.address)
+            if part.kind is not UnreadKind.TRUST or open_role is None:
                 continue
-            settled[state.role.address] = state
-            reach = self._reaches.of(state.role)
-            # What the role holds is a lower bound where a policy of it could not be read
-            note(state.role, (_IDENTITY, _BOUNDARY), f"what {entry.address} reaches with this role")
-            if unread_trust(state.role) is not None:
-                runs = "runs" if state.source == entry.address else "gains"
-                note(
-                    state.role,
-                    (_TRUST,),
-                    f"whether {entry.address} {runs} this role at all, which is reported "
-                    "as conditional",
-                )
-            gaps.extend(reach.gaps)
-            self.visits += len(reach.held)
-            depth = len(state.prefix)
-            # What every hop from this state is at most: the binding of its source to
-            # the role, and for the first hop the entry; and what every path through it
-            # is at most: that and the hops that led here
-            hop_limit = _rank(state.certainty)
-            if not state.prefix:
-                hop_limit = min(hop_limit, _rank(entry.certainty))
-            path_limit = min(hop_limit, _rank(state.path_certainty))
-            destinations = state.destinations
-            for held in reach.held:
-                target = held.target.address
-                is_own = own.owns(held.target)
-                if is_own:
-                    own_named_by[target] = own.reason(held.target)
-                # A target whose owner cannot be told is taken not to be the entry's own,
-                # under an assumption that bounds what ends in it at conditional
-                doubt = None if is_own else own.doubt(held.target)
-                only_own, only_others = self._whose(held)
-                if (only_own and not is_own) or (only_others and is_own):
-                    continue
-                held_rank = _rank(held.certainty)
-                if held_rank == 0:
-                    unknown.append((held, state, is_own))
-                    for part in held.unread:
-                        open_role = self._roles.get(target)
-                        if part.kind is not UnreadKind.TRUST or open_role is None:
-                            continue
-                        # The hop is not decided: neither followed nor dropped. The
-                        # role it would gain is listed, with the hop it leaves open
-                        how = f"whether {entry.address} gains this role by {held.capability.id}"
-                        if state.source != entry.address:
-                            how += f" from {state.source}"
-                        if min(_rank(part.but_for), path_limit) == _rank(ReachCertainty.DEFINITE):
-                            how += " (everything else that hop needs holds for certain)"
-                        blocked.append((open_role, how))
-                    continue
-                for part in held.unread:
-                    if part.kind is UnreadKind.RESOURCE_POLICY:
-                        # The hop is conditional on a policy that could not be read
-                        why = part.policy.document
-                        reason = why.reason if isinstance(why, OpaquePolicy) else ""
-                        policy = _Part(
-                            state.role.address,
-                            NotEvaluableReason.POLICY_UNREADABLE,
-                            f"the {_RESOURCE_POLICY} {part.policy.label} is in the input and "
-                            f"cannot be read ({reason})",
-                        )
-                        unread.setdefault(policy, []).append(
-                            f"whether {entry.address} may use {held.capability.id} on {target}, "
-                            "which is reported as conditional"
-                        )
-                through_rank = min(held_rank, hop_limit)
-                if doubt is not None:
-                    held_rank = min(held_rank, _rank(ReachCertainty.CONDITIONAL))
-                path_rank = min(held_rank, path_limit)
-                key = (
-                    -path_rank,
-                    depth + 1,
-                    entry.address,
-                    target,
-                    held.capability.id,
-                    (*destinations, target),
-                )
-                candidate = _Candidate(
-                    key,
-                    held,
-                    state,
-                    _BY_RANK[min(held_rank, hop_limit)],
-                    _BY_RANK[path_rank],
-                    is_own,
-                    depth + 1,
-                    doubt,
-                    _BY_RANK[through_rank],
-                )
-                candidates.append(candidate)
-                if held.capability.hop is not HopKind.ASSUME:
-                    continue
-                gained = self._gained(held.target)
-                gaps.extend(self._unnamed(target))
-                if not gained:
-                    continue
-                if depth + 1 > MAX_ASSUME_DEPTH:
-                    cut.update(role.address for role, _, _ in gained)
-                    continue
-                prefix = (*state.prefix, self._hop(entry, candidate, last=False))
-                for role, certainty, assumptions in gained:
-                    if role.address not in settled:
-                        # A hop that gains the role itself is made by the role it starts
-                        # from; one that gains it at a resource uses that resource
-                        used = (
-                            ThroughHop(held.capability.id, by=state.role.address)
-                            if target == role.address
-                            else ThroughHop(held.capability.id, on=target)
-                        )
-                        chain = (*state.chain, used)
-                        push(_State(role, target, prefix, certainty, assumptions, chain))
+            how = f"whether {entry.address} gains this role by {held.capability.id}"
+            if state.source != entry.address:
+                how += f" from {state.source}"
+            if min(_rank(part.but_for), path_limit) == _rank(ReachCertainty.DEFINITE):
+                how += " (everything else that hop needs holds for certain)"
+            walk.blocked.append((open_role, how))
 
-        for open_role, how in blocked:
-            # A role the entry acts with already is not one it has yet to gain
-            if open_role.address not in settled:
-                trust = self._trust_part(open_role)
-                note(open_role, (), "", trust.replaces)
-                unread.setdefault(trust, []).append(how)
+    def _gain(self, walk: _Walk, state: _State, candidate: _Candidate) -> None:
+        """Queue the roles an assume hop gains, up to the depth of a chain."""
+        held = candidate.held
+        target = held.target.address
+        depth = len(state.prefix)
+        gained = self._gained(held.target)
+        walk.gaps.extend(self._unnamed(target))
+        if not gained:
+            return
+        if depth + 1 > MAX_ASSUME_DEPTH:
+            walk.cut.update(role.address for role, _, _ in gained)
+            return
+        prefix = (*state.prefix, self._hop(walk.entry, candidate, last=False))
+        for role, certainty, assumptions in gained:
+            if role.address not in walk.settled:
+                # A hop that gains the role itself is made by the role it starts
+                # from; one that gains it at a resource uses that resource
+                used = (
+                    ThroughHop(held.capability.id, by=state.role.address)
+                    if target == role.address
+                    else ThroughHop(held.capability.id, on=target)
+                )
+                chain = (*state.chain, used)
+                walk.push(_State(role, target, prefix, certainty, assumptions, chain))
 
-        # -- findings: one per target and capability, the first by order key ------------------
+    def _findings(self, candidates: list[_Candidate]) -> list[_Candidate]:
+        """One finding per target and capability, the first by order key."""
         by_goal: dict[tuple[str, str], list[_Candidate]] = {}
         for candidate in candidates:
             goal = (candidate.held.target.address, candidate.held.capability.id)
@@ -878,11 +958,16 @@ class _Walker:
                 if self._is_finding(candidate, ordered):
                     findings.append(candidate)
                     break
-        # What a threat reports: the paths that rest on a role, and for an open gateway
-        # the ones that rest on nothing but its being open. Each with the row of the
-        # blast radius it is listed in: capability, target and role.
-        # The last entry of each is how severe the capability is, for the cap below
-        found: list[tuple[_OrderKey, AgentPath, tuple[str, str, str], int]] = []
+        return findings
+
+    def _found_paths(
+        self, entry: EntryPoint, findings: list[_Candidate]
+    ) -> tuple[list[_Found], list[AgentPath]]:
+        """What a threat reports, in order: the paths that rest on a role, and for an open
+        gateway the ones that rest on nothing but its being open; and those last ones."""
+        # Each with the row of the blast radius it is listed in: capability, target and
+        # role. The last entry of each is how severe the capability is, for the cap
+        found: list[_Found] = []
         for candidate in findings:
             held = candidate.held
             hops = (*candidate.state.prefix, self._hop(entry, candidate))
@@ -895,72 +980,18 @@ class _Walker:
         # One finding per target and capability, and a forwarded path ends in a target
         # of the gateway, which no capability of a role ends in: the keys are distinct
         found.sort(key=lambda entry_: entry_[0])
-        # Past the cap, what is kept is what matters most: the most severe capability
-        # first, then the surest path, then the shortest. Among equals the capabilities
-        # take turns, the first path of each before the second of any, each in the
-        # order of the order key, which ends in the addresses. An entry on a wildcard
-        # reaches every node of every kind, and a cut by address alone would keep fifty
-        # ways to run a command in another agent and drop the one path that reads a
-        # secret. The paths that are kept are reported in the order they always were.
-        turns: dict[tuple[str, int, int], int] = {}
-        weighed: list[tuple[tuple[int, int, int, int], int]] = []
-        for index, (order, path, _, severity) in enumerate(found):
-            level = (path.capability, order[0], order[1])
-            turns[level] = turns.get(level, 0) + 1
-            weighed.append(((-severity, order[0], order[1], turns[level]), index))
-        first = sorted(index for _, index in sorted(weighed)[:MAX_PATH_THREATS_PER_ENTRY])
-        kept = [found[index] for index in first]
+        return found, opened
 
-        paths: list[AgentPath] = []
-        threat_ids: dict[tuple[str, str, str], str] = {}
-        for _, path, listed_as, _ in kept:
-            paths.append(path)
-            rule_id = path_rule_id(PathClass.PATH, path.capability)
-            threat_ids[listed_as] = path_threat_id(
-                rule_id, entry.address, path.target, path.capability
-            )
-
-        # -- the blast radius -------------------------------------------------------------------
-        # Rows are sorted and cut before they are made: an entry on a wildcard reaches
-        # far more than is listed. The ones a threat reports come first.
-        rows: list[_Row] = []
-        for candidate in candidates:
-            reached = candidate.row
-            rows.append(
-                (
-                    reached not in threat_ids,
-                    *reached,
-                    candidate.path_certainty,
-                    candidate.hops,
-                    candidate.own,
-                    own_named_by.get(reached[1], ()) if candidate.own else (),
-                    candidate.doubt.text if candidate.doubt is not None else "",
-                )
-            )
-        for path in opened:
-            reached = (path.capability, path.target, "")
-            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False, (), ""))
-        if self._open_gateway is not None:
-            for address in self._maybe_forwarded(entry):
-                capability = self._open_gateway.id
-                rows.append(
-                    (True, capability, address, "", ReachCertainty.UNKNOWN, 1, False, (), "")
-                )
-        for held, state, is_own in unknown:
-            rows.append(
-                (
-                    True,
-                    held.capability.id,
-                    held.target.address,
-                    state.role.address,
-                    ReachCertainty.UNKNOWN,
-                    len(state.prefix) + 1,
-                    is_own,
-                    own_named_by.get(held.target.address, ()) if is_own else (),
-                    "",
-                )
-            )
-        rows.sort(key=lambda row: row[:4])
+    def _radius(
+        self,
+        walk: _Walk,
+        found: list[_Found],
+        opened: list[AgentPath],
+        threat_ids: dict[tuple[str, str, str], str],
+    ) -> AgentBlastRadius:
+        """The blast radius of the entry."""
+        entry = walk.entry
+        rows = self._rows(walk, opened, threat_ids)
         listed = [
             Reach(
                 capability=row[1],
@@ -985,13 +1016,16 @@ class _Walker:
             )
             for (by_role, capability), (count, best) in sorted(counted.items())
         )
+        settled = walk.settled
         truncated = (
             len(found) > MAX_PATH_THREATS_PER_ENTRY
             or len(rows) > MAX_LISTED_REACH_PER_ENTRY
-            or any(address not in settled for address in cut)
+            or any(address not in settled for address in walk.cut)
         )
-        entry_gaps = merge_gaps((*gaps, *(part.gap(left) for part, left in unread.items())))
-        radius = AgentBlastRadius(
+        entry_gaps = merge_gaps(
+            (*walk.gaps, *(part.gap(left) for part, left in walk.unread.items()))
+        )
+        return AgentBlastRadius(
             agent=entry.address,
             kind=entry.kind,
             roles=tuple(settled),
@@ -1005,8 +1039,58 @@ class _Walker:
                 aside for state in settled.values() for aside in self._reaches.set_aside(state.role)
             ),
         )
-        through = {address: state.chain for address, state in settled.items() if state.prefix}
-        return _EntryResult(radius, paths, list(settled), through, gaps, unread)
+
+    def _rows(
+        self,
+        walk: _Walk,
+        opened: list[AgentPath],
+        threat_ids: dict[tuple[str, str, str], str],
+    ) -> list[_Row]:
+        """The rows of the blast radius, sorted, the ones a threat reports first.
+
+        Rows are sorted and cut before they are made: an entry on a wildcard reaches far
+        more than is listed.
+        """
+        own_named_by = walk.own_named_by
+        rows: list[_Row] = []
+        for candidate in walk.candidates:
+            reached = candidate.row
+            rows.append(
+                (
+                    reached not in threat_ids,
+                    *reached,
+                    candidate.path_certainty,
+                    candidate.hops,
+                    candidate.own,
+                    own_named_by.get(reached[1], ()) if candidate.own else (),
+                    candidate.doubt.text if candidate.doubt is not None else "",
+                )
+            )
+        for path in opened:
+            reached = (path.capability, path.target, "")
+            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False, (), ""))
+        if self._open_gateway is not None:
+            for address in self._maybe_forwarded(walk.entry):
+                capability = self._open_gateway.id
+                rows.append(
+                    (True, capability, address, "", ReachCertainty.UNKNOWN, 1, False, (), "")
+                )
+        for held, state, is_own in walk.unknown:
+            rows.append(
+                (
+                    True,
+                    held.capability.id,
+                    held.target.address,
+                    state.role.address,
+                    ReachCertainty.UNKNOWN,
+                    len(state.prefix) + 1,
+                    is_own,
+                    own_named_by.get(held.target.address, ()) if is_own else (),
+                    "",
+                )
+            )
+        rows.sort(key=lambda row: row[:4])
+        return rows
 
     def _is_finding(self, candidate: _Candidate, ordered: Sequence[_Candidate]) -> bool:
         """Whether a candidate is a path threat; ``ordered`` are those of the same goal."""

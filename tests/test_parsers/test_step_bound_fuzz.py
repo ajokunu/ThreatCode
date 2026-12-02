@@ -353,7 +353,7 @@ class TestAValueSharedManyTimesOver:
                 [block("aws_x", "y")],
                 changes=[change("aws_x.y", marks)] if marks is not None else None,
             )
-            assert plan_resolution_is_charged(document).truncated is True
+            assert assert_plan_resolution_is_charged(document).truncated is True
 
     def test_in_the_marks_of_a_plan(self, leaf: Any) -> None:
         # after_unknown is walked once per resource, before any value is built
@@ -363,10 +363,10 @@ class TestAValueSharedManyTimesOver:
             [block("aws_x", "y", count_expression=const(50))],
             changes=[change(f"aws_x.y[{index}]", {"v": marks}) for index in range(50)],
         )
-        plan_resolution_is_charged(document)
+        assert_plan_resolution_is_charged(document)
 
 
-def plan_resolution_is_charged(document: Json) -> UnitResolution:
+def assert_plan_resolution_is_charged(document: Json) -> UnitResolution:
     """Resolve a plan under its step limit without 1.0.0's parse of it, which walks a
     value shared many times over without a budget of its own; return the unit."""
     limit = step_limit(document)
@@ -683,10 +683,10 @@ class TestRawTerraform:
         # The bodies share their parts, which 1.0.0's adapter copies without a budget of
         # its own (a file cannot hold such a body); they are resolved directly
         limit = int(step_limit(document) * fraction)
-        hcl_resolution_is_charged(document, limit)
+        assert_hcl_resolution_is_charged(document, limit)
 
 
-def hcl_resolution_is_charged(document: Json, limit: int) -> None:
+def assert_hcl_resolution_is_charged(document: Json, limit: int) -> None:
     """Resolve every body of ``document`` under one budget of ``limit`` steps, as
     ``_resolve_unit`` does; no more work than the steps pay for."""
     bodies = list(document["resource"][0]["aws_x"].items())

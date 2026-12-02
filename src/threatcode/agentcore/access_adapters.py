@@ -44,6 +44,7 @@ from threatcode.agentcore.access_regions import (
     Deployment,
 )
 from threatcode.agentcore.access_scope import template_type
+from threatcode.agentcore.existence import why_it_may_not_exist
 from threatcode.agentcore.normalize import KIND_FACT, PROBLEM_FACT, TC_KEY, UNKNOWN
 from threatcode.iam import assembly as iam_assembly
 from threatcode.iam import identity
@@ -264,40 +265,6 @@ def while_it_exists(node: ScopeNode) -> PathAssumption | None:
         node.id,
         f"{why_it_may_not_exist(node)}.",
     )
-
-
-def why_it_may_not_exist(node: ScopeNode) -> str:
-    """Why a node whose existence is conditional may not exist, as a clause on it.
-
-    Three reasons, told apart by what the node's resolution holds:
-
-    - a condition of the template: a resource with a ``Condition`` (named), or one a
-      transform generated from a resource the template does not settle;
-    - a count or for_each that the input does not settle: a Terraform block (its address,
-      after any ``<input>::`` prefix, holds a dot, which no logical id of a template does)
-      that 1.0.0 created by a
-      variable default, or left out (``UnitResolution.left_out``);
-    - a read of a snapshot that did not return: a resource whose resolution holds a value
-      not collected (``parsers.agentcore_snapshot.documents_of_unknown_existence``), which
-      only a snapshot's has.
-    """
-    # The snapshot parser imports the collector, which imports the access analysis
-    from threatcode.parsers.agentcore_snapshot import not_collected_in
-
-    if node.condition:
-        return (
-            f"{node.id} is created only when the condition {node.condition} of the template holds"
-        )
-    if not_collected_in(node.resolution.resolved):
-        return (
-            f"{node.id} is a resource whose read did not return, so whether it exists is not known"
-        )
-    if "." in node.id.rsplit("::", 1)[-1]:
-        return (
-            f"{node.id} is created only when a count or for_each that the input does not "
-            "settle creates it"
-        )
-    return f"{node.id} is created only when a condition of the template holds"
 
 
 # -- The ARN of a node (threatcode.iam.roles.node_arn and the vendored ARN formats) -------------
@@ -2296,13 +2263,6 @@ def read_identity(
     return shape.canonical
 
 
-def reads_its_identifier(read: ir.Read, graph: AccessScope, *, uri: bool = False) -> bool:
-    """Whether a read is of an identifier of the node it reads: its ARN, id or name, what
-    ``Ref`` returns for a runtime, a code interpreter or a browser, or with ``uri`` the
-    URI of an ECR repository (``read_identity``)."""
-    return read_identity(read, graph, uri=uri) is not None
-
-
 def names_by_reference(
     segments: Sequence[ir.Segment], graph: AccessScope, *, uri: bool = False
 ) -> bool:
@@ -2922,7 +2882,7 @@ def container_choice(node: ScopeNode, graph: AccessScope) -> tuple[ImageReposito
     return tuple(found)
 
 
-def container_reads_beside_text(  # noqa: C901 - one branch per form a container URI takes
+def container_reads_beside_text(
     node: ScopeNode, graph: AccessScope
 ) -> frozenset[tuple[ir.PathKey, ir.NodeAttribute]]:
     """The reads of an entry's properties (``ScopeNode.references``, by the path key they
@@ -2960,6 +2920,36 @@ def container_reads_beside_text(  # noqa: C901 - one branch per form a container
     ]
     if not options:
         return frozenset()
+    shown, naming, images = _uri_reads(options, graph)
+    stated = all(option.text is not None for option in options)
+    found: set[tuple[ir.PathKey, ir.NodeAttribute]] = set()
+    for path, reads in node.references.items():
+        key = ir.path_key(path)
+        if key != uri_key[: len(key)]:
+            continue
+        exact = key == uri_key
+        besides = set() if exact else _reads_besides(node.attribute(path), uri_key[len(key) :])
+        for read in reads:
+            if not isinstance(read, ir.NodeAttribute) or read in naming:
+                continue
+            if read in shown:
+                if exact or read not in besides:
+                    found.add((key, read))
+                continue
+            if not exact or not stated:
+                continue
+            referred = graph.get_node(read.address)
+            repository = repository_of_node(referred, graph) if referred is not None else None
+            if repository is None or not any(repository.is_named_by(image) for image in images):
+                found.add((key, read))
+    return frozenset(found)
+
+
+def _uri_reads(
+    options: list[ir.Scalar], graph: AccessScope
+) -> tuple[set[ir.Read], set[ir.Read], list[ImageRepository]]:
+    """Over the options of a container URI: the reads it shows with text beside them, the
+    reads that name the repository by themselves, and the repositories it names."""
     shown: set[ir.Read] = set()
     naming: set[ir.Read] = set()
     images: list[ImageRepository] = []
@@ -2984,28 +2974,7 @@ def container_reads_beside_text(  # noqa: C901 - one branch per form a container
         ):
             naming.update(read for read in parts.repository if isinstance(read, ir.NodeAttribute))
         images.extend(_repository_of_value(option, graph))
-    stated = all(option.text is not None for option in options)
-    found: set[tuple[ir.PathKey, ir.NodeAttribute]] = set()
-    for path, reads in node.references.items():
-        key = ir.path_key(path)
-        if key != uri_key[: len(key)]:
-            continue
-        exact = key == uri_key
-        besides = set() if exact else _reads_besides(node.attribute(path), uri_key[len(key) :])
-        for read in reads:
-            if not isinstance(read, ir.NodeAttribute) or read in naming:
-                continue
-            if read in shown:
-                if exact or read not in besides:
-                    found.add((key, read))
-                continue
-            if not exact or not stated:
-                continue
-            referred = graph.get_node(read.address)
-            repository = repository_of_node(referred, graph) if referred is not None else None
-            if repository is None or not any(repository.is_named_by(image) for image in images):
-                found.add((key, read))
-    return frozenset(found)
+    return shown, naming, images
 
 
 def _reads_besides(value: ir.Value | None, rest: ir.PathKey) -> frozenset[ir.Read]:

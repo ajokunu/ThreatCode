@@ -24,6 +24,7 @@ from click.testing import CliRunner
 from threatcode.cli import cli
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers import detect_and_parse
+from threatcode.parsers._yaml import load_yaml_documents
 from threatcode.values import is_unknown
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,17 +76,35 @@ NETWORK = "{NetworkMode: VPC, NetworkModeConfig: {SecurityGroups: [sg-1], Subnet
 HEAD = TEMPLATE.replace("NETWORK", NETWORK)
 
 
-def documented_block() -> str:
-    """The YAML block of the section "The single-resource rules" of the page."""
+def documented_resources() -> dict[str, Any]:
+    """The resources of the example in "The single-resource rules" of the page.
+
+    The example is the YAML block of that section whose first key is the resource policy
+    ``Open``; it is read with the loader the CloudFormation parser uses, so the way the
+    page writes it (block style, flow style, long or short intrinsics) does not matter.
+    """
     page = PAGE.read_text(encoding="utf-8")
     section = page.split("\n## The single-resource rules\n", 1)[1].split("\n## ", 1)[0]
-    (block,) = re.findall(r"```yaml\n(.*?)```", section, flags=re.DOTALL)
-    return str(block)
+    examples = [
+        document
+        for block in re.findall(r"```yaml\n(.*?)```", section, flags=re.DOTALL)
+        for document in load_yaml_documents(block)
+        if isinstance(document, dict) and next(iter(document), None) == "Open"
+    ]
+    (example,) = examples
+    return dict(example)
 
 
-def documented_arn() -> str:
-    (arn,) = re.findall(r"ResourceArn: (!If \[.*?\]), Policy", documented_block())
-    return str(arn)
+def template(arn: str | None = None) -> str:
+    """``HEAD`` with the page's example, its ``ResourceArn`` replaced by ``arn`` if given,
+    as the JSON of what the parser reads from the YAML."""
+    (document,) = load_yaml_documents(HEAD)
+    resources = documented_resources()
+    if arn is not None:
+        (value,) = load_yaml_documents(f"value: {arn}\n")
+        resources["Open"]["Properties"]["ResourceArn"] = value["value"]
+    document["Resources"].update(resources)
+    return json.dumps(document)
 
 
 def scan(
@@ -104,13 +123,16 @@ def said(report: dict[str, Any]) -> tuple[set[tuple[str, str]], list[Any]]:
     return threats, list(report.get("not_evaluable", []))
 
 
-def with_policy(arn: str) -> str:
-    return HEAD + documented_block().replace(documented_arn(), arn)
+def test_the_page_attaches_the_policy_through_fn_if_with_the_runtime_as_one_branch() -> None:
+    arn = documented_resources()["Open"]["Properties"]["ResourceArn"]
+    (condition, first, second) = arn["Fn::If"]
+    assert first == {"Fn::GetAtt": ["Runtime", "AgentRuntimeArn"]}
+    assert isinstance(second, str) and ":runtime/" in second
 
 
 def test_the_documented_policy_is_silent_and_leaves_the_exit_code_alone(tmp_path: Path) -> None:
     without_code, without = scan(tmp_path, HEAD, "without.yaml")
-    code, report = scan(tmp_path, HEAD + documented_block(), "documented.yaml")
+    code, report = scan(tmp_path, template(), "documented.json")
 
     assert code == without_code == 0
     assert said(report) == said(without) == (set(), [])
@@ -118,14 +140,14 @@ def test_the_documented_policy_is_silent_and_leaves_the_exit_code_alone(tmp_path
 
 
 def test_the_same_policy_attached_by_get_att_is_reported(tmp_path: Path) -> None:
-    code, report = scan(tmp_path, with_policy(GET_ATT))
+    code, report = scan(tmp_path, template(GET_ATT), "template.json")
     assert code == 1
     assert (RULE, "Open") in said(report)[0]
 
 
 def test_the_facts_are_as_the_page_says(tmp_path: Path) -> None:
-    path = tmp_path / "documented.yaml"
-    path.write_text(HEAD + documented_block(), encoding="utf-8")
+    path = tmp_path / "documented.json"
+    path.write_text(template(), encoding="utf-8")
     graph = InfraGraph.from_parsed(detect_and_parse(path))
     facts = graph.nodes["Open"].properties["_tc"]
     assert facts["allows_any_principal"] is True
@@ -157,7 +179,7 @@ def test_the_facts_are_as_the_page_says(tmp_path: Path) -> None:
     ids=["parameter", "import", "if-not-read", "if-parameter"],
 )
 def test_a_reference_the_scan_cannot_determine_is_silent(tmp_path: Path, arn: str) -> None:
-    code, report = scan(tmp_path, with_policy(arn))
+    code, report = scan(tmp_path, template(arn), "template.json")
     assert code == 0
     assert said(report) == (set(), [])
 

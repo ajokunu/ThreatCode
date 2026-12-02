@@ -332,7 +332,6 @@ class TestForEachRoles:
         assert set(by_reason) == {GapReason.NO_UNKNOWN_MARKS, GapReason.PROPERTIES_NOT_READABLE}
         assert by_reason[GapReason.NO_UNKNOWN_MARKS].detail == "aws_sqs_queue.q"
         assert by_reason[GapReason.PROPERTIES_NOT_READABLE].count == 1
-        assert parsed.resolution.sentences == [gap.sentence for gap in parsed.resolution.gaps]
 
     def test_dependency_edges_pair_instance_to_instance(self, for_each_roles: ParsedOutput) -> None:
         edges = dependency_edges(for_each_roles)
@@ -2221,7 +2220,7 @@ class TestValues:
         assert role.resolution.attribute_state("permissions_boundary") is ValueState.UNKNOWN
         assert role.resolution.attribute("tags") == MapValue((("a", unmarked()),), unmarked())
         assert role.resolution.unresolved is None
-        (gap,) = parsed.resolution.sentences
+        (gap,) = [gap.sentence for gap in parsed.resolution.gaps]
         assert "no after_unknown for 1 of 1 resources" in gap
         assert "aws_iam_role.r" in gap
 
@@ -2669,7 +2668,7 @@ class TestParserEdges:
             assert policy.resolution.attribute_state(path) is ValueState.UNKNOWN, path
         assert policy.resolution.dependencies == ["aws_s3_bucket.b"]
         assert not policy.resolution.truncated
-        assert parsed.resolution.sentences == [
+        assert [gap.sentence for gap in parsed.resolution.gaps] == [
             "the planned values of 1 of 2 resources are not an object (the first is "
             "aws_iam_role_policy.p): they cannot be read, so these resources are reported "
             "as unknown, not as resources that set nothing"
@@ -2985,7 +2984,7 @@ class TestPlansWithoutUnknownMarks:
         policy = resource(parsed, "aws_s3_bucket_policy.p")
         assert policy.resolution.attribute("policy") == unmarked(BUCKET_B_ARN)
         assert policy.resolution.attribute_state("id") is ValueState.UNKNOWN
-        assert "no after_unknown for" in parsed.resolution.sentences[0]
+        assert "no after_unknown for" in [gap.sentence for gap in parsed.resolution.gaps][0]
 
     def test_with_marks_the_same_plan_tells_unknown_from_absent(self) -> None:
         parsed = parse(

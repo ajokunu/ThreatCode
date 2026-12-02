@@ -1596,7 +1596,7 @@ class TestInlinePoliciesAPlanDoesNotShow:
     shapes below are what ``terraform show -json`` holds in each case, written by hand.
     """
 
-    def open_role(self, graph: InfraGraph) -> RoleModel:
+    def assert_role_open(self, graph: InfraGraph) -> RoleModel:
         role = model(graph, "aws_iam_role.agent")
         (policy,) = role.identity
         assert policy.label == "aws_iam_role.agent#inline_policy"
@@ -1614,7 +1614,7 @@ class TestInlinePoliciesAPlanDoesNotShow:
             )
         )
 
-        self.open_role(graph)
+        self.assert_role_open(graph)
 
     def test_a_role_that_exists_already_and_whose_blocks_the_plan_leaves_open(self) -> None:
         """A provider that manages none plans the ones the role has; unknown is set on apply."""
@@ -1626,7 +1626,7 @@ class TestInlinePoliciesAPlanDoesNotShow:
             )
         )
 
-        role = self.open_role(graph)
+        role = self.assert_role_open(graph)
         (policy,) = role.identity
         assert isinstance(policy.document, OpaquePolicy)
         assert "dynamic block" in policy.document.reason

@@ -605,11 +605,6 @@ class TrustDecision:
         return None if undecided else True
 
     @property
-    def source_account(self) -> bool | None:
-        """Whether the trust pins ``aws:SourceAccount`` to chosen accounts; see ``guarded_by``."""
-        return self.guarded_by("aws:SourceAccount")
-
-    @property
     def source_arn(self) -> bool | None:
         """Whether the trust pins ``aws:SourceArn`` to at least an account; see ``guarded_by``."""
         return self.guarded_by("aws:SourceArn")

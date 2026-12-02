@@ -313,7 +313,7 @@ class TestShippedRegistry:
                 assert item.checks, f"{item.id} states what a snapshot holds and has no check"
 
     def test_the_file_is_plain_ascii(self) -> None:
-        _data.read_bytes(facts.FACTS_PATH).decode("ascii")
+        assert _data.read_bytes(facts.FACTS_PATH).isascii()
 
     def test_is_verified(self) -> None:
         assert facts.is_verified("cfn.gateway.authorizer-type")

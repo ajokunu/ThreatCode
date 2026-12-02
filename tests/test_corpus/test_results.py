@@ -219,7 +219,8 @@ class TestConsistency:
         jsonschema = pytest.importorskip("jsonschema")
         schema = json.loads((CORPUS_DIR / "results.schema.json").read_text(encoding="utf-8"))
         jsonschema.Draft202012Validator.check_schema(schema)
-        jsonschema.validate(_results(), schema)
+        errors = jsonschema.Draft202012Validator(schema).iter_errors(_results())
+        assert [error.message for error in errors] == []
 
 
 class TestThePageStatesTheFile:

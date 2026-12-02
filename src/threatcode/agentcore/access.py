@@ -2271,27 +2271,17 @@ def together(each: Sequence[tuple[Named, Named]]) -> tuple[Named, Named]:
     return certain_found, some_found
 
 
-def ownership(entry: EntryPoint, graph: AccessScope, names: StatedNames | None = None) -> Ownership:  # noqa: C901 - the ownership rules of docs/agentcore.md, one branch each
+def ownership(entry: EntryPoint, graph: AccessScope, names: StatedNames | None = None) -> Ownership:
     """What is the entry's own: ``own_targets``, the repositories its image is in, and
     why each target that only a literal value names is its own.
 
     ``names`` is the index of the graph's stated names; an analysis builds it once and
     passes it for every entry. Without it, it is built here.
     """
-    own = {entry.address}
     node = graph.get_node(entry.address)
     if node is None:
-        return Ownership(frozenset(own))
-    # A read of the container URI with text beside it names nothing by itself (ACCESS-19)
-    beside_text = adapters.container_reads_beside_text(node, graph)
-    for path, reads in node.references.items():
-        key = path_key(path)
-        for read in reads:
-            if not isinstance(read, NodeAttribute) or (key, read) in beside_text:
-                continue
-            referred = graph.get_node(read.address)
-            if referred is not None and adapters.kind_of(referred) not in NOT_OWNED_KINDS:
-                own.add(read.address)
+        return Ownership(frozenset({entry.address}))
+    own = _referred_own(entry.address, node, graph)
     if names is None:
         names = StatedNames(graph)
     texts = adapters.configured_texts(node, graph)
@@ -2311,71 +2301,127 @@ def ownership(entry: EntryPoint, graph: AccessScope, names: StatedNames | None =
     unstated = _unstated(node, graph, names)
     if not (texts or forms or images or unstated or choices or uri_options or maps):
         return Ownership(frozenset(own), images, unread=unread)
-    reasons: dict[str, list[OwnNamedBy]] = {}
-    # The nodes a value equals an identifier of and does not name: by what, and the rival
-    doubts: dict[str, dict[OwnNamedBy, str]] = {}
-    # The nodes some option of a choice names and not every one: by what
-    conditional: dict[str, list[OwnNamedBy]] = {}
-    # The matches a rival blocks, whose rivals are of undetermined owner as well
-    contested: list[Contested] = []
-
-    def match(address: str, rival: str | None, contest: Contested) -> None:
-        if rival is None:
-            reasons.setdefault(address, []).extend(contest.named)
-        else:
-            doubts.setdefault(address, {}).update(dict.fromkeys(contest.named, rival))
-            contested.append(contest)
-
-    def by_variables(variables: tuple[str, ...], what: OwnNamedWith) -> tuple[OwnNamedBy, ...]:
-        return tuple(
-            OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name, what) for name in variables
+    matches = _OwnMatches(names, graph)
+    for text, variables in texts.items():
+        _add_named(matches.reasons, matches.text_named(text, variables))
+    for form, variables in forms.items():
+        _add_named(matches.reasons, matches.form_named(form, variables))
+    for image in images:
+        for address in matches.pull(image):
+            matches.reasons.setdefault(address, []).extend(_CONTAINER_URI)
+    # A choice: each option is a value of its own, and the options are put together
+    for variable, options in choices.items():
+        matches.combine([(matches.option_named(option, variable), {}) for option in options])
+    # A map that is one of several: each option is a map of its own, compared as a map is,
+    # and the options are put together (ACCESS-19, M1); an option that sets no map, or one
+    # unknown as a whole, names nothing
+    if maps:
+        matches.combine(
+            [
+                matches.map_named(option) if isinstance(option, MapValue) else ({}, {})
+                for option in maps
+            ]
         )
+    matches.combine(
+        [
+            (
+                dict.fromkeys(matches.pull(image), list(_CONTAINER_URI))
+                if image is not None
+                else {},
+                {},
+            )
+            for image in uri_options
+        ]
+    )
+    images, chosen_images = _stated_uri_options(images, uri_options)
+    return _owned(entry.address, own, images, chosen_images, matches, unread, unstated, chosen)
 
-    # The literal values, each with the kinds whose rule is that of a match; a value taken
-    # to be a Region names nothing, so it leaves nothing undetermined either, and one that
-    # a node states is compared as any other (``access_adapters.taken_to_be_a_region``)
-    unmatched: list[Unmatched] = []
 
-    def text_named(text: str, variables: tuple[str, ...]) -> Named:
+def _referred_own(address: str, node: ScopeNode, graph: AccessScope) -> set[str]:
+    """The entry and every node of an owned kind that its properties refer to."""
+    own = {address}
+    # A read of the container URI with text beside it names nothing by itself (ACCESS-19)
+    beside_text = adapters.container_reads_beside_text(node, graph)
+    for path, reads in node.references.items():
+        key = path_key(path)
+        for read in reads:
+            if not isinstance(read, NodeAttribute) or (key, read) in beside_text:
+                continue
+            referred = graph.get_node(read.address)
+            if referred is not None and adapters.kind_of(referred) not in NOT_OWNED_KINDS:
+                own.add(read.address)
+    return own
+
+
+def _add_named(into: dict[str, list[OwnNamedBy]], found: Named) -> None:
+    for address, named in found.items():
+        into.setdefault(address, []).extend(named)
+
+
+def _by_variables(variables: tuple[str, ...], what: OwnNamedWith) -> tuple[OwnNamedBy, ...]:
+    return tuple(OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name, what) for name in variables)
+
+
+class _OwnMatches:
+    """What the literal values of one entry name, gathered as ``ownership`` compares them."""
+
+    def __init__(self, names: StatedNames, graph: AccessScope) -> None:
+        self.names = names
+        self.graph = graph
+        self.reasons: dict[str, list[OwnNamedBy]] = {}
+        # The nodes a value equals an identifier of and does not name: by what, and the rival
+        self.doubts: dict[str, dict[OwnNamedBy, str]] = {}
+        # The nodes some option of a choice names and not every one: by what
+        self.conditional: dict[str, list[OwnNamedBy]] = {}
+        # The matches a rival blocks, whose rivals are of undetermined owner as well
+        self.contested: list[Contested] = []
+        # The literal values, each with the kinds whose rule is that of a match; a value
+        # taken to be a Region names nothing, so it leaves nothing undetermined either, and
+        # one that a node states is compared as any other
+        # (``access_adapters.taken_to_be_a_region``)
+        self.unmatched: list[Unmatched] = []
+
+    def match(self, address: str, rival: str | None, contest: Contested) -> None:
+        if rival is None:
+            self.reasons.setdefault(address, []).extend(contest.named)
+        else:
+            self.doubts.setdefault(address, {}).update(dict.fromkeys(contest.named, rival))
+            self.contested.append(contest)
+
+    def text_named(self, text: str, variables: tuple[str, ...]) -> Named:
         """What a literal value held by ``variables`` names cleanly; a match a rival blocks
         is contested (``match``), and the value leaves of undetermined owner what a text
         no node of a kind states would (``Unmatched``)."""
+        names = self.names
         found: Named = {}
         for address, what, rival in names.matched_with(text):
             kind = names.kind_at(address) or ""
-            named = by_variables(variables, what)
+            named = _by_variables(variables, what)
             if rival is None:
                 found.setdefault(address, []).extend(named)
             else:
-                match(address, rival, Contested(kind, address, named, what, text=text))
+                self.match(address, rival, Contested(kind, address, named, what, text=text))
         if not adapters.taken_to_be_a_region(text, names):
-            unmatched.append(Unmatched(text, names.stated_kinds(text), variables=variables))
+            self.unmatched.append(Unmatched(text, names.stated_kinds(text), variables=variables))
         return found
 
-    def form_named(form: PolicyValue, variables: tuple[str, ...]) -> Named:
+    def form_named(self, form: PolicyValue, variables: tuple[str, ...]) -> Named:
         """What a value of a form (``access_adapters.reference_form``) names cleanly."""
+        names = self.names
         found: Named = {}
         for address, what, rival in names.matched_with_form(form):
             kind = names.kind_at(address) or ""
-            named = by_variables(variables, what)
+            named = _by_variables(variables, what)
             if rival is None:
                 found.setdefault(address, []).extend(named)
             else:
-                match(address, rival, Contested(kind, address, named, what, form=form))
+                self.match(address, rival, Contested(kind, address, named, what, form=form))
         return found
 
-    def add(into: dict[str, list[OwnNamedBy]], found: Named) -> None:
-        for address, named in found.items():
-            into.setdefault(address, []).extend(named)
-
-    for text, variables in texts.items():
-        add(reasons, text_named(text, variables))
-    for form, variables in forms.items():
-        add(reasons, form_named(form, variables))
-
-    def pull(image: adapters.ImageRepository) -> set[str]:
+    def pull(self, image: adapters.ImageRepository) -> set[str]:
         """Match one repository the URI, or an option of it, pulls from; the addresses
         it names."""
+        names = self.names
         text = "".join(image.repository)
         pulled: set[str] = set()
         named: set[str] = set()
@@ -2385,70 +2431,59 @@ def ownership(entry: EntryPoint, graph: AccessScope, names: StatedNames | None =
             if rival is None:
                 named.add(address)
                 continue
-            match(
+            self.match(
                 address,
                 rival,
                 Contested(kind, address, _CONTAINER_URI, OwnNamedWith.NAME, text=text),
             )
         if len(text) <= MAX_PATTERN_LENGTH:
-            unmatched.append(Unmatched(text, frozenset(pulled), container_uri=True))
+            self.unmatched.append(Unmatched(text, frozenset(pulled), container_uri=True))
         return named
 
-    for image in images:
-        for address in pull(image):
-            reasons.setdefault(address, []).extend(_CONTAINER_URI)
-
-    def option_named(option: Value | None, variable: str) -> Named:
+    def option_named(self, option: Value | None, variable: str) -> Named:
         """What one option of a choice held by ``variable`` names cleanly, compared as a
         whole value is: its text, and its form."""
         found: Named = {}
-        option_text = adapters.text_of(option, graph)
+        option_text = adapters.text_of(option, self.graph)
         if option_text is not None and adapters.can_name_a_resource(option_text):
-            add(found, text_named(option_text, (variable,)))
-        option_form = adapters.reference_form(option, graph)
+            _add_named(found, self.text_named(option_text, (variable,)))
+        option_form = adapters.reference_form(option, self.graph)
         if option_form is not None:
-            add(found, form_named(option_form, (variable,)))
+            _add_named(found, self.form_named(option_form, (variable,)))
         return found
 
-    def map_named(variables: MapValue) -> tuple[Named, Named]:
+    def map_named(self, variables: MapValue) -> tuple[Named, Named]:
         """What one map of environment variables, an option of a map that is one of
         several, names cleanly in every case and in some case (``together``)."""
         certain: Named = {}
-        for text, held in adapters.texts_of_map(variables, graph).items():
-            add(certain, text_named(text, held))
-        for form, held in adapters.forms_of_map(variables, graph).items():
-            add(certain, form_named(form, held))
+        for text, held in adapters.texts_of_map(variables, self.graph).items():
+            _add_named(certain, self.text_named(text, held))
+        for form, held in adapters.forms_of_map(variables, self.graph).items():
+            _add_named(certain, self.form_named(form, held))
         possible: Named = {}
         for variable, options in adapters.choices_of_map(variables).items():
-            every, some = together([(option_named(option, variable), {}) for option in options])
-            add(certain, every)
-            add(possible, some)
+            every, some = together(
+                [(self.option_named(option, variable), {}) for option in options]
+            )
+            _add_named(certain, every)
+            _add_named(possible, some)
         return certain, possible
 
-    def combine(each: list[tuple[Named, Named]]) -> None:
+    def combine(self, each: list[tuple[Named, Named]]) -> None:
         """What the options of one choice name, together: a node that every option names
         is named; one that some option names and not every one is named under a
         condition (ACCESS-18, A-2)."""
         every, some = together(each)
-        add(reasons, every)
-        add(conditional, some)
+        _add_named(self.reasons, every)
+        _add_named(self.conditional, some)
 
-    # A choice: each option is a value of its own, and the options are put together
-    for variable, options in choices.items():
-        combine([(option_named(option, variable), {}) for option in options])
-    # A map that is one of several: each option is a map of its own, compared as a map is,
-    # and the options are put together (ACCESS-19, M1); an option that sets no map, or one
-    # unknown as a whole, names nothing
-    if maps:
-        combine(
-            [map_named(option) if isinstance(option, MapValue) else ({}, {}) for option in maps]
-        )
-    combine(
-        [
-            (dict.fromkeys(pull(image), list(_CONTAINER_URI)) if image is not None else {}, {})
-            for image in uri_options
-        ]
-    )
+
+def _stated_uri_options(
+    images: tuple[adapters.ImageRepository, ...],
+    uri_options: Sequence[adapters.ImageRepository | None],
+) -> tuple[tuple[adapters.ImageRepository, ...], tuple[adapters.ImageRepository, ...]]:
+    """The repositories the entry's image is in, with the one every option of a container
+    URI that is one of several pulls from; else the options, chosen under a condition."""
     stated_options = [image for image in uri_options if image is not None]
     chosen_images: tuple[adapters.ImageRepository, ...] = ()
     if stated_options:
@@ -2461,38 +2496,52 @@ def ownership(entry: EntryPoint, graph: AccessScope, names: StatedNames | None =
             images = (*images, first)
         else:
             chosen_images = tuple(dict.fromkeys(stated_options))
+    return images, chosen_images
+
+
+def _owned(
+    address: str,
+    own: set[str],
+    images: tuple[adapters.ImageRepository, ...],
+    chosen_images: tuple[adapters.ImageRepository, ...],
+    matches: _OwnMatches,
+    unread: UnreadConfiguration | None,
+    unstated: tuple[Unstated, ...],
+    chosen: Chosen,
+) -> Ownership:
+    """The ownership of an entry from what its values were found to name."""
     reasons = {
-        address: found
-        for address, found in reasons.items()
-        if address not in own and address != entry.address
+        target: found
+        for target, found in matches.reasons.items()
+        if target not in own and target != address
     }
     named_by = MappingProxyType(
-        {address: tuple(dict.fromkeys(found)) for address, found in sorted(reasons.items())}
+        {target: tuple(dict.fromkeys(found)) for target, found in sorted(reasons.items())}
     )
     nodes = frozenset(own | set(named_by))
     # A node that a value names, or that the entry refers to, is its own, whatever
     # another value leaves open
     found_doubts = {
-        address: not_own_assumption(entry.address, address, found, chosen)
-        for address, found in doubts.items()
-        if address not in nodes
+        target: not_own_assumption(address, target, found, chosen)
+        for target, found in matches.doubts.items()
+        if target not in nodes
     }
-    for address, options_named in conditional.items():
-        if address not in nodes and address not in found_doubts:
-            found_doubts[address] = chosen_assumption(
-                entry.address, address, tuple(dict.fromkeys(options_named))
+    for target, options_named in matches.conditional.items():
+        if target not in nodes and target not in found_doubts:
+            found_doubts[target] = chosen_assumption(
+                address, target, tuple(dict.fromkeys(options_named))
             )
     undetermined = MappingProxyType(dict(sorted(found_doubts.items())))
     rivals = (
         Rivals(
-            entry.address,
-            tuple(dict.fromkeys(contested)),
-            names,
-            tuple(unmatched),
+            address,
+            tuple(dict.fromkeys(matches.contested)),
+            matches.names,
+            tuple(matches.unmatched),
             unstated,
             chosen,
         )
-        if contested or unmatched or unstated or chosen_images
+        if matches.contested or matches.unmatched or unstated or chosen_images
         else None
     )
     return Ownership(nodes, images, named_by, undetermined, unread, rivals, chosen_images)

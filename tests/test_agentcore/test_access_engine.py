@@ -242,7 +242,7 @@ class TestWithAgents:
             ("NotesRole", NotEvaluableReason.EVALUATION_LIMIT)
         ]
         assert report.incomplete
-        assert report.unanalyzed() == report.not_evaluable
+        assert [e for e in report.not_evaluable if e.leaves_scan_incomplete] == report.not_evaluable
 
 
 SHARED = FIXTURES / "agentcore" / "shared_wildcard_role" / "template.json"

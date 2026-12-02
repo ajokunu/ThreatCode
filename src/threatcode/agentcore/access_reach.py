@@ -1483,7 +1483,7 @@ class RoleReaches:
 
     # -- what the input does not create -------------------------------------------------------
 
-    def _external(  # noqa: C901 - one branch per kind of target outside the input
+    def _external(
         self, asked: _Asked, capability: Capability, kinds: Sequence[str], side: _Side
     ) -> list[Held]:
         """One target for each scope that names something the input does not create.
@@ -1493,6 +1493,29 @@ class RoleReaches:
         names. A scope whose text is not known, and that names no node either, is one
         target of unknown certainty.
         """
+        literal, unknown = self._outside_scopes(asked, capability, kinds)
+        held: list[Held] = []
+        for text in sorted(literal):
+            if not text or text in asked.named:
+                continue
+            found = self._on_literal(asked, capability, side, text, literal[text])
+            if found is not None:
+                held.append(found)
+        label = "/".join(capability.target_kinds)
+        for text in sorted(unknown):
+            if text:
+                target = Target(external_target_id(label, text), TargetKind.EXTERNAL, label)
+                held.append(
+                    Held(capability, target, ReachCertainty.UNKNOWN, GrantScope.UNDETERMINED)
+                )
+        return held
+
+    def _outside_scopes(
+        self, asked: _Asked, capability: Capability, kinds: Sequence[str]
+    ) -> tuple[dict[str, PolicyValue], dict[str, PolicyValue]]:
+        """The scopes of the capability's actions that may name what the input does not
+        create, by text: literal ones (and the resource a glob is confined to), and those
+        whose text is not known."""
         literal: dict[str, PolicyValue] = {}
         unknown: dict[str, PolicyValue] = {}
         actions = dict.fromkeys(
@@ -1519,37 +1542,35 @@ class RoleReaches:
                     elif kind is PatternKind.UNKNOWN and not references_in(pattern):
                         # One that names a node was asked about that node
                         unknown.setdefault(str(pattern), pattern)
-        held: list[Held] = []
-        for text in sorted(literal):
-            if not text or text in asked.named:
-                continue
-            named = external_kind(capability, literal[text], asked.questions, asked.budget)
-            if named is None:
-                # A resource of another type: an action of the capability lists it and
-                # acts on something else
-                continue
-            target = Target(
-                external_target_id(named, text), TargetKind.EXTERNAL, named, literal[text]
+        return literal, unknown
+
+    def _on_literal(
+        self,
+        asked: _Asked,
+        capability: Capability,
+        side: _Side,
+        text: str,
+        pattern: PolicyValue,
+    ) -> Held | None:
+        """What the capability reaches on the resource a literal ARN names; None where it
+        names a resource of another type or reaches nothing."""
+        named = external_kind(capability, pattern, asked.questions, asked.budget)
+        if named is None:
+            # A resource of another type: an action of the capability lists it and
+            # acts on something else
+            return None
+        target = Target(external_target_id(named, text), TargetKind.EXTERNAL, named, pattern)
+        found = self._on(asked, capability, target, side, pattern)
+        if found is None:
+            return None
+        if found.certainty is ReachCertainty.DEFINITE and not in_own_account(pattern):
+            # The evaluator takes the role and the resource to be in one account
+            found = replace(
+                found,
+                certainty=ReachCertainty.CONDITIONAL,
+                assumptions=(*found.assumptions, other_account(target.address)),
             )
-            found = self._on(asked, capability, target, side, literal[text])
-            if found is None:
-                continue
-            if found.certainty is ReachCertainty.DEFINITE and not in_own_account(literal[text]):
-                # The evaluator takes the role and the resource to be in one account
-                found = replace(
-                    found,
-                    certainty=ReachCertainty.CONDITIONAL,
-                    assumptions=(*found.assumptions, other_account(target.address)),
-                )
-            held.append(found)
-        label = "/".join(capability.target_kinds)
-        for text in sorted(unknown):
-            if text:
-                target = Target(external_target_id(label, text), TargetKind.EXTERNAL, label)
-                held.append(
-                    Held(capability, target, ReachCertainty.UNKNOWN, GrantScope.UNDETERMINED)
-                )
-        return held
+        return found
 
     def _one_outside(
         self, asked: _Asked, capability: Capability, kinds: Sequence[str], pattern: PolicyValue

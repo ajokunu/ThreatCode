@@ -705,8 +705,7 @@ class TestReferencesAndEdges:
         unreadable = by_reason[GapReason.PROPERTIES_NOT_READABLE]
         assert (unreadable.count, unreadable.detail) == (2, "Bucket")
         assert by_reason[GapReason.ENTRIES_NOT_RESOURCES].count == 1
-        # The sentences are what the metadata always held, and the graph has both
-        assert parsed.resolution.sentences == [gap.sentence for gap in parsed.resolution.gaps]
+        # The graph has the unit's resolution
         graph = InfraGraph.from_parsed(parsed)
         assert graph.unit_resolutions == {"unit1": parsed.resolution}
         macro = CloudFormationParser(resolve=True).parse(
@@ -796,7 +795,7 @@ class TestParserEdges:
         assert resolution.attribute_state("BucketName") is ValueState.UNKNOWN
         assert resolution.reads == {}
         assert not resolution.truncated
-        assert parsed.resolution.sentences == [
+        assert [gap.sentence for gap in parsed.resolution.gaps] == [
             "the Properties of 1 of 2 resources are not a mapping (the first is A): they "
             "cannot be read, so these resources are reported as unknown, not as resources "
             "that set nothing"
@@ -860,7 +859,7 @@ class TestParserEdges:
         assert [resource.address for resource in parsed.resources] == ["Role"]
         assert parsed.resolution is not None
         assert [item.address for item in parsed.resolution.stand_ins] == ["Odd"]
-        assert parsed.resolution.sentences == [
+        assert [gap.sentence for gap in parsed.resolution.gaps] == [
             "Resources holds 1 entries that are not a mapping (the first is Odd): they are "
             "not resources that can be read and were not analyzed"
         ]
@@ -1063,7 +1062,7 @@ class TestTransforms:
             }
         )
         assert [r.address for r in parsed.resources] == ["Bucket"]
-        (gap,) = parsed.resolution.sentences
+        (gap,) = [gap.sentence for gap in parsed.resolution.gaps]
         assert "Fn::ForEach::Topics" in gap and "not analyzed" in gap
         # The extensions only expand what they add: the bucket is as stated
         assert (
@@ -1095,7 +1094,7 @@ class TestTransforms:
             assert resource.resolution.attribute_state("RoleName") is ValueState.UNKNOWN
             assert resource.resolution.attribute_state("Policies") is ValueState.UNKNOWN
         assert _resource(parsed, "Role").resolution.reads == {(): (_conditional(BUCKET_ARN),)}
-        assert "can rewrite any part of it" in parsed.resolution.sentences[0]
+        assert "can rewrite any part of it" in [gap.sentence for gap in parsed.resolution.gaps][0]
 
     @pytest.mark.parametrize("section", ["template", "resources"])
     def test_a_transform_key_over_the_template_or_its_resources_does_the_same(
@@ -1112,7 +1111,7 @@ class TestTransforms:
         assert (
             _resource(parsed, "Role").resolution.attribute_state("RoleName") is ValueState.UNKNOWN
         )
-        assert parsed.resolution.sentences
+        assert [gap.sentence for gap in parsed.resolution.gaps]
 
     def test_the_language_extensions_alone_leave_ordinary_resources_as_stated(self) -> None:
         parsed = _role({"RoleName": "app"}, Transform=LANGUAGE_EXTENSIONS)
@@ -1145,7 +1144,7 @@ class TestTransforms:
         bucket = _resource(parsed, "Bucket")
         assert bucket.resolution.attribute_state("BucketName") is ValueState.KNOWN
         assert bucket.resolution.attribute_state("VersioningConfiguration") is ValueState.ABSENT
-        assert "generated resources" in parsed.resolution.sentences[0]
+        assert "generated resources" in [gap.sentence for gap in parsed.resolution.gaps][0]
 
     @pytest.mark.parametrize(
         ("condition", "existence"),
@@ -1271,7 +1270,7 @@ class TestTransforms:
             "Tags.0.Key",
         ):
             assert uploads.resolution.attribute_state(path) is ValueState.KNOWN, path
-        assert "writes into a resource" in parsed.resolution.sentences[0]
+        assert "writes into a resource" in [gap.sentence for gap in parsed.resolution.gaps][0]
 
     def test_a_resource_no_serverless_resource_refers_to_is_left_as_stated(self) -> None:
         archive = _resource(self._served(), "Archive")

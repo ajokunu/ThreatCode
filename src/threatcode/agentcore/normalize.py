@@ -1925,9 +1925,10 @@ def normalize_unit(
     returned for the unit's resolution.
     """
     for resource in resources:
-        resource.properties = without_facts(resource.properties)
         resolution = resource.resolution
         if resolution is None:
+            # ``normalize`` drops the reserved key of every other resource
+            resource.properties = without_facts(resource.properties)
             continue
         resolution.resolved = resolved_without_facts(resolution.resolved)
         resolution.reads = paths_without_facts(resolution.reads)

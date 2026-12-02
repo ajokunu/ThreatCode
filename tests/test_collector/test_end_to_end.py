@@ -476,11 +476,11 @@ def test_the_snapshot_command_exits_2_exactly_when_a_scan_of_its_file_is_incompl
             "--keep-account-ids",
         ],
     )
-    assert done.exit_code in (0, 2), done.output
     assert done.stdout == f"{path}\n"
     scanned = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "-f", "json"])
     errors = json.loads(scanned.stdout)["coverage"]["errors"]
-    assert (done.exit_code == 2) is bool(errors), errors
+    # The collector exits 2 exactly when the scan of what it wrote meets an input error
+    assert done.exit_code == (2 if errors else 0), (errors, done.output)
     assert (scanned.exit_code == 2) is (done.exit_code == 2), scanned.output
 
 

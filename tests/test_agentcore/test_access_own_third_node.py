@@ -230,7 +230,11 @@ def test_which_reads_name_their_node() -> None:
         Repo={"Type": "AWS::ECR::Repository", "Properties": {"RepositoryName": "agents"}},
     )
     graph = InfraGraph.from_parsed(CloudFormationParser(resolve=True).parse(data))
-    names = access_adapters.reads_its_identifier
+
+    def names(read: ir.Read, graph: InfraGraph, *, uri: bool = False) -> bool:
+        """Whether the read is of an identifier of the node it reads."""
+        return access_adapters.read_identity(read, graph, uri=uri) is not None
+
     get = ir.Access.GET_ATT
     assert names(ir.NodeAttribute("Logs", "", ir.Access.REF), graph)
     assert names(ir.NodeAttribute("Logs", "Arn", get), graph)

@@ -114,32 +114,59 @@ def test_a_child_writes_nothing_to_the_terminal_itself(tools: Tools) -> None:
 
 
 FAILURES = [
-    # script, extra arguments, the call that fails, what must still be told
-    ("bin/inventory.sh", (), "iam list-roles", "AccessDenied"),
-    ("bin/record-collector.sh", (), "iam get-account-authorization-details", "AccessDenied"),
-    ("bin/panic-teardown.sh", (ACK_FLAG,), "logs delete-log-group", "AccessDenied"),
-    ("bin/teardown-cloudformation.sh", (ACK_FLAG,), "cloudformation delete-stack", "AccessDenied"),
-    ("bin/teardown-terraform.sh", (ACK_FLAG,), "terraform destroy", "terraform destroy failed"),
+    # script, extra arguments, the call that fails, what must still be told, the exit code:
+    # 3 where the lab's resources were found and remain, 1 where the script failed
+    ("bin/inventory.sh", (), "iam list-roles", "AccessDenied", guard.EXIT_REMAINS),
+    (
+        "bin/record-collector.sh",
+        (),
+        "iam get-account-authorization-details",
+        "AccessDenied",
+        guard.EXIT_FAILED,
+    ),
+    (
+        "bin/panic-teardown.sh",
+        (ACK_FLAG,),
+        "logs delete-log-group",
+        "AccessDenied",
+        guard.EXIT_REMAINS,
+    ),
+    (
+        "bin/teardown-cloudformation.sh",
+        (ACK_FLAG,),
+        "cloudformation delete-stack",
+        "AccessDenied",
+        guard.EXIT_REMAINS,
+    ),
+    (
+        "bin/teardown-terraform.sh",
+        (ACK_FLAG,),
+        "terraform destroy",
+        "terraform destroy failed",
+        guard.EXIT_REMAINS,
+    ),
     (
         "proofs/prove-runtime-invoke.sh",
         ("--stack", "vulnerable", ACK_FLAG),
         "bedrock-agentcore-control list-agent-runtimes",
         "The proof cannot run",
+        guard.EXIT_FAILED,
     ),
     (
         "proofs/prove-memory-read.sh",
         ("--stack", "vulnerable", ACK_FLAG),
         "sts get-caller-identity",
         "FAILED",
+        guard.EXIT_FAILED,
     ),
 ]
 
 
 @pytest.mark.parametrize(
-    ("script", "extra", "failing", "told"), FAILURES, ids=[row[2] for row in FAILURES]
+    ("script", "extra", "failing", "told", "code"), FAILURES, ids=[row[2] for row in FAILURES]
 )
 def test_a_failed_call_is_reported_without_naming_anyone(
-    script: str, extra: tuple[str, ...], failing: str, told: str, tools: Tools
+    script: str, extra: tuple[str, ...], failing: str, told: str, code: int, tools: Tools
 ) -> None:
     tools.deploy("vulnerable")
     world = tools.world
@@ -161,7 +188,7 @@ def test_a_failed_call_is_reported_without_naming_anyone(
     tools.change(fail={failing: "AccessDenied"})
     done = run_script(LAB_DIR / script, *BASE_ARGUMENTS, *extra)
     text = _shown(done)
-    assert done.returncode != 0, text
+    assert done.returncode == code, text
     assert told in text, text
     _assert_names_nobody(text)
     # The stand-in did fail, with the caller in its error text
@@ -345,7 +372,9 @@ def test_what_a_whole_run_shows_and_keeps_names_nobody(tools: Tools) -> None:
         (BIN / "teardown-terraform.sh", (ACK_FLAG,)),
     ):
         done = run_script(script, *BASE_ARGUMENTS, *extra)
-        assert done.returncode in (0, 3), _shown(done)
+        # The inventory finds the stack, which is still deployed
+        expected = guard.EXIT_REMAINS if script.name == "inventory.sh" else guard.EXIT_OK
+        assert done.returncode == expected, _shown(done)
         shown.append(_shown(done))
     text = "\n".join(shown)
     _assert_names_nobody(text)

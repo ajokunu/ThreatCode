@@ -247,7 +247,8 @@ def test_all_runs_lists_every_run_of_the_lab_and_nothing_else(tools: Tools) -> N
 def test_a_listing_that_fails_is_never_reported_as_clean(operation: str, tools: Tools) -> None:
     tools.change(fail={operation: "AccessDeniedException"})
     done = run_script(INVENTORY, *BASE_ARGUMENTS)
-    assert done.returncode not in (0, 3), done.stdout
+    # 1 (EXIT_FAILED): neither 0, nothing remains, nor 3, what remains was listed
+    assert done.returncode == 1, done.stdout
     assert "PROBLEM" in done.stdout
     assert "does not confirm" in done.stdout
 

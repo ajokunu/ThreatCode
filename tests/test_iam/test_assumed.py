@@ -216,7 +216,7 @@ class TestTrust:
     def test_the_mark_does_not_pin_the_source_of_a_request(self) -> None:
         decision = trust(assumed(trusting(SERVICE_TRUST)), ServiceCaller(SERVICE))
 
-        assert decision.source_account is False
+        assert decision.guarded_by("aws:SourceAccount") is False
         assert decision.source_arn is False
 
     def test_a_deny_of_the_trust_policy_that_is_assumed_does_not_block(self) -> None:

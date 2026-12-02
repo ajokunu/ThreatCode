@@ -138,7 +138,9 @@ EXIT_REFUSED: Final = 2
 EXIT_INCOMPLETE: Final = 2
 """The snapshot was written, and a call was denied, throttled, failed or truncated."""
 
-INSTALL_HINT: Final = "pip install 'threatcode[aws]'"
+INSTALL_HINT: Final = (
+    'pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git"'
+)
 DEFAULT_DIRECTORY: Final = "threatcode-snapshots"
 """Under the home directory: where a snapshot goes unless ``--output`` says otherwise."""
 MAX_ATTEMPTS: Final = 8
@@ -687,6 +689,17 @@ def _new_client(
 # ---------------------------------------------------------------------------
 
 
+def _client_error_outcome(spec: OperationSpec, code: str) -> str:
+    """The outcome of a call AWS answered with the error ``code``."""
+    if code in spec.absent_codes:
+        return "absent"
+    if code in DENIED_CODES:
+        return "denied"
+    if code in THROTTLING_CODES:
+        return "throttled"
+    return "failed"
+
+
 def _error_code(exc: BaseException) -> str:
     response = getattr(exc, "response", None)
     error = response.get("Error") if isinstance(response, Mapping) else None
@@ -760,7 +773,7 @@ class _Run:
             )
         return self._clients[key]
 
-    def call(  # noqa: C901 - one branch per outcome of an AWS call; step 14 splits it
+    def call(
         self, service: str, operation: str, *, in_region: str | None = None, **parameters: Any
     ) -> _Made:
         """Make one call (every page of a paged one) and record its outcome.
@@ -791,6 +804,20 @@ class _Run:
             # Asked for twice (a bucket listed twice): the one record of the call
             return earlier
         made = self.record(_Made(spec, dict(parameters)))
+        self._send(made, service, operation, in_region, parameters)
+        self._tell(made, service, operation)
+        return made
+
+    def _send(
+        self,
+        made: _Made,
+        service: str,
+        operation: str,
+        in_region: str | None,
+        parameters: dict[str, Any],
+    ) -> None:
+        """Send the call (every page of a paged one) and keep its pages or its outcome."""
+        spec = made.spec
         client = self._client(service, in_region)
         name = self._boto.xform_name(operation)
         errors = self._boto.exceptions
@@ -804,16 +831,8 @@ class _Run:
                 made.pages.append(self._redact(spec, getattr(client, name)(**parameters)))
         except errors.ClientError as exc:
             made.pages.clear()
-            code = _error_code(exc)
-            made.code = code
-            if code in spec.absent_codes:
-                made.outcome = "absent"
-            elif code in DENIED_CODES:
-                made.outcome = "denied"
-            elif code in THROTTLING_CODES:
-                made.outcome = "throttled"
-            else:
-                made.outcome = "failed"
+            made.code = _error_code(exc)
+            made.outcome = _client_error_outcome(spec, made.code)
         except errors.BotoCoreError as exc:
             made.pages.clear()
             made.outcome, made.code = "failed", type(exc).__name__
@@ -827,6 +846,10 @@ class _Run:
             # the answer is kept, and the run goes on
             made.pages.clear()
             made.outcome, made.reason = "not_made", "follow_up_refused"
+
+    def _tell(self, made: _Made, service: str, operation: str) -> None:
+        """Say what of the call's answer was withheld or left out, and how it ended."""
+        spec = made.spec
         withheld = {
             path: None for page in made.pages for path in needed_withheld(spec, page.withheld)
         }
@@ -843,7 +866,6 @@ class _Run:
             self._say(f"  {service} {operation}: not made ({made.reason})")
         elif made.outcome not in ("ok", "absent"):
             self._say(f"  {service} {operation}: {made.outcome} ({made.code or made.cap})")
-        return made
 
     def not_made(self, service: str, operation: str, reason: str, **parameters: Any) -> _Made:
         """Record a call the collector decided not to make, with the reason.

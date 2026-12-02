@@ -128,10 +128,11 @@ def scan(resources: dict[str, Any], form: str, directory: Path) -> set[tuple[str
         path.write_text(text)
     output = directory / "report.json"
     result = CliRunner().invoke(
-        cli, ["scan", str(path), "--no-llm", "-f", "json", "-o", str(output)]
+        cli, ["scan", str(path), "--no-llm", "-f", "json", "-o", str(output), "--fail-on", "none"]
     )
-    assert result.exit_code in (0, 1), result.output
     report = json.loads(output.read_text())
+    # Under --fail-on none findings do not gate: 0, and never an input error
+    assert result.exit_code == 0, (report["coverage"]["errors"], result.output)
     return {(threat["rule_id"], threat["resource_address"]) for threat in report["threats"]}
 
 
@@ -142,7 +143,7 @@ def fact(resources: dict[str, Any], address: str, name: str) -> object:
     return (stored_facts(node.properties) or {}).get(name)
 
 
-def check(
+def assert_finding_follows(
     resources: dict[str, Any],
     address: str,
     name: str,
@@ -234,7 +235,7 @@ def test_a_trust_without_a_source_pin_is_a_finding_exactly_when_no_way_pins(
 ) -> None:
     resources = {"Role": cfn_role(AssumeRolePolicyDocument=trust)}
     assert fact(resources, "Role", "is_agentcore_execution_role") is True
-    check(
+    assert_finding_follows(
         resources,
         "Role",
         "trust_has_source_condition",
@@ -277,7 +278,9 @@ def test_a_full_access_policy_is_a_finding_exactly_when_every_way_attaches_one(
     arns: object, expected: object, form: str, tmp_path: Path
 ) -> None:
     resources = {"Role": cfn_role(AssumeRolePolicyDocument=AGENT_TRUST, ManagedPolicyArns=arns)}
-    check(resources, "Role", "attaches_full_access_policy", FULL_ACCESS, expected, form, tmp_path)
+    assert_finding_follows(
+        resources, "Role", "attaches_full_access_policy", FULL_ACCESS, expected, form, tmp_path
+    )
 
 
 @pytest.mark.parametrize(

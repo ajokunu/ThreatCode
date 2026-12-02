@@ -194,6 +194,14 @@ def test_a_line_that_reads_the_run_runs_nothing_while_its_variable_is_not_set(
     ``THREATCODE_LAB_RECORDING`` would make it do: the shell stops the line first."""
     lines = [(where, line) for where, _d, line in runbook_lines() if _reads_the_run(line)]
     assert any("THREATCODE_LAB_RECORDING=" in line for _where, line in lines)
+    # The code a shell gives a line stopped by an unset ${NAME:?}: 1 in bash 5, 127 in bash 3.2
+    stopped = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c", 'echo "${TC_UNSET_PROBE:?}"'],
+        env={"PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        check=False,
+    ).returncode
+    assert stopped != 0
     for where, line in lines:
         done = subprocess.run(
             ["bash", "--noprofile", "--norc", "-c", line],
@@ -204,7 +212,7 @@ def test_a_line_that_reads_the_run_runs_nothing_while_its_variable_is_not_set(
             timeout=30,
             check=False,
         )
-        assert done.returncode != 0, (where, done.stdout)
+        assert done.returncode == stopped, (where, done.stdout)
         assert "exit code:" not in done.stdout, (where, done.stdout)
         assert re.search(r"(RUN_DIR|PROFILE|STACK): parameter null or not set", done.stderr), (
             where,

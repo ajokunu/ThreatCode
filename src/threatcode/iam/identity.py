@@ -88,11 +88,6 @@ class Identity:
     template_types: tuple[str, ...] = ()
     iam_resource: str = ""
 
-    @property
-    def is_agentcore(self) -> bool:
-        """True for an ``AWS::BedrockAgentCore::*`` resource."""
-        return self.cloudformation.startswith(AGENTCORE_PREFIX)
-
     def getatt_attribute(self, name: str) -> str | None:
         """The canonical attribute an ``Fn::GetAtt`` name stands for; None when not listed."""
         return dict(self.getatt).get(name)

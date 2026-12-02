@@ -2164,12 +2164,12 @@ class TestAFailure:
         from_file = TerraformHCLParser(resolve=True).parse(raw)
 
         assert from_template.resolution is not None
-        (gap,) = from_template.resolution.sentences
+        (gap,) = [gap.sentence for gap in from_template.resolution.gaps]
         assert gap.startswith("the AgentCore facts of 2 of 5 resources could not be derived")
         assert f"the first is {SUBJECT}" in gap and "not evaluated" in gap
         for parsed in (from_plan, from_file):
             assert parsed.resolution is not None
-            (gap,) = parsed.resolution.sentences
+            (gap,) = [gap.sentence for gap in parsed.resolution.gaps]
             assert "aws_bedrockagentcore_gateway.subject" in gap
         # Each parser hands the same on as a typed gap, for whoever counts and not reads
         (typed,) = from_template.resolution.gaps
@@ -2178,7 +2178,6 @@ class TestAFailure:
             SUBJECT,
             2,
         )
-        assert typed.sentence == from_template.resolution.sentences[0]
         for parsed in (from_plan, from_file):
             assert parsed.resolution is not None
             (typed,) = parsed.resolution.gaps

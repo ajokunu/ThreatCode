@@ -65,6 +65,7 @@ from threatcode.ir.graph import MAX_NODES, InfraGraph
 from threatcode.models.report import NotEvaluableReason, ThreatReport
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.agentcore_snapshot import FORMAT_TYPE, AgentCoreSnapshotParser
+from threatcode.pipeline import EXIT_FINDINGS
 from threatcode.pipeline import EXIT_USAGE as EXIT_INCOMPLETE_SCAN
 from threatcode.values import is_unknown
 
@@ -1052,8 +1053,9 @@ def test_every_failure_case_ends_with_code_3(case: str) -> None:
 
 
 @pytest.mark.parametrize("case", MIRRORS)
-def test_a_complete_snapshot_ends_with_code_0_or_1(case: str) -> None:
-    assert _scan(cases.path_of(case)).exit_code in (0, 1)
+def test_a_complete_snapshot_ends_with_code_1_on_its_findings(case: str) -> None:
+    # Never 2: nothing was left uncollected; each mirror holds a finding the default gate counts
+    assert _scan(cases.path_of(case)).exit_code == EXIT_FINDINGS
 
 
 EVERY_ROLE = "(every role of the input)"

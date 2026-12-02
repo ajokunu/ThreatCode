@@ -96,7 +96,7 @@ def _outputs(analysis: AnalysisResult) -> tuple[dict[str, Any], str, str]:
     )
 
 
-def _assert_says(
+def assert_says(
     analysis: AnalysisResult, key: tuple[str, str, str], threat_id: str, value: str, words: str
 ) -> None:
     document, markdown, text = _outputs(analysis)
@@ -111,14 +111,14 @@ def _assert_says(
 class TestEachCause:
     def test_min_severity(self, full: dict[tuple[str, str, str], dict[str, Any]]) -> None:
         analysis = _scan([TEMPLATE], min_severity="high").analysis
-        _assert_says(analysis, MEDIUM, full[MEDIUM]["threat_id"], "min_severity", "below high")
+        assert_says(analysis, MEDIUM, full[MEDIUM]["threat_id"], "min_severity", "below high")
 
     def test_a_suppression(
         self, full: dict[tuple[str, str, str], dict[str, Any]], tmp_path: Path
     ) -> None:
         threat_id = full[SUPPRESSED]["threat_id"]
         analysis = _scan([TEMPLATE], ignore_file=_ignore_file(tmp_path, threat_id)).analysis
-        _assert_says(analysis, SUPPRESSED, threat_id, "suppressed", "suppressed")
+        assert_says(analysis, SUPPRESSED, threat_id, "suppressed", "suppressed")
 
     def test_the_baseline(
         self, full: dict[tuple[str, str, str], dict[str, Any]], tmp_path: Path
@@ -126,7 +126,7 @@ class TestEachCause:
         baseline = _baseline(tmp_path, full[BASELINED]["fingerprint"])
         analysis = _scan([TEMPLATE], baseline=baseline).analysis
         threat_id = full[BASELINED]["threat_id"]
-        _assert_says(analysis, BASELINED, threat_id, "baselined", "in the baseline")
+        assert_says(analysis, BASELINED, threat_id, "baselined", "in the baseline")
 
 
 def test_all_three_at_once_and_the_first_cause_wins(
@@ -140,9 +140,9 @@ def test_all_three_at_once_and_the_first_cause_wins(
         min_severity="high",
     )
     analysis = result.analysis
-    _assert_says(analysis, SUPPRESSED, full[SUPPRESSED]["threat_id"], "suppressed", "suppressed")
-    _assert_says(analysis, BASELINED, full[BASELINED]["threat_id"], "baselined", "in the baseline")
-    _assert_says(analysis, MEDIUM, full[MEDIUM]["threat_id"], "min_severity", "below high")
+    assert_says(analysis, SUPPRESSED, full[SUPPRESSED]["threat_id"], "suppressed", "suppressed")
+    assert_says(analysis, BASELINED, full[BASELINED]["threat_id"], "baselined", "in the baseline")
+    assert_says(analysis, MEDIUM, full[MEDIUM]["threat_id"], "min_severity", "below high")
     # Each removed path is counted once, under the cause its row names
     rows = _rows(json.loads(format_json(analysis))).values()
     causes = [row["left_out"] for row in rows if "left_out" in row]

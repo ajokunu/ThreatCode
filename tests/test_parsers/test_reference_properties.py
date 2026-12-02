@@ -727,7 +727,7 @@ def assert_unreadable_is_unknown(parsed: ParsedOutput, address_: str, stated: An
     if node is not None:
         assert node.resolution is not None
         assert node.resolution.unresolved == resolution.unresolved
-    assert any("cannot be read" in gap for gap in parsed.resolution.sentences)
+    assert any("cannot be read" in gap for gap in [gap.sentence for gap in parsed.resolution.gaps])
 
 
 class TestNeverRaises:

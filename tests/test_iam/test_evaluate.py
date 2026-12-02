@@ -1132,7 +1132,7 @@ class TestTrust:
         assert grant.statement == StatementRef(PolicySlot.TRUST, "", None)
         assert grant.opaque and grant.resources is None
         # Nothing can be said about conditions that were not seen
-        assert decision.source_account is None and decision.source_arn is None
+        assert decision.guarded_by("aws:SourceAccount") is None and decision.source_arn is None
         # The same answer as for an identity Allow whose trust policy is not given
         assumed = decide(role(allow(ASSUME)), ASSUME, TARGET_ROLE)
         assert assumed.certainty is decision.certainty
@@ -1368,7 +1368,7 @@ class TestTrust:
             else policy(*policy_or_statements)
         )
         decision = trust(trust_policy, ServiceCaller(AGENTCORE_SERVICE))
-        assert decision.source_account is account
+        assert decision.guarded_by("aws:SourceAccount") is account
         assert decision.source_arn is arn
 
     def test_an_unreadable_trust_policy_is_unknown(self) -> None:

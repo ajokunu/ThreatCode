@@ -320,7 +320,7 @@ def test_the_reach_row_of_a_snapshot_says_what_the_value_holds(
     path.write_bytes(dump_snapshot(snapshot))
 
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
-    assert result.exit_code in (0, 1), result.output
+    assert result.exit_code == 1, result.output  # the role's findings meet the default gate
     (radius,) = (r for r in json.loads(result.stdout)["agent_blast_radius"] if r["agent"] == AGENT)
     (row,) = (
         row
@@ -332,7 +332,7 @@ def test_the_reach_row_of_a_snapshot_says_what_the_value_holds(
     assert row["own_named_by"] == [named if holds is None else {**named, "holds": holds}]
 
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "markdown"])
-    assert result.exit_code in (0, 1), result.output
+    assert result.exit_code == 1, result.output  # the role's findings meet the default gate
     (line,) = (
         line
         for line in result.stdout.splitlines()

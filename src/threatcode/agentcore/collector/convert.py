@@ -127,8 +127,10 @@ UNKNOWN: Final = Unknown()
 OUTSIDE_THE_SCHEMA: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
         # The rotation of a secret is a resource of its own in the current provider
-        # (aws_secretsmanager_secret_rotation); SM_NO_ROTATION and SM_LONG_ROTATION read
-        # it on the secret, where the provider's older schema had it
+        # (aws_secretsmanager_secret_rotation); SM_NO_ROTATION reads it on the secret,
+        # where the provider's older schema had it, through derived.rotation_enabled.
+        # SM_LONG_ROTATION reads aws_secretsmanager_secret_rotation, which the converter
+        # never writes
         "aws_secretsmanager_secret": frozenset({"rotation_rules"}),
     }
 )
@@ -1962,7 +1964,7 @@ class _Converter:
                 "the Cedar statement of the policy",
             )
 
-    def runtimes(self, listed: _Answer) -> None:  # noqa: C901 - one branch per part of a runtime's answer; step 14 splits it
+    def runtimes(self, listed: _Answer) -> None:
         for item in self._identity(
             listed,
             "agentRuntimes",
@@ -1978,64 +1980,10 @@ class _Converter:
                 self._arn("bedrock-agentcore", f"runtime/{runtime_id}") if found is None else found
             )
             endpoints = self.answer(_AC, "ListAgentRuntimeEndpoints", agentRuntimeId=runtime_id)
-            served: dict[str, None] = {}
-            endpoint_views: list[_View] = []
-            withheld_endpoints = 0
-            if any(view.is_withheld("runtimeEndpoints") for view in self.views(endpoints)):
-                withheld_endpoints += 1
-            for endpoint in self.listed(endpoints, "runtimeEndpoints"):
-                if endpoint is None:
-                    withheld_endpoints += 1
-                    continue
-                if endpoint.is_withheld("liveVersion") or endpoint.is_withheld("targetVersion"):
-                    withheld_endpoints += 1
-                endpoint_views.append(endpoint)
-                for field_name in ("liveVersion", "targetVersion"):
-                    version = endpoint.text(field_name)
-                    if isinstance(version, str):
-                        served.setdefault(version, None)
-            versions = sorted(served, key=lambda text: (len(text), text))
-            several = len(versions) > 1
-            made: dict[str, _Instance] = {}
-            created: list[_Instance] = []
-            choices: list[str | None] = list(versions) or [None]
-            for version in choices:
-                key = f"{name}__v{version}" if several else name
-                values: dict[str, object] = {
-                    "agent_runtime_name": name,
-                    "agent_runtime_id": runtime_id,
-                    "agent_runtime_arn": arn,
-                    "agent_runtime_version": version if version is not None else UNKNOWN,
-                }
-                answer = (
-                    self.answer(
-                        _AC,
-                        "GetAgentRuntime",
-                        agentRuntimeId=runtime_id,
-                        agentRuntimeVersion=version,
-                    )
-                    if version is not None
-                    else None
-                )
-                if answer is not None and answer.absent:
-                    continue
-                instance = self.add("aws_bedrockagentcore_agent_runtime", key, values)
-                created.append(instance)
-                if version is not None:
-                    made[version] = instance
-                got = next(self.views(answer), None) if answer is not None else None
-                if answer is None or got is None or not answer.ok:
-                    because = (
-                        answer.because
-                        if answer is not None
-                        else (
-                            endpoints.because
-                            or (_VERSION_WITHHELD if withheld_endpoints else _NO_VERSION_NAMED)
-                        )
-                    )
-                    self.unread(instance, "the configuration of the runtime", because)
-                    continue
-                self.runtime_configuration(instance, got, ALLOWLIST[(_AC, "GetAgentRuntime")])
+            versions, endpoint_views, withheld_endpoints = self._served_versions(endpoints)
+            made, created = self._runtime_versions(
+                name, runtime_id, arn, versions, endpoints, withheld_endpoints
+            )
             subject = created[0] if created else None
             if withheld_endpoints:
                 self.not_collected(
@@ -2057,6 +2005,85 @@ class _Converter:
                 )
             for endpoint in sorted(endpoint_views, key=lambda view: str(view.text("name"))):
                 self.endpoint(name, runtime_id, arn, endpoint, made)
+
+    def _served_versions(self, endpoints: _Answer) -> tuple[list[str], list[_View], int]:
+        """The versions the endpoints of a runtime serve, shortest first; the endpoints;
+        and how many of them the answer withheld, in whole or in their versions."""
+        served: dict[str, None] = {}
+        endpoint_views: list[_View] = []
+        withheld_endpoints = 0
+        if any(view.is_withheld("runtimeEndpoints") for view in self.views(endpoints)):
+            withheld_endpoints += 1
+        for endpoint in self.listed(endpoints, "runtimeEndpoints"):
+            if endpoint is None:
+                withheld_endpoints += 1
+                continue
+            if endpoint.is_withheld("liveVersion") or endpoint.is_withheld("targetVersion"):
+                withheld_endpoints += 1
+            endpoint_views.append(endpoint)
+            for field_name in ("liveVersion", "targetVersion"):
+                version = endpoint.text(field_name)
+                if isinstance(version, str):
+                    served.setdefault(version, None)
+        return (
+            sorted(served, key=lambda text: (len(text), text)),
+            endpoint_views,
+            withheld_endpoints,
+        )
+
+    def _runtime_versions(
+        self,
+        name: str,
+        runtime_id: str,
+        arn: str | Unknown,
+        versions: list[str],
+        endpoints: _Answer,
+        withheld_endpoints: int,
+    ) -> tuple[dict[str, _Instance], list[_Instance]]:
+        """A runtime instance per version its endpoints serve (one when they name none),
+        each with its configuration where its read returned; by version, and in order."""
+        several = len(versions) > 1
+        made: dict[str, _Instance] = {}
+        created: list[_Instance] = []
+        choices: list[str | None] = list(versions) or [None]
+        for version in choices:
+            key = f"{name}__v{version}" if several else name
+            values: dict[str, object] = {
+                "agent_runtime_name": name,
+                "agent_runtime_id": runtime_id,
+                "agent_runtime_arn": arn,
+                "agent_runtime_version": version if version is not None else UNKNOWN,
+            }
+            answer = (
+                self.answer(
+                    _AC,
+                    "GetAgentRuntime",
+                    agentRuntimeId=runtime_id,
+                    agentRuntimeVersion=version,
+                )
+                if version is not None
+                else None
+            )
+            if answer is not None and answer.absent:
+                continue
+            instance = self.add("aws_bedrockagentcore_agent_runtime", key, values)
+            created.append(instance)
+            if version is not None:
+                made[version] = instance
+            got = next(self.views(answer), None) if answer is not None else None
+            if answer is None or got is None or not answer.ok:
+                because = (
+                    answer.because
+                    if answer is not None
+                    else (
+                        endpoints.because
+                        or (_VERSION_WITHHELD if withheld_endpoints else _NO_VERSION_NAMED)
+                    )
+                )
+                self.unread(instance, "the configuration of the runtime", because)
+                continue
+            self.runtime_configuration(instance, got, ALLOWLIST[(_AC, "GetAgentRuntime")])
+        return made, created
 
     def runtime_configuration(self, instance: _Instance, got: _View, spec: OperationSpec) -> None:
         values = instance.values
@@ -2575,19 +2602,30 @@ class _Converter:
 
     # -- IAM ----------------------------------------------------------------------------
 
-    def iam(self, answer: _Answer) -> None:  # noqa: C901 - one branch per part of the IAM answer; step 14 splits it
+    def iam(self, answer: _Answer) -> None:
         """Roles and policies; stubs for what an incomplete read leaves out."""
-        read: dict[str, _Instance] = {}
-        withheld_roles = False
+        customer, refused_policies, withheld_policies = self._iam_customer_policies(answer)
+        read, attached_aws, withheld_roles = self._iam_roles(answer, customer, refused_policies)
+        complete = answer.complete and not withheld_policies and not withheld_roles
+        self._iam_stubs(answer, read, complete)
+        for arn, roles in sorted(attached_aws.items()):
+            self.aws_managed(arn, roles)
+
+    def _iam_customer_policies(
+        self, answer: _Answer
+    ) -> tuple[dict[str, _Instance], set[str], bool]:
+        """The customer managed policies of the read of IAM, by ARN, in the order of their
+        ARNs; those whose document redaction refused; and whether an entry was withheld."""
+        withheld = False
         customer: dict[str, _Instance] = {}
         policies: list[tuple[str, _View]] = []
         for view in self.views(answer):
             if view.is_withheld("Policies") or view.is_withheld("RoleDetailList"):
-                withheld_roles = True
+                withheld = True
             for policy in _stated(view.items("Policies")):
                 arn = policy.text("Arn") if policy is not None else None
                 if policy is None or not isinstance(arn, str):
-                    withheld_roles = True
+                    withheld = True
                     continue
                 policies.append((arn, policy))
         refused_policies: set[str] = set()
@@ -2595,6 +2633,15 @@ class _Converter:
             customer[arn], refused = self.customer_policy(policy, arn)
             if refused:
                 refused_policies.add(arn)
+        return customer, refused_policies, withheld
+
+    def _iam_roles(
+        self, answer: _Answer, customer: dict[str, _Instance], refused_policies: set[str]
+    ) -> tuple[dict[str, _Instance], dict[str, list[_Instance]], bool]:
+        """The roles of the read of IAM, by ARN, in the order of their names; the roles each
+        AWS managed policy is attached to; and whether an entry was withheld."""
+        withheld = False
+        read: dict[str, _Instance] = {}
         attached_aws: dict[str, list[_Instance]] = {}
         details: list[tuple[str, str, _View]] = []
         for view in self.views(answer):
@@ -2602,7 +2649,7 @@ class _Converter:
                 arn = item.text("Arn") if item is not None else None
                 name = item.text("RoleName") if item is not None else None
                 if item is None or not isinstance(arn, str) or not isinstance(name, str):
-                    withheld_roles = True
+                    withheld = True
                     continue
                 details.append((name, arn, item))
         # In the order of their names, so that the addresses do not depend on the pages
@@ -2620,7 +2667,11 @@ class _Converter:
                             WITHHELD,
                         )
                     )
-        complete = answer.complete and not withheld_roles
+        return read, attached_aws, withheld
+
+    def _iam_stubs(self, answer: _Answer, read: dict[str, _Instance], complete: bool) -> None:
+        """A stub for each role a collected resource names that the read did not return,
+        unless the read was complete; and the gaps of an incomplete read."""
         stubs: set[str] = set()
         for arn in self.role_arns:
             if arn in read:
@@ -2662,8 +2713,6 @@ class _Converter:
                             role.address, (), "what IAM holds about the role", because
                         )
                     )
-        for arn, roles in sorted(attached_aws.items()):
-            self.aws_managed(arn, roles)
 
     def role(self, item: _View, arn: str, name: str) -> _Instance:
         """A role of the read of IAM. Every value of it that redaction withheld is a gap of

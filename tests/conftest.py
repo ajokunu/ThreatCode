@@ -24,36 +24,6 @@ pytest_plugins = ["pytester", "tests.helpers.pending"]
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 TERRAFORM_FIXTURES = FIXTURES_DIR / "terraform"
 
-# Port ledger (temporary, plans/port-1.0.0.md step 2; step 14 deletes it and these hooks).
-# Each line of tests/port_ledger.txt names a test path (ignored at collection) or a test id
-# (deselected) that cannot pass until a later port step wires the branch code it reads.
-PORT_LEDGER = Path(__file__).parent / "port_ledger.txt"
-
-
-def _port_ledger() -> tuple[frozenset[str], frozenset[str]]:
-    paths: set[str] = set()
-    ids: set[str] = set()
-    for raw in PORT_LEDGER.read_text(encoding="utf-8").splitlines():
-        entry = raw.split("#", 1)[0].strip()
-        if entry:
-            (ids if "::" in entry else paths).add(entry)
-    return frozenset(paths), frozenset(ids)
-
-
-_LEDGER_PATHS, _LEDGER_IDS = _port_ledger()
-
-
-def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
-    relative = collection_path.relative_to(config.rootpath).as_posix()
-    return True if relative in _LEDGER_PATHS else None
-
-
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    kept = [item for item in items if item.nodeid not in _LEDGER_IDS]
-    if len(kept) != len(items):
-        config.hook.pytest_deselected(items=[i for i in items if i.nodeid in _LEDGER_IDS])
-        items[:] = kept
-
 
 @pytest.fixture
 def simple_s3_plan_path() -> Path:

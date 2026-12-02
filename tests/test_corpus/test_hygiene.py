@@ -53,7 +53,10 @@ def test_a_script_imports_the_standard_library_and_its_neighbours_only(path: Pat
 
 @pytest.mark.parametrize("path", SCRIPTS, ids=lambda path: path.name)
 def test_a_script_is_python_3_10_syntax(path: Path) -> None:
-    ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 10))
+    try:
+        ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 10))
+    except SyntaxError as error:
+        pytest.fail(f"{path.name} is not Python 3.10 syntax: {error}")
 
 
 def test_no_script_runs_the_aws_cli_or_reads_credentials() -> None:

@@ -43,9 +43,9 @@ class TestTheTable:
         self, row: Identity
     ) -> None:
         """The normalizer gives a template node the Terraform type once it knows the kind."""
-        if row.is_agentcore and row.terraform:
+        if row.cloudformation.startswith("AWS::BedrockAgentCore::") and row.terraform:
             assert row.terraform in row.template_types
-        if not row.is_agentcore:
+        if not row.cloudformation.startswith("AWS::BedrockAgentCore::"):
             assert row.template_types == (_cfn_to_terraform_type(row.cloudformation),)
 
     def test_every_getatt_name_is_a_property_of_the_vendored_schema(self) -> None:

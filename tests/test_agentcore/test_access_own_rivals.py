@@ -86,8 +86,9 @@ def scan(tmp_path: Path, data: Json) -> tuple[int, Json]:
     path = tmp_path / f"snapshot-{len(list(tmp_path.iterdir()))}.json"
     path.write_text(json.dumps(data))
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
-    # 2 is 1.0.0's code of an incomplete scan (the branch's 3)
-    assert result.exit_code in (0, 1, 2), result.output
+    # The callers pin the code (2 is 1.0.0's code of an incomplete scan, the branch's 3); a
+    # crash is never one of them
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.output
     report: Json = json.loads(result.stdout)
     return result.exit_code, report
 

@@ -563,6 +563,7 @@ class TestCheckKept:
         spec = spec_for(AC, "GetAgentRuntime")
         redacted = redact_answer(spec, {"roleArn": ROLE_ARN, "status": canary("bad status") + " "})
         check_kept(spec, redacted.data, redacted.withheld)
+        assert redacted.data["roleArn"] == ROLE_ARN
 
     @pytest.mark.parametrize(
         ("data", "withheld"),

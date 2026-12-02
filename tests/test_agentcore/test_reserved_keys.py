@@ -22,9 +22,12 @@ import pytest
 from click.testing import CliRunner
 
 from threatcode.agentcore import normalize
+from threatcode.agentcore.tc_facts import Dialect
 from threatcode.cli import cli
 from threatcode.ir.graph import InfraGraph
+from threatcode.parsers.base import ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
+from threatcode.parsers.terraform_hcl import TerraformHCLParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 _ROLE_ARN = "arn:aws:iam::123456789012:role/gateway"
@@ -448,6 +451,47 @@ def test_a_tf_json_dotted_key_beside_a_secret_leaves_the_secret_fact(tmp_path: P
     )
     assert _SECRET not in findings
     assert gaps == ["hcl.key_not_a_name"]
+
+
+@pytest.mark.parametrize(
+    "key", ["${var.k}", "%{ if var.on }K%{ endif }"], ids=["interpolation", "directive"]
+)
+def test_a_tf_json_key_that_is_a_template_makes_the_secret_fact_unknown(
+    tmp_path: Path, key: str
+) -> None:
+    """In Terraform's JSON syntax a key is a template: an interpolation ``${`` or a
+    directive ``%{`` in it may make it any text, so the map it sits in is unknown."""
+    findings, gaps = _scan(
+        _write(tmp_path, "template", "main.tf.json", _runtime_tf_json({key: "info"}))
+    )
+    assert _SECRET not in findings
+    assert gaps == ["hcl.key_not_a_name"]
+
+
+def test_a_raw_terraform_parser_told_not_to_resolve_drops_the_reserved_key() -> None:
+    """``resolve=False`` resolves no unit, also one that holds an agent, as on the
+    CloudFormation and plan parsers; the reserved key is dropped all the same."""
+    document = json.loads(_tf_json({"_tc": {"inbound_auth": "aws_iam"}}))
+    (resource,) = TerraformHCLParser(resolve=False).parse(document, "main.tf.json").resources
+    assert resource.resolution is None
+    assert "_tc" not in resource.properties
+    (resolved,) = TerraformHCLParser().parse(document, "main.tf.json").resources
+    assert resolved.resolution is not None
+
+
+def test_a_resource_without_a_resolution_loses_the_reserved_key_in_normalize_unit() -> None:
+    """``normalize`` drops the key of every resource it reads; one without a resolution
+    is not read, and ``normalize_unit`` drops the key of it itself."""
+    resource = ParsedResource(
+        resource_type=_GATEWAY,
+        address=f"{_GATEWAY}.tools",
+        name="tools",
+        provider="aws",
+        properties={"name": "tools", "_tc": {"inbound_auth": "aws_iam"}, "_tc.kind": "x"},
+    )
+    assert resource.resolution is None
+    assert normalize.normalize_unit(Dialect.TERRAFORM, [resource]) == []
+    assert resource.properties == {"name": "tools"}
 
 
 _TEMPLATE_REFERENCE = """AWSTemplateFormatVersion: "2010-09-09"

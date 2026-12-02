@@ -241,11 +241,6 @@ class PolicyValue:
         """True when the whole text is known."""
         return self.text is not None
 
-    @property
-    def is_unresolved(self) -> bool:
-        """True when no part of the text is known."""
-        return bool(self.segments) and not any(isinstance(s, Known) for s in self.segments)
-
     def __str__(self) -> str:
         return "".join(
             s.text if isinstance(s, Known) else f"<{s.ref or 'unresolved'}>" for s in self.segments

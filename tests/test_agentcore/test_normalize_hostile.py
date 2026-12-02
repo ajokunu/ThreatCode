@@ -296,10 +296,10 @@ def test_a_property_of_the_wrong_type_or_none_at_all_raises_nothing(name: str) -
         for value in WRONG_TYPES:
             mutated = copy.deepcopy(base)
             set_at(mutated["Resources"][logical_id]["Properties"], site, copy.deepcopy(value))
-            parse_template(mutated)
+            assert logical_id in parse_template(mutated), (logical_id, site, value)
         mutated = copy.deepcopy(base)
         delete_at(mutated["Resources"][logical_id]["Properties"], site)
-        parse_template(mutated)
+        assert logical_id in parse_template(mutated), (logical_id, site)
 
 
 @pytest.mark.parametrize("name", ["hardened_gateway", "jwt_runtime"])
@@ -314,7 +314,7 @@ def test_a_huge_value_raises_nothing(name: str) -> None:
             mutated = copy.deepcopy(base)
             set_at(mutated["Resources"][logical_id]["Properties"], site, value)
             parsed = CloudFormationParser(resolve=True).parse(mutated)
-            check_facts(parsed, (logical_id, site))
+            assert logical_id in check_facts(parsed, (logical_id, site))
 
 
 @pytest.mark.parametrize("name", support.NAMES)
@@ -492,13 +492,13 @@ def test_a_planned_value_of_the_wrong_type_or_none_at_all_raises_nothing(name: s
                 if resource["address"] == address:
                     set_at(resource["values"], site, copy.deepcopy(value))
                     set_at(change["after"], site, copy.deepcopy(value))
-            parse_plan(mutated)
+            assert address in parse_plan(mutated), (address, site, value)
         mutated = copy.deepcopy(base)
         for _, _, resource, change in plan_entries(mutated):
             if resource["address"] == address:
                 delete_at(resource["values"], site)
                 delete_at(change["after"], site)
-        parse_plan(mutated)
+        assert address in parse_plan(mutated), (address, site)
 
 
 def test_a_huge_planned_value_raises_nothing() -> None:
@@ -514,7 +514,8 @@ def test_a_huge_planned_value_raises_nothing() -> None:
                 if resource["address"] == address:
                     set_at(resource["values"], site, value)
                     set_at(change["after"], site, value)
-            check_facts(TerraformPlanParser(resolve=True).parse(mutated), (address, site))
+            parsed = TerraformPlanParser(resolve=True).parse(mutated)
+            assert address in check_facts(parsed, (address, site))
 
 
 # -- Every part of every resolved resource, made unreadable --------------------------------
@@ -1049,7 +1050,7 @@ def test_anything_for_resolved_values_raises_nothing(
     kind: Kind, dialect: Dialect, resolved: Value
 ) -> None:
     """Also a value that is no mapping, which no parser hands over."""
-    normalized(kind, dialect, resolved)
+    assert normalized(kind, dialect, resolved)[KIND_FACT] == kind.value
 
 
 def test_the_weakening_used_here_does_weaken() -> None:

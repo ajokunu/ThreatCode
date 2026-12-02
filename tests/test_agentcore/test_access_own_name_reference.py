@@ -73,7 +73,7 @@ def engine() -> HybridEngine:
     return HybridEngine()
 
 
-def own_by_reference(report: ThreatReport, target: str) -> None:
+def assert_own_by_reference(report: ThreatReport, target: str) -> None:
     """``target`` is the agent's own because its properties refer to it: no path, and no
     value named in its rows."""
     assert not path_threats(report, target)
@@ -82,7 +82,7 @@ def own_by_reference(report: ThreatReport, target: str) -> None:
     }
 
 
-def own_by(report: ThreatReport, target: str, *named: OwnNamedBy) -> None:
+def assert_own_by(report: ThreatReport, target: str, *named: OwnNamedBy) -> None:
     assert not path_threats(report, target)
     assert {(row.own, row.own_named_by, row.own_undetermined) for row in rows(report, target)} == {
         (True, named, "")
@@ -131,7 +131,7 @@ def test_a_reference_to_a_name_the_input_does_not_state_could_be_a_stated_name(
         {"X": {"Ref": "T1"}}, T1=resource("table", name), R1=resource("bucket", "beta-two")
     )
     report = read(engine, data, form)
-    own_by_reference(report, "T1")
+    assert_own_by_reference(report, "T1")
     assert_undetermined(report, "R1", stands_for("R1", "T1", why))
 
 
@@ -147,10 +147,10 @@ def test_a_reference_to_a_stated_name_is_that_text(
     data = stack({"X": {"Ref": "T1"}}, T1=referred, R1=resource("bucket", "beta-two"))
     report = read(engine, data, form)
     if kind == "table":
-        own_by_reference(report, "T1")
-    own_by(report, "R1", BY_X)
+        assert_own_by_reference(report, "T1")
+    assert_own_by(report, "R1", BY_X)
     literal = stack({"X": "beta-two"}, T1=referred, R1=resource("bucket", "beta-two"))
-    own_by(read(engine, literal, form), "R1", BY_X)
+    assert_own_by(read(engine, literal, form), "R1", BY_X)
 
 
 @pytest.mark.parametrize("form", FORMS)
@@ -187,7 +187,7 @@ def test_a_resource_that_could_have_the_stated_name_is_a_rival(
         "Q",
     )
     report = read(engine, data, form)
-    own_by_reference(report, "T1")
+    assert_own_by_reference(report, "T1")
     text = (
         "The environment variable X of Agent holds the name of T1, and T3 could have that text "
         "as its name, which is not known (a template parameter, set when the stack is deployed "
@@ -223,7 +223,7 @@ def test_an_option_of_a_choice_that_is_a_reference_to_a_name(
     choice = {"Fn::If": ["Prod", {"Ref": "T1"}, "beta-two"]}
     data = stack({"X": choice}, T1=resource("table", "beta-two"), R1=resource("bucket", "beta-two"))
     data["Conditions"] = {"Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
-    own_by(read(engine, data, form), "R1", BY_X)
+    assert_own_by(read(engine, data, form), "R1", BY_X)
 
 
 # -- A Terraform plan holds the text, or a value known only after apply ----------------------
@@ -282,7 +282,7 @@ def test_a_repository_part_that_is_a_reference_to_a_stated_name(
         "Q",
     )
     report = read(engine, data, form)
-    own_by_reference(report, "R1")
+    assert_own_by_reference(report, "R1")
     assert_definite_not_own(report, "R2")
     text = (
         "The container URI of Agent pulls from R1, and R3 could have that text as its name, "
@@ -303,7 +303,7 @@ def test_a_repository_part_that_is_a_reference_to_a_name_the_input_does_not_stat
         sub(HOST + "/${R1}:latest"),
     )
     report = read(engine, data, form)
-    own_by_reference(report, "R1")
+    assert_own_by_reference(report, "R1")
     text = (
         f"The container URI of Agent names its repository by a value which is the name of R1, "
         f"{PARAMETER}, and R2 states a name that value could be, so whether R2 is the agent's "
@@ -363,7 +363,7 @@ def test_after_a_host_that_could_be_any_text_only_the_name_or_a_longer_one_endin
         cdk_uri(),
     )
     report = read(engine, data, form)
-    own_by_reference(report, "Repo")
+    assert_own_by_reference(report, "Repo")
     for definite in ("Other", "TeamOther", "AgentsX"):
         assert_definite_not_own(report, definite)
     for target in ("Team", "Twin"):
@@ -386,7 +386,7 @@ def test_after_a_host_that_could_be_any_text_a_name_the_input_does_not_state(
         cdk_uri(),
     )
     report = read(engine, data, form)
-    own_by_reference(report, "Repo")
+    assert_own_by_reference(report, "Repo")
     text = (
         f"The container URI of Agent names its repository by a value {CDK_HOST_WHY}, and Other "
         "states a name that value could be, so whether Other is the agent's own cannot be "
@@ -455,7 +455,7 @@ def test_a_reference_that_is_the_repository_part_still_names_it(
     )
     data["Conditions"] = {"Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
     report = read(engine, data, form)
-    own_by_reference(report, "R1")
+    assert_own_by_reference(report, "R1")
     if uri != "one-option":
         assert_definite_not_own(report, "R2")
 
@@ -467,7 +467,7 @@ def test_a_reference_elsewhere_still_makes_the_repository_the_agent_s_own(
     """The URI's reference names nothing by itself, and another property of the agent refers
     to R1 as well: R1 is the agent's own by that reference."""
     data = with_uri(stack({"REPO": {"Ref": "R1"}}, R1=repository("agents")), BESIDE["sub"])
-    own_by_reference(read(engine, data, form), "R1")
+    assert_own_by_reference(read(engine, data, form), "R1")
 
 
 @pytest.mark.parametrize("form", FORMS)
@@ -493,7 +493,7 @@ def test_a_reference_recorded_above_the_uri(engine: HybridEngine, form: str, lev
         data["Resources"]["Agent"]["Properties"]["AgentRuntimeArtifact"] = value
         report = read(engine, data, form)
         if own:
-            own_by_reference(report, "R1")
+            assert_own_by_reference(report, "R1")
         else:
             assert_definite_not_own(report, "R1")
 

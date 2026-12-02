@@ -5,7 +5,7 @@ it under a ``Condition``, a raw Terraform block has a count that the input does 
 (``count = var.on ? 1 : 0``, a variable default is no proof), and a snapshot's read of a
 document attached to a resource did not return. Each agent path through such a resource
 holds on the assumption that it exists, and the assumption says which of the three it is
-(``access_adapters.why_it_may_not_exist``), never the template's reason for another input.
+(``existence.why_it_may_not_exist``), never the template's reason for another input.
 """
 
 from __future__ import annotations
@@ -69,8 +69,9 @@ def _scan(path: Path) -> dict[str, Any]:
     result = CliRunner().invoke(
         cli, ["scan", str(path), "--no-llm", "--no-timestamp", "-f", "json", "--fail-on", "none"]
     )
-    assert result.exit_code in (0, 2), result.output
     report: dict[str, Any] = json.loads(result.stdout)
+    # Under --fail-on none the code says only whether the scan met an input error
+    assert result.exit_code == (2 if report["coverage"]["errors"] else 0), result.output
     return report
 
 
@@ -133,3 +134,43 @@ def test_a_document_of_a_snapshot_whose_read_did_not_return(tmp_path: Path) -> N
         "request where it is." in texts
     )
     assert not [text for text in texts if TEMPLATE_REASON in text]
+
+
+# -- An agent whose own existence is conditional (plan amendment A20) -----------------------
+# Role assembly says it of the agent's link to its role, and the access analysis of the
+# agent as the entry of its paths; both take the sentence from ``existence``. A snapshot
+# leaves only an attached document's existence open (``ATTACHED_DOCUMENTS``), never an
+# agent's, so the third reason has no agent to say it of.
+
+
+def _every_text(report: dict[str, Any]) -> str:
+    """Every assumption and description of every threat, as one text."""
+    return "\n".join(
+        [threat["description"] for threat in report["threats"]] + sorted(_hop_texts(report))
+    )
+
+
+def test_an_agent_a_condition_of_the_template_creates(tmp_path: Path) -> None:
+    template = json.loads((FIXTURES / "browser_role" / "template.json").read_text("utf-8"))
+    template["Conditions"] = {"IsProd": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
+    template["Resources"]["AssistantAgentRuntime4242007E"]["Condition"] = "IsProd"
+    path = tmp_path / "template.json"
+    path.write_text(json.dumps(template), encoding="utf-8")
+    assert (
+        "AssistantAgentRuntime4242007E is created only when the condition IsProd of the "
+        "template holds." in _hop_texts(_scan(path))
+    )
+
+
+def test_an_agent_under_a_count_the_input_does_not_settle(tmp_path: Path) -> None:
+    runtime = 'resource "aws_bedrockagentcore_agent_runtime" "agent" {\n'
+    assert runtime in _TERRAFORM
+    counted = _TERRAFORM.replace(runtime, runtime + "  count = var.on ? 1 : 0\n")
+    (tmp_path / "main.tf").write_text(counted, encoding="utf-8")
+    report = _scan(tmp_path)
+    assert (
+        "aws_bedrockagentcore_agent_runtime.agent is created only when a count or for_each "
+        "that the input does not settle creates it." in _hop_texts(report)
+    )
+    # Neither the paths nor the role links of the agent speak of a template
+    assert TEMPLATE_REASON not in _every_text(report)

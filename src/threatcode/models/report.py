@@ -502,13 +502,6 @@ class AgentBlastRadius:
     not_evaluable: tuple[NotEvaluable, ...] = ()
     set_aside: tuple[GrantSetAside, ...] = ()
 
-    def by_capability(self) -> dict[str, tuple[Reach, ...]]:
-        """The reach grouped by capability id, in the order of ``reach``."""
-        grouped: dict[str, list[Reach]] = {}
-        for entry in self.reach:
-            grouped.setdefault(entry.capability, []).append(entry)
-        return {capability: tuple(entries) for capability, entries in grouped.items()}
-
     def to_dict(self, left_out: Mapping[str, LeftOut] = MappingProxyType({})) -> dict[str, Any]:
         """The block; ``left_out`` maps the id of each finding the report does not hold to why."""
         data: dict[str, Any] = {
@@ -679,10 +672,6 @@ class ThreatReport:
         look complete.
         """
         return any(entry.leaves_scan_incomplete for entry in self.not_evaluable)
-
-    def unanalyzed(self) -> list[NotEvaluable]:
-        """The entries that make the scan incomplete, in the order of ``not_evaluable``."""
-        return [entry for entry in self.not_evaluable if entry.leaves_scan_incomplete]
 
     def left_out_causes(self) -> dict[str, LeftOut]:
         """The cause of each removed finding whose id no threat of the report carries.

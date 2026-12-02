@@ -176,9 +176,13 @@ class TestTheUserIdTokenRuleEndToEnd:
         path = tmp_path / "template.json"
         path.write_text(json.dumps(template), encoding="utf-8")
         report = tmp_path / "report.json"
-        done = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "-o", str(report)])
-        assert done.exit_code in (0, 1), done.output
-        threats = json.loads(report.read_text(encoding="utf-8"))["threats"]
+        done = CliRunner().invoke(
+            cli, ["scan", str(path), "--no-llm", "-o", str(report), "--fail-on", "none"]
+        )
+        written = json.loads(report.read_text(encoding="utf-8"))
+        # Under --fail-on none findings do not gate: 0, and never an input error
+        assert done.exit_code == 0, (written["coverage"]["errors"], done.output)
+        threats = written["threats"]
         return [
             (threat["rule_id"], threat["confidence"])
             for threat in threats

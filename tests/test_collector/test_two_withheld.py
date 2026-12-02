@@ -146,7 +146,7 @@ def collect_two(
     return collect(monkeypatch, out, case, None, WithholdAll(positions))
 
 
-def check(
+def assert_in_agreement(
     monkeypatch: pytest.MonkeyPatch,
     directories: tuple[Path, Path],
     case: str,
@@ -190,7 +190,7 @@ def check(
 def test_two_values_withheld_at_once_leave_the_collection_and_its_scan_in_agreement(
     monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path], pair: tuple[Position, Position]
 ) -> None:
-    check(monkeypatch, directories, pair[0].case, pair)
+    assert_in_agreement(monkeypatch, directories, pair[0].case, pair)
 
 
 def test_the_pairs_hold_every_source_a_case_holds_with_another_value_of_its_operation() -> None:
@@ -235,7 +235,7 @@ def test_two_gateway_targets_that_name_one_function_withheld_in_one(
         "GetGatewayTarget",
         "targetConfiguration.mcp.lambda.lambdaArn",
     )
-    run = check(monkeypatch, directories, "two_targets", (position,))
+    run = assert_in_agreement(monkeypatch, directories, "two_targets", (position,))
     assert not run.complete
     written = json.loads(run.raw)["calls"]
     assert [call["operation"] for call in written].count("GetGatewayTarget") == 2

@@ -95,7 +95,7 @@ def _rule_ids(report: dict[str, Any], address: str) -> list[str]:
 SHAPES = [(kind, fmt) for kind in ENTRIES for fmt in ("json", "yaml")]
 
 
-def _named_as_unreadable(report: dict[str, Any], address: str) -> None:
+def assert_named_as_unreadable(report: dict[str, Any], address: str) -> None:
     """The report lists ``address`` as a resource that cannot be read, never as missing.
 
     A role of that type is also listed with its opaque policies, as any role whose
@@ -140,7 +140,7 @@ class TestThroughScan:
         result, report = _scan(_write(tmp_path, kind, fmt, agent=True))
         codes = [gap["code"] for gap in report["coverage"]["gaps"]]
         assert "cfn.skipped_resource" in codes
-        _named_as_unreadable(report, "Queue")
+        assert_named_as_unreadable(report, "Queue")
         (radius,) = report["agent_blast_radius"]
         assert radius["agent"] == "Runtime"
 
@@ -263,7 +263,7 @@ class TestATerraformBodyThatIsNotAnObject:
         self, tmp_path: Path, kind: str
     ) -> None:
         _, report = _scan(_write_tf(tmp_path, TF_BODIES[kind], agent=True))
-        _named_as_unreadable(report, "aws_iam_role.queue")
+        assert_named_as_unreadable(report, "aws_iam_role.queue")
 
     @pytest.mark.parametrize("kind", sorted(TF_BODIES))
     def test_a_scan_whose_agent_names_it_is_an_input_error(self, tmp_path: Path, kind: str) -> None:
@@ -381,7 +381,7 @@ class TestAPlanEntryThatDoesNotStateItsAddressAndType:
         self, tmp_path: Path, kind: str
     ) -> None:
         _, report = _scan(_write_plan(tmp_path, _plan(kind)))
-        _named_as_unreadable(report, PLAN_ROLE)
+        assert_named_as_unreadable(report, PLAN_ROLE)
 
     @pytest.mark.parametrize("kind", sorted(PLAN_ENTRIES))
     def test_the_entry_is_a_gap_of_the_unit(self, tmp_path: Path, kind: str) -> None:

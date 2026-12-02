@@ -178,6 +178,18 @@ PROPERTY_DRIVEN_ZONES = frozenset({"kubernetes_service", "kubernetes_ingress"})
 
 PUBLIC_FLAGS = ("map_public_ip_on_launch", "associate_public_ip_address", "publicly_accessible")
 
+# Deliberate change of the catalog rework: a load balancer with `internal` true is private
+# (catalog/aws.py, zone_override), which the legacy tables, keyed by type alone, cannot say
+LOAD_BALANCER_TYPES = frozenset({"aws_lb", "aws_alb", "aws_nlb", "aws_elb"})
+
+
+def _an_internal_load_balancer(resource_type: str, properties: dict[str, Any]) -> bool:
+    return (
+        resource_type in LOAD_BALANCER_TYPES
+        and tri_state(properties.get("internal"), "config") == "true"
+    )
+
+
 # deliberate changes (WP-3-1): a subnet group is network plumbing, not a database
 DELIBERATE_CATEGORY_CHANGES = {"aws_db_subnet_group": "network"}
 
@@ -288,7 +300,7 @@ class TestCatalogParity:
                 categorized += 1
                 expected = DELIBERATE_CATEGORY_CHANGES.get(rtype, _legacy_categorize(rtype))
                 assert categorize_resource(rtype).value == expected, rtype
-            if rtype in PROPERTY_DRIVEN_ZONES:
+            if rtype in PROPERTY_DRIVEN_ZONES or _an_internal_load_balancer(rtype, props):
                 continue
             if infer_trust_zone(rtype, {}) == TrustZone.DATA:
                 # WP-3-1: a public data store stays DATA; its exposure is recorded on the node

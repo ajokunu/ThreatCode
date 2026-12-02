@@ -127,15 +127,6 @@ class ResolutionBudget:
         """The units taken so far; the whole limit once the budget is used up."""
         return self.limit - self._remaining
 
-    def as_metadata(self) -> dict[str, int]:
-        """What a parser reports about the work of resolution, for ``ParsedOutput.metadata``.
-
-        ``resolution_steps`` are the units spent and ``resolution_step_limit`` the
-        units there were: the work resolution did is bounded by the first, which never
-        exceeds the second.
-        """
-        return {"resolution_steps": self.spent, "resolution_step_limit": self.limit}
-
 
 def budget_for(data: object, limit: int | None = None) -> ResolutionBudget:
     """The budget for resolving ``data``: ``limit`` units, or sized by its distinct values."""

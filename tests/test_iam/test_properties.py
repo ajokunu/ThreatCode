@@ -1077,7 +1077,7 @@ def nearly_valid(draw: st.DrawFn) -> Any:
     return body
 
 
-def exercise(parsed: Any) -> None:
+def assert_can_be_evaluated(parsed: Any) -> None:
     """Run every evaluator entry point over a policy in every slot."""
     request = ("s3:GetObject", "arn:aws:s3:::a/x")
     decide(PolicySet(identity=(parsed,), caller=ROLE), *request)
@@ -1097,7 +1097,7 @@ class TestArbitraryInput:
         except PolicyParseError:
             return
         assert isinstance(parsed, Policy)
-        exercise(parsed)
+        assert_can_be_evaluated(parsed)
 
     @PROPERTY
     @given(st.one_of(JSON_LIKE, nearly_valid()))
@@ -1108,7 +1108,7 @@ class TestArbitraryInput:
         except PolicyParseError:
             return
         assert isinstance(parsed, Policy)
-        exercise(parsed)
+        assert_can_be_evaluated(parsed)
 
     @PROPERTY
     @given(st.text(max_size=200))
@@ -1121,4 +1121,4 @@ class TestArbitraryInput:
     @PROPERTY
     @given(st.one_of(JSON_LIKE, nearly_valid()))
     def test_load_never_raises_and_the_result_can_be_evaluated(self, raw: Any) -> None:
-        exercise(load_policy(raw))
+        assert_can_be_evaluated(load_policy(raw))

@@ -1744,7 +1744,8 @@ class TestCommandLine:
             cwd=alone,
             check=False,
         )
-        assert finished.returncode != 0 and "iam_oracle_corpus" in finished.stderr
+        assert finished.returncode == 1, finished.stderr
+        assert "iam_oracle_corpus" in finished.stderr
 
     @pytest.mark.parametrize(
         ("plan", "preflight", "code", "says"),

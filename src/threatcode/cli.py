@@ -1224,7 +1224,8 @@ def agentcore_snapshot(
 
     Makes only the read calls that `threatcode agentcore policy` allows, keeps only the fields
     that the analysis needs and that hold no secret, and writes one file (mode 0600) that
-    `threatcode scan` reads. Needs the aws extra: pip install 'threatcode[aws]'.
+    `threatcode scan` reads. Needs the aws extra, installed from the repository:
+    pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git".
     """
     from threatcode.agentcore.collector.aws import CollectorError, take_snapshot
 

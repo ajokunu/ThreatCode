@@ -45,8 +45,10 @@ def _load_checks() -> ModuleType:
 
 checks = _load_checks()
 FIXTURE = "tf_refs_nested_blocks"
-SOURCE_DIR = Path("tests/fixtures/defects") / FIXTURE
-PLAN_PATH = Path("tests/fixtures/defects") / f"{FIXTURE}.plan.json"
+# Paths inside a repository: the sandbox's copy, or the checkout the script runs in
+DEFECTS = (REPO_ROOT / "tests" / "fixtures" / "defects").relative_to(REPO_ROOT)
+SOURCE_DIR = DEFECTS / FIXTURE
+PLAN_PATH = DEFECTS / f"{FIXTURE}.plan.json"
 PROVIDER_VERSION = "6.73.0"
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="the script needs bash")
@@ -335,7 +337,7 @@ class TestEnvironment:
 
 
 class TestSourcesAreCheckedBeforeTerraformRuns:
-    def refused(self, sandbox: Sandbox, expected: str) -> None:
+    def assert_refused(self, sandbox: Sandbox, expected: str) -> None:
         run = sandbox.run()
         assert run.code != 0
         assert expected in run.stderr
@@ -349,7 +351,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, data_source: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + f'\ndata "{data_source}" "current" {{}}\n')
-        self.refused(sandbox, f"data source {data_source} is not allowed")
+        self.assert_refused(sandbox, f"data source {data_source} is not allowed")
 
     @pytest.mark.parametrize(
         "block",
@@ -380,7 +382,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, block: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + f"\n{block}\n")
-        self.refused(sandbox, "data source external is not allowed")
+        self.assert_refused(sandbox, "data source external is not allowed")
 
     @pytest.mark.parametrize(
         "kind",
@@ -390,7 +392,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, kind: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + f'\ndata "{kind}" "x" {{}}\n')
-        self.refused(sandbox, f"data source {kind} is not allowed")
+        self.assert_refused(sandbox, f"data source {kind} is not allowed")
 
     def test_the_allowlist_of_data_sources_is_one_type(self) -> None:
         assert checks.ALLOWED_DATA_SOURCES == {"aws_iam_policy_document"}
@@ -399,7 +401,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + '\ndata "${var.kind}" "x" {}\n')
-        self.refused(sandbox, "data source (not a plain name) is not allowed")
+        self.assert_refused(sandbox, "data source (not a plain name) is not allowed")
 
     @pytest.mark.parametrize(
         "text",
@@ -496,7 +498,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         # Each of these is read by Terraform, or could be, with the data source as a
         # block of its own, while a reader that ends a string elsewhere sees only text
         sandbox.write_source(SAFE_SOURCE + f"\n{text}")
-        self.refused(sandbox, expected)
+        self.assert_refused(sandbox, expected)
 
     @pytest.mark.parametrize(
         ("text", "expected"),
@@ -564,7 +566,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, text: str, expected: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + f"\n{text}")
-        self.refused(sandbox, expected)
+        self.assert_refused(sandbox, expected)
 
     @pytest.mark.parametrize(
         "text",
@@ -613,12 +615,14 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
     ) -> None:
         # Readers differ in what they take for a space or a line end
         sandbox.write_source(SAFE_SOURCE + "\n" + text)
-        self.refused(sandbox, "a character that is not printable ASCII, a tab or a line feed")
+        self.assert_refused(
+            sandbox, "a character that is not printable ASCII, a tab or a line feed"
+        )
 
     def test_a_file_that_is_not_utf8_is_refused(self, sandbox: Sandbox) -> None:
         path = sandbox.repo / SOURCE_DIR / "main.tf"
         path.write_bytes(SAFE_SOURCE.encode() + b"\n# caf\xe9\n")
-        self.refused(sandbox, "line 29: a character that is not printable ASCII")
+        self.assert_refused(sandbox, "line 29: a character that is not printable ASCII")
 
     def test_every_problem_of_a_file_is_reported_with_its_line(self, sandbox: Sandbox) -> None:
         sandbox.write_source(
@@ -662,7 +666,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, block: str, expected: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + f"\n{block}\n")
-        self.refused(sandbox, expected)
+        self.assert_refused(sandbox, expected)
 
     @pytest.mark.parametrize(
         ("entry", "expected"),
@@ -685,7 +689,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         start = SAFE_SOURCE.index("    aws = {")
         end = SAFE_SOURCE.index("    }\n", start) + len("    }\n")
         sandbox.write_source(SAFE_SOURCE[:start] + f"    {entry}\n" + SAFE_SOURCE[end:])
-        self.refused(sandbox, expected)
+        self.assert_refused(sandbox, expected)
 
     @staticmethod
     def with_requirement(entry: str) -> str:
@@ -744,7 +748,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, entry: str
     ) -> None:
         sandbox.write_source(self.with_requirement(entry))
-        self.refused(
+        self.assert_refused(
             sandbox,
             "line 3: a required_providers entry must be written as "
             'aws = { source = "hashicorp/aws", version = "..." }',
@@ -753,7 +757,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
     def test_a_provider_that_is_required_twice_is_refused(self, sandbox: Sandbox) -> None:
         entry = 'aws = {\n      source = "hashicorp/aws"\n    }\n'
         sandbox.write_source(self.with_requirement(entry + "    " + entry.rstrip("\n")))
-        self.refused(sandbox, "required_providers names a provider twice")
+        self.assert_refused(sandbox, "required_providers names a provider twice")
 
     @pytest.mark.parametrize(
         "entry",
@@ -800,7 +804,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, block: str, line: int
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + f"\n{block}\n")
-        self.refused(
+        self.assert_refused(
             sandbox,
             f'line {line}: only the escapes \\n, \\r, \\t, \\" and \\\\ are allowed in a string',
         )
@@ -835,7 +839,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, block: str, expected: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + f"\n{block}\n")
-        self.refused(sandbox, expected)
+        self.assert_refused(sandbox, expected)
 
     def test_allowed_escapes_in_an_ordinary_value_are_accepted(self, sandbox: Sandbox) -> None:
         sandbox.write_source(
@@ -846,7 +850,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
 
     def test_a_data_source_in_a_module_is_refused(self, sandbox: Sandbox) -> None:
         sandbox.write_source('data "aws_caller_identity" "me" {}\n', "modules/inner/main.tf")
-        self.refused(sandbox, "data source aws_caller_identity is not allowed")
+        self.assert_refused(sandbox, "data source aws_caller_identity is not allowed")
 
     @pytest.mark.parametrize("skip", SKIPS)
     def test_a_provider_without_every_skip_switch_is_refused(
@@ -854,7 +858,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
     ) -> None:
         lines = [line for line in SAFE_SOURCE.splitlines() if not line.strip().startswith(skip)]
         sandbox.write_source("\n".join(lines) + "\n")
-        self.refused(sandbox, f"the provider block must set {skip} = true")
+        self.assert_refused(sandbox, f"the provider block must set {skip} = true")
 
     def test_a_skip_switch_set_to_false_is_refused(self, sandbox: Sandbox) -> None:
         sandbox.write_source(
@@ -862,7 +866,9 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
                 "skip_credentials_validation = true", "skip_credentials_validation = false"
             )
         )
-        self.refused(sandbox, "the provider block must set skip_credentials_validation = true")
+        self.assert_refused(
+            sandbox, "the provider block must set skip_credentials_validation = true"
+        )
 
     def test_a_skip_switch_that_is_only_in_a_comment_is_refused(self, sandbox: Sandbox) -> None:
         sandbox.write_source(
@@ -870,7 +876,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
                 "  skip_metadata_api_check     = true", "  # skip_metadata_api_check     = true"
             )
         )
-        self.refused(sandbox, "the provider block must set skip_metadata_api_check = true")
+        self.assert_refused(sandbox, "the provider block must set skip_metadata_api_check = true")
 
     @pytest.mark.parametrize(
         "argument", ['profile = "production-admin"', 'access_key = "AKIA"', "assume_role {\n  }"]
@@ -881,17 +887,17 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         sandbox.write_source(
             SAFE_SOURCE.replace('  region                      = "us-east-1"', f"  {argument}")
         )
-        self.refused(sandbox, "the provider block must not configure credentials")
+        self.assert_refused(sandbox, "the provider block must not configure credentials")
 
     def test_a_second_provider_is_refused(self, sandbox: Sandbox) -> None:
         sandbox.write_source(SAFE_SOURCE + '\nprovider "google" {\n}\n')
-        self.refused(sandbox, "provider google is not allowed")
+        self.assert_refused(sandbox, "provider google is not allowed")
 
     def test_sources_without_a_provider_block_are_refused(self, sandbox: Sandbox) -> None:
         start = SAFE_SOURCE.index('provider "aws"')
         end = SAFE_SOURCE.index("}\n", start) + 2
         sandbox.write_source(SAFE_SOURCE[:start] + SAFE_SOURCE[end:])
-        self.refused(sandbox, "expected exactly one provider block, found 0")
+        self.assert_refused(sandbox, "expected exactly one provider block, found 0")
 
     def test_a_backend_is_refused(self, sandbox: Sandbox) -> None:
         sandbox.write_source(
@@ -899,7 +905,7 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
                 "terraform {\n", 'terraform {\n  backend "s3" {\n    bucket = "state"\n  }\n', 1
             )
         )
-        self.refused(sandbox, "a backend or cloud block is not allowed")
+        self.assert_refused(sandbox, "a backend or cloud block is not allowed")
 
     @pytest.mark.parametrize(
         "source",
@@ -915,11 +921,11 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         self, sandbox: Sandbox, source: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + f'\nmodule "remote" {{\n  source = "{source}"\n}}\n')
-        self.refused(sandbox, f"module or provider source {source} is not local")
+        self.assert_refused(sandbox, f"module or provider source {source} is not local")
 
     def test_block_comments_are_refused(self, sandbox: Sandbox) -> None:
         sandbox.write_source(SAFE_SOURCE + "\n/* hidden */\n")
-        self.refused(sandbox, "only '#' comments are allowed")
+        self.assert_refused(sandbox, "only '#' comments are allowed")
 
     def test_a_source_with_a_local_path_in_it_is_refused(self, sandbox: Sandbox) -> None:
         sandbox.write_source(SAFE_SOURCE + "\n# copied from /Users/someone/project\n")
@@ -974,7 +980,7 @@ PLACES = {
 
 
 class TestFunctionsAndNamesThatReadTheMachineAreRefused:
-    def refused(self, sandbox: Sandbox, expected: str) -> None:
+    def assert_refused(self, sandbox: Sandbox, expected: str) -> None:
         run = sandbox.run()
         assert run.code != 0
         assert expected in run.stderr
@@ -990,7 +996,7 @@ class TestFunctionsAndNamesThatReadTheMachineAreRefused:
         self, sandbox: Sandbox, call: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + "\n" + PLACES["argument"].replace("CALL", call) + "\n")
-        self.refused(sandbox, f"the function {self.name_of(call)} is not allowed")
+        self.assert_refused(sandbox, f"the function {self.name_of(call)} is not allowed")
 
     @pytest.mark.parametrize("place", sorted(PLACES))
     def test_it_is_refused_wherever_an_expression_can_stand(
@@ -998,7 +1004,7 @@ class TestFunctionsAndNamesThatReadTheMachineAreRefused:
     ) -> None:
         block = PLACES[place].replace("CALL", 'file("/etc/hosts")')
         sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
-        self.refused(sandbox, "the function file is not allowed")
+        self.assert_refused(sandbox, "the function file is not allowed")
 
     @pytest.mark.parametrize(
         "text",
@@ -1023,7 +1029,9 @@ class TestFunctionsAndNamesThatReadTheMachineAreRefused:
 
     def test_it_is_refused_in_a_module_below_the_fixture(self, sandbox: Sandbox) -> None:
         sandbox.write_source('locals {\n  text = file("/etc/hosts")\n}\n', "modules/inner/main.tf")
-        self.refused(sandbox, "modules/inner/main.tf: line 2: the function file is not allowed")
+        self.assert_refused(
+            sandbox, "modules/inner/main.tf: line 2: the function file is not allowed"
+        )
 
     def test_the_committed_sources_check_does_not_need_terraform(self, tmp_path: Path) -> None:
         # The check itself, without the script around it: what the reviewer found accepted
@@ -1042,12 +1050,12 @@ class TestFunctionsAndNamesThatReadTheMachineAreRefused:
     ) -> None:
         block = PLACES["argument"].replace("CALL", expression)
         sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
-        self.refused(sandbox, f"{expression.split('.')[0]}.* names the machine or the run")
+        self.assert_refused(sandbox, f"{expression.split('.')[0]}.* names the machine or the run")
 
     def test_a_name_inside_a_template_is_refused(self, sandbox: Sandbox) -> None:
         block = PLACES["argument"].replace("CALL", '"${path.module}/policy.json"')
         sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
-        self.refused(sandbox, "path.* names the machine or the run")
+        self.assert_refused(sandbox, "path.* names the machine or the run")
 
     @pytest.mark.parametrize(
         "block",
@@ -1080,7 +1088,7 @@ class TestFunctionsAndNamesThatReadTheMachineAreRefused:
 
 
 class TestOnlyTheAwsProviderWithItsListedArguments:
-    def refused(self, sandbox: Sandbox, expected: str) -> None:
+    def assert_refused(self, sandbox: Sandbox, expected: str) -> None:
         run = sandbox.run()
         assert run.code != 0
         assert expected in run.stderr
@@ -1117,7 +1125,7 @@ class TestOnlyTheAwsProviderWithItsListedArguments:
                 f'  region                      = "us-east-1"\n  {argument}',
             )
         )
-        self.refused(
+        self.assert_refused(
             sandbox, f"the provider block may only set region and the skip switches, not {name}"
         )
 
@@ -1154,7 +1162,7 @@ class TestOnlyTheAwsProviderWithItsListedArguments:
         self, sandbox: Sandbox, block: str, expected: str
     ) -> None:
         sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
-        self.refused(sandbox, expected)
+        self.assert_refused(sandbox, expected)
 
     def test_a_block_that_names_the_aws_provider_is_accepted(self, tmp_path: Path) -> None:
         block = 'resource "aws_s3_bucket" "b" {\n  provider = aws\n  bucket   = "x"\n}'
@@ -1181,7 +1189,7 @@ class TestTheLockFileIsCheckedAfterInit:
         stub = sandbox.bin / "terraform"
         stub.write_text(STUB + f'if [ "$1" = "init" ]; then\n{shell}\nfi\n', encoding="utf-8")
 
-    def stopped_after_init(self, sandbox: Sandbox, expected: str, *arguments: str) -> None:
+    def assert_stopped_after_init(self, sandbox: Sandbox, expected: str, *arguments: str) -> None:
         lock = sandbox.repo / "scripts" / LOCK_FILE.name
         committed = lock.read_bytes()
         run = sandbox.run(*arguments)
@@ -1199,7 +1207,7 @@ class TestTheLockFileIsCheckedAfterInit:
         extra = tmp_path / "extra.hcl"
         extra.write_text(EXTERNAL_PROVIDER, encoding="utf-8")
         self.init_writes(sandbox, f'cat "{extra}" >>.terraform.lock.hcl')
-        self.stopped_after_init(
+        self.assert_stopped_after_init(
             sandbox,
             "the configuration needs the providers registry.terraform.io/hashicorp/aws, "
             "registry.terraform.io/hashicorp/external; only registry.terraform.io/hashicorp/aws "
@@ -1209,24 +1217,26 @@ class TestTheLockFileIsCheckedAfterInit:
 
     def test_the_provider_from_another_source_stops_the_run(self, sandbox: Sandbox) -> None:
         self.init_writes(sandbox, "sed -i.bak 's,hashicorp/aws,evilcorp/aws,' .terraform.lock.hcl")
-        self.stopped_after_init(
+        self.assert_stopped_after_init(
             sandbox, "the configuration needs the providers registry.terraform.io/evilcorp/aws"
         )
 
     def test_another_version_of_the_provider_stops_the_run(self, sandbox: Sandbox) -> None:
         self.init_writes(sandbox, "sed -i.bak 's,6.73.0,6.74.0,' .terraform.lock.hcl")
-        self.stopped_after_init(
+        self.assert_stopped_after_init(
             sandbox,
             "the lock file pins registry.terraform.io/hashicorp/aws to 6.74.0, not to 6.73.0",
         )
 
     def test_a_run_that_leaves_no_lock_file_stops(self, sandbox: Sandbox) -> None:
         self.init_writes(sandbox, "rm -f .terraform.lock.hcl")
-        self.stopped_after_init(sandbox, "terraform init left no lock file")
+        self.assert_stopped_after_init(sandbox, "terraform init left no lock file")
 
     def test_a_lock_file_that_cannot_be_read_stops_the_run(self, sandbox: Sandbox) -> None:
         self.init_writes(sandbox, "echo 'provider {' >>.terraform.lock.hcl")
-        self.stopped_after_init(sandbox, "only registry.terraform.io/hashicorp/aws is allowed")
+        self.assert_stopped_after_init(
+            sandbox, "only registry.terraform.io/hashicorp/aws is allowed"
+        )
 
     def test_the_committed_lock_file_names_the_pinned_provider_alone(self) -> None:
         assert checks.check_lock(LOCK_FILE, PROVIDER_VERSION) == []
@@ -1291,7 +1301,7 @@ class TestTheLockFileIsCheckedAfterInit:
 
 
 class TestOutputIsCheckedBeforeItIsWritten:
-    def refused(self, sandbox: Sandbox, plan: dict[str, Any], expected: str) -> None:
+    def assert_refused(self, sandbox: Sandbox, plan: dict[str, Any], expected: str) -> None:
         sandbox.write_plan(plan)
         run = sandbox.run()
         assert run.code != 0
@@ -1301,7 +1311,7 @@ class TestOutputIsCheckedBeforeItIsWritten:
     def test_an_account_id_that_is_not_a_documentation_id_is_refused(
         self, sandbox: Sandbox
     ) -> None:
-        self.refused(
+        self.assert_refused(
             sandbox,
             canned_plan(note="arn:aws:iam::999988887777:role/admin"),
             "account-id-like number 999988887777",
@@ -1320,17 +1330,17 @@ class TestOutputIsCheckedBeforeItIsWritten:
         "path", ["/Users/someone/project", "/home/someone/project", "/var/folders/ab/T/x"]
     )
     def test_a_local_path_is_refused(self, sandbox: Sandbox, path: str) -> None:
-        self.refused(sandbox, canned_plan(note=path), "a local path")
+        self.assert_refused(sandbox, canned_plan(note=path), "a local path")
 
     def test_a_plan_made_with_another_provider_version_is_refused(self, sandbox: Sandbox) -> None:
         plan = canned_plan()
         plan["configuration"]["provider_config"]["aws"]["version_constraint"] = "6.0.0"
-        self.refused(sandbox, plan, f"does not pin the AWS provider to {PROVIDER_VERSION}")
+        self.assert_refused(sandbox, plan, f"does not pin the AWS provider to {PROVIDER_VERSION}")
 
     def test_a_plan_whose_provider_lacks_a_skip_switch_is_refused(self, sandbox: Sandbox) -> None:
         plan = canned_plan()
         del plan["configuration"]["provider_config"]["aws"]["expressions"]["skip_region_validation"]
-        self.refused(sandbox, plan, "was not planned with the offline provider settings")
+        self.assert_refused(sandbox, plan, "was not planned with the offline provider settings")
 
     def test_a_plan_with_another_data_source_is_refused(self, sandbox: Sandbox) -> None:
         plan = canned_plan()
@@ -1341,7 +1351,7 @@ class TestOutputIsCheckedBeforeItIsWritten:
                 "type": "aws_caller_identity",
             }
         )
-        self.refused(sandbox, plan, "was not planned with the offline provider settings")
+        self.assert_refused(sandbox, plan, "was not planned with the offline provider settings")
 
 
 def volatile_plan(

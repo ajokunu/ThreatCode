@@ -58,23 +58,28 @@ ARN_REF = Unresolved("Topic.Arn", colons=5, literal=True)
 TYPED_REF = Unresolved("AccountParam")
 
 
+def _wholly_unresolved(value: PolicyValue) -> bool:
+    """No part of the value's text is known."""
+    return bool(value.segments) and not any(isinstance(s, Known) for s in value.segments)
+
+
 class TestPolicyValue:
     def test_known_text(self) -> None:
         value = known("s3:GetObject")
         assert value.text == "s3:GetObject"
-        assert value.is_known and not value.is_unresolved
+        assert value.is_known and not _wholly_unresolved(value)
         assert value.size == 12
 
     def test_unresolved_has_no_text(self) -> None:
         value = PolicyValue.unresolved("Bucket.Arn")
         assert value.text is None
-        assert value.is_unresolved and not value.is_known
+        assert _wholly_unresolved(value) and not value.is_known
         assert value.size == 1
 
     def test_mixed_value_is_neither_known_nor_wholly_unresolved(self) -> None:
         value = PolicyValue.of("arn:aws:s3:::", Unresolved("Bucket"), "/*")
         assert value.text is None
-        assert not value.is_known and not value.is_unresolved
+        assert not value.is_known and not _wholly_unresolved(value)
         assert value.size == len("arn:aws:s3:::") + 1 + len("/*")
         assert str(value) == "arn:aws:s3:::<Bucket>/*"
 
@@ -88,7 +93,7 @@ class TestPolicyValue:
     def test_empty_value_is_the_known_empty_string(self) -> None:
         assert PolicyValue().text == ""
         assert PolicyValue.of("").is_known
-        assert not PolicyValue().is_unresolved
+        assert not _wholly_unresolved(PolicyValue())
 
     def test_anonymous_unresolved_prints_a_placeholder(self) -> None:
         assert str(PolicyValue.unresolved()) == "<unresolved>"

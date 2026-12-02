@@ -374,9 +374,12 @@ def _template(other_branch: Any, parameters: dict[str, Any]) -> dict[str, Any]:
 
 
 def _policy_findings(path: Path) -> list[str]:
-    result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
-    assert result.exit_code in (0, 1), result.output
+    result = CliRunner().invoke(
+        cli, ["scan", str(path), "--no-llm", "--format", "json", "--fail-on", "none"]
+    )
     report = json.loads(result.stdout)
+    # Under --fail-on none findings do not gate: 0, and never an input error
+    assert result.exit_code == 0, (report["coverage"]["errors"], result.output)
     return [
         threat["resource_address"]
         for threat in report["threats"]
