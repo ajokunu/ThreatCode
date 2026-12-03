@@ -25,7 +25,6 @@ import base64
 import datetime
 import itertools
 import json
-import operator
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Final
 
@@ -73,52 +72,120 @@ MAX_INPUT_DEPTH: Final = 200
 
 _BUDGET_REASON: Final = "which is the limit that guards against alias bombs"
 
-# The deepest nesting of arrays and objects a JSON text may have, checked before json.loads
-# runs. How deep json.loads itself goes depends on the interpreter: on Python 3.10 and 3.11
-# it raises RecursionError at the recursion limit less the frames in use (about 990 levels
-# with a free stack, about 840 under 150 frames), on 3.12 and 3.13 at about 10,000 levels,
-# and from 3.14 it follows the native stack, past 100,000 levels. Counting first makes the
-# limit, the message and the exit code the same on every version, whichever exception the
-# decoder would raise or not raise. 1.0.0 reads 600 levels on every version
-# (tests/test_agentcore/test_role_only_inputs.py), and a scan from the command line has
-# about 50 frames in use when it loads a file, so 800 keeps what 1.0.0 read and leaves 3.10
-# and 3.11 about 140 frames of headroom. It is far above real input (see MAX_INPUT_DEPTH).
+# The deepest nesting of arrays and objects a JSON text may have, counted in the text that
+# is decoded before json.loads runs. How deep json.loads itself goes is the interpreter's:
+# on Python 3.10 and 3.11 it raises RecursionError at the recursion limit less the frames
+# in use (about 970 levels in a scan), on 3.12 and 3.13 near 10,000 levels, and from 3.14
+# it follows the native stack, past 100,000. The limit is one number for every Python,
+# chosen below the weakest interpreter's own, so that the limit, the message and the exit
+# code are the same on every version, and 3.10 and 3.11 keep about 170 levels of headroom
+# for a call made deeper than a scan makes it. It refuses input that 1.0.0 read: from 801
+# to about 970 levels on 3.10 and 3.11, and to many thousands from 3.12 on.
+# Real input is far shallower (see MAX_INPUT_DEPTH).
 MAX_JSON_DEPTH: Final = 800
 
-# Every byte but the four brackets is deleted; an opening one becomes 2, a closing one 0
-_BRACKETS: Final = bytes.maketrans(b"[{]}", b"\x02\x02\x00\x00")
-_NOT_BRACKETS: Final = bytes(set(range(256)) - set(b"[{]}"))
-_ROUNDS: Final = 8
+# What every reader of a JSON file says when it refuses one, after its own prefix
+JSON_TOO_DEEP: Final = f"nesting is too deep (more than {MAX_JSON_DEPTH} levels)"
+# ...and when json.loads ran out of stack under the limit (3.10 and 3.11, deep in a call)
+JSON_TOO_DEEP_FOR_THE_STACK: Final = "nesting is too deep for Python's recursion limit"
+
+# The text is counted in pieces of this many characters, so that the memory the count takes
+# does not grow with the text
+_CHUNK: Final = 16 * 1024
+# Every byte but a quote and the four brackets is deleted; an opening bracket becomes 1 and
+# a closing one -1 (255 read as a signed byte)
+_STEPS: Final = bytes.maketrans(b"[{]}", b"\x01\x01\xff\xff")
+_NOT_COUNTED: Final = bytes(set(range(256)) - set(b'"[{]}'))
+
+
+class JSONTooDeepError(ValueError):
+    """A JSON text nests deeper than ``MAX_JSON_DEPTH``, or deeper than the stack lets
+    ``json.loads`` follow; the message says which, without the reader's prefix."""
 
 
 def json_too_deep(text: str) -> bool:
     """Whether arrays and objects in the JSON text nest deeper than ``MAX_JSON_DEPTH``.
 
-    It reads the text, not a decoded value, so it never recurses, and every step runs in
-    C: it takes less time than ``json.loads`` of the same text. A bracket inside a
-    string does not count. Without its escaped backslashes and quotes, a JSON text has
-    its strings between the odd and the even quotes, so what is left between the even
-    and the odd ones is the text outside them. Text that is not JSON is counted the same
-    way, and only its own decoder can say what it is: a quote in a comment of JSONC can
-    hide brackets, so JSONC is counted again without its comments.
+    It reads the text, not a decoded value, so it never recurses. A bracket inside a string
+    does not count: without its escaped backslashes and quotes, a JSON text has its strings
+    between the odd and the even quotes. The text is read in pieces of ``_CHUNK``
+    characters, with the state that crosses a piece carried over (inside a string or not,
+    and a backslash that escapes the first character of the next piece). So the memory it
+    takes does not grow with the text: it is what the parts of one piece take, under 1 MiB
+    (tests/test_parsers/test_json_depth.py). It stops at the first piece that passes the
+    limit. Every step within a piece runs in C: on text that is mostly short strings
+    holding brackets it takes two to three times as long as ``json.loads``, on other text
+    about as long or less. Text that is not JSON is counted
+    the same way, so a reader counts the text it decodes (``loads_within_depth``).
     """
     if text.count("[") + text.count("{") <= MAX_JSON_DEPTH:
         return False
-    raw = text.encode("utf-8", "surrogatepass").replace(b"\\\\", b"").replace(b'\\"', b"")
-    outside = b"".join(raw.split(b'"')[::2])
-    steps = outside.translate(_BRACKETS, _NOT_BRACKETS)
-    # Each deepest container is an opening bracket right before a closing one, so taking
-    # out every such pair makes the text one level shallower. A few rounds leave little
-    # of real input to count one bracket at a time.
-    levels = 0
-    while levels < _ROUNDS:
-        shallower = steps.replace(b"\x02\x00", b"")
-        if len(shallower) == len(steps):
-            break
-        steps, levels = shallower, levels + 1
-    # After k brackets the depth is the opening ones less the closing ones: 2 * opening - k
-    depths = map(operator.sub, itertools.accumulate(steps), itertools.count(1))
-    return levels + max(depths, default=0) > MAX_JSON_DEPTH
+    depth = 0
+    in_string = False
+    carried = b""
+    for start in range(0, len(text), _CHUNK):
+        piece = carried + text[start : start + _CHUNK].encode("utf-8", "surrogatepass")
+        # A run of backslashes at the end escapes in pairs; an odd one left over escapes the
+        # first character of the next piece, so it goes there
+        carried = b"\\" if (len(piece) - len(piece.rstrip(b"\\"))) % 2 else b""
+        if carried:
+            piece = piece[:-1]
+        steps = piece.replace(b"\\\\", b"").replace(b'\\"', b"").translate(_STEPS, _NOT_COUNTED)
+        if in_string or b'"' in steps:
+            parts = steps.split(b'"')
+            # The parts outside a string are every other one, from the first one outside
+            steps = b"".join(parts[1 if in_string else 0 :: 2])
+            in_string ^= len(parts) % 2 == 0
+        if steps:
+            deepest = max(itertools.accumulate(memoryview(steps).cast("b"), initial=depth))
+            if deepest > MAX_JSON_DEPTH:
+                return True
+            depth += steps.count(1) - steps.count(255)
+    return False
+
+
+def loads_within_depth(text: str, **kwargs: Any) -> Any:
+    """``json.loads(text, **kwargs)`` of a text whose nesting was counted first.
+
+    Raises:
+        JSONTooDeepError: The text nests deeper than ``MAX_JSON_DEPTH``, or ``json.loads``
+            ran out of stack under it.
+        json.JSONDecodeError: The text is not JSON.
+    """
+    if json_too_deep(text):
+        raise JSONTooDeepError(JSON_TOO_DEEP)
+    try:
+        return json.loads(text, **kwargs)
+    except RecursionError as e:
+        raise JSONTooDeepError(JSON_TOO_DEEP_FOR_THE_STACK) from e
+
+
+def loads_json_or_jsonc(text: str, strip: Callable[[str], str]) -> Any:
+    """Decode a text as JSON, or else as JSONC: without the comments and trailing commas
+    that ``strip`` removes (``mcp_config.strip_jsonc``), as VS Code's ``mcp.json`` may hold.
+
+    Each text is counted as it is decoded, so a comment can neither cause a refusal nor
+    hide depth: brackets in a comment are not in the text without comments, and a quote in
+    a comment, which pairs with a quote of the JSON in the text as written, is not either.
+
+    Raises:
+        JSONTooDeepError: The text that was decoded nests too deep.
+        json.JSONDecodeError: Neither text is JSON. The error is that of the text as
+            written, unless that text counts too deep to decode: then it is the error of
+            the text without comments, whose lines are the same.
+    """
+    written: json.JSONDecodeError | None = None
+    try:
+        return loads_within_depth(text)
+    except json.JSONDecodeError as e:
+        written = e
+    except JSONTooDeepError:
+        # Its comments may hold the brackets: the text without them is what counts
+        pass
+    try:
+        return loads_within_depth(strip(text))
+    except json.JSONDecodeError as e:
+        raise (written or e) from None
 
 
 # -- JSON text inside the input ------------------------------------------------------------
@@ -147,14 +214,11 @@ def load_json_text(
             convert, is nested too deeply, holds more values than its node budget
             allows, or holds a lone surrogate.
     """
-    if json_too_deep(text):
-        raise ParseError("JSON text is nested too deeply to load")
     try:
-        data = json.loads(text, object_pairs_hook=object_pairs_hook)
-    except RecursionError as e:
-        raise ParseError("JSON text is nested too deeply to load") from e
+        data = loads_within_depth(text, object_pairs_hook=object_pairs_hook)
     except ValueError as e:
-        # json.JSONDecodeError, or an integer literal too long for Python to convert
+        # json.JSONDecodeError, JSONTooDeepError, or an integer literal too long for Python
+        # to convert
         raise ParseError(f"Invalid JSON: {e}") from e
     return to_plain_tree(data, max_nodes=node_budget(len(text)))
 

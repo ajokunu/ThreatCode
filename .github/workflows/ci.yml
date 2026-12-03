@@ -208,7 +208,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -e ".[dev,aws]" "boto3==1.44.11" "botocore==1.44.11"
+      - run: pip install -e ".[dev,aws]" "boto3==1.44.18" "botocore==1.44.18"
       - run: python -c "import botocore; print('botocore', botocore.__version__)"
       - run: pytest -q
 

@@ -826,8 +826,6 @@ def _readable_text(path: Path) -> bool:
 
 def _well_formed(path: Path) -> bool:
     """Whether a JSON or YAML file is readable text with valid syntax."""
-    import json
-
     from threatcode.parsers._text import decode_input
 
     try:
@@ -839,18 +837,12 @@ def _well_formed(path: Path) -> bool:
         suffix = ".json" if text.lstrip().startswith(("{", "[")) else ".yaml"
     try:
         if suffix == ".json":
-            from threatcode.parsers.loading import json_too_deep
+            from threatcode.parsers.loading import loads_json_or_jsonc
+            from threatcode.parsers.mcp_config import strip_jsonc
 
-            # As _load_json refuses it, on every Python version
-            if json_too_deep(text):
-                return False
-            try:
-                json.loads(text)
-            except json.JSONDecodeError:
-                # MCP configs may carry comments and trailing commas (VS Code JSONC).
-                from threatcode.parsers.mcp_config import strip_jsonc
-
-                json.loads(strip_jsonc(text))
+            # MCP configs may carry comments and trailing commas (VS Code JSONC). Each text
+            # is counted as it is decoded, so nesting too deep is refused on every Python.
+            loads_json_or_jsonc(text, strip_jsonc)
         elif suffix in (".yml", ".yaml"):
             from threatcode.parsers._yaml import load_yaml_documents
 

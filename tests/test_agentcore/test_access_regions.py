@@ -238,20 +238,22 @@ def test_the_refresh_script_makes_the_file_from_the_botocore_its_entry_names(
     """What the entry says is so: the refresh script's own reduction of the partitions.json
     of that botocore release is the stored file byte for byte, its SHA-256 is the entry's
     ``upstream_sha256``, and the script's check, which reads the shipped manifest, finds
-    nothing to say of the file. Run with the aws extra, at that release."""
+    nothing to say of the file. Run with the aws extra, at a release whose partitions.json
+    is that release's byte for byte (1.44.18, which the pull-request job pins, is one)."""
     try:
         import botocore
     except ImportError:
         if os.environ.get(REQUIRE_ENV) == "1":
             pytest.fail(f"botocore is not installed and {REQUIRE_ENV}=1")
         pytest.skip("botocore is not installed (the aws extra)")
-    if botocore.__version__ != MADE_FROM:
+    raw = (Path(botocore.__file__).parent / "data" / "partitions.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != MADE_FROM_SHA256:
         pytest.skip(
-            f"botocore {botocore.__version__} is installed, the file was made from {MADE_FROM}"
+            f"botocore {botocore.__version__} is installed, whose partitions.json is not that "
+            f"of {MADE_FROM}, which the file was made from"
         )
     if _shipped_entry()["upstream_sha256"] != MADE_FROM_SHA256:
         pytest.skip("the file was refreshed since; its entry records the download")
-    raw = (Path(botocore.__file__).parent / "data" / "partitions.json").read_bytes()
     url = refresh.PARTITIONS_URL.split("://", 1)[1]
     offline = tmp_path.joinpath(*url.split("/"))
     offline.parent.mkdir(parents=True)

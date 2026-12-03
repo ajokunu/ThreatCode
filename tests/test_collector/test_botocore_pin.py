@@ -4,8 +4,9 @@ The drift tests compare botocore's models with the collector's allowlist and the
 recorder's maps, so they fail on the first release that adds a member to an answer. With
 an unpinned install that release turned every pull request red (botocore 1.44.17 added
 the policy information providers of a policy engine). The pull request jobs therefore
-pin botocore and boto3, and the monthly drift workflow runs the same tests against the
-newest release, with the steps to take when they fail.
+pin botocore and boto3, at the release the maps are written against, and the monthly drift
+workflow runs the same tests against the newest release, with the steps to take when they
+fail.
 """
 
 from __future__ import annotations
@@ -34,10 +35,20 @@ def _installs(job: Any) -> list[str]:
     return [step["run"] for step in job["steps"] if "pip install" in step.get("run", "")]
 
 
-def test_the_aws_extra_job_pins_botocore_and_boto3_at_one_release() -> None:
+def _aws_extra_pins() -> tuple[str, dict[str, str]]:
     (install,) = _installs(_workflow("ci.yml")["jobs"]["aws-extra"])
+    return install, dict(_PIN.findall(install))
+
+
+def pinned_botocore() -> tuple[int, ...]:
+    """The botocore release the pull-request job installs, which the lab recorder's maps
+    and the collector's allowlist are written against (tests/test_lab holds them to it)."""
+    return _version(_aws_extra_pins()[1]["botocore"])
+
+
+def test_the_aws_extra_job_pins_botocore_and_boto3_at_one_release() -> None:
+    install, pins = _aws_extra_pins()
     assert '".[dev,aws]"' in install
-    pins = dict(_PIN.findall(install))
     assert set(pins) == {"boto3", "botocore"} and pins["boto3"] == pins["botocore"], install
     # The pinned release is one the package allows, so the job tests what users install
     if sys.version_info >= (3, 11):

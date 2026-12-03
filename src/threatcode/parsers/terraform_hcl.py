@@ -815,16 +815,14 @@ def _load_json_syntax(text: str, name: str) -> dict[str, Any]:
     """Load Terraform's JSON syntax (CDK for Terraform writes ``cdk.tf.json``)."""
     import json
 
-    from threatcode.parsers.loading import json_too_deep
+    from threatcode.parsers.loading import JSONTooDeepError, loads_within_depth
 
-    if json_too_deep(text):
-        raise ParseError(f"Invalid JSON in {name}: nested too deeply to read")
     try:
-        data = json.loads(text)
+        data = loads_within_depth(text)
     except json.JSONDecodeError as e:
         raise ParseError(f"Invalid JSON in {name}, line {e.lineno}: {e.msg}") from e
-    except RecursionError as e:
-        raise ParseError(f"Invalid JSON in {name}: nested too deeply to read") from e
+    except JSONTooDeepError as e:
+        raise ParseError(f"Invalid JSON in {name}: {e}") from e
     if not isinstance(data, dict):
         raise ParseError(f"{name}: a Terraform JSON file must hold an object")
     try:

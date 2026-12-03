@@ -222,16 +222,12 @@ class CloudFormationParser(BaseParser):
         if text.lstrip("﻿ \t\r\n").startswith(("{", "[")):
             import json
 
-            from threatcode.parsers.loading import MAX_JSON_DEPTH, json_too_deep
+            from threatcode.parsers.loading import JSONTooDeepError, loads_within_depth
 
-            if json_too_deep(text):
-                raise ParseError(
-                    f"Invalid JSON in {name}: nesting is too deep (more than {MAX_JSON_DEPTH} "
-                    "levels)"
-                )
+            # detect_and_parse loads a template itself; this is the parser's own API
             try:
-                data = json.loads(text)
-            except (json.JSONDecodeError, RecursionError) as exc:
+                data = loads_within_depth(text)
+            except (json.JSONDecodeError, JSONTooDeepError) as exc:
                 raise ParseError(f"Invalid JSON in {name}: {exc}") from exc
         else:
             documents = load_yaml_documents(text, source=name)

@@ -802,6 +802,51 @@ def test_a_structure_the_scrubber_redacts_whole_is_a_problem() -> None:
     ) == ["the scrubber replaced authorizationData with a text, so the recording cannot replay it"]
 
 
+def test_the_api_key_of_a_policy_information_provider_never_reaches_a_recording() -> None:
+    """The credential provider of a policy information provider (botocore 1.44.17 and later)
+    holds its API key as a structure under a credential's name: the scrubber writes a text
+    for all of it, so none of its values is recorded, and the recording is named as one
+    that cannot replay. Built by hand, so it runs whatever botocore is installed."""
+    answers = recorder_world.deployment()
+    engine = answers[
+        (
+            "bedrock-agentcore-control",
+            "get-policy-engine",
+            "--policy-engine-id",
+            recorder_world.ENGINE,
+        )
+    ]
+    vault = f"token-vault/default/apikeycredentialprovider/QxApiKey{uuid.uuid4().hex}"
+    canary = vault.rsplit("/", 1)[1]
+    engine["policyInformationProviderConfiguration"] = {
+        "orders": {
+            "url": "https://example.invalid/orders",
+            "credentialProvider": {
+                "apiKey": {
+                    "arn": f"arn:aws:bedrock-agentcore:{recorder_world.REGION}:"
+                    f"{recorder_world.ACCOUNT}:{vault}"
+                }
+            },
+        }
+    }
+    _recorder, entries = _raw(answers)
+    assert canary in json.dumps(entries)
+    scrubber = scrub.Scrubber(account=recorder_world.ACCOUNT, mode=scrub.FIXTURE)
+    recording = scrubber.render(entries)
+    assert canary not in recording
+    kept = json.loads(recording)
+    (raw,) = [entry for entry in entries if entry["operation"] == "get-policy-engine"]
+    (scrubbed,) = [entry for entry in kept if entry["operation"] == "get-policy-engine"]
+    (provider,) = scrubbed["response"]["policyInformationProviderConfiguration"].values()
+    assert provider["credentialProvider"]["apiKey"] == scrub.REDACTED
+    assert collector.answer_changes(
+        ("bedrock-agentcore-control", "GetPolicyEngine"), raw["response"], scrubbed["response"]
+    ) == [
+        "the scrubber withheld or replaced a member in a value of "
+        "policyInformationProviderConfiguration, so the recording cannot replay it"
+    ]
+
+
 def test_a_key_the_scrubber_makes_shorter_than_the_model_allows_is_a_problem() -> None:
     """A version id that is no UUID, as a ClientRequestToken of 32 to 64 characters may
     make it: the scrubber withholds it, and the stand-in is shorter than botocore allows."""
@@ -863,12 +908,17 @@ def test_the_maps_of_the_answers_are_those_of_botocore_s_models() -> None:
     shortest key the model allows; the maps whose keys the collector keeps are its
     environment maps.
 
-    The maps also hold the members of models newer than the installed botocore (1.44.17
-    added the policy information providers of a policy engine). Each such path is let
-    through only where the installed model lacks a member on its way: every map the
-    installed model has is held to its rule either way."""
+    The maps are written against the release the pull-request job pins (ci.yml). On an
+    older botocore, a path of a newer model (1.44.17 added the policy information
+    providers of a policy engine) is let through only where the installed model lacks a
+    member on its way: every map the installed model has is held to its rule either way.
+    On the pinned release and later nothing is let through, so a map renamed or dropped
+    fails in the pull request."""
     require_botocore()
+    import botocore
+
     from tests.test_collector.botocore_support import service_model
+    from tests.test_collector.test_botocore_pin import pinned_botocore
 
     found: Json = {"maps": {}, "recursions": {}}
     follow_ups = {
@@ -898,6 +948,8 @@ def test_the_maps_of_the_answers_are_those_of_botocore_s_models() -> None:
             for path in entries
             if path not in of_model.get(key, {}) and _lacks(output_of(key), path)
         }
+        if tuple(int(part) for part in botocore.__version__.split(".")[:3]) >= (pinned_botocore()):
+            assert newer == set()
         held = {
             key: {path: value for path, value in entries.items() if (key, path) not in newer}
             for key, entries in table.items()
@@ -966,7 +1018,8 @@ def test_the_scrubber_keeps_every_member_name_of_the_answers_and_the_names_of_th
 class _ModelAnswer:
     """An answer with every member of an output shape but a structure under a credential's
     name, a canary in every text, and keys of a map that are data where the recorder has a
-    rule that says so."""
+    rule that says so. A shape that holds itself is followed into itself once, so that the
+    answer has a path below a recursion (``RECURSIONS``), which the recorder must fold."""
 
     def __init__(self, key: tuple[str, str]) -> None:
         self.key = key
@@ -976,13 +1029,14 @@ class _ModelAnswer:
         self.canaries.append(f"Qx{len(self.canaries):05d}Zv7Kq")
         return self.canaries[-1]
 
-    def value(self, shape: Any, path: str, seen: frozenset[str]) -> Any:
+    def value(self, shape: Any, path: str, seen: tuple[str, ...]) -> Any:
         kind = shape.type_name
         if kind == "structure":
-            if shape.name in seen:
-                # A shape inside itself (a schema's properties): its first place has it all
+            if seen.count(shape.name) == 2:
+                # A shape inside itself inside itself: one pass below the first place shows
+                # every path the recorder folds
                 return {}
-            seen = seen | {shape.name}
+            seen = (*seen, shape.name)
             # The scrubber writes a text for whatever stands under a credential's name, so a
             # structure there is a problem the recorder names (authorizationData of a target,
             # the apiKey of a policy information provider): see
@@ -1022,7 +1076,7 @@ def test_every_member_the_installed_model_answers_is_judged_by_the_recorder(
 
     output = service_model(key[0]).operation_model(key[1]).output_shape
     made = _ModelAnswer(key)
-    answer = made.value(output, "", frozenset()) if output is not None else {}
+    answer = made.value(output, "", ()) if output is not None else {}
     scrubber = scrub.Scrubber(account=recorder_world.ACCOUNT, mode=scrub.FIXTURE)
     kept = json.loads(scrubber.render(answer))
     assert collector.answer_changes(key, answer, kept) == []

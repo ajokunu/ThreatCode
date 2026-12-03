@@ -2441,15 +2441,21 @@ class TestTooDeeplyNested:
     def test_json_syntax_nested_too_deeply_does_not_fail_the_directory(
         self, tmp_path: Path, levels: int
     ) -> None:
-        # 250 passes the JSON reader and meets the limit in the adapter; 100,000 is past what
-        # the JSON reader itself can recurse
+        from threatcode.parsers.loading import JSON_TOO_DEEP
+
+        # 250 passes the JSON reader and meets the limit in the adapter; 100,000 is past the
+        # JSON reader's own limit, which every JSON reader words alike
         deep = '{"resource": {"a": {"b": {"x": ' + self.nested_lists(levels) + "}}}}"
         write(tmp_path, "deep.tf.json", deep)
         write(tmp_path, "ok.tf", self.OK)
         result = parse_dir(tmp_path)
         assert [r.address for r in result.resources] == ["aws_s3_bucket.ok"]
         (failure,) = codes(result, "parse.failed")
-        assert "nested too deeply" in failure.message
+        assert (
+            "deep.tf.json: nested too deeply to read"
+            if levels == 250
+            else f"Invalid JSON in deep.tf.json: {JSON_TOO_DEEP}"
+        ) in failure.message
 
     def test_a_tfvars_file_nested_too_deeply_is_a_warning(self, tmp_path: Path) -> None:
         write(tmp_path, "terraform.tfvars", f"x = {self.nested_lists(300)}\n")

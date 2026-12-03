@@ -335,31 +335,30 @@ def _preparse(path: Path, text: str) -> Any:
     return None
 
 
-def _too_deep(path: Path) -> UnsupportedFormatError:
-    from threatcode.parsers.loading import MAX_JSON_DEPTH
-
-    return UnsupportedFormatError(
-        f"Invalid JSON in {path.name}: nesting is too deep (more than {MAX_JSON_DEPTH} levels)"
+def _load_json(path: Path, text: str) -> Any:
+    from threatcode.parsers.loading import (
+        JSONTooDeepError,
+        loads_json_or_jsonc,
+        loads_within_depth,
     )
 
-
-def _load_json(path: Path, text: str) -> Any:
-    from threatcode.parsers.loading import json_too_deep
-
-    # Counted first: how deep json.loads goes, and how it fails, differ by Python version
-    if json_too_deep(text):
-        raise _too_deep(path)
     try:
-        data = json.loads(text)
+        try:
+            return loads_within_depth(text)
+        except (json.JSONDecodeError, JSONTooDeepError):
+            from threatcode.parsers.mcp_config import MCP_CONFIG_FILENAMES, strip_jsonc
+
+            if path.name not in MCP_CONFIG_FILENAMES:
+                raise
+        # An MCP config may carry comments and trailing commas, as VS Code's mcp.json may;
+        # its text is decoded again, as written and then without them
+        return loads_json_or_jsonc(text, strip_jsonc)
     except json.JSONDecodeError as e:
-        data = _parse_jsonc_mcp_config(path, text)
-        if data is None:
-            raise UnsupportedFormatError(
-                f"Invalid JSON in {path.name}, line {e.lineno}: {e.msg}"
-            ) from e
-    except RecursionError as e:
-        raise UnsupportedFormatError(f"Invalid JSON in {path.name}: nesting is too deep") from e
-    return data
+        raise UnsupportedFormatError(
+            f"Invalid JSON in {path.name}, line {e.lineno}: {e.msg}"
+        ) from e
+    except JSONTooDeepError as e:
+        raise UnsupportedFormatError(f"Invalid JSON in {path.name}: {e}") from e
 
 
 # A \u escape of a code point from U+D800 to U+DFFF. Only an escape can put a surrogate into
@@ -394,29 +393,6 @@ def _load_yaml(path: Path, text: str) -> Any:
     except ParseError as e:
         raise UnsupportedFormatError(str(e)) from e
     return docs[0] if len(docs) == 1 else (docs or None)
-
-
-def _parse_jsonc_mcp_config(path: Path, content: str) -> Any:
-    """Parse an MCP config file that uses JSONC comments, as VS Code's mcp.json may.
-
-    Returns None when the file is not a known MCP config name or still fails to parse.
-    Raises UnsupportedFormatError when the text without its comments nests too deep.
-    """
-    from threatcode.parsers.mcp_config import MCP_CONFIG_FILENAMES, strip_jsonc
-
-    if path.name not in MCP_CONFIG_FILENAMES:
-        return None
-    from threatcode.parsers.loading import json_too_deep
-
-    stripped = strip_jsonc(content)
-    # A quote in a comment can pair with one in the JSON and hide brackets from the count
-    # of the commented text, so the text without its comments is counted again
-    if json_too_deep(stripped):
-        raise _too_deep(path)
-    try:
-        return json.loads(stripped)
-    except json.JSONDecodeError:
-        return None
 
 
 def _unsupported(path: Path, data: Any) -> UnsupportedFormatError:
