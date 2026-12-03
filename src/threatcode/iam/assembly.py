@@ -88,7 +88,7 @@ holds whenever the role exists, whatever its own condition.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
@@ -124,6 +124,8 @@ from threatcode.iam.policy import (
 )
 from threatcode.iam.roles import (
     PARTITION_REFERENCE,
+    PLAN_TRUST,
+    TEMPLATE_TRUST,
     AttributePath,
     BoundResource,
     ConvertedValue,
@@ -133,10 +135,13 @@ from threatcode.iam.roles import (
     UnresolvedRole,
     ValuePosition,
     deployment_partition,
+    may_trust_the_service,
     node_arn,
+    not_collected_detail,
     policy_label,
     policy_value,
     role_policy,
+    unknown_parts,
 )
 from threatcode.iam.supplied import (
     SuppliedPolicies,
@@ -291,7 +296,7 @@ class _Shape:
 
 
 _TEMPLATE: Final = _Shape(
-    trust="AssumeRolePolicyDocument",
+    trust=TEMPLATE_TRUST,
     inline="Policies",
     block_document="PolicyDocument",
     managed="ManagedPolicyArns",
@@ -317,7 +322,7 @@ _TEMPLATE: Final = _Shape(
     managed_name="ManagedPolicyName",
 )
 _PLAN: Final = _Shape(
-    trust="assume_role_policy",
+    trust=PLAN_TRUST,
     inline="inline_policy",
     block_document="policy",
     managed="managed_policy_arns",
@@ -1399,7 +1404,7 @@ class _Assembler:
             address = getattr(read, "address", None)
             if isinstance(address, str) and address in unreadable:
                 found.add(address)
-        for part in _unknown_parts(node.attribute(path)):
+        for part in unknown_parts(node.attribute(path)):
             written = part.detail
             found.update(
                 address
@@ -1637,41 +1642,6 @@ _UNSEEN_WHY: Final[Mapping[NotEvaluableReason, str]] = MappingProxyType(
 )
 
 
-def not_collected_detail(value: ir.Value | None) -> str:
-    """What was not collected of a value: the details of its unknown parts that have the
-    reason ``UnknownReason.NOT_COLLECTED``, when it has any; else empty. Decided by the
-    reasons of the parts, never by their words.
-
-    A value of which any part was not collected is one that was not collected, whatever
-    the reasons of its other unknown parts are (a budget of the resolver, a parameter):
-    that is the reason that makes the scan incomplete, and a value is filed under one
-    reason. The detail names only the parts that were not collected.
-
-    This is the one rule of what a read of the account did not return: the role assembly
-    files its gaps by it and ``threatcode.iam.roles.role_policy`` records it in
-    ``RolePolicy.not_collected``.
-    """
-    missing = (
-        part.detail or part.reason.explanation
-        for part in _unknown_parts(value)
-        if part.reason is ir.UnknownReason.NOT_COLLECTED
-    )
-    return "; ".join(dict.fromkeys(missing))
-
-
-def _unknown_parts(value: ir.Value | None) -> Iterator[ir.Unknown]:
-    if isinstance(value, ir.Scalar):
-        yield from (part for part in value.segments if isinstance(part, ir.Unknown))
-    elif isinstance(value, (ir.ListValue, ir.MapValue)):
-        items = value.items if isinstance(value, ir.ListValue) else [v for _, v in value.entries]
-        for item in items:
-            yield from _unknown_parts(item)
-        yield from _unknown_parts(value.rest)
-    elif isinstance(value, ir.Choice):
-        for option in value.options:
-            yield from _unknown_parts(option)
-
-
 def why_opaque(policy: RolePolicy, otherwise: NotEvaluableReason) -> NotEvaluableReason:
     """Why a policy that could not be read leaves its role not evaluable.
 
@@ -1873,39 +1843,6 @@ def _for_the_service(document: PolicyDocument, met: _Met) -> tuple[TrustDecision
         met.append(str(limit))
         return None, False
     return trusted, names_service
-
-
-def may_trust_the_service(role: ScopeNode, graph: AccessScope) -> bool:
-    """Whether the trust policy of ``role`` may let the AgentCore service in.
-
-    The first half of the role-only gate (``access_scope.may_hold_execution_role``). False
-    only where the role pass cannot find the role to be an execution role by its trust
-    policy (``_role_facts``: ``names_service``): the role is unknown as a whole for
-    another reason than the resolution budget, which the pass reads as an opaque
-    policy that names nothing; its trust policy is opaque and the pass's own rule
-    (``_for_the_service``) finds that it does not name the service; or its trust policy
-    is read in full and no statement of it may let the service in, under any condition
-    (``TrustDecision.certainty`` None). Every other role, one that the budget cut short
-    and a question that met a limit of the evaluator, may be one. ``graph`` may hold fewer
-    nodes than the input: a value that reads a node it does not hold is one that may be
-    anything, which lets the service in where a node of a known type would, and more.
-    """
-    if role.truncated:
-        return True
-    unresolved = role.unresolved
-    if unresolved is not None:
-        return unresolved.reason is ir.UnknownReason.BUDGET
-    policy = read_policy(role, (_SHAPES[dialect_of(graph)].trust,), graph)
-    if not isinstance(policy.document, Policy):
-        # Read with the pass's own rule: what the input does not show names nothing
-        met: _Met = []
-        _, names_service = _for_the_service(policy.document, met)
-        return names_service or bool(met)
-    try:
-        trusted = trust(policy.document, ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL))
-    except MatchLimitError:
-        return True
-    return trusted.certainty is not None
 
 
 def _source_pinned(

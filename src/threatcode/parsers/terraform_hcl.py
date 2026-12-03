@@ -52,8 +52,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
-from threatcode.agentcore.model import TERRAFORM_PREFIX
-from threatcode.agentcore.normalize import Dialect, drop_planted_facts, normalize_unit
+from threatcode.agentcore.kinds import TERRAFORM_PREFIX
+from threatcode.agentcore.reserved import drop_planted_facts
 from threatcode.constants import is_terraform_json_name, is_terraform_name
 from threatcode.diagnostics import Diagnostic, Level, register_code
 from threatcode.exceptions import ParseError
@@ -689,10 +689,10 @@ class TerraformHCLParser(BaseParser):
         if _holds_iam_role(scope) or _holds_iam_role(strict):
             from threatcode.agentcore import access_scope  # it imports the parsers
 
-            roles = _role_resolutions(
+            types, roles = _role_resolutions(
                 output.resources, strict, _SourceTexts(texts), self._budget_limit
             )
-            if access_scope.may_hold_execution_role(output.format_type, roles):
+            if access_scope.may_hold_execution_role(output.format_type, types, roles):
                 resolved = access_scope.resolved_for_its_roles(output, attach)
                 if resolved is not None:
                     return resolved
@@ -1500,28 +1500,62 @@ def _holds_iam_role(scope: _Scope) -> bool:
 
 def _role_resolutions(
     resources: list[ParsedResource], scope: _Scope, texts: _SourceTexts, budget_limit: int | None
-) -> list[Resolution]:
-    """The resolution of each IAM role block of the strict reading, as ``_resolve_unit``
-    makes it: the first block of an address that creates something, by the same budget.
+) -> tuple[dict[str, str], dict[str, Resolution]]:
+    """The types of the nodes the role pass reads the unit in, and the resolution of each
+    node it reads as an IAM role, for the first half of the role-only gate
+    (``access_scope.may_hold_execution_role``).
 
-    Only the roles are resolved, for the first half of the role-only gate
-    (``access_scope.may_hold_execution_role``): the blocks of the type, those left out
-    by a count or for_each included, and every block at the address of a role of
-    1.0.0. A role of 1.0.0 that the strict reading does not have is unknown as a whole
-    in ``_resolve_unit`` and names no service.
+    ``scope`` is the strict reading of the unit. As ``_resolve_unit`` makes them: the
+    types are 1.0.0's resources', then the stand-ins', then those of the blocks left out
+    (a block of the strict reading at an address no resource holds, by the type of the
+    first such block). A role is resolved from the first block at its address that
+    creates something, whatever that block's type, by the same budget in the order of
+    the blocks, and nothing else of the unit is: a role of 1.0.0's and a role left out.
+    A role of a data source is read from its stated values, as the role pass reads a
+    resource without a resolution (``access_scope.stated_resolution``); a role of
+    1.0.0's that the strict reading does not have is unknown as a whole in
+    ``_resolve_unit`` and names no service.
     """
-    roles = {r.address for r in resources if r.mode != "data" and r.resource_type == IAM_ROLE}
+    from threatcode.agentcore import access_scope  # it imports the parsers
+
+    parsed = {resource.address for resource in resources}
     blocks = list(_resource_blocks(scope))
-    budget = budget_for([block.body for _, _, block in blocks], budget_limit)
-    found: dict[str, Resolution] = {}
+    # The first block at each address that creates something, as _resolve_unit takes it
+    first: dict[str, tuple[_Scope, str, HclBlock]] = {}
     for owner, label, block in blocks:
         address = _address(owner, block)
-        if block.labels[0] != IAM_ROLE and address not in roles:
+        if address not in first and not _instances(owner, block.body).drop:
+            first[address] = (owner, label, block)
+    left_out = [
+        (address, block.labels[0])
+        for address, (_, _, block) in first.items()
+        if address not in parsed
+    ]
+    stand_ins = [item for item in _stand_ins(scope) if item.address not in parsed]
+    types = access_scope.node_types("terraform_hcl", resources, {}, stand_ins, left_out)
+    found: dict[str, Resolution] = {}
+    # The keys of the roles of resources and blocks by address, and the roles of data sources
+    keys: dict[str, list[str]] = {}
+    for key, resource in access_scope.keyed_resources(resources):
+        if types[key] != IAM_ROLE:
             continue
-        if address not in found and not _instances(owner, block.body).drop:
+        if resource.mode == "data":
+            found[key] = access_scope.stated_resolution(key, resource.properties)
+        else:
+            keys.setdefault(resource.address, []).append(key)
+    for address, kind in left_out:
+        if types.get(address) == kind == IAM_ROLE:
+            keys.setdefault(address, []).append(address)
+    if not keys:
+        return types, found
+    budget = budget_for([block.body for _, _, block in blocks], budget_limit)
+    for address, (owner, label, block) in first.items():
+        if address in keys:
             heredocs = texts.heredocs(label, block)
-            found[address] = _resolve_block(owner, address, block, budget, heredocs)
-    return list(found.values())
+            resolution = _resolve_block(owner, address, block, budget, heredocs)
+            for key in keys[address]:
+                found[key] = resolution
+    return types, found
 
 
 def _holds_a_type(scope: _Scope, accepts: Callable[[str], bool]) -> bool:
@@ -1575,6 +1609,9 @@ def _resolve_unit(
     existing only conditionally; a block that the input itself shows to create nothing
     is not.
     """
+    # Imported here: the normalizer is loaded only for an input that is resolved
+    from threatcode.agentcore.normalize import Dialect, normalize_unit
+
     blocks = list(_resource_blocks(scope))
     budget = budget_for([block.body for _, _, block in blocks], budget_limit)
     found: dict[str, tuple[Resolution, str]] = {}

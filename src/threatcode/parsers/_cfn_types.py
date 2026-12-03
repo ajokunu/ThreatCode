@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from threatcode.agentcore import model as agentcore_model
+from threatcode.agentcore import kinds as agentcore_model
 
 # CloudFormation type -> Terraform type. Grouped by service, in the order of the AWS docs.
 _CFN_TO_TERRAFORM: dict[str, str] = {

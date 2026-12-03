@@ -19,71 +19,174 @@ reference.
 
 from __future__ import annotations
 
-from threatcode.iam.evaluate import (
-    DECLINED,
-    AnonymousCaller,
-    Assumption,
-    Binding,
-    Caller,
-    Certainty,
-    Decision,
-    Grant,
-    PassRoleDecision,
-    PolicySet,
-    PolicySlot,
-    Premises,
-    RoleCaller,
-    ServiceCaller,
-    StatementRef,
-    TrustDecision,
-    decide,
-    grants,
-    pass_role,
-    propose_assumptions,
-    trust,
-)
-from threatcode.iam.match import (
-    MATCH_STEP_BUDGET,
-    QUERY_STEP_BUDGET,
-    MatchLimitError,
-    ResourceScope,
-    ScopeKind,
-    StepBudget,
-    Tri,
-    action_covers,
-    actions_overlap,
-    arn_covers,
-    arn_wildcard_crosses_colon,
-    arns_overlap,
-    classify_resource,
-    has_wildcard,
-    match_action,
-    match_arn,
-    texts_equal,
-)
-from threatcode.iam.policy import (
-    MAX_DOCUMENT_CHARS,
-    MAX_PATTERN_LENGTH,
-    MAX_POLICIES,
-    MAX_STATEMENTS,
-    MAX_VALUES,
-    ConditionClause,
-    Effect,
-    Known,
-    OpaquePolicy,
-    Policy,
-    PolicyDocument,
-    PolicyLimitError,
-    PolicyParseError,
-    PolicyValue,
-    Principal,
-    PrincipalKind,
-    Segment,
-    Statement,
-    Unresolved,
-    load_policy,
-    parse_policy,
-)
+import importlib
+from typing import TYPE_CHECKING, Final
+
+# The names of the package are loaded with the module that defines them, on first use, so
+# that importing one module of the package (``threatcode.iam.supplied``, which every scan
+# imports) loads no other (amendment A29 C1 of plans/port-1.0.0.md)
+if TYPE_CHECKING:
+    from threatcode.iam.evaluate import (
+        DECLINED,
+        AnonymousCaller,
+        Assumption,
+        Binding,
+        Caller,
+        Certainty,
+        Decision,
+        Grant,
+        PassRoleDecision,
+        PolicySet,
+        PolicySlot,
+        Premises,
+        RoleCaller,
+        ServiceCaller,
+        StatementRef,
+        TrustDecision,
+        decide,
+        grants,
+        pass_role,
+        propose_assumptions,
+        trust,
+    )
+    from threatcode.iam.match import (
+        MATCH_STEP_BUDGET,
+        QUERY_STEP_BUDGET,
+        MatchLimitError,
+        ResourceScope,
+        ScopeKind,
+        StepBudget,
+        Tri,
+        action_covers,
+        actions_overlap,
+        arn_covers,
+        arn_wildcard_crosses_colon,
+        arns_overlap,
+        classify_resource,
+        has_wildcard,
+        match_action,
+        match_arn,
+        texts_equal,
+    )
+    from threatcode.iam.policy import (
+        MAX_DOCUMENT_CHARS,
+        MAX_PATTERN_LENGTH,
+        MAX_POLICIES,
+        MAX_STATEMENTS,
+        MAX_VALUES,
+        ConditionClause,
+        Effect,
+        Known,
+        OpaquePolicy,
+        Policy,
+        PolicyDocument,
+        PolicyLimitError,
+        PolicyParseError,
+        PolicyValue,
+        Principal,
+        PrincipalKind,
+        Segment,
+        Statement,
+        Unresolved,
+        load_policy,
+        parse_policy,
+    )
+
+_HOMES: Final = {
+    **dict.fromkeys(
+        (
+            "DECLINED",
+            "AnonymousCaller",
+            "Assumption",
+            "Binding",
+            "Caller",
+            "Certainty",
+            "Decision",
+            "Grant",
+            "PassRoleDecision",
+            "PolicySet",
+            "PolicySlot",
+            "Premises",
+            "RoleCaller",
+            "ServiceCaller",
+            "StatementRef",
+            "TrustDecision",
+            "decide",
+            "grants",
+            "pass_role",
+            "propose_assumptions",
+            "trust",
+        ),
+        "evaluate",
+    ),
+    **dict.fromkeys(
+        (
+            "MATCH_STEP_BUDGET",
+            "QUERY_STEP_BUDGET",
+            "MatchLimitError",
+            "ResourceScope",
+            "ScopeKind",
+            "StepBudget",
+            "Tri",
+            "action_covers",
+            "actions_overlap",
+            "arn_covers",
+            "arn_wildcard_crosses_colon",
+            "arns_overlap",
+            "classify_resource",
+            "has_wildcard",
+            "match_action",
+            "match_arn",
+            "texts_equal",
+        ),
+        "match",
+    ),
+    **dict.fromkeys(
+        (
+            "MAX_DOCUMENT_CHARS",
+            "MAX_PATTERN_LENGTH",
+            "MAX_POLICIES",
+            "MAX_STATEMENTS",
+            "MAX_VALUES",
+            "ConditionClause",
+            "Effect",
+            "Known",
+            "OpaquePolicy",
+            "Policy",
+            "PolicyDocument",
+            "PolicyLimitError",
+            "PolicyParseError",
+            "PolicyValue",
+            "Principal",
+            "PrincipalKind",
+            "Segment",
+            "Statement",
+            "Unresolved",
+            "load_policy",
+            "parse_policy",
+        ),
+        "policy",
+    ),
+}
+
+
+if not TYPE_CHECKING:
+    # Hidden from the type checker, which reads the imports above: a module __getattr__
+    # would make it take any misspelt name of the package for one that exists
+
+    def __getattr__(name: str) -> object:
+        """A name of ``__all__``, imported from the module that defines it on first use."""
+        home = _HOMES.get(name)
+        if home is None:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        value = getattr(importlib.import_module(f"{__name__}.{home}"), name)
+        globals()[name] = value
+        return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})
+
 
 __all__ = [
     "DECLINED",

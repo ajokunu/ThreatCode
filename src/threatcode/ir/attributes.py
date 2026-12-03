@@ -103,8 +103,14 @@ class Resolution:
         on an assumption, or opaque with the reason. See
         ``threatcode.ir.policy_documents``.
         """
-        recovered = self._by_path_key("recovered_policies").get(path_key(path))
-        return policy_document(self.attribute(path), recovered)
+        return policy_document(self.attribute(path), self.recovered_document(path))
+
+    def recovered_document(self, path: str | Sequence[PathPart]) -> RecoveredDocument | None:
+        """The document recovered for the attribute at ``path`` (``recovered_policies``)."""
+        found: RecoveredDocument | None = self._by_path_key("recovered_policies").get(
+            path_key(path)
+        )
+        return found
 
     def reads_at(self, path: str | Sequence[PathPart]) -> tuple[Read, ...]:
         """What the attribute at ``path`` reads: the entry of ``reads`` for that path.

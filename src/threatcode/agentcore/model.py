@@ -57,11 +57,30 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, ClassVar
 
+from threatcode.agentcore import kinds as _kinds
+from threatcode.agentcore import reserved as _reserved
 from threatcode.values import is_unknown
 
-RESERVED_KEY = "_tc"
-"""The properties key that holds the derived facts of a resource. It is written by the
-normalizer and the role pass only, and a key of this name in the input is dropped."""
+# The kinds and the table of their types live apart (``kinds``), so that the catalog and the
+# parsers read them without loading this module; they are names of this module as well
+AGENT_KINDS = _kinds.AGENT_KINDS
+CLOUDFORMATION_PREFIX = _kinds.CLOUDFORMATION_PREFIX
+EXECUTION_ROLE_KINDS = _kinds.EXECUTION_ROLE_KINDS
+MICROVM_KINDS = _kinds.MICROVM_KINDS
+OPTIONAL_ROLE_KINDS = _kinds.OPTIONAL_ROLE_KINDS
+RESOURCE_TYPES = _kinds.RESOURCE_TYPES
+TERRAFORM_PREFIX = _kinds.TERRAFORM_PREFIX
+TERRAFORM_PROVIDER_VERSION = _kinds.TERRAFORM_PROVIDER_VERSION
+Kind = _kinds.Kind
+ResourceType = _kinds.ResourceType
+kind_of_cloudformation_type = _kinds.kind_of_cloudformation_type
+kind_of_terraform_type = _kinds.kind_of_terraform_type
+resource_type = _kinds.resource_type
+terraform_documentation = _kinds.terraform_documentation
+terraform_type = _kinds.terraform_type
+
+# The key of the derived facts, with the parsers' dropping of it (``reserved``)
+RESERVED_KEY = _reserved.RESERVED_KEY
 
 UNKNOWN = "unknown"
 """How "unknown" is spelt under ``_tc``, for a fact of any type."""
@@ -69,23 +88,10 @@ UNKNOWN = "unknown"
 KIND_FACT = "kind"
 """The fact every AgentCore resource carries: ``_tc.kind``."""
 
-CLOUDFORMATION_PREFIX = "AWS::BedrockAgentCore::"
-TERRAFORM_PREFIX = "aws_bedrockagentcore_"
-"""Every Terraform AgentCore type starts with this, and so does every resource type a
-graph node of an AgentCore resource carries, whichever dialect it came from. The rules
-match on this prefix and tell the kinds apart by ``_tc.kind``, because rule matching is
-by type prefix and ``aws_bedrockagentcore_gateway`` is a prefix of
-``aws_bedrockagentcore_gateway_target``."""
-
-TERRAFORM_PROVIDER_VERSION = "6.73.0"
-"""The release of hashicorp/aws whose documentation the Terraform names were read from."""
-
 IAM_ROLE_CLOUDFORMATION_TYPE = "AWS::IAM::Role"
 IAM_ROLE_TERRAFORM_TYPE = "aws_iam_role"
 
-AGENTCORE_SERVICE_PRINCIPAL = "bedrock-agentcore.amazonaws.com"
-"""The service principal an AgentCore execution role trusts (fact
-``aws.execution-role.trust-policy``)."""
+AGENTCORE_SERVICE_PRINCIPAL = _kinds.AGENTCORE_SERVICE_PRINCIPAL
 
 FULL_ACCESS_MANAGED_POLICIES: tuple[str, ...] = (
     "AdministratorAccess",
@@ -96,181 +102,6 @@ FULL_ACCESS_MANAGED_POLICIES: tuple[str, ...] = (
 AgentCore resource: the vendored document of each allows every action of the vendored
 service reference that takes a resource type, on every such resource. The tests prove it
 with the IAM evaluator, and prove that no other vendored policy does."""
-
-
-def terraform_documentation(page: str) -> str:
-    """The URL of a resource page of the provider documentation at the pinned release.
-
-    ``page`` is the file name without its extension, for example
-    ``bedrockagentcore_gateway`` or ``iam_role``.
-    """
-    return (
-        "https://github.com/hashicorp/terraform-provider-aws/blob/"
-        f"v{TERRAFORM_PROVIDER_VERSION}/website/docs/r/{page}.html.markdown"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Kinds and resource types
-# ---------------------------------------------------------------------------
-
-
-class Kind(str, Enum):
-    """What an AgentCore resource is, whichever dialect declares it."""
-
-    RUNTIME = "runtime"
-    RUNTIME_ENDPOINT = "runtime_endpoint"
-    HARNESS = "harness"
-    GATEWAY = "gateway"
-    GATEWAY_TARGET = "gateway_target"
-    CODE_INTERPRETER = "code_interpreter"
-    """A custom code interpreter. The AWS-owned one is not a resource of a template."""
-    BROWSER = "browser"
-    """A custom browser."""
-    MEMORY = "memory"
-    POLICY_ENGINE = "policy_engine"
-    POLICY = "policy"
-    RESOURCE_POLICY = "resource_policy"
-    WORKLOAD_IDENTITY = "workload_identity"
-    OAUTH2_CREDENTIAL_PROVIDER = "oauth2_credential_provider"
-    API_KEY_CREDENTIAL_PROVIDER = "api_key_credential_provider"
-    OTHER = "other"
-    """An AgentCore resource type the model does not describe, for example a payment
-    manager. It carries ``_tc.kind`` and no other fact, and no rule fires on it."""
-
-
-@dataclass(frozen=True)
-class ResourceType:
-    """The names of one kind of resource in both dialects."""
-
-    kind: Kind
-    cloudformation: str
-    terraform: str
-    terraform_documentation: str
-    """The page of the provider documentation that names the Terraform type."""
-
-
-def _resource_type(kind: Kind, cloudformation: str, terraform: str) -> ResourceType:
-    return ResourceType(
-        kind=kind,
-        cloudformation=f"{CLOUDFORMATION_PREFIX}{cloudformation}",
-        terraform=f"{TERRAFORM_PREFIX}{terraform}",
-        terraform_documentation=terraform_documentation(f"bedrockagentcore_{terraform}"),
-    )
-
-
-RESOURCE_TYPES: tuple[ResourceType, ...] = (
-    _resource_type(Kind.RUNTIME, "Runtime", "agent_runtime"),
-    _resource_type(Kind.RUNTIME_ENDPOINT, "RuntimeEndpoint", "agent_runtime_endpoint"),
-    _resource_type(Kind.HARNESS, "Harness", "harness"),
-    _resource_type(Kind.GATEWAY, "Gateway", "gateway"),
-    _resource_type(Kind.GATEWAY_TARGET, "GatewayTarget", "gateway_target"),
-    _resource_type(Kind.CODE_INTERPRETER, "CodeInterpreterCustom", "code_interpreter"),
-    _resource_type(Kind.BROWSER, "BrowserCustom", "browser"),
-    _resource_type(Kind.MEMORY, "Memory", "memory"),
-    _resource_type(Kind.POLICY_ENGINE, "PolicyEngine", "policy_engine"),
-    _resource_type(Kind.POLICY, "Policy", "policy"),
-    _resource_type(Kind.RESOURCE_POLICY, "ResourcePolicy", "resource_policy"),
-    _resource_type(Kind.WORKLOAD_IDENTITY, "WorkloadIdentity", "workload_identity"),
-    _resource_type(
-        Kind.OAUTH2_CREDENTIAL_PROVIDER, "OAuth2CredentialProvider", "oauth2_credential_provider"
-    ),
-    _resource_type(
-        Kind.API_KEY_CREDENTIAL_PROVIDER,
-        "ApiKeyCredentialProvider",
-        "api_key_credential_provider",
-    ),
-)
-"""The CloudFormation and the Terraform type of every kind but ``OTHER``.
-
-This table replaces the generic CloudFormation-to-Terraform name conversion for
-AgentCore types: the conversion gives ``aws_bedrockagentcore_runtime``,
-``..._code_interpreter_custom``, ``..._browser_custom`` and
-``..._o_auth2_credential_provider``, none of which is a Terraform type."""
-
-_BY_KIND: Mapping[Kind, ResourceType] = MappingProxyType({row.kind: row for row in RESOURCE_TYPES})
-_BY_CLOUDFORMATION: Mapping[str, ResourceType] = MappingProxyType(
-    {row.cloudformation: row for row in RESOURCE_TYPES}
-)
-_BY_TERRAFORM: Mapping[str, ResourceType] = MappingProxyType(
-    {row.terraform: row for row in RESOURCE_TYPES}
-)
-
-
-def resource_type(kind: Kind) -> ResourceType:
-    """The type names of a kind. Raises ``KeyError`` for ``Kind.OTHER``, which has none."""
-    return _BY_KIND[kind]
-
-
-def kind_of_cloudformation_type(type_name: object) -> Kind | None:
-    """The kind of a CloudFormation resource type; None when it is not an AgentCore type.
-
-    An ``AWS::BedrockAgentCore::`` type the table does not list is ``Kind.OTHER``.
-    """
-    if not isinstance(type_name, str):
-        return None
-    row = _BY_CLOUDFORMATION.get(type_name)
-    if row is not None:
-        return row.kind
-    return Kind.OTHER if type_name.startswith(CLOUDFORMATION_PREFIX) else None
-
-
-def kind_of_terraform_type(type_name: object) -> Kind | None:
-    """The kind of a Terraform resource type; None when it is not an AgentCore type.
-
-    An ``aws_bedrockagentcore_`` type the table does not list is ``Kind.OTHER``. Give
-    this the type as Terraform spells it. The generic conversion of a CloudFormation
-    type is not a Terraform type: ``aws_bedrockagentcore_runtime`` is ``OTHER`` here,
-    so a CloudFormation resource goes through ``kind_of_cloudformation_type``.
-    """
-    if not isinstance(type_name, str):
-        return None
-    row = _BY_TERRAFORM.get(type_name)
-    if row is not None:
-        return row.kind
-    return Kind.OTHER if type_name.startswith(TERRAFORM_PREFIX) else None
-
-
-def terraform_type(cloudformation_type: object) -> str | None:
-    """The Terraform type of a CloudFormation AgentCore type the table lists, else None.
-
-    None tells the caller to keep its generic conversion: for a type that is not an
-    AgentCore type, and for an AgentCore type of ``Kind.OTHER``, whose converted name
-    still starts with ``aws_bedrockagentcore_``.
-    """
-    if not isinstance(cloudformation_type, str):
-        return None
-    row = _BY_CLOUDFORMATION.get(cloudformation_type)
-    return row.terraform if row is not None else None
-
-
-EXECUTION_ROLE_KINDS: tuple[Kind, ...] = (
-    Kind.RUNTIME,
-    Kind.HARNESS,
-    Kind.GATEWAY,
-    Kind.CODE_INTERPRETER,
-    Kind.BROWSER,
-    Kind.MEMORY,
-)
-"""The kinds that name an IAM role the resource runs as (fact
-``cfn.execution-role-properties``); each carries the ``execution_role`` fact."""
-
-MICROVM_KINDS: tuple[Kind, ...] = (
-    Kind.RUNTIME,
-    Kind.HARNESS,
-    Kind.CODE_INTERPRETER,
-    Kind.BROWSER,
-)
-"""The kinds that run in a microVM whose metadata service hands the execution role's
-credentials to any code inside it (facts ``aws.mmds.credentials`` and
-``research.beyondtrust.microvm-credentials``)."""
-
-AGENT_KINDS: tuple[Kind, ...] = (Kind.RUNTIME, Kind.HARNESS)
-"""The kinds that run an agent, which the analysis assumes to be prompt-injected."""
-
-OPTIONAL_ROLE_KINDS: tuple[Kind, ...] = (Kind.CODE_INTERPRETER, Kind.BROWSER)
-"""The microVM kinds whose execution role is optional (fact
-``research.beyondtrust.role-optional``); each carries the ``has_execution_role`` fact."""
 
 
 # ---------------------------------------------------------------------------

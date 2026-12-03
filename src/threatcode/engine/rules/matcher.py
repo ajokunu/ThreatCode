@@ -38,7 +38,6 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
-from threatcode.ir.resolved import Choice, ListValue, MapValue, Value, lookup
 from threatcode.values import (
     Unknown,
     held_in_full_settles,
@@ -51,6 +50,7 @@ from threatcode.vocab import is_world_source
 if TYPE_CHECKING:
     from threatcode.engine.rules.loader import Rule
     from threatcode.ir.attributes import Resolution
+    from threatcode.ir.resolved import Value
 
 logger = logging.getLogger(__name__)
 
@@ -565,6 +565,9 @@ def _held_absent(resolution: Resolution, path: str) -> bool:
 
 def _holds_nothing(value: Value | None, atoms: tuple[_Atom, ...], i: int) -> bool:
     """``_held_absent`` below ``value``, from the step ``atoms[i]``."""
+    # Imported here: only a node that holds a resolution (a snapshot's) is read so
+    from threatcode.ir.resolved import Choice, ListValue, MapValue, lookup
+
     if value is None:
         return True
     if i == len(atoms):

@@ -1192,7 +1192,9 @@ Some come from static analysis in general, and some from what has not been built
 **Cost**
 
 - The walk builds every path of an entry before it cuts at the limits above, so its time grows with the number of entries times the reach of each.
-- An input without an AgentCore resource that holds IAM roles is checked for an AgentCore execution role (see [The single-resource rules](#the-single-resource-rules)) by reading the trust policies of its roles alone, with the same output: in CPU time, 1.05 to 1.2 times as long as on 1.0.0 on inputs of 2,000 resources and 400 roles, and about 0.05 to 0.1 seconds more on a small input, most of it for loading the normalizer and the IAM model.
+- An input without an AgentCore resource that holds IAM roles is checked for an AgentCore execution role (see [The single-resource rules](#the-single-resource-rules)) by reading the trust policies of its roles alone, with the same output, which loads the IAM evaluator and nothing else of the analysis.
+  In CPU time (medians of 15 interleaved runs on a loaded machine), such an input takes 1.05 to 1.09 times as long as on 1.0.0 at 2,000 resources and 400 roles, and 1.14 to 1.15 times as long (about 0.03 to 0.04 seconds more) when small; an input without IAM roles takes 1.02 to 1.06 times as long.
+  Between runs these ratios moved by about 0.05.
 - A snapshot is bounded in bytes (256 MiB) and not in memory: it is parsed whole before anything is checked, so a snapshot of many small values needs many times its size in memory.
 
 **Not covered here**

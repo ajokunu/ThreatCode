@@ -40,16 +40,10 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from threatcode.agentcore.model import TERRAFORM_PREFIX
-from threatcode.agentcore.normalize import (
-    Dialect,
-    KnownText,
-    drop_planted_facts,
-    is_reserved,
-    normalize_unit,
-)
+from threatcode.agentcore.kinds import TERRAFORM_PREFIX
+from threatcode.agentcore.reserved import drop_planted_facts, is_reserved
 from threatcode.diagnostics import Diagnostic, register_code
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import ResolutionBudget, Unknowns, budget_for
@@ -85,6 +79,9 @@ register_code(
     "plan.reference_limit",
     "A Terraform plan has more resolved references than the limit, so later ones were dropped",
 )
+
+if TYPE_CHECKING:
+    from threatcode.agentcore.normalize import KnownText
 
 # Reference roots that name something other than a resource
 _DROPPED_ROOTS = frozenset({"local", "each", "count", "self", "path", "terraform"})
@@ -726,10 +723,10 @@ class TerraformPlanParser(BaseParser):
         if self._resolve is None and _holds_iam_role(data, planned):
             from threatcode.agentcore import access_scope  # it imports the parsers
 
-            roles = _role_resolutions(
+            types, roles = _role_resolutions(
                 data, planned, resources, skipped, self._budget_limit, dropped
             )
-            if access_scope.may_hold_execution_role(output.format_type, roles):
+            if access_scope.may_hold_execution_role(output.format_type, types, roles):
                 resolved = access_scope.resolved_for_its_roles(output, attach)
                 if resolved is not None:
                     return resolved
@@ -1112,34 +1109,53 @@ def _role_resolutions(
     skipped: list[str],
     budget_limit: int | None,
     dropped: Sequence[str] = (),
-) -> list[Resolution]:
-    """The resolution of each managed IAM role of the plan, as ``_attach_resolution`` makes it.
+) -> tuple[dict[str, str], dict[str, Resolution]]:
+    """The types of the nodes the role pass reads the plan in, and the resolution of each
+    node it reads as an IAM role, for the first half of the role-only gate
+    (``access_scope.may_hold_execution_role``).
 
-    Only the roles are resolved, by the same resolver over the same plan, for the first
-    half of the role-only gate (``access_scope.may_hold_execution_role``). A role whose
-    entry ``_attach_resolution`` reads as unknown as a whole is left out: it names no
-    service. An entry that states its type as something else than text is such a one.
+    The types are those ``_attach_resolution`` gives the analysis: each resource's, an
+    entry's own where 1.0.0 gives it another (``_type_of``), and the stand-in of each
+    resource whose entry 1.0.0 dropped. A role of a managed entry is resolved as
+    ``_attach_resolution`` resolves it, by the same resolver over the same plan with the
+    same budget, in the plan's order, and nothing else of the plan; a role of a data
+    source (by its mode or by its address) is read from its stated values, as the role
+    pass reads a resource without a resolution (``access_scope.stated_resolution``). A
+    role whose entry ``_attach_resolution`` reads as unknown as a whole names no
+    service and is left out, and so is a stand-in.
     """
-    instances, resolver, _, _ = _plan_resolver(data, planned, skipped, budget_limit, dropped)
-    found: list[Resolution] = []
-    for resource, instance, entry in zip(resources, instances, planned, strict=True):
-        if resource.mode == "data" or instance.mode == "data":
+    from threatcode.agentcore import access_scope  # it imports the parsers
+
+    instances, resolver, _, stand_ins = _plan_resolver(
+        data, planned, skipped, budget_limit, dropped
+    )
+    input_types = {
+        resource.address: kind
+        for resource, entry in zip(resources, planned, strict=True)
+        if (kind := _type_of(entry.resource, entry.address)) and kind != resource.resource_type
+    }
+    types = access_scope.node_types("terraform_plan", resources, input_types, stand_ins, ())
+    found: dict[str, Resolution] = {}
+    keyed = access_scope.keyed_resources(resources)
+    for (key, resource), instance, entry in zip(keyed, instances, planned, strict=True):
+        if types[key] != IAM_ROLE:
             continue
-        if resource.resource_type != IAM_ROLE or not _states_address_and_type(entry.resource):
+        if resource.mode == "data" or instance.mode == "data":
+            found[key] = access_scope.stated_resolution(key, resource.properties)
+            continue
+        if not _states_address_and_type(entry.resource):
             continue
         if resolver.may_be_configured_unread(instance):
             continue
         resolved = resolver.resolve(instance)
-        found.append(
-            Resolution(
-                address=resource.address,
-                resolved=resolved.resolved,
-                reads=resolved.references,
-                recovered_policies=resolved.recovered,
-                truncated=resolved.truncated,
-            )
+        found[key] = Resolution(
+            address=resource.address,
+            resolved=resolved.resolved,
+            reads=resolved.references,
+            recovered_policies=resolved.recovered,
+            truncated=resolved.truncated,
         )
-    return found
+    return types, found
 
 
 def _attach_resolution(
@@ -1165,6 +1181,9 @@ def _attach_resolution(
     there and unreadable, never as missing. Either is a gap of the unit. ``skipped`` and
     ``dropped`` are what ``_collect_planned`` found 1.0.0 does not read.
     """
+    # Imported here: the normalizer is loaded only for an input that is resolved
+    from threatcode.agentcore.normalize import Dialect, normalize_unit
+
     instances, resolver, budget, stand_ins = _plan_resolver(
         data, planned, skipped, budget_limit, dropped
     )

@@ -16,7 +16,6 @@ from threatcode.diagnostics import Diagnostic, Level
 from threatcode.exceptions import ConfigError, ThreatCodeError
 from threatcode.ir import exposure, iam, reachability
 from threatcode.ir.addressing import split_location
-from threatcode.ir.attributes import UnitResolution
 from threatcode.ir.edges import (
     COMPUTED_METADATA_KEYS,
     REACHABILITY,
@@ -48,6 +47,7 @@ from threatcode.values import is_unknown
 if TYPE_CHECKING:
     from threatcode.agentcore.access_scope import AccessScope
     from threatcode.iam.supplied import SuppliedPolicies
+    from threatcode.ir.attributes import UnitResolution
 
 logger = logging.getLogger(__name__)
 

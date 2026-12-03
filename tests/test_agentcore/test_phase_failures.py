@@ -97,6 +97,30 @@ def test_an_access_phase_that_cannot_be_imported_leaves_the_scan_incomplete(
     assert "the access phase could not be loaded: ModuleNotFoundError" in errors[0]["message"]
 
 
+def test_a_broken_access_phase_is_filed_under_every_input_that_holds_an_agent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The gap names no node, so each input whose scope lists it files it, and no other.
+
+    The input without AgentCore comes first, where an entry that no input listed would be
+    filed (``pipeline._filed_under``).
+    """
+    (tmp_path / "a_plain.json").write_text(
+        (FIXTURES / "realistic" / "01_aws_ecommerce_platform.json").read_text("utf-8"), "utf-8"
+    )
+    for name in ("b_agent.json", "c_agent.json"):
+        (tmp_path / name).write_text(RUNTIME_EXEC.read_text("utf-8"), "utf-8")
+    _break_the_phase(monkeypatch)
+    code, report = _scan(tmp_path)
+    assert code == 2
+    files = sorted(
+        Path(error["file"]).name
+        for error in report["coverage"]["errors"]
+        if error["code"] == "agentcore.analysis_error"
+    )
+    assert files == ["b_agent.json", "c_agent.json"], report["coverage"]["errors"]
+
+
 def test_an_input_without_agentcore_is_not_touched_by_a_broken_access_phase(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -106,8 +130,9 @@ def test_an_input_without_agentcore_is_not_touched_by_a_broken_access_phase(
     assert _scan(path) == expected
 
 
-# What a scan of an input without AgentCore must not import: the access phase and the
-# collector. Run in a new process, because this one has imported everything already.
+# What a scan loads of the AgentCore and IAM packages, and of the resolution layer, by its
+# input (amendment A29 C1 of plans/port-1.0.0.md). Run in a new process, because this one
+# has imported everything already.
 _PROBE = """
 import sys
 from threatcode.cli import cli
@@ -115,61 +140,135 @@ try:
     cli(["scan", sys.argv[1], "--no-llm", "--no-timestamp", "-f", "json", "-o", sys.argv[2]])
 except SystemExit:
     pass
-print(sorted(m for m in sys.modules if m.startswith(
-    ("threatcode.agentcore.access_phase", "threatcode.agentcore.collector"))))
+print(sorted(m for m in sys.modules if m.startswith(tuple(sys.argv[3:]))))
 """
+_WATCHED = (
+    "threatcode.agentcore",
+    "threatcode.iam",
+    "threatcode.ir._build",
+    "threatcode.ir.attributes",
+    "threatcode.ir.policy_documents",
+    "threatcode.ir.resolved",
+    "threatcode.parsers.cloudformation_refs",
+)
+# Every scan: the package, the kinds of the catalog (``agentcore.kinds``), and the
+# supplied managed policies the pipeline takes (``iam.supplied``)
+_START_UP = frozenset(
+    {
+        "threatcode.agentcore",
+        "threatcode.agentcore.kinds",
+        "threatcode.iam",
+        "threatcode.iam.supplied",
+    }
+)
+# A template or Terraform without an IAM role: the reserved key is dropped from its
+# resources (``agentcore.reserved``), and its parser's modules load with it
+_TEMPLATE_OR_TERRAFORM = _START_UP | {
+    "threatcode.agentcore.reserved",
+    "threatcode.ir._build",
+    "threatcode.ir.attributes",
+    "threatcode.ir.policy_documents",
+    "threatcode.ir.resolved",
+}
+# An input that holds an IAM role the gate does not admit: the first half of the gate
+# reads the trust policies of its roles with the IAM evaluator, and nothing more
+_FIRST_HALF = _TEMPLATE_OR_TERRAFORM | {
+    "threatcode.agentcore.access_scope",
+    "threatcode.iam.documents",
+    "threatcode.iam.evaluate",
+    "threatcode.iam.identity",
+    "threatcode.iam.match",
+    "threatcode.iam.policy",
+    "threatcode.iam.roles",
+}
+_CFN_REFS = {"threatcode.parsers.cloudformation_refs"}
 
-_ROLES_ONLY = {
-    "AWSTemplateFormatVersion": "2010-09-09",
-    "Resources": {
-        "Fn": {
-            "Type": "AWS::IAM::Role",
-            "Properties": {
-                "AssumeRolePolicyDocument": {
-                    "Version": "2012-10-17",
-                    "Statement": [
-                        {
-                            "Effect": "Allow",
-                            "Principal": {"Service": "lambda.amazonaws.com"},
-                            "Action": "sts:AssumeRole",
-                        }
-                    ],
+
+def _template(resources: dict[str, Any]) -> str:
+    return json.dumps({"AWSTemplateFormatVersion": "2010-09-09", "Resources": resources})
+
+
+_BUCKET = {"Bucket": {"Type": "AWS::S3::Bucket"}}
+_LAMBDA_TRUST = {
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Principal": {"Service": "lambda.amazonaws.com"},
+            "Action": "sts:AssumeRole",
+        }
+    ],
+}
+_ROLE = {
+    "Fn": {"Type": "AWS::IAM::Role", "Properties": {"AssumeRolePolicyDocument": _LAMBDA_TRUST}}
+}
+_HCL_BUCKET = 'resource "aws_s3_bucket" "b" {\n  bucket = "b"\n}\n'
+_HCL_ROLE = (
+    'resource "aws_iam_role" "r" {\n'
+    f"  assume_role_policy = {json.dumps(json.dumps(_LAMBDA_TRUST))}\n}}\n"
+)
+_PLAN_ENTRY = {"address": "aws_s3_bucket.b", "mode": "managed", "type": "aws_s3_bucket"}
+
+# Each input: a fixture or the files to write, and what the scan may load of the above
+_INPUTS: dict[str, tuple[str | dict[str, str], frozenset[str]]] = {
+    "kubernetes": ("kubernetes/insecure_deployment.yml", _START_UP),
+    "dockerfile": ("docker/insecure.Dockerfile", _START_UP),
+    "template": ({"t.json": _template(_BUCKET)}, _TEMPLATE_OR_TERRAFORM | _CFN_REFS),
+    "terraform": ({"main.tf": _HCL_BUCKET}, _TEMPLATE_OR_TERRAFORM),
+    "plan": (
+        {
+            "p.plan.json": json.dumps(
+                {
+                    "format_version": "1.2",
+                    "planned_values": {
+                        "root_module": {"resources": [{**_PLAN_ENTRY, "name": "b", "values": {}}]}
+                    },
                 }
-            },
+            )
         },
-        "Bucket": {"Type": "AWS::S3::Bucket"},
-    },
+        _TEMPLATE_OR_TERRAFORM,
+    ),
+    "template_with_a_role": ({"t.json": _template({**_BUCKET, **_ROLE})}, _FIRST_HALF | _CFN_REFS),
+    "terraform_with_a_role": ({"main.tf": _HCL_BUCKET + _HCL_ROLE}, _FIRST_HALF),
 }
 
 
-def _imported(path: Path, tmp_path: Path) -> str:
+def _imported(path: Path, tmp_path: Path, *prefixes: str) -> list[str]:
     done = subprocess.run(
-        [sys.executable, "-c", _PROBE, str(path), str(tmp_path / "out.json")],
+        [sys.executable, "-c", _PROBE, str(path), str(tmp_path / "out.json"), *prefixes],
         capture_output=True,
         text=True,
         env=dict(os.environ),
         check=True,
         timeout=300,
     )
-    return done.stdout.strip().splitlines()[-1]
+    found: list[str] = json.loads(done.stdout.strip().splitlines()[-1].replace("'", '"'))
+    return found
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["kubernetes/insecure_deployment.yml", "realistic/01_aws_ecommerce_platform.json", "roles"],
-)
-def test_a_scan_without_agentcore_imports_neither_the_phase_nor_the_collector(
+def _input(name: str, tmp_path: Path) -> Path:
+    source = _INPUTS[name][0]
+    if isinstance(source, str):
+        return FIXTURES / source
+    folder = tmp_path / "input"
+    folder.mkdir()
+    for file, text in source.items():
+        (folder / file).write_text(text, "utf-8")
+    return (
+        folder if len(source) > 1 or name.startswith("terraform") else folder / next(iter(source))
+    )
+
+
+@pytest.mark.parametrize("name", sorted(_INPUTS))
+def test_a_scan_without_agentcore_loads_only_what_its_input_needs(
     tmp_path: Path, name: str
 ) -> None:
-    path = FIXTURES / name
-    if name == "roles":
-        path = tmp_path / "roles.template.json"
-        path.write_text(json.dumps(_ROLES_ONLY), "utf-8")
-    assert _imported(path, tmp_path) == "[]"
+    assert set(_imported(_input(name, tmp_path), tmp_path, *_WATCHED)) == _INPUTS[name][1]
 
 
 def test_a_scan_with_agentcore_imports_the_phase(tmp_path: Path) -> None:
-    assert "threatcode.agentcore.access_phase" in _imported(RUNTIME_EXEC, tmp_path)
+    found = _imported(RUNTIME_EXEC, tmp_path, "threatcode.agentcore")
+    assert "threatcode.agentcore.access_phase" in found
 
 
 def test_a_supplied_policy_on_an_input_without_agentcore_is_still_refused(

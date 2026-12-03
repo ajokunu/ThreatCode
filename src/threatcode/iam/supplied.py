@@ -66,11 +66,13 @@ import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from os import PathLike
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from threatcode.exceptions import ThreatCodeError
-from threatcode.iam.policy import OpaquePolicy, Policy, load_policy
-from threatcode.ir import resolved as ir
+
+if TYPE_CHECKING:
+    from threatcode.iam.policy import Policy
+    from threatcode.ir import resolved as ir
 
 __all__ = [
     "MAX_FILE_BYTES",
@@ -243,6 +245,9 @@ def _load(key: PolicyKey, file: str | PathLike[str]) -> SuppliedPolicy:
     except (OSError, UnicodeDecodeError, RuntimeError) as error:
         # RuntimeError: a symlink loop, where Python 3.10 resolves a path
         raise SuppliedPolicyError(f"{source} cannot be read: {error}") from error
+    # Imported here: a scan without a supplied document does not load the policy model
+    from threatcode.iam.policy import OpaquePolicy, load_policy
+
     document = load_policy(text, source=key.text)
     if isinstance(document, OpaquePolicy):
         raise SuppliedPolicyError(f"{source} is not a policy document: {document.reason}")
@@ -355,6 +360,9 @@ def documents_of_pairs(pairs: Sequence[str]) -> dict[str, str]:
 
 def _input_arn(value: ir.Scalar) -> _InputArn | None:
     """A managed policy ARN of the input, or None when it is not one a key can match."""
+    # Imported here: a scan that supplies no document reads no value
+    from threatcode.ir import resolved as ir
+
     texts: list[str] = []
     for segment in value.segments:
         if isinstance(segment, ir.Literal):

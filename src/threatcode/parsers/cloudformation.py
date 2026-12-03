@@ -26,7 +26,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from threatcode.agentcore.normalize import Dialect, drop_planted_facts, normalize_unit
+from threatcode.agentcore.reserved import drop_planted_facts
 from threatcode.diagnostics import Diagnostic
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import Unknowns
@@ -272,8 +272,8 @@ class CloudFormationParser(BaseParser):
         if self._resolve is None and holds_iam_role(data):
             from threatcode.agentcore import access_scope  # it imports the parsers
 
-            roles = _role_resolutions(output, data, self._budget_limit)
-            if access_scope.may_hold_execution_role(output.format_type, roles):
+            types, roles = _role_resolutions(output, data, self._budget_limit)
+            if access_scope.may_hold_execution_role(output.format_type, types, roles):
                 resolved = access_scope.resolved_for_its_roles(
                     output, lambda trial: _attach_resolution(trial, data, self._budget_limit)
                 )
@@ -539,6 +539,9 @@ def _attach_resolution(
     the normalizer derives the facts of every resource from its resolution
     (``agentcore.normalize.normalize_unit``).
     """
+    # Imported here: the normalizer is loaded only for an input that is resolved
+    from threatcode.agentcore.normalize import Dialect, normalize_unit
+
     resolution = resolve_template(template, budget_limit)
     for resource in output.resources:
         found = resolution.resources.get(resource.address)
@@ -579,29 +582,49 @@ def _attach_resolution(
 
 def _role_resolutions(
     output: ParsedOutput, template: Mapping[str, Any], budget_limit: int | None
-) -> list[Resolution]:
-    """The resolution of each entry that the analysis may take for an IAM role, alone.
+) -> tuple[dict[str, str], dict[str, Resolution]]:
+    """The types of the nodes the role pass reads the template in, and the resolution of
+    each node it reads as an IAM role, for the first half of the role-only gate
+    (``access_scope.may_hold_execution_role``).
 
-    The entries are resolved as ``_attach_resolution`` resolves them, by the same resolver
-    over the same template, for the first half of the role-only gate
-    (``access_scope.may_hold_execution_role``). An entry is taken whose ``Type`` the
-    analysis reads as a role (``access_scope.template_type``), or that states no type
-    and that 1.0.0 made a role. A role that only 1.0.0's expansion of AWS SAM wrote is
-    unknown as a whole and names no service, so it is not one of them.
+    The types are those ``_attach_resolution`` gives the analysis: each resource's by the
+    ``Type`` the template states, and the stand-in of each entry 1.0.0 skipped. The roles
+    are the template's own entries of the resources so typed, resolved as
+    ``_attach_resolution`` resolves them, by the same resolver over the same template
+    with the same budget, in the template's order, and nothing else of it. A role only
+    1.0.0's expansion of AWS SAM wrote, and the stand-in of an entry 1.0.0 skipped, are
+    unknown as a whole and name no service, so they are not resolved.
     """
-    from threatcode.agentcore.access_scope import template_type  # it imports the parsers
+    from threatcode.agentcore import access_scope  # it imports the parsers
 
-    roles = {
-        resource.address for resource in output.resources if resource.resource_type == IAM_ROLE
+    block = template.get("Resources")
+    entries = list(block.items()) if isinstance(block, Mapping) else []
+    parsed = {resource.address for resource in output.resources}
+    stand_ins = [
+        found
+        for logical_id, definition in entries
+        if (found := _stand_in(str(logical_id), definition, parsed, None)) is not None
+    ]
+    stated = {
+        str(logical_id): definition.get("Type")
+        for logical_id, definition in entries
+        if isinstance(definition, Mapping)
     }
-
-    def is_role(address: str, definition: Mapping[str, Any]) -> bool:
-        stated = definition.get("Type")
-        if isinstance(stated, str) and stated:
-            return template_type(stated) == IAM_ROLE
-        return address in roles
-
-    return list(resolve_template(template, budget_limit, is_role).resources.values())
+    input_types = {address: kind for address, kind in stated.items() if isinstance(kind, str)}
+    types = access_scope.node_types(
+        output.format_type, output.resources, input_types, stand_ins, ()
+    )
+    # The keys of the roles by address: a repeated address is a node of its own
+    keys: dict[str, list[str]] = {}
+    for key, resource in access_scope.keyed_resources(output.resources):
+        if types[key] == IAM_ROLE:
+            keys.setdefault(resource.address, []).append(key)
+    if not keys:
+        return types, {}
+    resolved = resolve_template(template, budget_limit, lambda address, _: address in keys)
+    return types, {
+        key: found for address, found in resolved.resources.items() for key in keys[address]
+    }
 
 
 def _stand_in(

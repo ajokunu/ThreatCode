@@ -135,14 +135,16 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
+from threatcode.agentcore.kinds import AGENTCORE_SERVICE_PRINCIPAL
 from threatcode.iam import identity
-from threatcode.iam.evaluate import PolicySet, RoleCaller
+from threatcode.iam.evaluate import PolicySet, RoleCaller, ServiceCaller, trust
+from threatcode.iam.match import MatchLimitError
 from threatcode.iam.policy import (
     Known,
     OpaquePolicy,
@@ -174,9 +176,11 @@ __all__ = [
     "NAME",
     "OBJECT",
     "PARTITION_REFERENCE",
+    "PLAN_TRUST",
     "PSEUDO_PARAMETERS",
     "REF",
     "REGION_REFERENCE",
+    "TEMPLATE_TRUST",
     "AttributePath",
     "AttributeShape",
     "BoundResource",
@@ -192,7 +196,9 @@ __all__ = [
     "attribute_shape",
     "deployment_partition",
     "import_reference",
+    "may_trust_the_service",
     "node_arn",
+    "not_collected_detail",
     "node_attribute_segment",
     "node_reference",
     "parameter_reference",
@@ -203,6 +209,8 @@ __all__ = [
     "pseudo_reference",
     "role_facts",
     "role_policy",
+    "trust_attribute",
+    "unknown_parts",
     "split_node_reference",
     "unknown_reference",
     "written_attribute",
@@ -1234,8 +1242,7 @@ def role_policy(node: ScopeNode, attribute: AttributePath, graph: AccessScope) -
     value that depends on a condition. A property that is not set gives an opaque
     policy too, with that reason: the caller decides what an absent document means.
     """
-    from threatcode.iam import documents
-    from threatcode.iam.assembly import not_collected_detail
+    from threatcode.iam import documents  # it imports this module
 
     policy = documents.read_policy(node, attribute, graph)
     if not isinstance(policy.document, OpaquePolicy):
@@ -1243,6 +1250,97 @@ def role_policy(node: ScopeNode, attribute: AttributePath, graph: AccessScope) -
     # The one rule of what was not collected, which the role assembly files its gap by
     missing = not_collected_detail(node.attribute(attribute))
     return replace(policy, not_collected=missing) if missing else policy
+
+
+def not_collected_detail(value: ir.Value | None) -> str:
+    """What was not collected of a value: the details of its unknown parts that have the
+    reason ``UnknownReason.NOT_COLLECTED``, when it has any; else empty. Decided by the
+    reasons of the parts, never by their words.
+
+    A value of which any part was not collected is one that was not collected, whatever
+    the reasons of its other unknown parts are (a budget of the resolver, a parameter):
+    that is the reason that makes the scan incomplete, and a value is filed under one
+    reason. The detail names only the parts that were not collected.
+
+    This is the one rule of what a read of the account did not return: the role assembly
+    files its gaps by it and ``threatcode.iam.roles.role_policy`` records it in
+    ``RolePolicy.not_collected``.
+    """
+    missing = (
+        part.detail or part.reason.explanation
+        for part in unknown_parts(value)
+        if part.reason is ir.UnknownReason.NOT_COLLECTED
+    )
+    return "; ".join(dict.fromkeys(missing))
+
+
+def unknown_parts(value: ir.Value | None) -> Iterator[ir.Unknown]:
+    """Every unknown part of ``value``, through its lists, mappings and choices."""
+    if isinstance(value, ir.Scalar):
+        yield from (part for part in value.segments if isinstance(part, ir.Unknown))
+    elif isinstance(value, (ir.ListValue, ir.MapValue)):
+        items = value.items if isinstance(value, ir.ListValue) else [v for _, v in value.entries]
+        for item in items:
+            yield from unknown_parts(item)
+        yield from unknown_parts(value.rest)
+    elif isinstance(value, ir.Choice):
+        for option in value.options:
+            yield from unknown_parts(option)
+
+
+# The attribute of a role that holds its trust policy, in a template and elsewhere
+TEMPLATE_TRUST: Final = "AssumeRolePolicyDocument"
+PLAN_TRUST: Final = "assume_role_policy"
+
+
+def trust_attribute(format_type: str) -> str:
+    """The attribute of a role of an input of ``format_type`` that holds its trust policy."""
+    return TEMPLATE_TRUST if format_type == "cloudformation" else PLAN_TRUST
+
+
+def may_trust_the_service(role: ScopeNode, graph: AccessScope) -> bool:
+    """Whether the trust policy of ``role`` may let the AgentCore service in.
+
+    The first half of the role-only gate (``access_scope.may_hold_execution_role``): False
+    only where the role pass does not find the role to be an execution role by its trust
+    policy (``iam.assembly._role_facts``: ``names_service``; on an input without an
+    AgentCore resource no binding makes a role one). ``graph`` gives each node of the input
+    its type and nothing else, which is all the reading of a document takes of another
+    node (``policy_value``), so the document (``role_policy``) is the one the pass reads,
+    from the same resolution of the role, with one difference that only makes this half say yes more
+    often: the pass also refuses a document for a number or a boolean the input writes
+    where IAM takes text (``documents._refused_type``, on the properties as written),
+    which makes it opaque, and the role here holds no written properties. What the pass
+    adds besides (whether the input states the document, what was not collected) does
+    not change the document. The answers, each the pass's own:
+
+    - a role cut short (``iam.assembly._Assembler._cut_short``: truncated by the
+      resolution budget, or unknown as a whole) has its trust policy read as an opaque
+      policy;
+    - an opaque trust policy names nothing (``iam.assembly._for_the_service``): the
+      evaluator lets every caller in with ``unknown`` certainty under an ``OpaquePolicy``,
+      and the policy without the conditions of its Allow statements is the same policy;
+    - a question that meets a limit of the evaluator names nothing, and it meets it here
+      where it meets it in the pass;
+    - otherwise the service may be named only where a statement may let it in, under some
+      condition (``TrustDecision.certainty`` not None), which the pass's question (a
+      ``definite`` or ``conditional`` answer, asked again without the conditions of the
+      Allow statements where it is ``unknown``) asks of the same statements.
+
+    A role that the parser resolved alone is cut short only if the input resolved as a
+    whole cuts it short as well: the whole input spends at least as much of the same
+    budget before it reaches the role.
+    """
+    if role.truncated or role.unresolved is not None:
+        return False
+    document = role_policy(role, (trust_attribute(graph.format_type),), graph).document
+    if isinstance(document, OpaquePolicy):
+        return False
+    try:
+        trusted = trust(document, ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL))
+    except MatchLimitError:
+        return False
+    return trusted.certainty is not None
 
 
 def assemble_roles(graph: AccessScope) -> RoleAssembly:

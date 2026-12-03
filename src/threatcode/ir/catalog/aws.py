@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from threatcode.agentcore import model as agentcore
+from threatcode.agentcore import kinds as agentcore
 from threatcode.ir.catalog.types import NodeCategory, TrustZone
 
 # Amazon Bedrock AgentCore resources, by the kind of the typed model
@@ -314,15 +314,18 @@ def _agentcore_zone(resource_type: str, properties: dict[str, Any]) -> TrustZone
         return TrustZone.PRIVATE
     if kind not in (agentcore.Kind.GATEWAY, agentcore.Kind.GATEWAY_TARGET):
         return None
-    resource = agentcore.resource_from_facts(agentcore.facts_of(properties))
+    # The typed model is loaded for a gateway or a target, and not by the catalog itself
+    from threatcode.agentcore import model
+
+    resource = model.resource_from_facts(model.facts_of(properties))
     open_gateway = (
-        isinstance(resource, agentcore.Gateway)
+        isinstance(resource, model.Gateway)
         and kind is agentcore.Kind.GATEWAY
-        and resource.inbound_auth is agentcore.InboundAuth.NONE
+        and resource.inbound_auth is model.InboundAuth.NONE
     )
     remote_target = (
-        isinstance(resource, agentcore.GatewayTarget)
+        isinstance(resource, model.GatewayTarget)
         and kind is agentcore.Kind.GATEWAY_TARGET
-        and resource.target_kind is agentcore.TargetKind.MCP_SERVER
+        and resource.target_kind is model.TargetKind.MCP_SERVER
     )
     return TrustZone.INTERNET if open_gateway or remote_target else None

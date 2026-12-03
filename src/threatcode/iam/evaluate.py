@@ -210,7 +210,6 @@ from enum import Enum
 from functools import lru_cache
 from typing import Final, TypeAlias
 
-from threatcode.agentcore import snapshots
 from threatcode.iam.match import (
     ArnSet,
     MatchLimitError,
@@ -1663,6 +1662,10 @@ def _space(action: str) -> _Space:
     """The resource space of ``action``; see ``grants`` for what it is used for."""
     prefix = action.split(":", 1)[0]
     unlisted = f"the vendored service reference does not list {action}"
+    # Imported here: a trust question, which every role-only gate asks, reads no service
+    # reference (amendment A29 C1 of plans/port-1.0.0.md)
+    from threatcode.agentcore import snapshots
+
     try:
         scope = snapshots.action_scope(action)
     except snapshots.SnapshotError:

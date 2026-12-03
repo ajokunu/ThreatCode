@@ -63,7 +63,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from threatcode.agentcore.model import CLOUDFORMATION_PREFIX
+from threatcode.agentcore.kinds import CLOUDFORMATION_PREFIX
 from threatcode.ir._build import (
     MAX_ALTERNATIVES,
     MAX_VALUE_DEPTH,

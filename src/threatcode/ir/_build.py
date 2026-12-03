@@ -106,33 +106,81 @@ _MAX_COUNTED_VALUES: Final = 50_000_000
 class ResolutionBudget:
     """A count of units that resolution may still spend."""
 
-    __slots__ = ("_remaining", "exhausted", "limit")
+    __slots__ = ("_allowed", "_limit", "_spent", "exhausted")
 
     def __init__(self, limit: int) -> None:
-        self.limit = max(0, limit)
-        self._remaining = self.limit
+        self._limit = max(0, limit)
+        # What may be spent without asking for the limit: all of it, here
+        self._allowed = self._limit
+        self._spent = 0
         self.exhausted = False
+
+    @property
+    def limit(self) -> int:
+        """The units resolution may spend in all."""
+        return self._limit
 
     def spend(self, amount: int = 1) -> bool:
         """Take ``amount`` from the budget; False, from then on, once it is used up."""
-        if self.exhausted or self._remaining < amount:
-            self.exhausted = True
-            self._remaining = 0
-            return False
-        self._remaining -= amount
+        if self.exhausted or self._spent + amount > self._allowed:
+            return self._beyond(amount)
+        self._spent += amount
         return True
+
+    def _beyond(self, amount: int) -> bool:  # noqa: ARG002 - the sized budget reads it
+        """``spend`` past what may be spent without asking for the limit: here, refused."""
+        self.exhausted = True
+        return False
 
     @property
     def spent(self) -> int:
         """The units taken so far; the whole limit once the budget is used up."""
-        return self.limit - self._remaining
+        return self.limit if self.exhausted else self._spent
+
+
+class _SizedBudget(ResolutionBudget):
+    """The budget sized by the distinct values of an input, counted only when it is needed.
+
+    The limit is ``BASE_BUDGET`` and ``BUDGET_PER_INPUT_VALUE`` units for each value
+    (``count_distinct_values``), so it is never below ``BASE_BUDGET``: up to that much is
+    spent without counting, and the input is counted when more is asked for or the limit
+    is read. Every answer is the one of a budget given the counted limit at the start;
+    an input that resolution reads only in part (the role-only gate, which resolves the
+    IAM roles alone) is not walked as a whole (amendment A29 C1 of plans/port-1.0.0.md).
+    """
+
+    __slots__ = ("_data",)
+
+    def __init__(self, data: object) -> None:
+        super().__init__(BASE_BUDGET)
+        self._data: object = data
+        self._limit = -1
+
+    @property
+    def limit(self) -> int:
+        if self._limit < 0:
+            self._limit = BASE_BUDGET + BUDGET_PER_INPUT_VALUE * count_distinct_values(self._data)
+            self._allowed = self._limit
+            self._data = None
+        return self._limit
+
+    def _beyond(self, amount: int) -> bool:
+        if not self.exhausted and self._spent + amount <= self.limit:
+            self._spent += amount
+            return True
+        self.exhausted = True
+        return False
 
 
 def budget_for(data: object, limit: int | None = None) -> ResolutionBudget:
-    """The budget for resolving ``data``: ``limit`` units, or sized by its distinct values."""
+    """The budget for resolving ``data``: ``limit`` units, or sized by its distinct values.
+
+    A budget sized by ``data`` counts its values only once resolution spends more than
+    ``BASE_BUDGET`` or its limit is read (``_SizedBudget``), with the same answers.
+    """
     if limit is not None:
         return ResolutionBudget(limit)
-    return ResolutionBudget(BASE_BUDGET + BUDGET_PER_INPUT_VALUE * count_distinct_values(data))
+    return _SizedBudget(data)
 
 
 def count_distinct_values(data: object) -> int:

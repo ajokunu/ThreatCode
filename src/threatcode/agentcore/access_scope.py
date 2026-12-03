@@ -40,17 +40,15 @@ from __future__ import annotations
 import copy
 import dataclasses
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Final, TypeVar
+from typing import TYPE_CHECKING, Any, Final, TypeVar
 
-from threatcode.agentcore import model
-from threatcode.agentcore.model import RESERVED_KEY as TC_KEY
-from threatcode.agentcore.model import FactValue
-from threatcode.agentcore.normalize import is_reserved, link_facts, normalize, with_facts
-from threatcode.agentcore.tc_facts import Dialect
-from threatcode.iam.roles import RoleAssembly
+from threatcode.agentcore import kinds
+from threatcode.agentcore.reserved import RESERVED_KEY as TC_KEY
+from threatcode.agentcore.reserved import is_reserved
+from threatcode.iam.roles import RoleAssembly, may_trust_the_service, trust_attribute
 from threatcode.iam.supplied import SuppliedPolicies
 from threatcode.ir._build import (
     Complete,
@@ -87,17 +85,25 @@ from threatcode.ir.resolved import (
 from threatcode.models.report import NotEvaluable
 from threatcode.models.threat import PathClass, path_rule_id, path_threat_id
 from threatcode.parsers._cfn_properties import RAW_KEY
-from threatcode.parsers.base import ParsedOutput
+from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.values import is_unknown
+
+if TYPE_CHECKING:
+    from threatcode.agentcore.model import FactValue
+    from threatcode.agentcore.tc_facts import Dialect
 
 __all__ = [
     "AccessScope",
     "ScopeNode",
+    "analysis_type",
     "build_scopes",
     "holds_execution_role",
+    "keyed_resources",
     "may_hold_execution_role",
+    "node_types",
     "qualify",
     "resolved_for_its_roles",
+    "stated_resolution",
     "template_type",
 ]
 
@@ -143,9 +149,9 @@ def template_type(cfn_type: str) -> str:
     graph both types ``aws_iam_policy``, and ``AWS::<Service>::<Name>`` is otherwise
     ``aws_<service>_<name in snake case>``. The findings are written with the graph's types.
     """
-    kind = model.kind_of_cloudformation_type(cfn_type)
-    if kind is not None and kind is not model.Kind.OTHER:
-        return model.resource_type(kind).terraform
+    kind = kinds.kind_of_cloudformation_type(cfn_type)
+    if kind is not None and kind is not kinds.Kind.OTHER:
+        return kinds.resource_type(kind).terraform
     known = _TEMPLATE_TYPES.get(cfn_type)
     if known is not None:
         return known
@@ -246,6 +252,8 @@ class ScopeNode:
 
     def add_facts(self, facts: Mapping[str, FactValue]) -> None:
         """Store derived facts under ``_tc``: on the graph node, where the rules read them."""
+        from threatcode.agentcore.normalize import with_facts  # see _dialect
+
         if self._node is not None:
             self._node.properties = with_facts(self._node.properties, facts)
         else:
@@ -351,6 +359,10 @@ class AccessScope:
 
 
 def _dialect(format_type: str) -> Dialect:
+    # Imported here, as the normalizer below: the first half of the role-only gate reads
+    # this module, and an input it does not admit loads neither (amendment A29 C1)
+    from threatcode.agentcore.tc_facts import Dialect
+
     return Dialect.CLOUDFORMATION if format_type == _CLOUDFORMATION else Dialect.TERRAFORM
 
 
@@ -511,6 +523,8 @@ def _left_out_nodes(
     records = [record for record in records if record.address not in held]
     if not records:
         return []
+    from threatcode.agentcore.normalize import link_facts, normalize  # see _dialect
+
     dialect = _dialect(format_type)
     planned = format_type not in (_CLOUDFORMATION, _TERRAFORM_HCL)
     known = (
@@ -562,6 +576,65 @@ def _stated_text(resolutions: Mapping[str, Resolution]) -> Callable[[str, str], 
     return known_text
 
 
+def analysis_type(format_type: str, resource_type: str, input_type: str) -> str:
+    """The type the analysis gives a resource of an input of ``format_type``.
+
+    ``resource_type`` is 1.0.0's and ``input_type`` the one the input states
+    (``UnitResolution.input_types``, ``StandIn.input_type``). A template resource has the
+    type of its ``Type`` (``template_type``); a plan entry that leaves its type out has
+    the one its address states, where 1.0.0's is empty.
+    """
+    if format_type == _CLOUDFORMATION and input_type:
+        return template_type(input_type)
+    return resource_type or input_type
+
+
+def stated_resolution(address: str, properties: object) -> Resolution:
+    """The resolution the analysis reads for a resource the parser gave none (a data
+    source): its properties as stated, every part 1.0.0 holds as unknown unknown."""
+    return _stated_properties(address, properties)
+
+
+def keyed_resources(resources: Iterable[ParsedResource]) -> Iterator[tuple[str, ParsedResource]]:
+    """Each resource by its key in the scope: its address, a repeat numbered ``#2``, ``#3``."""
+    taken: set[str] = set()
+    for resource in resources:
+        key, number = resource.address, 2
+        while key in taken:
+            key, number = f"{resource.address}#{number}", number + 1
+        taken.add(key)
+        yield key, resource
+
+
+def node_types(
+    format_type: str,
+    resources: Iterable[ParsedResource],
+    input_types: Mapping[str, str],
+    stand_ins: Iterable[StandIn],
+    left_out: Iterable[tuple[str, str]],
+) -> dict[str, str]:
+    """The type of every node of the scope the role pass reads an input in, by its key.
+
+    As ``holds_execution_role`` and ``_scope`` make the scope of the resolved input: the
+    resources by their keys (``keyed_resources``), then each stand-in and each block left
+    out (an address and its type) at an address no node holds. Only the types are read, which is
+    all the reading of a policy document takes of the other nodes
+    (``iam.roles.policy_value``).
+    """
+    types: dict[str, str] = {}
+    for key, resource in keyed_resources(resources):
+        stated = input_types.get(key, "")
+        types[key] = analysis_type(format_type, resource.resource_type, stated)
+    for record in stand_ins:
+        if record.address not in types:
+            types[record.address] = analysis_type(
+                format_type, record.resource_type, record.input_type
+            )
+    for address, resource_type in left_out:
+        types.setdefault(address, resource_type)
+    return types
+
+
 def _scope(
     label: str,
     format_type: str,
@@ -569,23 +642,17 @@ def _scope(
     by_key: Mapping[str, InfraNode],
     supplied: SuppliedPolicies,
 ) -> AccessScope:
-    def analysis_type(resource_type: str, input_type: str) -> str:
-        if format_type == _CLOUDFORMATION and input_type:
-            return template_type(input_type)
-        # A plan entry that leaves its type out: 1.0.0's is empty, the address states it
-        return resource_type or input_type
-
     nodes: dict[str, ScopeNode] = {}
     for address, node in by_key.items():
         found = node.resolution or _stated_properties(address, node.properties)
         stated = resolution.input_types.get(address, "")
-        typed = analysis_type(node.resource_type, stated)
+        typed = analysis_type(format_type, node.resource_type, stated)
         nodes[address] = ScopeNode(
             address, typed, found, node=node, stated_only=format_type == _TERRAFORM_HCL
         )
     for record in resolution.stand_ins:
         if record.address not in nodes:
-            typed = analysis_type(record.resource_type, record.input_type)
+            typed = analysis_type(format_type, record.resource_type, record.input_type)
             nodes[record.address] = ScopeNode(record.address, typed, record.resolution)
     for added in _left_out_nodes(resolution.left_out, nodes, format_type):
         nodes[added.id] = added
@@ -665,28 +732,64 @@ def resolved_for_its_roles(
     return trial if holds_execution_role(trial) else None
 
 
-def may_hold_execution_role(format_type: str, roles: Iterable[Resolution]) -> bool:
+def may_hold_execution_role(
+    format_type: str, types: Mapping[str, str], roles: Mapping[str, Resolution]
+) -> bool:
     """Whether one of ``roles`` may be an AgentCore execution role: the first half of the gate.
 
-    ``roles`` are the resolutions of the IAM roles of one input, each resolved alone by the
-    resolver and the budget that resolve the whole input (the parsers'
-    ``_role_resolutions``), and nothing else of the input is resolved. False only when
-    the trust policy of none of them may let the AgentCore service in
-    (``iam.assembly.may_trust_the_service``); the role pass then finds no execution role
-    in the input either, so ``resolved_for_its_roles`` would return None, and an input
-    the gate does not admit pays only for reading the trust policies of its roles. True
-    leaves the answer to ``resolved_for_its_roles``, which decides as before. A role
-    whose resolution the budget cut short may be one, since the input resolved as a
-    whole spends at least as much of the budget before it reaches the role.
-    """
-    from threatcode.iam.assembly import may_trust_the_service  # it imports this module
+    ``types`` are the types of the nodes of the scope the role pass reads the input in
+    (``node_types``), and ``roles`` the resolution the pass reads for each node typed
+    ``aws_iam_role``, by its key: what the parser resolves of the input alone (the
+    parsers' ``_role_resolutions``), or the stated values of a resource it resolves
+    none of (``stated_resolution``). A role the parser resolves as unknown as a whole
+    may be left out, since the pass reads it as naming nothing.
 
-    scope = AccessScope(
-        "", format_type, UnitResolution(format_type=format_type), {}, SuppliedPolicies()
-    )
-    return any(
-        may_trust_the_service(ScopeNode(found.address, _IAM_ROLE, found), scope) for found in roles
-    )
+    False only when ``iam.roles.may_trust_the_service`` finds that the role pass
+    finds none of them to be an execution role by its trust policy, so that
+    ``resolved_for_its_roles`` would return None, and an input the gate does not admit
+    pays only for reading the trust policies of its roles. True leaves the answer to
+    ``resolved_for_its_roles``, which decides as before. Each trust policy is read in a
+    scope that holds a node of the type of each node of the input and nothing else of
+    it (``_TypesOnly``): the reading takes no more of another node than its type.
+
+    Roles whose trust attribute holds an equal value (and an equal recovered document)
+    read as the same document in this scope, so each such value is asked about once: an
+    input of many roles holds a few trust policies.
+    """
+    scope = _TypesOnly(format_type, types)
+    path = (trust_attribute(format_type),)
+    asked: set[object] = set()
+    for key, found in roles.items():
+        held = (found.attribute(path), found.recovered_document(path))
+        if held in asked:
+            continue
+        if may_trust_the_service(ScopeNode(key, _IAM_ROLE, found), scope):
+            return True
+        if not (found.truncated or found.unresolved is not None):
+            asked.add(held)
+    return False
+
+
+class _TypesOnly(AccessScope):
+    """The scope of an input as the reading of a policy document sees it: types alone.
+
+    A node is made, with an empty resolution, the first time it is asked for; the
+    reading of a document asks another node for its type and nothing else
+    (``iam.roles.policy_value``).
+    """
+
+    def __init__(self, format_type: str, types: Mapping[str, str]) -> None:
+        super().__init__(
+            "", format_type, UnitResolution(format_type=format_type), {}, SuppliedPolicies()
+        )
+        self._types = types
+
+    def get_node(self, address: str) -> ScopeNode | None:
+        node = self.nodes.get(address)
+        if node is None and address in self._types:
+            empty = Resolution(address=address, resolved=closed_map((), Complete.READ_WHOLE))
+            node = self.nodes[address] = ScopeNode(address, self._types[address], empty)
+        return node
 
 
 def holds_execution_role(parsed: ParsedOutput) -> bool:
@@ -701,10 +804,7 @@ def holds_execution_role(parsed: ParsedOutput) -> bool:
     if parsed.resolution is None:
         return False
     by_key: dict[str, InfraNode] = {}
-    for resource in parsed.resources:
-        key, number = resource.address, 2
-        while key in by_key:
-            key, number = f"{resource.address}#{number}", number + 1
+    for key, resource in keyed_resources(parsed.resources):
         by_key[key] = InfraNode(
             id=key,
             resource_type=resource.resource_type,
