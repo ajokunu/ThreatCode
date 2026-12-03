@@ -31,7 +31,7 @@ from __future__ import annotations
 import functools
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Protocol
 
@@ -1275,7 +1275,10 @@ class AttachedPolicies:
     """
 
     by_target: Mapping[str, tuple[RolePolicy, ...]]
-    maybe: Mapping[str, tuple[MaybeAttached, ...]] = MappingProxyType({})
+    # A factory: Python 3.11 refuses a mappingproxy default (tests/test_dataclass_defaults.py)
+    maybe: Mapping[str, tuple[MaybeAttached, ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
     pin_operators: tuple[str, ...] = ()
     pin_key: str = ""
     unreadable: frozenset[str] = frozenset()

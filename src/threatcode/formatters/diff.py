@@ -64,10 +64,19 @@ def load_report(path: str) -> dict[str, Any]:
     file_path = Path(path)
     if not file_path.is_file():
         raise ThreatCodeError(f"Report file not found: {path}")
+    from threatcode.parsers.loading import MAX_JSON_DEPTH, json_too_deep
+
+    too_deep = f"{path} is not valid JSON: nesting is too deep (more than {MAX_JSON_DEPTH} levels)"
     try:
-        data = json.loads(file_path.read_text(encoding="utf-8"))
+        text = file_path.read_text(encoding="utf-8")
+        # Counted first: how deep json.loads goes, and how it fails, differ by Python version
+        if json_too_deep(text):
+            raise ThreatCodeError(too_deep)
+        data = json.loads(text)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         raise ThreatCodeError(f"{path} is not valid JSON: {e}") from e
+    except RecursionError as e:
+        raise ThreatCodeError(too_deep) from e
     if not isinstance(data, dict):
         raise ThreatCodeError(f"{path} is not a ThreatCode scan report: expected a JSON object")
     schema = data.get("$schema")

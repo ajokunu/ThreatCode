@@ -815,6 +815,10 @@ def _load_json_syntax(text: str, name: str) -> dict[str, Any]:
     """Load Terraform's JSON syntax (CDK for Terraform writes ``cdk.tf.json``)."""
     import json
 
+    from threatcode.parsers.loading import json_too_deep
+
+    if json_too_deep(text):
+        raise ParseError(f"Invalid JSON in {name}: nested too deeply to read")
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:

@@ -222,6 +222,13 @@ class CloudFormationParser(BaseParser):
         if text.lstrip("﻿ \t\r\n").startswith(("{", "[")):
             import json
 
+            from threatcode.parsers.loading import MAX_JSON_DEPTH, json_too_deep
+
+            if json_too_deep(text):
+                raise ParseError(
+                    f"Invalid JSON in {name}: nesting is too deep (more than {MAX_JSON_DEPTH} "
+                    "levels)"
+                )
             try:
                 data = json.loads(text)
             except (json.JSONDecodeError, RecursionError) as exc:

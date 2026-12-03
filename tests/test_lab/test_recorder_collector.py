@@ -19,6 +19,7 @@ import copy
 import json
 import os
 import re
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -838,10 +839,34 @@ def _maps_of(
         _maps_of(shape.value, f"{path}{{}}", first, found, key)
 
 
+_STEP = re.compile(r"(\[\]|\{\})")
+
+
+def _lacks(shape: Any, path: str) -> bool:
+    """Whether the model stops short of ``path`` at a structure without the next member:
+    a member that a newer model added. A shape that is not what the path says it is on
+    the way is a failure, and so is a path the model holds in full."""
+    for segment in path.split("."):
+        name, *steps = [part for part in _STEP.split(segment) if part]
+        assert shape.type_name == "structure", (path, segment)
+        if name not in shape.members:
+            return True
+        shape = shape.members[name]
+        for step in steps:
+            assert shape.type_name == ("list" if step == "[]" else "map"), (path, segment)
+            shape = shape.member if step == "[]" else shape.value
+    return False
+
+
 def test_the_maps_of_the_answers_are_those_of_botocore_s_models() -> None:
     """Every map member of every answer of ``CALLS``, the follow-ups among them, with the
     shortest key the model allows; the maps whose keys the collector keeps are its
-    environment maps."""
+    environment maps.
+
+    The maps also hold the members of models newer than the installed botocore (1.44.17
+    added the policy information providers of a policy engine). Each such path is let
+    through only where the installed model lacks a member on its way: every map the
+    installed model has is held to its rule either way."""
     require_botocore()
     from tests.test_collector.botocore_support import service_model
 
@@ -856,13 +881,28 @@ def test_the_maps_of_the_answers_are_those_of_botocore_s_models() -> None:
     for key in collector.CALLS:
         output = service_model(key[0]).operation_model(key[1]).output_shape
         _maps_of(output, "", {}, found, key)
-    assert {
-        key: {path: rule.key_min for path, rule in maps.items()}
-        for key, maps in collector.MAPS.items()
-    } == found["maps"]
-    assert {key: dict(points) for key, points in collector.RECURSIONS.items()} == found[
-        "recursions"
-    ]
+
+    def output_of(key: tuple[str, str]) -> Any:
+        return service_model(key[0]).operation_model(key[1]).output_shape
+
+    for table, of_model in (
+        (
+            {key: {p: r.key_min for p, r in maps.items()} for key, maps in collector.MAPS.items()},
+            found["maps"],
+        ),
+        ({key: dict(points) for key, points in collector.RECURSIONS.items()}, found["recursions"]),
+    ):
+        newer = {
+            (key, path)
+            for key, entries in table.items()
+            for path in entries
+            if path not in of_model.get(key, {}) and _lacks(output_of(key), path)
+        }
+        held = {
+            key: {path: value for path, value in entries.items() if (key, path) not in newer}
+            for key, entries in table.items()
+        }
+        assert {key: entries for key, entries in held.items() if entries} == of_model
     environments = {
         (key, path)
         for key, spec in ALLOWLIST.items()
@@ -876,7 +916,8 @@ def test_the_maps_of_the_answers_are_those_of_botocore_s_models() -> None:
         if rule.kept
     }
     assert kept == environments
-    assert len(found["maps"]) == 6 and sum(len(maps) for maps in found["maps"].values()) == 22
+    assert sum(len(maps) for maps in found["maps"].values()) >= 22
+    assert len(collector.MAPS) == 8 and sum(len(maps) for maps in collector.MAPS.values()) == 40
 
 
 def _output_members(shape: Any, seen: frozenset[str] = frozenset()) -> set[str]:
@@ -920,6 +961,73 @@ def test_the_scrubber_keeps_every_member_name_of_the_answers_and_the_names_of_th
         for part in path.split(".")
     }
     assert not collector.IAM_IDS_LEFT_OUT & kept
+
+
+class _ModelAnswer:
+    """An answer with every member of an output shape but a structure under a credential's
+    name, a canary in every text, and keys of a map that are data where the recorder has a
+    rule that says so."""
+
+    def __init__(self, key: tuple[str, str]) -> None:
+        self.key = key
+        self.canaries: list[str] = []
+
+    def canary(self) -> str:
+        self.canaries.append(f"Qx{len(self.canaries):05d}Zv7Kq")
+        return self.canaries[-1]
+
+    def value(self, shape: Any, path: str, seen: frozenset[str]) -> Any:
+        kind = shape.type_name
+        if kind == "structure":
+            if shape.name in seen:
+                # A shape inside itself (a schema's properties): its first place has it all
+                return {}
+            seen = seen | {shape.name}
+            # The scrubber writes a text for whatever stands under a credential's name, so a
+            # structure there is a problem the recorder names (authorizationData of a target,
+            # the apiKey of a policy information provider): see
+            # test_a_structure_the_scrubber_redacts_whole_is_a_problem
+            return {
+                name: self.value(member, f"{path}.{name}" if path else name, seen)
+                for name, member in shape.members.items()
+                if member.type_name == "string" or not scrub.is_secret_key(name)
+            }
+        if kind == "list":
+            return [self.value(shape.member, f"{path}[]", seen)]
+        if kind == "map":
+            rule = collector.MAPS.get(self.key, {}).get(collector.model_path(self.key, path))
+            # A key the collector keeps is a plain word; any other is an id the scrubber
+            # replaces with a stand-in of its length, as it does a secret's version id
+            name = "region" if rule is not None and rule.kept else str(uuid.uuid4())
+            return {name: self.value(shape.value, f"{path}{{}}", seen)}
+        if kind in ("integer", "long", "float", "double"):
+            return 7
+        if kind == "boolean":
+            return True
+        if kind == "timestamp":
+            return "2026-01-01T00:00:00Z"
+        return self.canary()
+
+
+@pytest.mark.parametrize("key", sorted(collector.CALLS), ids=lambda key: f"{key[0]}.{key[1]}")
+def test_every_member_the_installed_model_answers_is_judged_by_the_recorder(
+    key: tuple[str, str],
+) -> None:
+    """Run against the newest botocore by the scheduled drift workflow: an answer with every
+    member its model has is recorded with no value left as it was, and with every member
+    name and every map judged by a rule, so the recording replays. A member with no rule
+    is withheld and named as a problem (test_a_member_name_the_scrubber_withholds...)."""
+    require_botocore()
+    from tests.test_collector.botocore_support import service_model
+
+    output = service_model(key[0]).operation_model(key[1]).output_shape
+    made = _ModelAnswer(key)
+    answer = made.value(output, "", frozenset()) if output is not None else {}
+    scrubber = scrub.Scrubber(account=recorder_world.ACCOUNT, mode=scrub.FIXTURE)
+    kept = json.loads(scrubber.render(answer))
+    assert collector.answer_changes(key, answer, kept) == []
+    text = json.dumps(kept)
+    assert [canary for canary in made.canaries if canary in text] == []
 
 
 # ---------------------------------------------------------------------------

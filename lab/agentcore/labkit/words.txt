@@ -215,3 +215,5 @@ lattice lite master min namespaces oauth optimization owning pagination params p
 preference ratio reflection relevance resolution rotated routing scopes score semantic signin
 skills sliding smithy snap stickiness strategies subnets summarization synchronized temperature
 tenancy topic truncation vendor waf warmup
+# Added by botocore 1.44.17's models (svid: the SPIFFE verifiable identity document)
+architecture audiences quarantine svid

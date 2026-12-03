@@ -187,6 +187,11 @@ jobs:
   # The AgentCore collector (`threatcode agentcore snapshot`) needs the aws extra, which the
   # other jobs do not install, so its tests skip there. Here the extra is installed and
   # THREATCODE_REQUIRE_AWS_EXTRA turns any such skip into a failure.
+  # botocore is pinned, as python-hcl2 and PyYAML are above: its models change with every
+  # release, and the drift tests compare them with the collector's allowlist and the lab
+  # recorder's maps, so an unpinned install turns a pull request red the day AWS adds a
+  # member. agentcore-data-drift.yml runs the same tests against the newest release each
+  # month. tests/test_collector/test_botocore_pin.py holds this pin.
   aws-extra:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -203,7 +208,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -e ".[dev,aws]"
+      - run: pip install -e ".[dev,aws]" "boto3==1.44.11" "botocore==1.44.11"
       - run: python -c "import botocore; print('botocore', botocore.__version__)"
       - run: pytest -q
 

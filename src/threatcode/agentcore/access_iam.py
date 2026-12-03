@@ -715,7 +715,6 @@ def _assumptions(
 # -- The policies of a role, as one node is asked about ----------------------------------------
 
 _Positions = Mapping[str, tuple[int, ...]]
-_NO_POSITIONS: Final[_Positions] = MappingProxyType({})
 
 
 # The nodes a pattern names when it can match nothing that does not name them, and
@@ -830,11 +829,17 @@ class _View:
     """
 
     policies: iam.PolicySet
-    positions: _Positions = _NO_POSITIONS
-    exclusions: Mapping[tuple[str, int], tuple[PolicyValue, ...]] = MappingProxyType({})
+    # A factory and not a default: a mappingproxy is hashable only from Python 3.12, and
+    # 3.11 refuses a default without a hash (tests/test_dataclass_defaults.py)
+    positions: _Positions = dataclasses.field(default_factory=lambda: MappingProxyType({}))
+    exclusions: Mapping[tuple[str, int], tuple[PolicyValue, ...]] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
     # By each pattern that is asked with the suffix reference of the node in place of
     # the question marks that stand for it, the pattern as the input writes it
-    written: Mapping[PolicyValue, PolicyValue] = MappingProxyType({})
+    written: Mapping[PolicyValue, PolicyValue] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @functools.cached_property
     def references(self) -> frozenset[str]:

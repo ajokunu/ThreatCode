@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import base64
 import datetime
+import itertools
 import json
+import operator
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Final
 
@@ -59,9 +61,9 @@ def node_budget(input_length: int) -> int:
 
 # The deepest nesting of containers an input may have; the top-level value is level 1.
 #
-# The loaders admit far more than recursive code can follow: json.loads returns about
-# 1,000 levels on Python 3.10 and about 10,000 from 3.12 on, and PyYAML about 490, while
-# code that walks properties recursively has the interpreter's 1,000 frames to do it in.
+# The loaders admit far more than recursive code can follow: json.loads, which
+# MAX_JSON_DEPTH bounds below, and PyYAML about 490, while code that walks properties
+# recursively has the interpreter's 1,000 frames to do it in.
 # 200 is below what every loader admits, so the limit is the same on every Python
 # version, and it leaves a recursive walker five frames per level. Real input is far
 # shallower: the deepest fixture in this repository has 15 levels, and a Terraform plan
@@ -70,6 +72,54 @@ def node_budget(input_length: int) -> int:
 MAX_INPUT_DEPTH: Final = 200
 
 _BUDGET_REASON: Final = "which is the limit that guards against alias bombs"
+
+# The deepest nesting of arrays and objects a JSON text may have, checked before json.loads
+# runs. How deep json.loads itself goes depends on the interpreter: on Python 3.10 and 3.11
+# it raises RecursionError at the recursion limit less the frames in use (about 990 levels
+# with a free stack, about 840 under 150 frames), on 3.12 and 3.13 at about 10,000 levels,
+# and from 3.14 it follows the native stack, past 100,000 levels. Counting first makes the
+# limit, the message and the exit code the same on every version, whichever exception the
+# decoder would raise or not raise. 1.0.0 reads 600 levels on every version
+# (tests/test_agentcore/test_role_only_inputs.py), and a scan from the command line has
+# about 50 frames in use when it loads a file, so 800 keeps what 1.0.0 read and leaves 3.10
+# and 3.11 about 140 frames of headroom. It is far above real input (see MAX_INPUT_DEPTH).
+MAX_JSON_DEPTH: Final = 800
+
+# Every byte but the four brackets is deleted; an opening one becomes 2, a closing one 0
+_BRACKETS: Final = bytes.maketrans(b"[{]}", b"\x02\x02\x00\x00")
+_NOT_BRACKETS: Final = bytes(set(range(256)) - set(b"[{]}"))
+_ROUNDS: Final = 8
+
+
+def json_too_deep(text: str) -> bool:
+    """Whether arrays and objects in the JSON text nest deeper than ``MAX_JSON_DEPTH``.
+
+    It reads the text, not a decoded value, so it never recurses, and every step runs in
+    C: it takes less time than ``json.loads`` of the same text. A bracket inside a
+    string does not count. Without its escaped backslashes and quotes, a JSON text has
+    its strings between the odd and the even quotes, so what is left between the even
+    and the odd ones is the text outside them. Text that is not JSON is counted the same
+    way, and only its own decoder can say what it is: a quote in a comment of JSONC can
+    hide brackets, so JSONC is counted again without its comments.
+    """
+    if text.count("[") + text.count("{") <= MAX_JSON_DEPTH:
+        return False
+    raw = text.encode("utf-8", "surrogatepass").replace(b"\\\\", b"").replace(b'\\"', b"")
+    outside = b"".join(raw.split(b'"')[::2])
+    steps = outside.translate(_BRACKETS, _NOT_BRACKETS)
+    # Each deepest container is an opening bracket right before a closing one, so taking
+    # out every such pair makes the text one level shallower. A few rounds leave little
+    # of real input to count one bracket at a time.
+    levels = 0
+    while levels < _ROUNDS:
+        shallower = steps.replace(b"\x02\x00", b"")
+        if len(shallower) == len(steps):
+            break
+        steps, levels = shallower, levels + 1
+    # After k brackets the depth is the opening ones less the closing ones: 2 * opening - k
+    depths = map(operator.sub, itertools.accumulate(steps), itertools.count(1))
+    return levels + max(depths, default=0) > MAX_JSON_DEPTH
+
 
 # -- JSON text inside the input ------------------------------------------------------------
 
@@ -97,6 +147,8 @@ def load_json_text(
             convert, is nested too deeply, holds more values than its node budget
             allows, or holds a lone surrogate.
     """
+    if json_too_deep(text):
+        raise ParseError("JSON text is nested too deeply to load")
     try:
         data = json.loads(text, object_pairs_hook=object_pairs_hook)
     except RecursionError as e:

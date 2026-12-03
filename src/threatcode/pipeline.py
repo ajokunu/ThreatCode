@@ -839,6 +839,11 @@ def _well_formed(path: Path) -> bool:
         suffix = ".json" if text.lstrip().startswith(("{", "[")) else ".yaml"
     try:
         if suffix == ".json":
+            from threatcode.parsers.loading import json_too_deep
+
+            # As _load_json refuses it, on every Python version
+            if json_too_deep(text):
+                return False
             try:
                 json.loads(text)
             except json.JSONDecodeError:

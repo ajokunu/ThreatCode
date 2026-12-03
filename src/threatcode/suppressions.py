@@ -572,10 +572,21 @@ def load_baseline(path: Path) -> Baseline:
     """
     if not path.is_file():
         raise ConfigError(f"Baseline file not found: {path}")
+    from threatcode.parsers.loading import MAX_JSON_DEPTH, json_too_deep
+
+    too_deep = (
+        f"Cannot read baseline {path}: nesting is too deep (more than {MAX_JSON_DEPTH} levels)"
+    )
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        # Counted first: how deep json.loads goes, and how it fails, differ by Python version
+        if json_too_deep(text):
+            raise ConfigError(too_deep)
+        data = json.loads(text)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ConfigError(f"Cannot read baseline {path}: {exc}") from exc
+    except RecursionError as exc:
+        raise ConfigError(too_deep) from exc
     entries = data.get("entries") if isinstance(data, dict) else None
     paths = data.get("attack_paths", []) if isinstance(data, dict) else None
     if (

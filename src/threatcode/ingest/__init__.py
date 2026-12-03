@@ -151,19 +151,29 @@ def _load_json(path: Path) -> object:
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         raise UsageError(f"cannot ingest {path}: {reason}") from exc
+    from threatcode.parsers.loading import MAX_JSON_DEPTH, json_too_deep
+
+    too_deep = f"nesting is too deep (more than {MAX_JSON_DEPTH} levels)"
     try:
-        return json.loads(raw.decode("utf-8-sig"))
+        text = raw.decode("utf-8-sig")
+        # Counted first: how deep json.loads goes, and how it fails, differ by Python version
+        if not json_too_deep(text):
+            return json.loads(text)
+        detail, cause = too_deep, None
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         if isinstance(exc, json.JSONDecodeError):
             detail = f"{exc.msg} at line {exc.lineno}"
         elif isinstance(exc, UnicodeDecodeError):
             detail = "the file is not UTF-8 text"
+        elif isinstance(exc, RecursionError):
+            detail = too_deep
         else:
             detail = type(exc).__name__
-        raise UsageError(
-            f"cannot ingest {path}: not valid JSON ({detail}); supported formats are "
-            f"{SUPPORTED_FORMATS}"
-        ) from exc
+        cause = exc
+    raise UsageError(
+        f"cannot ingest {path}: not valid JSON ({detail}); supported formats are "
+        f"{SUPPORTED_FORMATS}"
+    ) from cause
 
 
 def _attach_report(

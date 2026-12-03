@@ -335,7 +335,20 @@ def _preparse(path: Path, text: str) -> Any:
     return None
 
 
+def _too_deep(path: Path) -> UnsupportedFormatError:
+    from threatcode.parsers.loading import MAX_JSON_DEPTH
+
+    return UnsupportedFormatError(
+        f"Invalid JSON in {path.name}: nesting is too deep (more than {MAX_JSON_DEPTH} levels)"
+    )
+
+
 def _load_json(path: Path, text: str) -> Any:
+    from threatcode.parsers.loading import json_too_deep
+
+    # Counted first: how deep json.loads goes, and how it fails, differ by Python version
+    if json_too_deep(text):
+        raise _too_deep(path)
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
@@ -387,13 +400,21 @@ def _parse_jsonc_mcp_config(path: Path, content: str) -> Any:
     """Parse an MCP config file that uses JSONC comments, as VS Code's mcp.json may.
 
     Returns None when the file is not a known MCP config name or still fails to parse.
+    Raises UnsupportedFormatError when the text without its comments nests too deep.
     """
     from threatcode.parsers.mcp_config import MCP_CONFIG_FILENAMES, strip_jsonc
 
     if path.name not in MCP_CONFIG_FILENAMES:
         return None
+    from threatcode.parsers.loading import json_too_deep
+
+    stripped = strip_jsonc(content)
+    # A quote in a comment can pair with one in the JSON and hide brackets from the count
+    # of the commented text, so the text without its comments is counted again
+    if json_too_deep(stripped):
+        raise _too_deep(path)
     try:
-        return json.loads(strip_jsonc(content))
+        return json.loads(stripped)
     except json.JSONDecodeError:
         return None
 

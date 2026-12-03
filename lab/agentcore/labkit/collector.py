@@ -512,6 +512,40 @@ _SCHEMAS: Final = (
     "targetConfiguration.mcp.lambda.toolSchema.inlinePayload[].inputSchema",
     "targetConfiguration.mcp.lambda.toolSchema.inlinePayload[].outputSchema",
 )
+# The policy information providers of a policy engine, a map by provider name. Their
+# parameter types hold parameter types again, as their fields (a map) and their items.
+_PROVIDERS = "policyInformationProviderConfiguration"
+_PARAMETER_TYPES: Final = (
+    "providerCapabilities{}.argumentTypes[]",
+    "providerCapabilities{}.outputType",
+    "providerCapabilities{}.availableMethods{}.inputType",
+    "providerCapabilities{}.availableMethods{}.argumentTypes[]",
+    "providerCapabilities{}.availableMethods{}.outputType",
+)
+
+
+def _provider_maps(prefix: str) -> dict[str, MapMember]:
+    """The maps of the policy information providers of a policy engine at ``prefix``: their
+    names, settings, capabilities and methods, and the fields of each parameter type."""
+    providers = f"{prefix}{_PROVIDERS}"
+    return {
+        providers: _TAGS,
+        f"{providers}{{}}.settings": _TAGS,
+        f"{providers}{{}}.providerCapabilities": _TAGS,
+        f"{providers}{{}}.providerCapabilities{{}}.availableMethods": _TAGS,
+        **{f"{providers}{{}}.{kind}.fields": MapMember(kept=False) for kind in _PARAMETER_TYPES},
+    }
+
+
+def _provider_recursions(prefix: str) -> dict[str, str]:
+    each = f"{prefix}{_PROVIDERS}{{}}"
+    return {
+        f"{each}.{kind}.{member}": f"{each}.{kind}"
+        for kind in _PARAMETER_TYPES
+        for member in ("items", "fields{}")
+    }
+
+
 MAPS: Final[Mapping[tuple[str, str], Mapping[str, MapMember]]] = MappingProxyType(
     {
         (_AC, "GetAgentRuntime"): {
@@ -540,11 +574,15 @@ MAPS: Final[Mapping[tuple[str, str], Mapping[str, MapMember]]] = MappingProxyTyp
         ("secretsmanager", "ListSecrets"): {
             "SecretList[].SecretVersionsToStages": MapMember(kept=False, key_min=32),
         },
+        (_AC, "GetPolicyEngine"): _provider_maps(""),
+        (_AC, "ListPolicyEngines"): _provider_maps("policyEngines[]."),
     }
 )
 """Every member of an answer of ``CALLS`` that botocore's model makes a map, by its path:
 ``[]`` after a list, ``{}`` after a map for its values. ``tests/test_lab`` holds it to the
-models, operation by operation, and ``kept`` to the collector's environment maps."""
+models, operation by operation, and ``kept`` to the collector's environment maps. A map
+that a newer model adds is here as soon as that model is known; an older botocore lacks
+its member, which the test allows."""
 
 RECURSIONS: Final[Mapping[tuple[str, str], Mapping[str, str]]] = MappingProxyType(
     {
@@ -552,10 +590,13 @@ RECURSIONS: Final[Mapping[tuple[str, str], Mapping[str, str]]] = MappingProxyTyp
             **{f"{schema}.properties{{}}": schema for schema in _SCHEMAS},
             **{f"{schema}.items": schema for schema in _SCHEMAS},
         },
+        (_AC, "GetPolicyEngine"): _provider_recursions(""),
+        (_AC, "ListPolicyEngines"): _provider_recursions("policyEngines[]."),
     }
 )
 """Where a shape of an answer holds itself again, and the path where it stands first: a
-schema of a gateway target's tool holds schemas, as its properties and its items. A path
+schema of a gateway target's tool holds schemas, as its properties and its items, and a
+parameter type of a policy information provider holds parameter types. A path
 below a recursion is read as the same path below its first place."""
 
 # Where the collector makes an exception, and what it reads from here
