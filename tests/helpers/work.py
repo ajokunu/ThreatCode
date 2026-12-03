@@ -1,14 +1,25 @@
-"""The work a call does, counted in lines of Python executed, for tests of how work grows.
+"""The work a call does, for tests of how work grows with the size of the input.
 
 A bound on wall-clock time fails on a loaded machine and passes on a fast one whatever the
-code does. The number of lines a call executes in the modules under test is the same on
-every run and every machine, so comparing it at two input sizes tells linear growth (the
-ratio of the sizes) from quadratic growth (its square) without a clock.
+code does, so these tests compare the work at two input sizes instead: linear growth is the
+ratio of the sizes, quadratic growth its square.
+Two measures do this, and a test of growth takes both, because each is blind where the
+other sees.
+
+- ``lines_executed`` counts the lines of Python a call executes in the modules under test.
+  The count is the same on every run and every machine, but work inside a builtin written in
+  C, such as ``list.index`` scanning a list, adds no line to it.
+- ``cpu_growth`` divides the CPU time of the process at the large size by the CPU time at
+  the small one. It sees work in C as in Python. CPU time, unlike wall-clock time, does not
+  count the time the process waits for a processor, and the least of a few repetitions
+  leaves out what other processes cost it on a busy machine (caches they evicted).
 """
 
 from __future__ import annotations
 
+import gc
 import sys
+import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from types import FrameType, ModuleType
@@ -55,3 +66,51 @@ def lines_executed(call: Callable[[], Any], modules: Iterable[ModuleType | Path]
     finally:
         sys.settrace(previous)
     return count
+
+
+def cpu_seconds(call: Callable[[], Any]) -> float:
+    """The CPU time of the process that one ``call`` takes, with the garbage collector off.
+
+    The collector runs when allocations cross a threshold and then walks every object alive,
+    so on a larger input it runs more often over more objects; left on, it would make linear
+    code look worse than linear.
+    """
+    gc.collect()
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        started = time.process_time()
+        call()
+        return time.process_time() - started
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def cpu_growth(
+    prepare: Callable[[int], Callable[[], Any]],
+    small: int,
+    large: int,
+    *,
+    bound: float,
+    repeats: int = 5,
+) -> float:
+    """How many times the CPU time of the work at ``large`` is that at ``small``.
+
+    ``prepare(size)`` builds the input of one size outside the measurement and returns the
+    call to measure, which may run more than once. The two sizes are measured in turn, up to
+    ``repeats`` times each, and each counts its least CPU time. Taking turns puts both sizes
+    under the same conditions: on a busy machine the CPU time of the same work varies by a
+    factor of two from one run to the next (the processor's clock and the core it runs on
+    change), and measuring one size after the other could put that factor into the ratio.
+    The turns stop once the ratio is under ``bound``, so code that meets the bound pays for
+    one large run and only code that misses it pays for all of them.
+    """
+    measure_small, measure_large = prepare(small), prepare(large)
+    least_small = least_large = float("inf")
+    for _ in range(repeats):
+        least_small = min(least_small, cpu_seconds(measure_small))
+        least_large = min(least_large, cpu_seconds(measure_large))
+        if least_large < bound * least_small:
+            break
+    return least_large / least_small

@@ -601,13 +601,15 @@ Four Docker rules that could never fire were revived on the properties the new p
 #### Amazon Bedrock AgentCore
 
 - **A Terraform plan entry without a `type` is read by the type its address names**, in `planned_values`, `resource_changes` and `configuration`, in every plan.
-  A security group entry without `type` now raises `SG_UNRESTRICTED_INGRESS` where the entry was skipped without a word and the scan exited 0; no input of ThreatCode's own test suite changes.
+  A security group entry without `type` that opens SSH to the world now raises `SG_UNRESTRICTED_INGRESS`, and the scan exits 1 under the default gate, where 1.0.0 skipped the entry without a word and exited 0; no input of ThreatCode's own test suite changes.
   An entry whose address or type is not text in a plan with AgentCore resources is an unreadable resource, so an agent or a role is never silently absent.
 - **The message for an input of no known format lists AgentCore snapshots** among the formats ThreatCode reads.
 - **The CloudFormation, plan and Terraform source parsers drop a `_tc` key, and any key whose name starts with `_tc.`, from the input**, so no input can state the derived facts the AgentCore rules read, on a resource of any type; a reference under such a key still makes its dependency edge.
 - **A Terraform policy written wholly in literals is evaluated**: a `jsonencode()` of literal values in Terraform source gives the AgentCore rules a known document, so a resource policy open to every principal is reported there as in a template; one that reads a variable, a local, a module output or a data source is still not evaluated.
-- **An input without AgentCore resources that holds IAM roles takes longer to scan**, because each role is checked for an AgentCore execution role: 1.2 to 2.0 times as long on inputs with many roles, and about 0.1 seconds more on the inputs of ThreatCode's test suite, with the same output.
+- **An input without AgentCore resources takes a little longer to scan**, with the same output: the trust policy of each IAM role is read to check for an AgentCore execution role, and the AgentCore analysis itself is loaded only for an input that holds one.
+  Measured in CPU time (median of repeated runs), a scan of an input of 2,000 resources and 400 roles takes 1.05 to 1.2 times as long as on 1.0.0, and a scan of a small input about 0.05 to 0.1 seconds more, most of it for loading the normalizer and the IAM model.
 - **`.threatcode.yml` is read with the merge-key budget of scanned input**, so a merge in a config file means the same on every PyYAML release and a file of a few hundred bytes cannot make merges copy millions of pairs (673 bytes took 8 seconds and 600 MB with PyYAML 6.0.1).
+  A file over the budget is a config error and exit 2 before anything is scanned: a discovered `.threatcode.yml` of 17 levels that merge the level before twice (262,142 copied pairs), which 1.0.0 with PyYAML 6.0.4 loaded at once and scanned with exit 0, now ends the scan with exit 2.
 
 ### Removed
 
@@ -704,10 +706,13 @@ Four Docker rules that could never fire were revived on the properties the new p
   A dependency present in `charts/` or turned off by its `condition` is not reported.
 - **Unresolved Helm names read as words:** `kubernetes_service.unresolved-namespace.unresolved-svc`, and `unresolved-svc-1` for a second unresolved document of the template.
 - A CloudFormation `AWS::WAFv2::RuleGroup` reads like the web ACL: `Rules` becomes `rule` and `VisibilityConfig` becomes the `visibility_config` block.
-- **A lone surrogate in an input that a parser claims is an input error**, such as a `\ud800` escape in a template or inside a policy given as a JSON string, with the report written and exit code 2, where it crashed; also in a `.tf.json` file of a Terraform module, which crashed the scan.
-  A file that no parser claims is passed over as before.
-- **A walked AgentCore snapshot is never read past ThreatCode's 50 MB limit of one file**, whatever the file is called: the check for a snapshot comes before the exemption of plan file names, so a 54 MB file named `plan.json` that begins like a snapshot, which took 13.5 GB of memory to scan, is the gap `discovery.snapshot_too_large`, and the read itself stops at the limit when the file grew after the walk.
-
+- **A lone surrogate in a JSON input that a parser claims is an input error**, such as a `\ud800` escape in a CloudFormation template, a plan or a `.tf.json` file, also one of a Terraform module, with the report written and exit code 2.
+  Where the surrogate sat in a resource's address or name, 1.0.0 crashed with "unexpected UnicodeEncodeError", exit 2 and no report.
+  Where it sat in a value, 1.0.0 scanned the file and exited 0 (1 when a finding failed the gate), and the scan now exits 2.
+  In a policy given as a JSON string, a lone surrogate makes the document unreadable to the AgentCore analysis, which lists the role as not evaluated (`policy_unreadable`) and ends the scan with exit 2.
+  A file that no parser claims is passed over as in 1.0.0.
+- **A walked AgentCore snapshot is never read past ThreatCode's 50 MB limit of one file**, whatever the file is called: the check for a snapshot comes before the exemption of plan file names, so a file over the limit that begins like a snapshot is the gap `discovery.snapshot_too_large`, and the read itself stops at the limit when the file grew after the walk.
+  Such a file named `plan.json` was an input error on 1.0.0 (exit 2, "exceeding the 50 MB limit") and now leaves the exit code to the rest of the scan (0 beside a clean Dockerfile, 2 with `--strict`); under another name 1.0.0 listed it as not infrastructure code and exited 0, and the gap now names it.
 #### Findings and attack paths
 
 - **One companion resource with a target the scan cannot resolve no longer silences findings across the whole scan.**
@@ -876,7 +881,10 @@ These fixed the AgentCore analysis as it stood before it was ported onto 1.0.0; 
   The secret rules ran before the ARN pattern and matched the resource part of a Secrets Manager or SSM ARN, which left `arn:aws:secretsmanager:us-east-1:111122223333:secret:REDACTED_secret_2` in the request.
   An ARN is now replaced whole before the secret rules run, and a test scans the payload for any 12 digit account id.
 - **Names from the scanned input are printed as visible escapes (`\x1b`), never as terminal control sequences,** in the path, verdict and coverage lines as in the table, and a test drives the whole report and stderr with an escape and a bell in a server key, a file name and an attack path.
-- **More YAML input that cost time or memory far beyond its size is refused or bounded**: merge keys (`<<`) are resolved by ThreatCode under the node budget of the input, the same on every PyYAML release; integer and set keys, integers of more than 1,000 digits and base-60 integers are refused; and a `%TAG` prefix of more than 64 characters is refused, wherever the directive stands.
+- **More YAML input that cost time or memory far beyond its size is refused or bounded**: merge keys (`<<`) are resolved by ThreatCode under the node budget of the input, the same on every PyYAML release; mapping keys and `!!set` members that are not text are read as the text JSON would hold, and a `!!set` as the sorted list of its members; an integer written with more than 1,000 characters, a base-60 integer among them, is refused; and a `%TAG` prefix of more than 64 characters is refused, wherever the directive stands.
+  Measured on a CloudFormation template that 1.0.0 scanned with exit 0 (1 when its findings failed the gate), each refusal is now an input error with the report written and exit 2: merges that copy more pairs than the budget (17 levels, 262,142 pairs, which PyYAML 6.0.4 loads at once), an integer of 1,001 to 4,300 digits, a base-60 integer of 2,001 characters, and a `%TAG` prefix of 65 characters.
+  An integer of more than 4,300 digits exited 2 on 1.0.0 too, with Python's own `ValueError`, and now with the loader's message.
+  Integer keys that share one hash value and `!!set` members give the findings and the exit code of 1.0.0, and an integer in a JSON file is read as in 1.0.0.
 
 ### Internal
 

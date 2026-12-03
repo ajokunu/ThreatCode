@@ -1,7 +1,7 @@
 # Migrating from 0.9
 
 This release narrows ThreatCode to what it is good at: a threat model and attack paths from infrastructure code.
-The scanning layer that duplicated Trivy, Grype, Syft and OSV-Scanner is gone, the CLI has two commands, and the exit codes mean something stricter.
+The scanning layer that duplicated Trivy, Grype, Syft and OSV-Scanner is gone, the CLI has two commands, `scan` and `diff`, beside the `agentcore` group of an optional collector, and the exit codes mean something stricter.
 This page lists what changed and what to use instead.
 The [changelog](https://github.com/ajokunu/ThreatCode/blob/main/CHANGELOG.md) has the full list.
 
@@ -20,6 +20,12 @@ The [changelog](https://github.com/ajokunu/ThreatCode/blob/main/CHANGELOG.md) ha
 
 The removed commands (`fs`, `repo`, `image`, `vuln`, `db`, `secret`, `sbom` and `license`) are no longer listed in `--help`.
 Typing one prints a message that points at this page and exits 2, so an old script fails with a pointer instead of "No such command".
+
+Besides `scan` and `diff`, the CLI has one group of commands, `threatcode agentcore`, for an optional collector of Amazon Bedrock AgentCore.
+`threatcode agentcore policy` prints the IAM policy that allows exactly the read calls of the collector, and needs no AWS access.
+`threatcode agentcore snapshot` makes those calls in one account and Region and writes a snapshot file that `threatcode scan` reads like a template.
+The snapshot command needs the `aws` extra: `pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git"`.
+[Amazon Bedrock AgentCore](agentcore.md#scanning-a-deployed-account) describes both.
 
 ## Renamed
 
@@ -49,6 +55,24 @@ The scanning layer was removed, not patched, because none of it fed the threat m
 | A file that did not parse was skipped. | It is an input error and exit 2. Nothing to scan is exit 2 too. |
 | Coverage gaps were invisible. | They are printed on stderr, listed in the reports and turned into exit 2 by `--strict`. |
 | Terraform state scanned as an empty plan and exited 0. | State JSON and destroy-only plans are rejected with the command that fixes them. |
+
+These inputs are input errors too, with the report written and exit 2:
+
+- A YAML file whose merge keys (`<<`) copy more key-value pairs than 100,000 or the length of the file in characters, whichever is larger, the limit that guards against merge bombs.
+- A YAML file with an integer written with more than 1,000 characters, a base-60 integer such as `1:30:00` among them.
+- A YAML file with a `%TAG` prefix of more than 64 characters.
+- A JSON file that a parser claims, such as a template, a plan or a `.tf.json` file, and that holds a lone surrogate, which only an escape such as `\ud800` can write.
+  A JSON file that no parser claims is passed over.
+- An Amazon Bedrock AgentCore resource or role that the input holds and that could not be analyzed, such as a role whose trust policy is not valid JSON.
+  Its coverage error has the code `agentcore.<reason>`, such as `agentcore.policy_unreadable`, and the scan exits 2 whatever `--fail-on` says.
+  [What was not evaluated](agentcore.md#what-was-not-evaluated) lists the reasons of this class and the ones that are only coverage gaps.
+- A key of `--managed-policy` that matches no policy the input names, with the coverage error `agentcore.managed_policy_unmatched`.
+
+A `.threatcode.yml` whose merge keys copy more pairs than that limit is a config error, which exits 2 before anything is scanned.
+
+A snapshot of an AgentCore account that a directory walk finds and that is larger than the 50 MB limit of one file is not read.
+It is the coverage gap `discovery.snapshot_too_large`, not an input error, so it leaves the exit code as it is unless `--strict` is given.
+Name the file as a path to scan it; a named snapshot is read up to 256 MiB.
 
 ## The LLM
 
@@ -89,6 +113,11 @@ The default model is `claude-sonnet-5-5`.
 - The Bitbucket report's `result` follows `--fail-on`, so `--fail-on none` is never `FAILED`.
 - Attack paths can be suppressed by id in `.threatcodeignore` and recorded in a baseline.
   A baseline written before this release lists no path, so write it again.
+- A scan of an input that holds Amazon Bedrock AgentCore resources, or an IAM role whose trust policy definitely allows the AgentCore service principal, can add keys under the same `schema_version` `"2"`.
+  The top level gains `agent_blast_radius` and `not_evaluable`, each written only when it has content.
+  The findings of the AgentCore analysis have the `source` value `agent_path`, and those of an agent path carry an `agent_path` object.
+  The coverage block gains entries whose code starts with `agentcore.`, and a row of the blast radius whose agent path is not in the report has `left_out`.
+  A consumer that refuses keys it does not know must accept these; the [API reference](api-reference.md) lists their fields.
 
 ## Python API
 

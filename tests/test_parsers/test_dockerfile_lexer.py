@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import time
+from collections.abc import Callable
 
 import pytest
 
-from tests.helpers.work import lines_executed
+from tests.helpers.work import cpu_growth, lines_executed
 from threatcode.parsers import _dockerfile_lexer as lexer_module
 from threatcode.parsers._dockerfile_lexer import (
     Instruction,
@@ -32,6 +32,43 @@ def only(text: str) -> Instruction:
     found = lex(text).instructions
     assert len(found) == 1, found
     return found[0]
+
+
+# How the work of the lexer grows, measured in the two ways of tests/helpers/work.py. The
+# lines of the lexer executed are counted at two sizes four times apart: about four times
+# the lines when the lexer is linear, sixteen when a loop in Python is quadratic. They do
+# not see a quadratic scan inside a builtin written in C (``list.index`` in place of the
+# terminator index adds no line), so the CPU time is compared too, at two sizes sixteen
+# times apart: linear code measured 14 to 19 times idle and under load (12 busy loops,
+# the test at background priority), the C scan 152 to 209 times and a quadratic loop in
+# Python 208 to 290 times. The bound of 50 is about three times from both sides. Never a
+# bound on the clock: one of 1.0 seconds took 44 and 99 seconds under the same load.
+LINES_BOUND = 6
+CPU_GROWTH = 16
+CPU_BOUND = 50.0
+
+
+def _superlinear_growth(
+    text: Callable[[int], str], run: Callable[[str], object], large: int
+) -> str:
+    """How the work of ``run`` on ``text(size)`` grows faster than ``size``, or "" if it does not.
+
+    The line count comes first; the CPU time is measured only when the count is linear.
+    """
+    small = large // CPU_GROWTH
+
+    def prepare(size: int) -> Callable[[], object]:
+        built = text(size)
+        return lambda: run(built)
+
+    lines_small = lines_executed(prepare(small), [lexer_module])
+    lines_large = lines_executed(prepare(4 * small), [lexer_module])
+    if lines_large >= LINES_BOUND * lines_small:
+        return f"4 times the input executed {lines_large / lines_small:.1f} times the lines"
+    growth = cpu_growth(prepare, small, large, bound=CPU_BOUND)
+    if growth >= CPU_BOUND:
+        return f"{CPU_GROWTH} times the input took {growth:.0f} times the CPU"
+    return ""
 
 
 class TestKeywords:
@@ -340,48 +377,45 @@ class TestShell:
         assert command_name(['"bash"'])[1] == "bash"
 
     def test_adversarial_inputs_stay_fast(self) -> None:
-        cases = [
-            "curl x " * 200_000,
-            "'\"` " * 100_000,
-            "a | " * 200_000,
-            "\\" * 300_000,
-            "(" * 300_000,
-        ]
-        for text in cases:
-            started = time.perf_counter()
-            shell_pipelines(text)
-            assert time.perf_counter() - started < 3.0, text[:8]
+        for unit, large in (
+            ("curl x ", 200_000),
+            ("'\"` ", 100_000),
+            ("a | ", 200_000),
+            ("\\", 300_000),
+            ("(", 300_000),
+        ):
+            grown = _superlinear_growth(unit.__mul__, shell_pipelines, large)
+            assert not grown, f"{unit!r}: {grown}"
 
     def test_the_lexer_is_linear_on_a_huge_single_line(self) -> None:
-        text = "FROM debian\nRUN " + "curl x " * 200_000 + "\n"
-        started = time.perf_counter()
-        assert len(lex(text).instructions) == 2
-        assert time.perf_counter() - started < 3.0
+        def text(size: int) -> str:
+            return "FROM debian\nRUN " + "curl x " * size + "\n"
+
+        assert not _superlinear_growth(text, lex, 200_000)
+        assert len(lex(text(200_000)).instructions) == 2
 
     def test_unterminated_heredocs_are_linear(self) -> None:
-        text = "FROM debian\n" + "RUN <<EOF\nx\n" * 20_000
-        started = time.perf_counter()
-        result = lex(text)
-        assert time.perf_counter() - started < 1.0
+        def text(size: int) -> str:
+            return "FROM debian\n" + "RUN <<EOF\nx\n" * size
+
+        assert not _superlinear_growth(text, lex, 20_000)
+        result = lex(text(20_000))
         assert len(result.instructions) == 20_001
         assert all(not ins.heredoc_body for ins in result.instructions)
 
     def test_a_far_terminator_with_a_missing_second_marker_is_linear(self) -> None:
-        text = "FROM debian\n" + "RUN <<A <<B\nx\n" * 20_000 + "A\n"
-        started = time.perf_counter()
-        result = lex(text)
-        assert time.perf_counter() - started < 1.0
+        def text(size: int) -> str:
+            return "FROM debian\n" + "RUN <<A <<B\nx\n" * size + "A\n"
+
+        assert not _superlinear_growth(text, lex, 20_000)
+        result = lex(text(20_000))
         assert all(not ins.heredoc_body for ins in result.instructions)
 
     def test_many_distinct_unterminated_markers_are_linear(self) -> None:
-        # Counted in lines of the lexer executed, never timed: four times the markers is
-        # about four times the work when it is linear, and sixteen when it is quadratic
-        def work(markers: int) -> int:
-            text = "".join(f"RUN <<W{n}\nx\n" for n in range(markers))
-            return lines_executed(lambda: lex(text), [lexer_module])
+        def text(size: int) -> str:
+            return "".join(f"RUN <<W{n}\nx\n" for n in range(size))
 
-        small, large = work(2_000), work(8_000)
-        assert large < 6 * small, (small, large)
+        assert not _superlinear_growth(text, lex, 20_000)
 
     def test_terminated_heredocs_still_read_their_bodies(self) -> None:
         instructions = lex("RUN <<A <<-B\none\nA\n\ttwo\n\tB\nRUN <<C\n").instructions

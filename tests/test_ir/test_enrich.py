@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from tests.helpers.scan import scan_text
-from tests.helpers.work import lines_executed
+from tests.helpers.work import cpu_growth, lines_executed
 from threatcode.ir import enrich as enrich_module
 from threatcode.ir.enrich import (
     CompanionSpec,
@@ -20,6 +20,7 @@ from threatcode.ir.enrich import (
     merge_value,
 )
 from threatcode.ir.graph import InfraGraph
+from threatcode.ir.references import ReferenceIndex
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.values import Unknown, is_unknown
 
@@ -1722,10 +1723,37 @@ class TestPartialAddressCollision:
 
 class TestLiteralLinkScaling:
     BUCKETS = 2000
+    # The CPU time of enrichment alone, at two sizes sixteen times apart (never a bound on
+    # the clock, which a loaded machine breaks). The line count does not see a quadratic
+    # scan inside a builtin written in C, such as a literal looked up with ``in`` on a list
+    # of the literals instead of the index: that took 65 to 100 times the CPU, and linear
+    # code 17 to 29 times, idle and under load (12 busy loops, the test at background
+    # priority). Enrichment alone, because the rest of the build is linear work that hides
+    # the scan: timed over the whole build at 500 and 2,000 buckets, as 1.0.0's test was,
+    # it grew 5.5 times, under that test's bound of 10.
+    CPU_SIZES = (500, 8000)
+    CPU_BOUND = 45.0
+
+    def _enrichment(self, buckets: int) -> Callable[[], None]:
+        """Enrichment of a graph of ``buckets`` buckets and their companions, built once."""
+        graph = InfraGraph.from_parsed(
+            ParsedOutput(resources=self._resources(buckets), format_type="terraform_plan"),
+            max_nodes=8 * buckets,
+        )
+
+        def enrich_again() -> None:
+            for node in graph.nodes.values():
+                node.properties.pop("derived", None)
+            enrich_module.enrich(graph, ReferenceIndex(graph.nodes))
+
+        return enrich_again
 
     def _plan_graph(self, buckets: int | None = None) -> InfraGraph:
+        return _graph(*self._resources(self.BUCKETS if buckets is None else buckets))
+
+    def _resources(self, buckets: int) -> list[ParsedResource]:
         resources: list[ParsedResource] = []
-        for i in range(self.BUCKETS if buckets is None else buckets):
+        for i in range(buckets):
             resources.append(_resource("aws_s3_bucket", f"b{i}", bucket=f"bucket-{i}"))
             resources.append(
                 _resource(
@@ -1748,7 +1776,7 @@ class TestLiteralLinkScaling:
                     block_public_acls=True,
                 )
             )
-        return _graph(*resources)
+        return resources
 
     def test_thousands_of_literal_linked_companions_enrich_in_linear_time(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1762,14 +1790,16 @@ class TestLiteralLinkScaling:
 
         monkeypatch.setattr(enrich_module.EnrichContext, "_group", counting)
 
-        # Counted in lines of the IR package executed, never timed (a wall-clock bound fails
-        # on a loaded machine): four times the companions is about four times the work
-        # when it is linear, and sixteen when it is quadratic
+        # Counted in lines of the IR package executed: four times the companions is about
+        # four times the lines when the build is linear, and sixteen when a loop in Python
+        # is quadratic
         def work(buckets: int) -> int:
             return lines_executed(lambda: self._plan_graph(buckets), [IR_PACKAGE])
 
         small, large = work(self.BUCKETS // 16), work(self.BUCKETS // 4)
         assert large < 6 * small, (small, large)
+        growth = cpu_growth(self._enrichment, *self.CPU_SIZES, bound=self.CPU_BOUND)
+        assert growth < self.CPU_BOUND, f"{self.CPU_SIZES}: {growth:.0f} times the CPU"
         builds["group"] = 0
         graph = self._plan_graph()
         # Candidate lists and literal indexes are built once per type, never once per companion
