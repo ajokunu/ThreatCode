@@ -63,12 +63,17 @@ These inputs are input errors too, with the report written and exit 2:
 - A YAML file with a `%TAG` prefix of more than 64 characters.
 - A JSON file that a parser claims, such as a template, a plan or a `.tf.json` file, and that holds a lone surrogate, which only an escape such as `\ud800` can write.
   A JSON file that no parser claims is passed over.
+- A JSON file nested deeper than 800 levels, with the message `nesting is too deep (more than 800 levels)`, alike on every Python; 1.0.0 read such a file on some Python versions.
+  A comment in a VS Code `mcp.json` neither causes the refusal nor hides the depth.
+  A walked file that reads like a template and nests that deep once its comments are removed is refused too, with the JSON decoder's message.
 - An Amazon Bedrock AgentCore resource or role that the input holds and that could not be analyzed, such as a role whose trust policy is not valid JSON.
   Its coverage error has the code `agentcore.<reason>`, such as `agentcore.policy_unreadable`, and the scan exits 2 whatever `--fail-on` says.
   [What was not evaluated](agentcore.md#what-was-not-evaluated) lists the reasons of this class and the ones that are only coverage gaps.
 - A key of `--managed-policy` that matches no policy the input names, with the coverage error `agentcore.managed_policy_unmatched`.
 
 A `.threatcode.yml` whose merge keys copy more pairs than that limit is a config error, which exits 2 before anything is scanned.
+
+The same 800-level limit refuses a file given to `--ingest` or `--baseline`, and a report given to `diff`, with exit 2 and a message that says `nesting is too deep (more than 800 levels)`.
 
 A snapshot of an AgentCore account that a directory walk finds and that is larger than the 50 MB limit of one file is not read.
 It is the coverage gap `discovery.snapshot_too_large`, not an input error, so it leaves the exit code as it is unless `--strict` is given.
@@ -118,6 +123,7 @@ The default model is `claude-sonnet-5-5`.
   The findings of the AgentCore analysis have the `source` value `agent_path`, and those of an agent path carry an `agent_path` object.
   The coverage block gains entries whose code starts with `agentcore.`, and a row of the blast radius whose agent path is not in the report has `left_out`.
   A consumer that refuses keys it does not know must accept these; the [API reference](api-reference.md) lists their fields.
+- A rule finding on a Terraform block that a variable default switches off carries `metadata.existence` (`"conditional"`) and `metadata.condition` (the sentence), and is a new cause of exit 1 on raw Terraform.
 
 ## Python API
 

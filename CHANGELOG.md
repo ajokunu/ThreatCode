@@ -606,8 +606,11 @@ Four Docker rules that could never fire were revived on the properties the new p
 - **The message for an input of no known format lists AgentCore snapshots** among the formats ThreatCode reads.
 - **The CloudFormation, plan and Terraform source parsers drop a `_tc` key, and any key whose name starts with `_tc.`, from the input**, so no input can state the derived facts the AgentCore rules read, on a resource of any type; a reference under such a key still makes its dependency edge.
 - **A Terraform policy written wholly in literals is evaluated**: a `jsonencode()` of literal values in Terraform source gives the AgentCore rules a known document, so a resource policy open to every principal is reported there as in a template; one that reads a variable, a local, a module output or a data source is still not evaluated.
-- **An input without AgentCore resources takes a little longer to scan**, with the same output: the trust policy of each IAM role is read to check for an AgentCore execution role, and the AgentCore analysis itself is loaded only for an input that holds one.
-  Measured in CPU time (median of repeated runs), a scan of an input of 2,000 resources and 400 roles takes 1.05 to 1.2 times as long as on 1.0.0, and a scan of a small input about 0.05 to 0.1 seconds more, most of it for loading the normalizer and the IAM model.
+- **An input without AgentCore resources that holds IAM roles takes slightly longer to scan**, because the trust policies of its roles are checked for the AgentCore service: in CPU time 1.05 to 1.09 times as long on inputs of 2,000 resources and 400 roles, and about 1.15 times (0.03 to 0.04 seconds) on a small one, with the same output.
+- In Terraform source, the AgentCore rules now judge a block that a variable default switches off through `count` or `for_each`, also inside a module call switched off that way: each finding keeps its rule's id and severity and counts for `--fail-on`, so such an input can now exit 1, and its description ends with the condition as the file writes it.
+- JSON nested deeper than 800 levels, which 1.0.0 read on some Python versions, is now refused with exit 2 on every Python, by the scan, `--ingest`, `--baseline` and `diff`, with the message `nesting is too deep (more than 800 levels)`; a comment in a VS Code `mcp.json` neither causes this refusal nor hides depth.
+  Measured on Python 3.12 with `--fail-on none`: a CloudFormation template whose tags nest 900 levels deep, which 1.0.0 scanned with its findings and exit 0 (1 under the default gate), now exits 2 with that message.
+  A walked JSON file that reads like a template, carries comments and nests 900 levels deep once they are removed, which 1.0.0 listed as not infrastructure with exit 0, is now an input error with exit 2, worded by the JSON decoder (`Expecting property name enclosed in double quotes`) instead of with that message.
 - **`.threatcode.yml` is read with the merge-key budget of scanned input**, so a merge in a config file means the same on every PyYAML release and a file of a few hundred bytes cannot make merges copy millions of pairs (673 bytes took 8 seconds and 600 MB with PyYAML 6.0.1).
   A file over the budget is a config error and exit 2 before anything is scanned: a discovered `.threatcode.yml` of 17 levels that merge the level before twice (262,142 copied pairs), which 1.0.0 with PyYAML 6.0.4 loaded at once and scanned with exit 0, now ends the scan with exit 2.
 
@@ -908,6 +911,7 @@ These fixed the AgentCore analysis as it stood before it was ported onto 1.0.0; 
 - The engine tests re-raise an exception from a built-in rule instead of recording it in `rule_errors`, and the graph and recording tests render Helm charts with the built-in renderer whether or not `helm` is installed.
 - The generated blocks in `README.md`, `docs/getting-started.md` and the example READMEs embed the text report, the Navigator sample in `docs/mitre-attack.md` and the format list in `docs/cicd.md` come from the code, and `python scripts/gen_docs_counts.py --write` regenerates them.
 - `python-hcl2` stays `>=4.3,<9`: the 4.x reading is compensated in the adapter and CI tests both ends.
+- Pull requests are tested with botocore and boto3 1.44.18; a scheduled workflow tests the newest release.
 
 ### Known limitations
 

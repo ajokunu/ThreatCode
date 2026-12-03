@@ -20,11 +20,16 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 from click.testing import CliRunner
 
 import threatcode
+from threatcode.agentcore import left_out_rules
 from threatcode.agentcore.normalize import is_reserved
 from threatcode.cli import cli
+from threatcode.engine.hybrid import STRICT_RULES_ENV
+from threatcode.engine.rules.loader import Rule
+from threatcode.ir.nodes import InfraNode
 
 GATEWAY = "aws_bedrockagentcore_gateway.tools"
 RUNTIME = "aws_bedrockagentcore_agent_runtime.agent"
@@ -380,3 +385,73 @@ class TestPlantedFacts:
         assert not is_reserved("_tcx")
         assert not is_reserved("x_tc.inbound_auth")
         assert not is_reserved(5)
+
+
+class TestARuleThatRaises:
+    """A rule that raises on a block left out is recorded as 1.0.0 records it, never silent."""
+
+    @staticmethod
+    def _raise_on_no_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+        real = left_out_rules.matches_rule
+
+        def matches(rule: Rule, node: InfraNode) -> bool:
+            if rule.id == "AGENTCORE_GATEWAY_NO_AUTH":
+                raise RuntimeError("the rule broke")
+            return real(rule, node)
+
+        monkeypatch.setattr(left_out_rules, "matches_rule", matches)
+
+    def test_it_is_raised_under_strict_rules(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._raise_on_no_auth(monkeypatch)
+        monkeypatch.setenv(STRICT_RULES_ENV, "1")
+        with pytest.raises(RuntimeError, match="the rule broke"):
+            threatcode.scan(_write(tmp_path, _gateway()), llm=False)
+
+    def test_otherwise_it_is_a_rule_error_and_the_other_rules_still_judge_the_block(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._raise_on_no_auth(monkeypatch)
+        monkeypatch.delenv(STRICT_RULES_ENV, raising=False)
+        directory = _write(tmp_path, _gateway())
+        result = CliRunner().invoke(cli, ["scan", str(directory), "--no-llm", "-f", "json"])
+        report = json.loads(result.stdout)
+        assert report["rule_errors"] == [
+            {
+                "rule_id": "AGENTCORE_GATEWAY_NO_AUTH",
+                "node_id": GATEWAY,
+                "error": "RuntimeError: the rule broke",
+            }
+        ]
+        assert report["coverage"]["rule_errors"] == 1
+        assert "1 rule evaluation failed and were skipped" in result.stderr
+        assert _rules(report, GATEWAY) == GATEWAY_RULES - {
+            ("AGENTCORE_GATEWAY_NO_AUTH", GATEWAY, "high")
+        }
+        # The high finding the rule would have made is missing, so the gate passes; --strict
+        # turns the failed rule into exit 2
+        assert result.exit_code == 0
+        strict = CliRunner().invoke(cli, ["scan", str(directory), "--no-llm", "--strict"])
+        assert strict.exit_code == 2
+
+
+class TestNestedModuleCalls:
+    def test_the_condition_names_the_outermost_switch_first(self, tmp_path: Path) -> None:
+        root = _write(
+            tmp_path,
+            f'{VARIABLES}module "outer" {{\n  source = "./outer"\n  {COUNT}\n}}\n'
+            'resource "aws_kms_key" "kept" {\n  description = "kept"\n}\n',
+        )
+        _write(
+            tmp_path / "outer",
+            f'{VARIABLES}module "inner" {{\n  source = "./inner"\n  {FOR_EACH}\n}}\n',
+        )
+        _write(tmp_path / "outer" / "inner", _runtime("").replace(VARIABLES, ""))
+        _, report = _scan(root / "main.tf")
+        found = _threat(report, "AGENTCORE_RUNTIME_PUBLIC_NETWORK")
+        assert found["resource_address"] == f"module.outer.module.inner.{RUNTIME}"
+        assert found["metadata"]["condition"].endswith(
+            "(count of module.outer = var.on ? 1 : 0; "
+            "for_each of module.outer.module.inner = var.m)."
+        )

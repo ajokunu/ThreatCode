@@ -46,10 +46,14 @@ A policy written wholly in literals, such as a `jsonencode()` of literal values,
 A policy, or any other value, that reads a variable, a local, a module output or a data source is not evaluated, even where the variable has a default, because the default is not what every deployment uses.
 
 The same holds for whether a block exists.
-ThreatCode's own reading of Terraform source evaluates `count` and `for_each` with variable defaults, leaves out a block that comes to nothing by them, and says so with the `hcl.default_disabled` gap; its own rules, the graph, the boundaries and the attack paths do not see such a block, and the diagram draws no box for it.
-The AgentCore analysis reads it as a resource that exists under a condition, also inside a module call that a default switches off.
+ThreatCode's own reading of Terraform source evaluates `count` and `for_each` with variable defaults and with the values of `terraform.tfvars` and `*.auto.tfvars`, and leaves out a block that comes to nothing by them; its own rules, the graph, the boundaries and the attack paths do not see such a block, and the diagram draws no box for it.
+It says so with the `hcl.default_disabled` gap only for a block that a variable default switches off in the module scanned.
+A block inside a module call that a default switches off, such as `module "agent" { count = var.on ? 1 : 0 }`, and a block that a value in `terraform.tfvars` or a `*.auto.tfvars` file switches off, such as `on = false`, are left out without a gap.
+In all three cases the AgentCore analysis reads the block as a resource that exists under a condition, because the value of a variable, from a default or from a file of values, is never proof of what is deployed.
 An agent in it is analyzed, and a hop into it or out of it is conditional, as for a resource under a `Condition` in a template.
-The rules of `bedrock_agentcore.yml`, the resource rules and the role rules, judge it as it is written, from the facts the file states, with each rule's own id and severity, so such a finding counts for the gate like any other.
+A resource under a `Condition` in a CloudFormation template is one of the graph's resources: it is judged like any resource, and its finding does not name the condition.
+The rules of `bedrock_agentcore.yml`, the resource rules and the role rules, judge a block left out as it is written, from the facts the file states, with each rule's own id and severity, so such a finding counts for the gate like any other.
+Only these built-in AgentCore rules run on such a block; the rules of a custom `--rules` file do not.
 Its description ends with the condition, in the words the agent paths use, and names what may switch the block off as the file writes it, for example "aws_bedrockagentcore_gateway.tools is created only when a count or for_each that the input does not settle creates it (count = var.on ? 1 : 0)."
 The JSON report also marks it with `"existence": "conditional"` and the same sentence under `"condition"` in its `metadata`, and the SARIF message carries the sentence.
 The text output, the Bitbucket annotations and the findings table of the diagram show such a finding as they show every rule finding, without the condition, which is read in the JSON, Markdown or SARIF report.
@@ -852,6 +856,7 @@ threatcode scan ~/threatcode-snapshots/agentcore-us-west-2-20261124T120000Z.json
 
 The collector has not yet been run against a real AWS account by its authors.
 Every call it makes, every answer it keeps and every file it writes has been tested only against answers written by hand and checked by botocore's own Stubber against the service models.
+The pull-request job installs botocore and boto3 1.44.18, the release the lab recorder's maps are written against; the monthly drift workflow runs the same tests against the newest release.
 Treat the first run in your account as a test of the collector, and read the snapshot before you share it.
 
 ### What it reads
@@ -1177,7 +1182,9 @@ Some come from static analysis in general, and some from what has not been built
   One that reads a variable, a local, a module output or a data source is not, and neither is a trust policy written as one escaped string, such as `"{\"Version\": ...}"`, because the HCL reader keeps the backslash escapes as written and the scan does not take such text as proof.
   Write the policy with `jsonencode()`, or scan the plan.
 - A Terraform module that a variable default switches off, and whose only file fails to parse, is not known to hold an agent, so no agent of it is analyzed, judged by a rule or listed as not evaluated.
-  Where the rest of the input holds an AgentCore resource, the file that fails to parse is a `parse.failed` error and the scan exits with code 2; otherwise the scan stays silent about it, as ThreatCode's own reading of the source does.
+  Where the rest of the input holds an AgentCore resource, the file that fails to parse is a `parse.failed` error and the scan exits with code 2.
+  Otherwise a scan of the root module's file, such as `threatcode scan main.tf`, stays silent about it and exits 0, as ThreatCode's own reading of the source does.
+  A scan of the directory, such as `threatcode scan .`, also reads the module's file as an input of its own, so it exits with code 2 and the error `parse.failed` for that file (`m/main.tf`), as on 1.0.0.
 - Terraform state is not an input yet.
   Scan the plan JSON.
 - A pattern such as `secret:name-*` can name other secrets and is reported as a wildcard.

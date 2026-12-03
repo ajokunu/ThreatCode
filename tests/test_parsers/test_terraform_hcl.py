@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from tests.helpers.work import cpu_growth
 from threatcode.diagnostics import Diagnostic
 from threatcode.exceptions import ParseError
 from threatcode.ir.graph import InfraGraph
@@ -2216,6 +2217,16 @@ class TestDynamicBlockLimits:
 
     LIMIT = terraform_hcl.MAX_DYNAMIC_BLOCKS
     WIDTH = 30
+    # How the work grows is checked on the CPU time of the parse at two depths four times
+    # apart, never with a bound on the clock: one of 1.0 seconds failed at 1.72 seconds on a
+    # loaded machine. Nests of 8 and 32 levels make 1,053 and 6,645 blocks, 6.3 times as
+    # many, so work linear in the blocks grows about 6 times and work quadratic in them about
+    # 40 times. The parse measured 8.0 to 9.7 times idle and under load (12 busy loops, the
+    # test at background priority), and 123 to 159 times when the blocks generated so far are
+    # counted again from the notes at every dynamic block. The bound of 20 is twice the first
+    # and a sixth of the second.
+    GROWTH_LEVELS = (8, 32)
+    GROWTH_BOUND = 20.0
 
     @staticmethod
     def nested_dynamic(levels: int, width: int = WIDTH, wrap: bool = False) -> str:
@@ -2251,6 +2262,21 @@ class TestDynamicBlockLimits:
         resource itself) may then add a chain of one-block fallbacks as long as the nesting.
         """
         return cls.LIMIT + (cls.LIMIT + 1) * levels
+
+    @classmethod
+    def growth(cls, tmp_path: Path, entry: str, wrap: bool = False) -> float:
+        """How many times the CPU time of the parse at 32 levels is that at 8 levels."""
+
+        def prepare(levels: int) -> Callable[[], ParsedOutput]:
+            directory = tmp_path / f"growth-{levels}"
+            path = write(directory, "main.tf", cls.nested_dynamic(levels, wrap=wrap))
+            if entry == "file":
+                return lambda: TerraformHCLParser().parse_file(path)
+            return lambda: parse_dir(directory)
+
+        # The large nest once under the guard, so a runaway fails the test instead of hanging
+        run_within(prepare(cls.GROWTH_LEVELS[1]))
+        return cpu_growth(prepare, *cls.GROWTH_LEVELS, bound=cls.GROWTH_BOUND)
 
     @staticmethod
     def dicts(value: Any) -> int:
@@ -2289,14 +2315,14 @@ class TestDynamicBlockLimits:
             if entry == "file"
             else (lambda: parse_dir(tmp_path))
         )
-        started = time.monotonic()
         result = run_within(run)
-        assert time.monotonic() - started < 1.0
         properties = only_resource(result).properties
         # the first level is expanded in full; the total stops the multiplication below it
         assert len(properties["d0"]) == self.WIDTH
         assert self.dicts(properties) <= self.block_bound(levels)
         assert len(codes(result, "hcl.evaluation_limit")) == 1
+        growth = self.growth(tmp_path / "growth", entry)
+        assert growth < self.GROWTH_BOUND, f"{self.GROWTH_LEVELS}: {growth:.0f} times the CPU"
 
     def test_the_cap_is_one_warning_that_names_the_dynamic_blocks(self, tmp_path: Path) -> None:
         write(tmp_path, "main.tf", self.nested_dynamic(6))
@@ -2325,13 +2351,13 @@ class TestDynamicBlockLimits:
 
     def test_the_cap_holds_for_dynamic_blocks_inside_a_static_block(self, tmp_path: Path) -> None:
         write(tmp_path, "main.tf", self.nested_dynamic(6, wrap=True))
-        started = time.monotonic()
         result = run_within(lambda: parse_dir(tmp_path))
-        assert time.monotonic() - started < 1.0
         (outer,) = only_resource(result).properties["outer"]
         assert len(outer["d0"]) == self.WIDTH
         assert self.dicts(outer) <= self.block_bound(6)
         assert len(codes(result, "hcl.evaluation_limit")) == 1
+        growth = self.growth(tmp_path / "growth", "directory", wrap=True)
+        assert growth < self.GROWTH_BOUND, f"{self.GROWTH_LEVELS}: {growth:.0f} times the CPU"
 
     def test_a_nest_within_the_total_expands_in_full_without_a_warning(
         self, tmp_path: Path
