@@ -1130,12 +1130,13 @@ class UnresolvedRole:
     literal ARN, a parameter, an import), ``ROLE_REFERENCE_UNKNOWN`` when it cannot be
     resolved to one role, ``NOT_COLLECTED`` when the value is one a read of the
     account did not return (``threatcode.iam.assembly.not_collected_detail``): the
-    resource is in the input and was not collected, and ``PROPERTIES_UNREADABLE`` when
+    resource is in the input and was not collected, ``PROPERTIES_UNREADABLE`` when
     the value names a resource of the input that cannot be read at all (an entry 1.0.0
-    skipped): the role is in the input and unreadable. ``candidates`` are the addresses
-    of the roles it may be, as far as the input says (an ``AnyInstance`` read); the
-    resource is bound to none of them. ``budget`` is True when the resolution budget ran
-    out before the resource was resolved, so that the value was never read.
+    skipped): the role is in the input and unreadable, and ``RESOLUTION_TRUNCATED`` when
+    the resolution budget ran out before the resource was resolved, so that the value
+    was never read: the input is there and was not analyzed. ``candidates`` are the
+    addresses of the roles it may be, as far as the input says (an ``AnyInstance``
+    read); the resource is bound to none of them.
     """
 
     resource: str
@@ -1143,7 +1144,6 @@ class UnresolvedRole:
     reason: NotEvaluableReason
     text: str = ""
     candidates: tuple[str, ...] = ()
-    budget: bool = False
 
     def __post_init__(self) -> None:
         allowed = (
@@ -1151,11 +1151,12 @@ class UnresolvedRole:
             NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
             NotEvaluableReason.NOT_COLLECTED,
             NotEvaluableReason.PROPERTIES_UNREADABLE,
+            NotEvaluableReason.RESOLUTION_TRUNCATED,
         )
         if self.reason not in allowed:
             raise ValueError(
                 "a role that cannot be named is not in the input or not resolved, "
-                "was not collected or cannot be read"
+                "was not collected, cannot be read or was cut short by the budget"
             )
 
 

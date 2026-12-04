@@ -1344,13 +1344,18 @@ class _Assembler:
         path: AttributePath = (property_name,)
         cut = self._cut_short(node)
         if cut:
-            # Which role it runs as cannot be read: it may be any of them
-            reason = NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
+            # Which role it runs as cannot be read: it may be any of them. Where the
+            # resolution budget ran out, the input is there and was not analyzed
             unresolved = node.unresolved
             budget = node.truncated or (
                 unresolved is not None and unresolved.reason is ir.UnknownReason.BUDGET
             )
-            self.unresolved.append(UnresolvedRole(node.id, path, reason, cut, budget=budget))
+            reason = (
+                NotEvaluableReason.RESOLUTION_TRUNCATED
+                if budget
+                else NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
+            )
+            self.unresolved.append(UnresolvedRole(node.id, path, reason, cut))
             return
         for named in self.named(node, path, node.attribute(path), by_arn=True):
             for link in named.links:
@@ -1915,12 +1920,19 @@ class _Unbound:
         return self.anyone or role in self.candidates
 
 
+# The reasons of a resource whose role may be any role of the input (``_unbound``)
+_ANY_ROLE: Final = frozenset(
+    {NotEvaluableReason.ROLE_REFERENCE_UNKNOWN, NotEvaluableReason.RESOLUTION_TRUNCATED}
+)
+
+
 def _unbound(assembly: RoleAssembly, graph: AccessScope) -> _Unbound:
     """Read ``RoleAssembly.unresolved`` once, for the facts of every role."""
     anyone = False
     candidates: set[str] = set()
     for entry in assembly.unresolved:
-        if entry.reason is not NotEvaluableReason.ROLE_REFERENCE_UNKNOWN:
+        # A role named by a value that was not read may be any role, whatever the cause
+        if entry.reason not in _ANY_ROLE:
             continue
         node = graph.get_node(entry.resource)
         if node is None or _kind(node) not in EXECUTION_ROLE_PROPERTIES:

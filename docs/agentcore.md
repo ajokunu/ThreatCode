@@ -606,7 +606,7 @@ No severity filter hides it.
 A reason belongs to one of two classes.
 
 - **The input is there and could not be analyzed.**
-  Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping, or whose property that names one resource, such as `RoleArn` or `GatewayIdentifier`, holds a list or another type), `policy_unreadable` (a policy document that the input holds and that cannot be read), `resolution_truncated` (modules nested too deep to follow), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take), `analysis_error` (the analysis failed on a role) and `not_collected` (a read of the account that did not return its answer, a value that redaction withheld, or resources left out past the budget of one scan; see [What a gap means](#what-a-gap-means)).
+  Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping, or whose property that names one resource, such as `RoleArn` or `GatewayIdentifier`, holds a list or another type), `policy_unreadable` (a policy document that the input holds and that cannot be read), `resolution_truncated` (modules nested too deep to follow, or an agent whose role the resolution budget ran out before it was read), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take), `analysis_error` (the analysis failed on a role) and `not_collected` (a read of the account that did not return its answer, a value that redaction withheld, or resources left out past the budget of one scan; see [What a gap means](#what-a-gap-means)).
   This makes the scan incomplete: the entry is an input error of the scan, and the scan ends with exit code 2.
 - **The answer is outside the input.**
   Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved`, `rewritten_by_transform` and `settings_not_collected`.
@@ -639,7 +639,8 @@ the AgentCore role rules were not evaluated for 1 IAM role whose trust policy wa
 
 Nothing shows that such a role is an AgentCore execution role, so the gap is not an input error: it leaves the exit code as it is, and `--strict` turns it into code 2.
 There is no gap when every role was read, nor on an input that holds an AgentCore resource or an execution role, where the analysis lists what it did not evaluate itself.
-An agent whose role the budget left unresolved is listed with `role_reference_unknown`, and its detail says that the resolution budget ran out.
+An agent whose role the resolution budget ran out before it was read is listed with `resolution_truncated`, and its detail says that the resolution budget ran out.
+That is an input that was not analyzed, so it is a coverage error and the scan ends with exit code 2.
 
 ### Exit codes
 

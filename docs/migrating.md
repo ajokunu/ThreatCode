@@ -70,6 +70,7 @@ These inputs are input errors too, with the report written and exit 2:
   Its coverage error has the code `agentcore.<reason>`, such as `agentcore.policy_unreadable`, and the scan exits 2 whatever `--fail-on` says.
   [What was not evaluated](agentcore.md#what-was-not-evaluated) lists the reasons of this class and the ones that are only coverage gaps.
 - A key of `--managed-policy` that matches no policy the input names, with the coverage error `agentcore.managed_policy_unmatched`.
+- An Amazon Bedrock AgentCore agent whose role the resolution budget ran out before it was read, which only a very large Terraform plan has been seen to do, with the coverage error `agentcore.resolution_truncated`.
 
 A `.threatcode.yml` whose merge keys copy more pairs than that limit is a config error, which exits 2 before anything is scanned.
 

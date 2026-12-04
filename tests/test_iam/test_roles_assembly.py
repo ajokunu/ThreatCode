@@ -1263,9 +1263,10 @@ class TestTemplateBindings:
             ),
         )
 
+        # The budget cut it short: the input was not analyzed (decided after FINAL-FIX-B)
         (entry,) = graph.roles.unresolved
         assert (entry.resource, entry.attribute) == ("Runtime", ("RoleArn",))
-        assert entry.reason is NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
+        assert entry.reason is NotEvaluableReason.RESOLUTION_TRUNCATED
         assert entry.candidates == ()
 
     def test_an_interpreter_without_a_role_is_neither_bound_nor_unresolved(self) -> None:
