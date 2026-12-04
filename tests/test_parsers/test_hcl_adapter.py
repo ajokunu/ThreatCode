@@ -936,8 +936,40 @@ class TestHoldsEscape:
             ),
             ("${jsonencode({'S': 'x\\\\\\\\y'})}", True),
             ("it\\'s", True),
+            # An escaped template marker opens no expression: the quote after it is template
+            # text, and the backslash after that is the file's
+            ("$${'it\\'s'}", True),
+            ("%%{'it\\'s'}", True),
+            # Unescaped, the same marker opens one, and the quoted string in it is a repr
+            ("${'it\\'s'}", False),
         ],
     )
     def test_the_4x_shape_is_read_on_every_major(self, hcl2_4: str, escaped: bool) -> None:
         """The 4.x reading itself, so that the 8.x job holds it too."""
         assert _hcl_adapter._holds_escape_4x(hcl2_4, 0) is escaped
+
+    @staticmethod
+    def _nested(levels: int) -> str:
+        """A repr inside an expression ``levels`` deep, each level's quotes and backslashes
+        written as escapes that the next level undoes; the innermost holds no escape."""
+        text = ""
+        for _ in range(levels):
+            inner = text.replace("\\", "\\x5c").replace("'", "\\x27")
+            text = "${'" + inner + "'}"
+        return text
+
+    def test_a_repr_nested_past_the_limit_counts_as_an_escape(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Past ``_MAX_NESTING`` levels the reading stops and keeps the value unknown, as an
+        escape of the file would: it never takes text it did not read for plain text."""
+        monkeypatch.setattr(_hcl_adapter, "_MAX_NESTING", 3)
+        assert _hcl_adapter._holds_escape_4x(self._nested(3), 0) is False
+        assert _hcl_adapter._holds_escape_4x(self._nested(4), 0) is True
+
+    def test_the_real_limit_is_reached_by_a_text_of_its_depth(self) -> None:
+        """The escapes grow by a few characters per level, so a text of 120,000 characters
+        reaches the real limit: the guard is reachable by a value of that size."""
+        limit = _hcl_adapter._MAX_NESTING
+        assert _hcl_adapter._holds_escape_4x(self._nested(limit), 0) is False
+        assert _hcl_adapter._holds_escape_4x(self._nested(limit + 1), 0) is True

@@ -609,7 +609,7 @@ A reason belongs to one of two classes.
   Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping, or whose property that names one resource, such as `RoleArn` or `GatewayIdentifier`, holds a list or another type), `policy_unreadable` (a policy document that the input holds and that cannot be read), `resolution_truncated` (modules nested too deep to follow, or an agent whose role the resolution budget ran out before it was read), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take), `analysis_error` (the analysis failed on a role) and `not_collected` (a read of the account that did not return its answer, a value that redaction withheld, or resources left out past the budget of one scan; see [What a gap means](#what-a-gap-means)).
   This makes the scan incomplete: the entry is an input error of the scan, and the scan ends with exit code 2.
 - **The answer is outside the input.**
-  Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved`, `rewritten_by_transform` and `settings_not_collected`.
+  Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter, an import, or a role a plan reads through a data source, whose policies the plan does not hold), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved`, `rewritten_by_transform` and `settings_not_collected`.
   These are reported as coverage gaps at the level of a warning and never make the scan incomplete; `--strict` turns them into exit code 2, as it does every coverage gap.
   A customer managed policy behind `boundary_opaque` or `managed_policy_unknown` can be supplied with `--managed-policy` (see [A policy the input only names](#a-policy-the-input-only-names)).
   `settings_not_collected` is said only of a snapshot of a deployed account, once for each kind of resource the snapshot holds of which it does not hold in full settings that a built-in rule reads.
@@ -628,19 +628,24 @@ So does a document that holds a parameter, when AWS would refuse it whatever the
 A document whose `Version`, an `Effect` or a whole statement is a parameter keeps the reason of its part, such as `policy_opaque`, because the parameter may be what makes it unreadable.
 A path that depends on such a policy is never dropped without a notice.
 
-An input without an AgentCore resource whose IAM roles the scan could not all read has one more coverage gap, `agentcore.roles_not_read`, at the level of a warning.
-Such an input is analyzed for the role rules only when a role's trust policy names the AgentCore service (see [The single-resource rules](#the-single-resource-rules)), and a role that could not be read names nothing.
-That is a role that the resolution budget cut short, or one whose trust policy raised a question that met a limit of the IAM evaluator.
-The gap names those roles, at most 20 by address and the count of the rest, gives the cause, and says that the AgentCore role rules were not evaluated for them:
+An input with an IAM role whose trust policy a limit of the scanner left unread has one more coverage gap, `agentcore.roles_not_read`, at the level of a warning.
+A role is judged by the AgentCore role rules only when it is an execution role, which needs its trust policy (see [The single-resource rules](#the-single-resource-rules)), and a trust policy that was not read names nothing.
+The limits are four: the resolution budget cut the role short, a question about its trust policy met a limit of the IAM evaluator, its trust policy is larger than the policy reader reads (a value longer than 2,048 characters, more than 1,000 statements, more than 10,000 values or more than 262,144 characters of text), or a value of it combines more `Fn::If` choices than the scan follows, where that leaves open whether the service is let in.
+A trust policy that the input leaves open, such as a parameter, a variable or a value known only when the plan is applied, is not a limit of the scanner and is not named.
+The scan gives each limit a gap of its own, which says that the AgentCore role rules were not evaluated for the roles it applies to and names them, at most 20 by address and the count of the rest, each with the message of its limit where it has one:
 
 ```text
 the AgentCore role rules were not evaluated for 1 IAM role whose trust policy was not read because the resolution budget ran out: aws_iam_role.z
+the AgentCore role rules were not evaluated for 1 IAM role whose trust policy is larger than the scanner reads: Capped (statement 0 Principal.Service holds a value of size 3000, the cap is 2048)
 ```
 
 Nothing shows that such a role is an AgentCore execution role, so the gap is not an input error: it leaves the exit code as it is, and `--strict` turns it into code 2.
-There is no gap when every role was read, nor on an input that holds an AgentCore resource or an execution role, where the analysis lists what it did not evaluate itself.
+There is no gap when every role was read.
+On an input that holds an AgentCore resource or an execution role, the analysis lists what it did not evaluate itself, and the gap names only the roles that no entry of that list names, so no role is named twice.
+With an agent in the input that the budget did not cut short, the agent may gain such a role, so the analysis lists it as not evaluated itself, with `trust_policy_opaque` for a role the budget cut short and `evaluation_limit` for one whose trust policy is larger than the policy reader reads, and the gap does not name it again.
 An agent whose role the resolution budget ran out before it was read is listed with `resolution_truncated`, and its detail says that the resolution budget ran out.
 That is an input that was not analyzed, so it is a coverage error and the scan ends with exit code 2.
+That entry names the agent and not a role, so a role the budget cut short beside it is named in the gap.
 
 ### Exit codes
 
@@ -1194,6 +1199,9 @@ Some come from static analysis in general, and some from what has not been built
   The role of every agent is listed as not evaluated with the reason `role_reference_unknown`, a warning, so the scan does not fail for it.
 - In Terraform source, a policy is evaluated for the rules only when it is written wholly in literals, such as a `jsonencode()` of literal values.
   One that reads a variable, a local, a module output or a data source is not, and neither is a trust policy written as one escaped string, such as `"{\"Version\": ...}"`, because the HCL reader keeps the backslash escapes as written and the scan does not take such text as proof.
+  A trust policy written as a heredoc (`<<EOF`) is not read either.
+  For such a role the AgentCore role rules are not evaluated, and a file without an agent reports nothing about it and exits 0, also when the trust policy names the AgentCore service.
+  An agent in the same file that runs as the role is listed as not evaluated with `role_reference_unknown`, with the finding `AGENTCORE_ROLE_NOT_EVALUABLE`, as every agent in Terraform source is, and the role itself gets no finding.
   Write the policy with `jsonencode()`, or scan the plan.
 - A Terraform module that a variable default switches off, and whose only file fails to parse, is not known to hold an agent, so no agent of it is analyzed, judged by a rule or listed as not evaluated.
   Where the rest of the input holds an AgentCore resource, the file that fails to parse is a `parse.failed` error and the scan exits with code 2.
@@ -1206,10 +1214,13 @@ Some come from static analysis in general, and some from what has not been built
 - The ARN of a resource followed by `/*` is reported as a wildcard when the vendored CloudFormation schema gives the identifier of its kind no pattern that rules out a slash, because ThreatCode cannot rule out an id that holds one.
 - Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 - Managed policies other than the 37 whose documents are included are not evaluated, and the role they are attached to is listed as not evaluated.
+- A role that a plan reads through a data source (`data "aws_iam_role"`, an entry of mode `data`) is not judged by the role rules, also when its trust policy names the AgentCore service: such a plan alone exits 0 and reports nothing about the role.
+  An agent that runs as such a role is listed as not evaluated with `role_not_in_input`, a warning, with the finding `AGENTCORE_ROLE_NOT_EVALUABLE`, because the plan holds none of the role's policies; the agent's blast radius names no role and no reach.
+  Scan the plan or the template that creates the role to have it judged.
 - Each input of a scan is analyzed by itself, so an agent in one file and its role in another file of the same scan do not meet: the role is outside the agent's input.
 - On a very large Terraform plan the resolution budget can run out before an IAM role is read.
   The plan's entries are resolved in their order, so the order then decides which roles are read: a role listed after a large fan-out of `count` instances may be cut short, and the same role listed first is read.
-  On an input without an AgentCore resource such a role is not judged by the role rules, and the scan names it in the coverage gap `agentcore.roles_not_read` (see [What was not evaluated](#what-was-not-evaluated)).
+  Such a role is not judged by the role rules, and the scan names it in the coverage gap `agentcore.roles_not_read`, also when another role of the input was read and admits it, unless the analysis lists it as not evaluated itself (see [What was not evaluated](#what-was-not-evaluated)).
   Only a plan's fan-out of counted instances has been seen to run the budget out; the templates and the Terraform source tried for it, of up to 20 MB, spent a sixth of it or less.
 - On a snapshot, ThreatCode's exposure and reachability analysis and the context it sends to an LLM read a stated null, and a key missing from a block the snapshot holds in full, as unknown, where the rules read the null as a value and the missing key as absent.
   Both readings err toward unknown.

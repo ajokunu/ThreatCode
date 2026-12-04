@@ -371,7 +371,7 @@ class InfraGraph:
             # the modules of the pass are not imported (amendment A29 C1)
             return
         # Imported here: the pass reads the graph's nodes, and its modules import this one
-        from threatcode.agentcore.access_scope import build_scopes
+        from threatcode.agentcore.access_scope import build_scopes, unread_roles
         from threatcode.iam.assembly import assemble
         from threatcode.iam.supplied import SuppliedPolicies
         from threatcode.ir.resolved import UnknownReason
@@ -388,6 +388,7 @@ class InfraGraph:
         for scope in self.access_scopes:
             assembled = assemble(scope)
             scope.roles = assembled.roles
+            scope.unread = unread_roles(scope, assembled)
             for key, accounts in assembled.supplied.items():
                 matched.setdefault(key, set()).update(accounts)
             for address, facts in sorted(assembled.facts.items()):

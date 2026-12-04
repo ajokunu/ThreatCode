@@ -1,0 +1,399 @@
+"""A role whose trust policy a limit of the scanner left unread is named on every input.
+
+Stream FINAL-FIX-B named such a role in the warning gap ``agentcore.roles_not_read`` on an
+input the role-only gate did not admit (``test_roles_not_read``). Its review found that once
+one role is read and names the service, the input is admitted and a later role the
+resolution budget cut short was named nowhere. Decided (FINAL-FIX-B3): such a role is named
+on an admitted input as on one that is not, by a row of the analysis or by the gap, never
+by both; a trust policy larger than a size cap of the policy reader is such a limit too;
+and each limit is stated with its own roles, at most 20 names in a gap.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from click.testing import CliRunner
+
+from threatcode.cli import cli
+from threatcode.iam import roles
+from threatcode.iam.match import MatchLimitError
+
+ROLES_NOT_READ = "agentcore.roles_not_read"
+SERVICE = "bedrock-agentcore.amazonaws.com"
+_RUNTIME = "aws_bedrockagentcore_agent_runtime"
+_BUDGET = "whose trust policy was not read because the resolution budget ran out"
+
+
+def _trust(service: Any) -> dict[str, Any]:
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Principal": {"Service": service}, "Action": "sts:AssumeRole"}
+        ],
+    }
+
+
+def _scan(path: Path, out: Path, *options: str) -> int:
+    result = CliRunner().invoke(
+        cli, ["-q", "scan", str(path), "--no-llm", "--no-timestamp", *options, "-o", str(out)]
+    )
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
+    return result.exit_code
+
+
+def _report(path: Path, tmp: Path, *options: str) -> tuple[int, dict[str, Any]]:
+    out = tmp / f"{path.stem}.report.json"
+    code = _scan(path, out, "-f", "json", *options)
+    return code, json.loads(out.read_text(encoding="utf-8"))
+
+
+def _gaps(report: dict[str, Any]) -> list[tuple[str, str, str]]:
+    return [
+        (gap["file"], gap["level"], gap["message"])
+        for gap in report["coverage"]["gaps"]
+        if gap["code"] == ROLES_NOT_READ
+    ]
+
+
+def _judged(report: dict[str, Any]) -> list[tuple[str, str]]:
+    return sorted(
+        (threat["rule_id"], threat["resource_address"])
+        for threat in report["threats"]
+        if threat["rule_id"].startswith("AGENTCORE")
+    )
+
+
+# -- Plans whose fan-out runs the resolution budget out ------------------------------------
+
+
+def _plan(layout: list[tuple[str, ...]]) -> dict[str, Any]:
+    """A plan of ``layout`` in its order: ``("role", name, service)``; ``("fan",)``, 1,250
+    buckets whose ARN is unknown and 1,250 policies that each read every bucket three
+    times, which spends the whole resolution budget; ``("agent", role)``, a public runtime
+    whose ``role_arn`` reads the ARN of that role."""
+    planned: list[dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
+    configuration: list[dict[str, Any]] = []
+
+    def add(address: str, kind: str, name: str, values: Any, unknown: Any, index: Any) -> None:
+        entry = {"address": address, "mode": "managed", "type": kind, "name": name}
+        if index is not None:
+            entry["index"] = index
+        planned.append({**entry, "values": values, "sensitive_values": {}})
+        change = {"actions": ["create"], "before": None, "after": values}
+        changes.append({**entry, "change": {**change, "after_unknown": unknown}})
+
+    def config(address: str, kind: str, expressions: Any, count: int | None = None) -> None:
+        name = address.rsplit(".", 1)[1]
+        found = {"address": address, "mode": "managed", "type": kind, "name": name}
+        if count is not None:
+            found["count_expression"] = {"constant_value": count}
+        configuration.append({**found, "expressions": expressions})
+
+    for item in layout:
+        if item[0] == "fan":
+            for i in range(1250):
+                add(
+                    f"aws_s3_bucket.b[{i}]",
+                    "aws_s3_bucket",
+                    "b",
+                    {"bucket": f"b{i}"},
+                    {"arn": True},
+                    i,
+                )
+            for i in range(1250):
+                add(
+                    f"aws_iam_policy.p[{i}]",
+                    "aws_iam_policy",
+                    "p",
+                    {"name": f"p{i}"},
+                    {"policy": True},
+                    i,
+                )
+            config(
+                "aws_s3_bucket.b",
+                "aws_s3_bucket",
+                {"bucket": {"references": ["count.index"]}},
+                1250,
+            )
+            policy = {"policy": {"references": ["aws_s3_bucket.b"] * 3}}
+            config("aws_iam_policy.p", "aws_iam_policy", policy, 1250)
+        elif item[0] == "role":
+            _, name, service = item
+            trust = json.dumps(_trust(service))
+            values = {"name": name, "assume_role_policy": trust}
+            add(f"aws_iam_role.{name}", "aws_iam_role", name, values, {"arn": True}, None)
+            expressions = {"assume_role_policy": {"constant_value": trust}}
+            config(f"aws_iam_role.{name}", "aws_iam_role", expressions)
+        else:
+            role = f"aws_iam_role.{item[1]}"
+            values = {
+                "agent_runtime_name": "a",
+                "network_configuration": [{"network_mode": "PUBLIC"}],
+            }
+            add(f"{_RUNTIME}.a", _RUNTIME, "a", values, {"role_arn": True}, None)
+            config(f"{_RUNTIME}.a", _RUNTIME, {"role_arn": {"references": [f"{role}.arn", role]}})
+    return {
+        "format_version": "1.2",
+        "terraform_version": "1.9.0",
+        "planned_values": {"root_module": {"resources": planned}},
+        "resource_changes": changes,
+        "configuration": {"root_module": {"resources": configuration}},
+    }
+
+
+def _role(name: str, service: str = SERVICE) -> tuple[str, ...]:
+    return ("role", name, service)
+
+
+_PLANS: dict[str, list[tuple[str, ...]]] = {
+    # The reviewer's plan: a role that admits the input, the fan-out, a role cut short
+    "ok_fan_z": [_role("ok"), ("fan",), _role("z")],
+    # r0 is read; r1, r2 (for another service) and r3 are cut short
+    "r0_fan_r123": [
+        _role("r0"),
+        ("fan",),
+        _role("r1"),
+        _role("r2", "ec2.amazonaws.com"),
+        _role("r3"),
+    ],
+    # A runtime read before the fan-out, bound to z1; z1, z2 and z3 are cut short
+    "agent_fan_z123": [("agent", "z1"), ("fan",), _role("z1"), _role("z2"), _role("z3")],
+}
+
+
+@pytest.fixture(scope="module")
+def reports(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
+    """Each plan's path and its default report, scanned once for the module."""
+    root = tmp_path_factory.mktemp("admitted_plans")
+    found: dict[str, Any] = {}
+    for name, layout in _PLANS.items():
+        path = root / f"{name}.json"
+        path.write_text(json.dumps(_plan(layout)), encoding="utf-8")
+        found[name] = (path, *_report(path, root))
+    yield found
+    for path, _, _ in found.values():
+        path.unlink()
+
+
+def test_a_role_cut_short_after_the_role_that_admits_the_input_is_named(
+    reports: dict[str, Any],
+) -> None:
+    _, code, report = reports["ok_fan_z"]
+    assert code == 0
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "aws_iam_role.ok")]
+    assert _gaps(report) == [
+        (
+            "ok_fan_z.json",
+            "warning",
+            f"the AgentCore role rules were not evaluated for 1 IAM role {_BUDGET}: aws_iam_role.z",
+        )
+    ]
+    assert report["coverage"]["errors"] == []
+
+
+def test_each_role_cut_short_is_named_and_the_role_read_is_judged(
+    reports: dict[str, Any],
+) -> None:
+    """r0 is read and judged; r1, r2 and r3 are cut short and named, the role for another
+    service among them, since its trust policy was not read either."""
+    _, code, report = reports["r0_fan_r123"]
+    assert code == 0
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "aws_iam_role.r0")]
+    assert _gaps(report) == [
+        (
+            "r0_fan_r123.json",
+            "warning",
+            f"the AgentCore role rules were not evaluated for 3 IAM roles {_BUDGET}: "
+            "aws_iam_role.r1, aws_iam_role.r2, aws_iam_role.r3",
+        )
+    ]
+
+
+def test_with_an_agent_every_role_cut_short_has_a_row_and_no_gap(
+    reports: dict[str, Any],
+) -> None:
+    """The runtime may gain each role whose trust policy was not read, so the analysis
+    gives each a row of its own, the one it runs as and the two others; none is named
+    again in the gap."""
+    _, code, report = reports["agent_fan_z123"]
+    # Exit 2 as before this change: the budget ran out on an input with an agent
+    assert code == 2
+    errors = {error["code"] for error in report["coverage"]["errors"]}
+    assert errors == {"agentcore.resolution_truncated"}
+    rows = {
+        row["address"]
+        for row in report["not_evaluable"]
+        if row["kind"] == "role" and row["reason"] == "trust_policy_opaque"
+    }
+    assert rows == {"aws_iam_role.z1", "aws_iam_role.z2", "aws_iam_role.z3"}
+    assert ("AGENTCORE_ROLE_NOT_EVALUABLE", "aws_iam_role.z2") in _judged(report)
+    assert _gaps(report) == []
+
+
+# -- A trust policy larger than the policy reader reads ------------------------------------
+
+
+def _template(trusts: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "AWSTemplateFormatVersion": "2010-09-09",
+        "Resources": {
+            name: {"Type": "AWS::IAM::Role", "Properties": {"AssumeRolePolicyDocument": trust}}
+            for name, trust in trusts.items()
+        },
+    }
+
+
+_CAPPED = _trust([SERVICE, "x" * 3000])
+_SIZE = (
+    "whose trust policy is larger than the scanner reads: Capped (statement 0 "
+    "Principal.Service holds a value of size 3000, the cap is 2048)"
+)
+
+
+def test_a_trust_policy_over_the_value_cap_is_named_and_strict_gives_2(tmp_path: Path) -> None:
+    """The role's only gap: the default exit code stays, ``--strict`` gives 2 for it."""
+    path = tmp_path / "capped.json"
+    path.write_text(json.dumps(_template({"Capped": _CAPPED})), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _judged(report)) == (0, [])
+    message = f"the AgentCore role rules were not evaluated for 1 IAM role {_SIZE}"
+    assert [(gap["code"], gap["message"]) for gap in report["coverage"]["gaps"]] == [
+        (ROLES_NOT_READ, message)
+    ]
+    assert _scan(path, tmp_path / "strict.json", "-f", "json", "--strict") == 2
+
+
+def test_a_value_just_under_the_cap_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "read.json"
+    path.write_text(json.dumps(_template({"R": _trust([SERVICE, "x" * 2000])})), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _gaps(report)) == (0, [])
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "R")]
+
+
+def _choices(count: int) -> dict[str, Any]:
+    """A template whose only service principal joins ``count`` pieces, each an ``Fn::If``
+    of two texts: 2 ** count combinations, every one stated by the template."""
+    pieces = [{"Fn::If": [f"C{i}", "a", "b"]} for i in range(count)]
+    data = _template({"R": _trust({"Fn::Join": ["", pieces]})})
+    data["Parameters"] = {"P": {"Type": "String"}}
+    data["Conditions"] = {f"C{i}": {"Fn::Equals": [{"Ref": "P"}, str(i)]} for i in range(count)}
+    return data
+
+
+def test_a_value_with_more_choices_than_are_followed_is_named(tmp_path: Path) -> None:
+    """The value is unknown, so the first half of the gate says yes and the role pass no:
+    the role is named by the second half. Four choices (16 combinations) are followed."""
+    path = tmp_path / "choices.json"
+    path.write_text(json.dumps(_choices(5)), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _judged(report)) == (0, [])
+    assert [message for _, _, message in _gaps(report)] == [
+        "the AgentCore role rules were not evaluated for 1 IAM role whose trust policy holds "
+        "a value with more Fn::If combinations than the scanner follows: R (Fn::Join)"
+    ]
+    path.write_text(json.dumps(_choices(4)), encoding="utf-8")
+    assert _gaps(_report(path, tmp_path)[1]) == []
+
+
+def test_choices_that_cannot_let_the_service_in_are_not_named(tmp_path: Path) -> None:
+    """The same value in a condition of a role for another service, beside a role that
+    admits the input: the trust policy was read, and lets the service in whatever the
+    value is, so nothing is named."""
+    data = _choices(5)
+    joined = data["Resources"]["R"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]
+    lambda_trust = _trust("lambda.amazonaws.com")
+    lambda_trust["Statement"][0]["Condition"] = {
+        "StringEquals": {"aws:SourceAccount": joined["Principal"]["Service"]}
+    }
+    data["Resources"] = {
+        name: {"Type": "AWS::IAM::Role", "Properties": {"AssumeRolePolicyDocument": trust}}
+        for name, trust in {"Ok": _trust(SERVICE), "Lambda": lambda_trust}.items()
+    }
+    path = tmp_path / "condition.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _gaps(report)) == (0, [])
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "Ok")]
+
+
+def test_the_value_cap_is_named_after_the_first_half_said_yes(tmp_path: Path) -> None:
+    """A principal that only may be the service makes the first half say yes and the role
+    pass no; the role over the cap is then named by the second half."""
+    maybe = _trust({"Ref": "Svc"})
+    data = _template({"Capped": _CAPPED, "Maybe": maybe})
+    data["Parameters"] = {"Svc": {"Type": "String"}}
+    path = tmp_path / "maybe.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _judged(report)) == (0, [])
+    assert [message for _, _, message in _gaps(report)] == [
+        f"the AgentCore role rules were not evaluated for 1 IAM role {_SIZE}"
+    ]
+
+
+def test_two_inputs_in_one_scan_each_name_their_own_roles(
+    reports: dict[str, Any], tmp_path: Path
+) -> None:
+    """A plan whose role cut short follows the role that admits it, and a template whose
+    capped role sits beside one that admits it: each input is admitted and files its own
+    gap, under its own name, with its own cause."""
+    plan, _, _ = reports["ok_fan_z"]
+    both = tmp_path / "both"
+    both.mkdir()
+    (both / "ok_fan_z.json").write_bytes(plan.read_bytes())
+    template = _template({"Capped": _CAPPED, "Ok": _trust(SERVICE)})
+    (both / "template.json").write_text(json.dumps(template), encoding="utf-8")
+    code, report = _report(both, tmp_path)
+    assert code == 0
+    assert _judged(report) == [
+        ("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "Ok"),
+        ("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "aws_iam_role.ok"),
+    ]
+    assert sorted(_gaps(report)) == [
+        (
+            "ok_fan_z.json",
+            "warning",
+            f"the AgentCore role rules were not evaluated for 1 IAM role {_BUDGET}: aws_iam_role.z",
+        ),
+        (
+            "template.json",
+            "warning",
+            f"the AgentCore role rules were not evaluated for 1 IAM role {_SIZE}",
+        ),
+    ]
+
+
+# -- Each limit with its own roles ---------------------------------------------------------
+
+
+def _limited_by_service(document: object, *_args: object, **_kwargs: object) -> object:
+    """A limit whose message names which of two services the trust policy holds."""
+    raise MatchLimitError("limit one" if "one.amazonaws.com" in repr(document) else "limit two")
+
+
+def test_each_limit_is_stated_with_its_own_roles_within_twenty_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No real input was found whose trust question meets a limit, so the evaluator is
+    stubbed as in ``test_roles_not_read``: 15 roles meet one limit and 10 another."""
+    monkeypatch.setattr(roles, "trust", _limited_by_service)
+    trusts = {f"One{i:02d}": _trust("one.amazonaws.com") for i in range(15)}
+    trusts.update({f"Two{i:02d}": _trust("two.amazonaws.com") for i in range(10)})
+    path = tmp_path / "limits.json"
+    path.write_text(json.dumps(_template(trusts)), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert code == 0
+    ones = ", ".join(f"One{i:02d}" for i in range(15))
+    twos = ", ".join(f"Two{i:02d}" for i in range(5))
+    assert [message for _, _, message in _gaps(report)] == [
+        "the AgentCore role rules were not evaluated for 25 IAM roles whose trust policy "
+        f"raised a question that met a limit of the IAM evaluator: {ones} (limit one); "
+        f"{twos} (limit two) and 5 more"
+    ]

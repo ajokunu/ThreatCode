@@ -6,8 +6,9 @@ trust question met a limit of the IAM evaluator, reads as naming nothing, so the
 says no and the AgentCore role rules do not run on it. Decided after the review of
 ``22c74cd0`` (stream FINAL-FIX-B): such a role is named in the warning gap
 ``agentcore.roles_not_read``, with the cause; the scan's exit code stays as it is, and
-``--strict`` gives 2. Nothing is reported where every role was read, nor where the input
-is admitted.
+``--strict`` gives 2. Nothing is reported where every role was read. An input that is
+admitted names such a role as well, unless a row of the analysis names it
+(``test_roles_not_read_admitted``, stream FINAL-FIX-B3).
 """
 
 from __future__ import annotations
@@ -218,7 +219,8 @@ def test_an_agent_the_budget_cut_short_is_an_input_not_analyzed(
     """Which role the runtime runs as was never read, because the budget ran out: the
     input is there and was not analyzed, so the row is a coverage error and the scan
     exits 2 (it exited 0 with a warning row, ``role_reference_unknown``, before). The
-    input is admitted, so the analysis's own row speaks and the gap is not added."""
+    row names the runtime, not the role, which the budget cut short as well: no row
+    names the role, so the gap does (stream FINAL-FIX-B3)."""
     code, report = _report(plans["agent_last"], tmp_path)
     assert code == 2
     rows = [row for row in report["not_evaluable"] if row["address"] == f"{_RUNTIME}.a"]
@@ -233,7 +235,10 @@ def test_an_agent_the_budget_cut_short_is_an_input_not_analyzed(
     assert report["coverage"]["errors"] == [
         {"file": "agent_last.json", "code": "agentcore.resolution_truncated", "message": _CUT_AGENT}
     ]
-    assert _gaps(report) == []
+    assert _gaps(report) == [
+        "the AgentCore role rules were not evaluated for 1 IAM role whose trust policy was "
+        "not read because the resolution budget ran out: aws_iam_role.z"
+    ]
     markdown = tmp_path / "report.md"
     assert _scan(plans["agent_last"], "-f", "markdown", out=markdown) == 2
     text = markdown.read_text(encoding="utf-8")
@@ -432,7 +437,7 @@ def test_a_role_whose_trust_question_met_a_limit_is_named_with_twenty_and_a_coun
     names = ", ".join(f"Role{i:02d}" for i in range(20))
     assert _gaps(report) == [
         "the AgentCore role rules were not evaluated for 25 IAM roles whose trust policy "
-        f"raised a question that met a limit of the IAM evaluator ({_LIMIT}): {names} "
+        f"raised a question that met a limit of the IAM evaluator: {names} ({_LIMIT}) "
         "and 5 more"
     ]
     assert _scan(twenty_five, "--strict", "-f", "json", out=tmp_path / "s.json") == 2
@@ -470,7 +475,7 @@ def test_a_limit_the_role_pass_met_after_the_first_half_said_yes_is_named(
     assert code == 0
     assert _gaps(report) == [
         "the AgentCore role rules were not evaluated for 1 IAM role whose trust policy "
-        f"raised a question that met a limit of the IAM evaluator ({_LIMIT}): Role00"
+        f"raised a question that met a limit of the IAM evaluator: Role00 ({_LIMIT})"
     ]
 
 

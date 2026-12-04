@@ -49,7 +49,13 @@ from threatcode.agentcore import kinds
 from threatcode.agentcore.reserved import RESERVED_KEY as TC_KEY
 from threatcode.agentcore.reserved import is_reserved
 from threatcode.diagnostics import Diagnostic
-from threatcode.iam.roles import RoleAssembly, may_trust_the_service, trust_attribute
+from threatcode.iam.policy import OpaquePolicy
+from threatcode.iam.roles import (
+    RoleAssembly,
+    may_trust_the_service,
+    trust_attribute,
+    unknown_parts,
+)
 from threatcode.iam.supplied import SuppliedPolicies
 from threatcode.ir._build import (
     Complete,
@@ -92,6 +98,7 @@ from threatcode.values import is_unknown
 if TYPE_CHECKING:
     from threatcode.agentcore.model import FactValue
     from threatcode.agentcore.tc_facts import Dialect
+    from threatcode.iam.assembly import Assembled
 
 __all__ = [
     "AccessScope",
@@ -107,6 +114,8 @@ __all__ = [
     "role_gate",
     "stated_resolution",
     "template_type",
+    "unread_gaps",
+    "unread_roles",
 ]
 
 _CLOUDFORMATION: Final = "cloudformation"
@@ -262,6 +271,12 @@ class ScopeNode:
             self._properties = with_facts(self._properties, facts)
 
     @property
+    def mode(self) -> str:
+        """The mode of the graph node ("managed" or "data"); "managed" for a resource the
+        graph does not hold, which no input reads through a data source."""
+        return self._node.mode if self._node is not None else "managed"
+
+    @property
     def resolved(self) -> MapValue:
         return self.resolution.resolved
 
@@ -312,7 +327,9 @@ class AccessScope:
     merged within it and in the graph's ids (``access_phase.run`` sets it): the report
     merges the lists of every input into one, and the coverage files an entry that names
     no node of the graph (every role of the input, a kind of resource) under each input
-    whose list holds it.
+    whose list holds it. ``unread`` are the roles the role pass could not read because
+    of a limit of the scanner (``unread_roles``, set with ``roles``); the access phase
+    names in a gap each of them that no entry of ``not_evaluable`` names.
     """
 
     def __init__(
@@ -332,6 +349,7 @@ class AccessScope:
         self.nodes = nodes
         self.supplied_policies = supplied_policies
         self.roles = RoleAssembly()
+        self.unread: tuple[UnreadRole, ...] = ()
         self.not_evaluable: tuple[NotEvaluable, ...] = ()
         # The blocks left out that are nodes of the scope, by address: the AgentCore rules
         # judge them from the facts of their nodes (``agentcore.left_out_rules``), which
@@ -702,23 +720,27 @@ def build_scopes(
 # The fact of the role pass that says a role is an AgentCore execution role
 _EXECUTION_ROLE_FACT: Final = "is_agentcore_execution_role"
 _IAM_ROLE: Final = "aws_iam_role"
-# The coverage gap of an input the gate did not admit while a role of it could not be read
+# The coverage gap of an input with a role whose trust policy a limit of the scanner left
+# unread, which no entry of the analysis names
 ROLES_NOT_READ: Final = "agentcore.roles_not_read"
 # The most roles one such gap names; the rest are counted
 _NAMED_ROLES: Final = 20
 
 
 class _Unread(Enum):
-    """Why the gate could not read whether a role is an AgentCore execution role."""
+    """Which limit of the scanner left a trust policy unread."""
 
     BUDGET = "was not read because the resolution budget ran out"
     LIMIT = "raised a question that met a limit of the IAM evaluator"
+    SIZE = "is larger than the scanner reads"
+    ALTERNATIVES = "holds a value with more Fn::If combinations than the scanner follows"
 
 
 @dataclasses.dataclass(frozen=True)
 class UnreadRole:
-    """A role of an input the gate did not admit, which it could not read: by its key in
-    the scope (``keyed_resources``), why, and the limit that was met, if one was."""
+    """A role whose trust policy a limit of the scanner left unread: by its key in the
+    scope (``keyed_resources``), the limit, and the message of the limit where it has one
+    (the question of the evaluator, or the size cap of the policy reader)."""
 
     key: str
     cause: _Unread
@@ -738,7 +760,9 @@ def role_gate(
     where it says yes the second (``resolved_for_its_roles``). None where the gate does
     not admit the input; then ``output`` stays as 1.0.0 made it, but for a coverage gap
     under ``ROLES_NOT_READ`` that names each role the gate could not read
-    (``_report_unread``), so that a role cut short is never skipped without a word.
+    (``_report_unread``), so that a role cut short is never skipped without a word. An
+    input the gate admits names such roles through the access phase, where the rows of
+    the analysis are known (``AccessScope.unread``).
     """
     unread: list[UnreadRole] = []
     if may_hold_execution_role(output.format_type, types, roles, unread):
@@ -810,33 +834,43 @@ def may_hold_execution_role(
     input of many roles holds a few trust policies.
 
     Where it answers False, each role it could not read is added to ``unread`` when it
-    is given: one the resolution budget cut short, and one whose question met a limit
-    of the evaluator, as the pass would read them. A no for such a role is no answer
-    about its trust policy. A role unknown as a whole for another cause (an entry that
-    cannot be read) is listed by its own gap.
+    is given, as the pass would read them: one the resolution budget cut short, one
+    whose question met a limit of the evaluator, and one whose trust policy is larger
+    than a size cap of the policy reader. A no for such a role is no answer about its
+    trust policy. A role unknown as a whole for another cause (an entry that cannot be
+    read) is listed by its own gap, and a trust policy the input leaves open (a
+    parameter, a variable, a value known only at deploy time) is no limit of the scanner.
     """
     scope = _TypesOnly(format_type, types)
     path = (trust_attribute(format_type),)
-    # The limit each trust policy asked about met, or "" where it met none
-    asked: dict[object, str] = {}
+    # The limit each trust policy asked about met, or None where it met none
+    asked: dict[object, UnreadRole | None] = {}
     for key, found in roles.items():
         # A role cut short is never answered for by another: the pass reads it as opaque
         cut = found.truncated or found.unresolved is not None
         held = None if cut else (found.attribute(path), found.recovered_document(path))
         if held is not None and held in asked:
-            if asked[held] and unread is not None:
-                unread.append(UnreadRole(key, _Unread.LIMIT, asked[held]))
+            met = asked[held]
+            if met is not None and unread is not None:
+                unread.append(dataclasses.replace(met, key=key))
             continue
         limit: list[str] = []
-        if may_trust_the_service(ScopeNode(key, _IAM_ROLE, found), scope, limit=limit):
+        capped: list[str] = []
+        node = ScopeNode(key, _IAM_ROLE, found)
+        if may_trust_the_service(node, scope, limit=limit, capped=capped):
             return True
         if held is None:
             if unread is not None and _cut_by_the_budget(found.truncated, found.unresolved):
                 unread.append(UnreadRole(key, _Unread.BUDGET))
             continue
-        asked[held] = limit[0] if limit else ""
-        if limit and unread is not None:
-            unread.append(UnreadRole(key, _Unread.LIMIT, limit[0]))
+        met = None
+        if limit:
+            met = UnreadRole(key, _Unread.LIMIT, limit[0])
+        elif capped:
+            met = UnreadRole(key, _Unread.SIZE, capped[0])
+        asked[held] = met
+        if met is not None and unread is not None:
+            unread.append(met)
     return False
 
 
@@ -846,33 +880,51 @@ def _cut_by_the_budget(truncated: bool, unresolved: Unknown | None) -> bool:
 
 
 def _report_unread(output: ParsedOutput, unread: Sequence[UnreadRole]) -> None:
-    """Add to ``output`` one warning gap for each cause that left roles of it unread.
+    """Add to ``output`` the gaps of ``unread_gaps``."""
+    output.diagnostics.extend(unread_gaps(unread, output.source_path))
 
-    The gap names the roles, at most ``_NAMED_ROLES`` of them by address and the count of
-    the rest, says why they were not read and that the AgentCore role rules were not
-    evaluated for them. It is a warning and not an input error: nothing shows that such
-    a role is an AgentCore execution role, so the exit code stays as it is and
-    ``--strict`` turns it into 2. Nothing is added where every role was read.
+
+def unread_gaps(unread: Sequence[UnreadRole], file: str) -> list[Diagnostic]:
+    """One warning gap of ``file`` for each limit of the scanner that left roles unread.
+
+    The gap says that the AgentCore role rules were not evaluated for the roles, and why;
+    it names them, at most ``_NAMED_ROLES`` by address and the count of the rest, each
+    with the message of its limit where the limit has one: the roles of one message
+    together, the messages in their order. It is a warning and not an input error:
+    nothing shows that such a role is an AgentCore execution role, so the exit code
+    stays as it is and ``--strict`` turns it into 2. None where every role was read.
     """
+    gaps: list[Diagnostic] = []
     for cause in _Unread:
-        found = [role for role in unread if role.cause is cause]
-        if not found:
+        by_limit: dict[str, set[str]] = {}
+        for role in unread:
+            if role.cause is cause:
+                by_limit.setdefault(role.limit, set()).add(role.key)
+        if not by_limit:
             continue
-        keys = sorted({role.key for role in found})
-        named = ", ".join(keys[:_NAMED_ROLES])
-        if len(keys) > _NAMED_ROLES:
-            named += f" and {len(keys) - _NAMED_ROLES} more"
-        why = cause.value
-        if cause is _Unread.LIMIT:
-            why += f" ({sorted(role.limit for role in found)[0]})"
-        noun = "IAM role" if len(keys) == 1 else "IAM roles"
+        # A role met two limits only where it was asked twice: it is named once, with the first
+        first: dict[str, str] = {}
+        for limit in sorted(by_limit):
+            for key in by_limit[limit]:
+                first.setdefault(key, limit)
+        left = _NAMED_ROLES
+        parts: list[str] = []
+        for limit in sorted(by_limit):
+            keys = sorted(key for key in by_limit[limit] if first[key] == limit)
+            shown = keys[:left]
+            left -= len(shown)
+            if shown:
+                parts.append(", ".join(shown) + (f" ({limit})" if limit else ""))
+        named = "; ".join(parts)
+        if len(first) > _NAMED_ROLES:
+            named += f" and {len(first) - _NAMED_ROLES} more"
+        noun = "IAM role" if len(first) == 1 else "IAM roles"
         message = (
-            f"the AgentCore role rules were not evaluated for {len(keys)} {noun} "
-            f"whose trust policy {why}: {named}"
+            f"the AgentCore role rules were not evaluated for {len(first)} {noun} "
+            f"whose trust policy {cause.value}: {named}"
         )
-        output.diagnostics.append(
-            Diagnostic("warning", ROLES_NOT_READ, message, output.source_path)
-        )
+        gaps.append(Diagnostic("warning", ROLES_NOT_READ, message, file))
+    return gaps
 
 
 class _TypesOnly(AccessScope):
@@ -936,14 +988,61 @@ def _holds_execution_role(parsed: ParsedOutput, unread: list[UnreadRole] | None)
     if any(facts.get(_EXECUTION_ROLE_FACT) is True for facts in found.values()):
         return True
     if unread is not None:
-        for role in assembled.roles.roles:
-            node = scope.get_node(role.address)
-            if node is not None and _cut_by_the_budget(node.truncated, node.unresolved):
-                unread.append(UnreadRole(role.address, _Unread.BUDGET))
-            elif role.address in assembled.limited:
-                limit = assembled.limited[role.address][0]
-                unread.append(UnreadRole(role.address, _Unread.LIMIT, limit))
+        unread.extend(unread_roles(scope, assembled))
     return False
+
+
+def unread_roles(scope: AccessScope, assembled: Assembled) -> tuple[UnreadRole, ...]:
+    """The roles of ``scope`` whose trust policy the role pass could not read because of a
+    limit of the scanner, in the order of the pass, each by its address in the scope.
+
+    A role the resolution budget cut short (``iam.assembly._Assembler._cut_short``), one
+    whose trust question met a limit of the evaluator (``Assembled.limited``), and one
+    whose trust policy is larger than a size cap of the policy reader
+    (``OpaquePolicy.over_limit``), or which holds a value with more ``Fn::If``
+    combinations than the resolver follows (``_too_many_alternatives``). A role the pass
+    finds to be an AgentCore execution role is left out: its rules were evaluated, and
+    what they could not read is in the rows of the analysis. A role that is no execution
+    role is asked nothing but whether its trust policy names the service, so a limit it
+    met is one of that question. A trust policy the input leaves open is no limit of the
+    scanner and is left out.
+    """
+    found: list[UnreadRole] = []
+    for role in assembled.roles.roles:
+        if assembled.facts.get(role.address, {}).get(_EXECUTION_ROLE_FACT) is True:
+            continue
+        node = scope.get_node(role.address)
+        document = role.trust.document
+        if node is not None and _cut_by_the_budget(node.truncated, node.unresolved):
+            found.append(UnreadRole(role.address, _Unread.BUDGET))
+        elif role.address in assembled.limited:
+            found.append(
+                UnreadRole(role.address, _Unread.LIMIT, assembled.limited[role.address][0])
+            )
+        elif isinstance(document, OpaquePolicy) and document.over_limit:
+            found.append(UnreadRole(role.address, _Unread.SIZE, document.reason))
+        elif node is not None and (combined := _too_many_alternatives(node, scope)):
+            found.append(UnreadRole(role.address, _Unread.ALTERNATIVES, combined))
+    return tuple(found)
+
+
+def _too_many_alternatives(node: ScopeNode, scope: AccessScope) -> str:
+    """The function of the trust policy of ``node`` whose ``Fn::If`` combinations are more
+    than the resolver follows (``UnknownReason.TOO_MANY_ALTERNATIVES``), where that leaves
+    open whether the policy lets the AgentCore service in; "" otherwise.
+
+    Such a value is unknown, and the role pass reads no execution role in a policy that
+    only may name the service. The input states every combination, so the value is not
+    one the input leaves open. A trust policy that does not let the service in whatever
+    the value is (``may_trust_the_service``, the question of the first half of the gate)
+    was read, and is not named: the value then stands in a condition or for another
+    principal.
+    """
+    value = node.attribute((trust_attribute(scope.format_type),))
+    for part in unknown_parts(value):
+        if part.reason is UnknownReason.TOO_MANY_ALTERNATIVES:
+            return part.detail if may_trust_the_service(node, scope) else ""
+    return ""
 
 
 # -- Qualifying what the analysis found ------------------------------------------------------

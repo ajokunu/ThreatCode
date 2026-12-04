@@ -1358,10 +1358,21 @@ class _Assembler:
             self.unresolved.append(UnresolvedRole(node.id, path, reason, cut))
             return
         for named in self.named(node, path, node.attribute(path), by_arn=True):
+            # A role the input reads through a data source is not bound: the input holds
+            # none of its policies, so the resource runs as a role outside the input
+            looked_up = [link.address for link in named.links if self._looked_up(link.address)]
             for link in named.links:
-                self.bound[link.address].append(
-                    BoundResource(node.id, path, link.certainty, link.assumptions)
+                if link.address not in looked_up:
+                    self.bound[link.address].append(
+                        BoundResource(node.id, path, link.certainty, link.assumptions)
+                    )
+            if looked_up:
+                text = (
+                    f"{', '.join(looked_up)}, a role the input reads through a data source, "
+                    "so none of its policies is in the input"
                 )
+                reason = NotEvaluableReason.ROLE_NOT_IN_INPUT
+                self.unresolved.append(UnresolvedRole(node.id, path, reason, text))
             if named.links:
                 continue
             # A value a read of the account did not return is said as such, never as
@@ -1387,6 +1398,12 @@ class _Assembler:
             else:
                 text = named.text
             self.unresolved.append(UnresolvedRole(node.id, path, reason, text, named.candidates))
+
+    def _looked_up(self, address: str) -> bool:
+        """Whether ``address`` is a node the input reads through a data source (mode
+        "data"), whose content, the policies of a role among it, the input does not hold."""
+        found = self.graph.get_node(address)
+        return found is not None and found.mode == "data"
 
     def _unreadable_reads(self, node: ScopeNode, path: AttributePath) -> list[str]:
         """The resources of the input that ``path`` of ``node`` names and that cannot be
@@ -2136,7 +2153,7 @@ class Assembled:
     # By the address of each role, the messages of the limits of the evaluator that
     # working out its facts met. A role that is no execution role is asked only whether
     # its trust policy names the service, so for it they are the limits that question met
-    # (``access_scope.resolved_for_its_roles`` names such a role in a gap)
+    # (``access_scope.unread_roles`` names such a role in a gap)
     limited: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 

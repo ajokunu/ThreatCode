@@ -1302,7 +1302,11 @@ def trust_attribute(format_type: str) -> str:
 
 
 def may_trust_the_service(
-    role: ScopeNode, graph: AccessScope, *, limit: list[str] | None = None
+    role: ScopeNode,
+    graph: AccessScope,
+    *,
+    limit: list[str] | None = None,
+    capped: list[str] | None = None,
 ) -> bool:
     """Whether the trust policy of ``role`` may let the AgentCore service in.
 
@@ -1338,12 +1342,16 @@ def may_trust_the_service(
 
     The message of a limit the question met is added to ``limit`` when it is given, as
     the pass adds it to the gaps of the role, so that a no for that cause is not taken for
-    a no of the trust policy (``access_scope.may_hold_execution_role``).
+    a no of the trust policy (``access_scope.may_hold_execution_role``). So is the reason
+    of a trust policy larger than a size cap of the policy reader
+    (``OpaquePolicy.over_limit``) to ``capped``.
     """
     if role.truncated or role.unresolved is not None:
         return False
     document = role_policy(role, (trust_attribute(graph.format_type),), graph).document
     if isinstance(document, OpaquePolicy):
+        if document.over_limit and capped is not None:
+            capped.append(document.reason)
         return False
     try:
         trusted = trust(document, ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL))

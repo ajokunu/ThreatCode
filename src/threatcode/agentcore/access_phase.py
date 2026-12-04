@@ -5,7 +5,9 @@ phase, so no pass of 1.0.0 rescales the severity of what it finds or tags it as 
 an attack path. The phase runs the analysis once per input that holds an AgentCore
 resource (``InfraGraph.access_scopes``, see ``threatcode.agentcore.access_scope``), adds
 its threats, sets the blast radius of every agent, and lists what was not evaluated: the
-roles the analysis could not evaluate in full, every resource whose properties could not
+roles the analysis could not evaluate in full, in a coverage gap each role whose trust
+policy a limit of the scanner left unread and that no row of the analysis names
+(``access_scope.unread_roles``), every resource whose properties could not
 be read, every resource the normalizer failed on, and in an input collected from a
 deployed account every read that did not return its answer
 (``NotEvaluableReason.NOT_COLLECTED``) and each kind of resource whose settings the
@@ -55,7 +57,7 @@ from threatcode.agentcore.access import (
     entry_points,
 )
 from threatcode.agentcore.access_paths import merge_gaps
-from threatcode.agentcore.access_scope import AccessScope, ScopeNode, qualify
+from threatcode.agentcore.access_scope import AccessScope, ScopeNode, qualify, unread_gaps
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.resolved import GapReason
 from threatcode.models.report import (
@@ -265,6 +267,11 @@ def run(graph: InfraGraph, report: ThreatReport) -> list[Threat]:
         # Kept on the scope, so that an entry that names no node is filed under each
         # input it holds for (``pipeline._agent_coverage``)
         scope.not_evaluable = merge_gaps(listed)
+        # A role whose trust policy a limit of the scanner left unread is named: by a row
+        # of the analysis, else by a gap, never by both (``access_scope.unread_roles``)
+        named = {entry.address for entry in listed}
+        unread = [role for role in scope.unread if scope.graph_id(role.key) not in named]
+        graph.diagnostics.extend(unread_gaps(unread, scope.label))
         found.extend(threats)
         # The AgentCore rules on the blocks of the input that 1.0.0 left out; after the
         # rule phase, so no pass of 1.0.0 rescales their severities
