@@ -269,12 +269,14 @@ class CloudFormationParser(BaseParser):
             from threatcode.agentcore import access_scope  # it imports the parsers
 
             types, roles = _role_resolutions(output, data, self._budget_limit)
-            if access_scope.may_hold_execution_role(output.format_type, types, roles):
-                resolved = access_scope.resolved_for_its_roles(
-                    output, lambda trial: _attach_resolution(trial, data, self._budget_limit)
-                )
-                if resolved is not None:
-                    return resolved
+            resolved = access_scope.role_gate(
+                output,
+                types,
+                roles,
+                lambda trial: _attach_resolution(trial, data, self._budget_limit),
+            )
+            if resolved is not None:
+                return resolved
         drop_planted_facts(output.resources)
         return output
 

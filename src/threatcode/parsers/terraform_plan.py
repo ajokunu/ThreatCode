@@ -726,10 +726,9 @@ class TerraformPlanParser(BaseParser):
             types, roles = _role_resolutions(
                 data, planned, resources, skipped, self._budget_limit, dropped
             )
-            if access_scope.may_hold_execution_role(output.format_type, types, roles):
-                resolved = access_scope.resolved_for_its_roles(output, attach)
-                if resolved is not None:
-                    return resolved
+            resolved = access_scope.role_gate(output, types, roles, attach)
+            if resolved is not None:
+                return resolved
         drop_planted_facts(resources)
         return output
 

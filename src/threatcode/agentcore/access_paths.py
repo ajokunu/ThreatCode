@@ -483,6 +483,8 @@ def _unresolved_gap(unresolved: UnresolvedRole) -> NotEvaluable:
     detail = f"the role is named by {attribute}" if attribute else "the role cannot be named"
     if unresolved.reason is NotEvaluableReason.NOT_COLLECTED:
         detail += ", which was not collected"
+    elif unresolved.budget:
+        detail += ", which was not read: the resolution budget ran out before it was resolved"
     elif unresolved.text:
         detail += f" as {unresolved.text}"
     if unresolved.candidates:

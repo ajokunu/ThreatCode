@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any, Final, TypeVar
 from threatcode.agentcore import kinds
 from threatcode.agentcore.reserved import RESERVED_KEY as TC_KEY
 from threatcode.agentcore.reserved import is_reserved
+from threatcode.diagnostics import Diagnostic
 from threatcode.iam.roles import RoleAssembly, may_trust_the_service, trust_attribute
 from threatcode.iam.supplied import SuppliedPolicies
 from threatcode.ir._build import (
@@ -103,6 +104,7 @@ __all__ = [
     "node_types",
     "qualify",
     "resolved_for_its_roles",
+    "role_gate",
     "stated_resolution",
     "template_type",
 ]
@@ -700,6 +702,49 @@ def build_scopes(
 # The fact of the role pass that says a role is an AgentCore execution role
 _EXECUTION_ROLE_FACT: Final = "is_agentcore_execution_role"
 _IAM_ROLE: Final = "aws_iam_role"
+# The coverage gap of an input the gate did not admit while a role of it could not be read
+ROLES_NOT_READ: Final = "agentcore.roles_not_read"
+# The most roles one such gap names; the rest are counted
+_NAMED_ROLES: Final = 20
+
+
+class _Unread(Enum):
+    """Why the gate could not read whether a role is an AgentCore execution role."""
+
+    BUDGET = "was not read because the resolution budget ran out"
+    LIMIT = "raised a question that met a limit of the IAM evaluator"
+
+
+@dataclasses.dataclass(frozen=True)
+class UnreadRole:
+    """A role of an input the gate did not admit, which it could not read: by its key in
+    the scope (``keyed_resources``), why, and the limit that was met, if one was."""
+
+    key: str
+    cause: _Unread
+    limit: str = ""
+
+
+def role_gate(
+    output: ParsedOutput,
+    types: Mapping[str, str],
+    roles: Mapping[str, Resolution],
+    attach: Callable[[ParsedOutput], None],
+) -> ParsedOutput | None:
+    """The role-only gate: ``output`` resolved when it holds an AgentCore execution role.
+
+    For an input that holds an IAM role and no AgentCore resource, as each parser calls
+    it: the first half (``may_hold_execution_role``) on ``types`` and ``roles``, and
+    where it says yes the second (``resolved_for_its_roles``). None where the gate does
+    not admit the input; then ``output`` stays as 1.0.0 made it, but for a coverage gap
+    under ``ROLES_NOT_READ`` that names each role the gate could not read
+    (``_report_unread``), so that a role cut short is never skipped without a word.
+    """
+    unread: list[UnreadRole] = []
+    if may_hold_execution_role(output.format_type, types, roles, unread):
+        return resolved_for_its_roles(output, attach)
+    _report_unread(output, unread)
+    return None
 
 
 def resolved_for_its_roles(
@@ -713,7 +758,8 @@ def resolved_for_its_roles(
     that holds an AgentCore resource; the copy is kept when the role pass, run on it
     alone, finds that a role is an AgentCore execution role (``iam.assembly``: its trust
     policy as the input writes it names the service, under a condition or not), and
-    dropped otherwise, so ``output`` stays as 1.0.0 made it. A trust policy that only
+    dropped otherwise, so ``output`` stays as 1.0.0 made it, but for the gap that names
+    each role the pass could not read (``_report_unread``). A trust policy that only
     may name the service (an unknown principal, a parameter with a default) does not
     make the role one.
 
@@ -729,11 +775,18 @@ def resolved_for_its_roles(
         resolution=None,
     )
     attach(trial)
-    return trial if holds_execution_role(trial) else None
+    unread: list[UnreadRole] = []
+    if _holds_execution_role(trial, unread):
+        return trial
+    _report_unread(output, unread)
+    return None
 
 
 def may_hold_execution_role(
-    format_type: str, types: Mapping[str, str], roles: Mapping[str, Resolution]
+    format_type: str,
+    types: Mapping[str, str],
+    roles: Mapping[str, Resolution],
+    unread: list[UnreadRole] | None = None,
 ) -> bool:
     """Whether one of ``roles`` may be an AgentCore execution role: the first half of the gate.
 
@@ -755,19 +808,71 @@ def may_hold_execution_role(
     Roles whose trust attribute holds an equal value (and an equal recovered document)
     read as the same document in this scope, so each such value is asked about once: an
     input of many roles holds a few trust policies.
+
+    Where it answers False, each role it could not read is added to ``unread`` when it
+    is given: one the resolution budget cut short, and one whose question met a limit
+    of the evaluator, as the pass would read them. A no for such a role is no answer
+    about its trust policy. A role unknown as a whole for another cause (an entry that
+    cannot be read) is listed by its own gap.
     """
     scope = _TypesOnly(format_type, types)
     path = (trust_attribute(format_type),)
-    asked: set[object] = set()
+    # The limit each trust policy asked about met, or "" where it met none
+    asked: dict[object, str] = {}
     for key, found in roles.items():
-        held = (found.attribute(path), found.recovered_document(path))
-        if held in asked:
+        # A role cut short is never answered for by another: the pass reads it as opaque
+        cut = found.truncated or found.unresolved is not None
+        held = None if cut else (found.attribute(path), found.recovered_document(path))
+        if held is not None and held in asked:
+            if asked[held] and unread is not None:
+                unread.append(UnreadRole(key, _Unread.LIMIT, asked[held]))
             continue
-        if may_trust_the_service(ScopeNode(key, _IAM_ROLE, found), scope):
+        limit: list[str] = []
+        if may_trust_the_service(ScopeNode(key, _IAM_ROLE, found), scope, limit=limit):
             return True
-        if not (found.truncated or found.unresolved is not None):
-            asked.add(held)
+        if held is None:
+            if unread is not None and _cut_by_the_budget(found.truncated, found.unresolved):
+                unread.append(UnreadRole(key, _Unread.BUDGET))
+            continue
+        asked[held] = limit[0] if limit else ""
+        if limit and unread is not None:
+            unread.append(UnreadRole(key, _Unread.LIMIT, limit[0]))
     return False
+
+
+def _cut_by_the_budget(truncated: bool, unresolved: Unknown | None) -> bool:
+    """Whether the resolution budget cut a role short (``iam.assembly._Assembler._cut_short``)."""
+    return truncated or (unresolved is not None and unresolved.reason is UnknownReason.BUDGET)
+
+
+def _report_unread(output: ParsedOutput, unread: Sequence[UnreadRole]) -> None:
+    """Add to ``output`` one warning gap for each cause that left roles of it unread.
+
+    The gap names the roles, at most ``_NAMED_ROLES`` of them by address and the count of
+    the rest, says why they were not read and that the AgentCore role rules were not
+    evaluated for them. It is a warning and not an input error: nothing shows that such
+    a role is an AgentCore execution role, so the exit code stays as it is and
+    ``--strict`` turns it into 2. Nothing is added where every role was read.
+    """
+    for cause in _Unread:
+        found = [role for role in unread if role.cause is cause]
+        if not found:
+            continue
+        keys = sorted({role.key for role in found})
+        named = ", ".join(keys[:_NAMED_ROLES])
+        if len(keys) > _NAMED_ROLES:
+            named += f" and {len(keys) - _NAMED_ROLES} more"
+        why = cause.value
+        if cause is _Unread.LIMIT:
+            why += f" ({sorted(role.limit for role in found)[0]})"
+        noun = "IAM role" if len(keys) == 1 else "IAM roles"
+        message = (
+            f"the AgentCore role rules were not evaluated for {len(keys)} {noun} "
+            f"whose trust policy {why}: {named}"
+        )
+        output.diagnostics.append(
+            Diagnostic("warning", ROLES_NOT_READ, message, output.source_path)
+        )
 
 
 class _TypesOnly(AccessScope):
@@ -799,6 +904,14 @@ def holds_execution_role(parsed: ParsedOutput) -> bool:
     from the graph's nodes: by address inside the input, a repeated address numbered as
     the graph numbers it. The scope reads neither the category nor the zone of a node.
     """
+    return _holds_execution_role(parsed, None)
+
+
+def _holds_execution_role(parsed: ParsedOutput, unread: list[UnreadRole] | None) -> bool:
+    """``holds_execution_role``; where it answers False, each role the pass could not read
+    is added to ``unread`` when it is given: one the resolution budget cut short, and one
+    whose trust question met a limit of the evaluator (``iam.assembly.Assembled.limited``;
+    a role that is no execution role is asked nothing else)."""
     from threatcode.iam.assembly import assemble  # the role pass imports this module
 
     if parsed.resolution is None:
@@ -818,8 +931,19 @@ def holds_execution_role(parsed: ParsedOutput) -> bool:
     scope = _scope(
         parsed.source_path, parsed.format_type, parsed.resolution, by_key, SuppliedPolicies()
     )
-    found = assemble(scope).facts
-    return any(facts.get(_EXECUTION_ROLE_FACT) is True for facts in found.values())
+    assembled = assemble(scope)
+    found = assembled.facts
+    if any(facts.get(_EXECUTION_ROLE_FACT) is True for facts in found.values()):
+        return True
+    if unread is not None:
+        for role in assembled.roles.roles:
+            node = scope.get_node(role.address)
+            if node is not None and _cut_by_the_budget(node.truncated, node.unresolved):
+                unread.append(UnreadRole(role.address, _Unread.BUDGET))
+            elif role.address in assembled.limited:
+                limit = assembled.limited[role.address][0]
+                unread.append(UnreadRole(role.address, _Unread.LIMIT, limit))
+    return False
 
 
 # -- Qualifying what the analysis found ------------------------------------------------------

@@ -73,6 +73,9 @@ _CODES: dict[str, str] = {
     "agentcore.settings_not_collected": "A snapshot does not hold settings that rules read",
     # Not a NotEvaluableReason: a --managed-policy key the inputs leave unused (pipeline)
     "agentcore.managed_policy_unmatched": "A --managed-policy key matches no policy of the input",
+    # Not a NotEvaluableReason: an input without an AgentCore resource whose roles the
+    # role-only gate could not all read (agentcore.access_scope.role_gate)
+    "agentcore.roles_not_read": "IAM roles were not read, so the AgentCore role rules skipped them",
 }
 
 # A read-only view: codes are added only through register_code

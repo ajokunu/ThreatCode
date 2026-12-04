@@ -65,7 +65,7 @@ These inputs are input errors too, with the report written and exit 2:
   A JSON file that no parser claims is passed over.
 - A JSON file nested deeper than 800 levels, with the message `nesting is too deep (more than 800 levels)`, alike on every Python; 1.0.0 read such a file on some Python versions.
   A comment in a VS Code `mcp.json` neither causes the refusal nor hides the depth.
-  A walked file that reads like a template and nests that deep once its comments are removed is refused too, with the JSON decoder's message.
+  A walked file that reads like a template and nests that deep once its comments are removed is refused too, with the same message.
 - An Amazon Bedrock AgentCore resource or role that the input holds and that could not be analyzed, such as a role whose trust policy is not valid JSON.
   Its coverage error has the code `agentcore.<reason>`, such as `agentcore.policy_unreadable`, and the scan exits 2 whatever `--fail-on` says.
   [What was not evaluated](agentcore.md#what-was-not-evaluated) lists the reasons of this class and the ones that are only coverage gaps.
@@ -78,6 +78,9 @@ The same 800-level limit refuses a file given to `--ingest` or `--baseline`, and
 A snapshot of an AgentCore account that a directory walk finds and that is larger than the 50 MB limit of one file is not read.
 It is the coverage gap `discovery.snapshot_too_large`, not an input error, so it leaves the exit code as it is unless `--strict` is given.
 Name the file as a path to scan it; a named snapshot is read up to 256 MiB.
+
+An input without AgentCore resources whose IAM roles the scan could not all read, because the resolution budget ran out or a question met a limit of the IAM evaluator, has the coverage gap `agentcore.roles_not_read`, which names those roles.
+It is a warning, not an input error, so it leaves the exit code as it is unless `--strict` is given.
 
 ## The LLM
 

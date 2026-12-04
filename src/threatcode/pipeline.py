@@ -762,16 +762,13 @@ def _parse_unit(
         # unless its name says it should be (Chart.yaml, an MCP config, plan.json) or the start
         # of it reads like a plan, template or manifest, and it is so broken that no parser could
         # have told: then it is an input error, because a truncated plan must never pass as a
-        # clean scan.
-        if (
-            unit.explicit
-            or unit.kind == HCL_MODULE
-            or (
-                (unit.by_name or looks_like_infrastructure(unit.path))
-                and not _well_formed(unit.path)
-            )
-        ):
+        # clean scan. Where the file is refused for nesting too deep, the error says that.
+        if unit.explicit or unit.kind == HCL_MODULE:
             errors.append(_parse_error(unit, exc, label))
+        elif (unit.by_name or looks_like_infrastructure(unit.path)) and (
+            malformed := _malformed(unit.path)
+        ) is not None:
+            errors.append(_parse_error(unit, ParseError(malformed) if malformed else exc, label))
         else:
             coverage.note_not_iac(unit.relpath)
         return None
@@ -824,34 +821,44 @@ def _readable_text(path: Path) -> bool:
     return True
 
 
-def _well_formed(path: Path) -> bool:
-    """Whether a JSON or YAML file is readable text with valid syntax."""
+def _malformed(path: Path) -> str | None:
+    """Why a JSON or YAML file is not readable text with valid syntax; None where it is.
+
+    The message of the refusal, worded as every other reader of JSON words it, for a JSON
+    file refused for nesting too deep, and the empty text for any other cause, where the
+    parser's error stands. The parser decoded the text as written, whose error may be
+    another one: a comment can hide depth from that text, never from the text without
+    comments, which is the one counted here.
+    """
     from threatcode.parsers._text import decode_input
 
     try:
         text = decode_input(path)
     except (ParseError, OSError):
-        return False
+        return ""
     suffix = path.suffix.lower()
     if suffix in (".template", ".cfn"):
         suffix = ".json" if text.lstrip().startswith(("{", "[")) else ".yaml"
     try:
         if suffix == ".json":
-            from threatcode.parsers.loading import loads_json_or_jsonc
+            from threatcode.parsers.loading import JSONTooDeepError, loads_json_or_jsonc
             from threatcode.parsers.mcp_config import strip_jsonc
 
             # MCP configs may carry comments and trailing commas (VS Code JSONC). Each text
             # is counted as it is decoded, so nesting too deep is refused on every Python.
-            loads_json_or_jsonc(text, strip_jsonc)
+            try:
+                loads_json_or_jsonc(text, strip_jsonc)
+            except JSONTooDeepError as e:
+                return f"Invalid JSON in {path.name}: {e}"
         elif suffix in (".yml", ".yaml"):
             from threatcode.parsers._yaml import load_yaml_documents
 
             load_yaml_documents(text, source=path.name)
         else:
-            return False
+            return ""
     except (ValueError, ParseError, RecursionError):
-        return False
-    return True
+        return ""
+    return None
 
 
 def _parse_error(

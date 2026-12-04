@@ -1134,7 +1134,8 @@ class UnresolvedRole:
     the value names a resource of the input that cannot be read at all (an entry 1.0.0
     skipped): the role is in the input and unreadable. ``candidates`` are the addresses
     of the roles it may be, as far as the input says (an ``AnyInstance`` read); the
-    resource is bound to none of them.
+    resource is bound to none of them. ``budget`` is True when the resolution budget ran
+    out before the resource was resolved, so that the value was never read.
     """
 
     resource: str
@@ -1142,6 +1143,7 @@ class UnresolvedRole:
     reason: NotEvaluableReason
     text: str = ""
     candidates: tuple[str, ...] = ()
+    budget: bool = False
 
     def __post_init__(self) -> None:
         allowed = (
@@ -1298,7 +1300,9 @@ def trust_attribute(format_type: str) -> str:
     return TEMPLATE_TRUST if format_type == "cloudformation" else PLAN_TRUST
 
 
-def may_trust_the_service(role: ScopeNode, graph: AccessScope) -> bool:
+def may_trust_the_service(
+    role: ScopeNode, graph: AccessScope, *, limit: list[str] | None = None
+) -> bool:
     """Whether the trust policy of ``role`` may let the AgentCore service in.
 
     The first half of the role-only gate (``access_scope.may_hold_execution_role``): False
@@ -1330,6 +1334,10 @@ def may_trust_the_service(role: ScopeNode, graph: AccessScope) -> bool:
     A role that the parser resolved alone is cut short only if the input resolved as a
     whole cuts it short as well: the whole input spends at least as much of the same
     budget before it reaches the role.
+
+    The message of a limit the question met is added to ``limit`` when it is given, as
+    the pass adds it to the gaps of the role, so that a no for that cause is not taken for
+    a no of the trust policy (``access_scope.may_hold_execution_role``).
     """
     if role.truncated or role.unresolved is not None:
         return False
@@ -1338,7 +1346,9 @@ def may_trust_the_service(role: ScopeNode, graph: AccessScope) -> bool:
         return False
     try:
         trusted = trust(document, ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL))
-    except MatchLimitError:
+    except MatchLimitError as met:
+        if limit is not None:
+            limit.append(str(met))
         return False
     return trusted.certainty is not None
 

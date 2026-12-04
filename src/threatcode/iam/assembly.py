@@ -1346,7 +1346,11 @@ class _Assembler:
         if cut:
             # Which role it runs as cannot be read: it may be any of them
             reason = NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
-            self.unresolved.append(UnresolvedRole(node.id, path, reason, cut))
+            unresolved = node.unresolved
+            budget = node.truncated or (
+                unresolved is not None and unresolved.reason is ir.UnknownReason.BUDGET
+            )
+            self.unresolved.append(UnresolvedRole(node.id, path, reason, cut, budget=budget))
             return
         for named in self.named(node, path, node.attribute(path), by_arn=True):
             for link in named.links:
@@ -2117,6 +2121,11 @@ class Assembled:
     # By the text of each key of a supplied document that matched an ARN of the input,
     # the accounts of those ARNs as the input writes them (empty for the deployment's)
     supplied: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    # By the address of each role, the messages of the limits of the evaluator that
+    # working out its facts met. A role that is no execution role is asked only whether
+    # its trust policy names the service, so for it they are the limits that question met
+    # (``access_scope.resolved_for_its_roles`` names such a role in a gap)
+    limited: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def assemble(graph: AccessScope) -> Assembled:
@@ -2148,7 +2157,8 @@ def assemble(graph: AccessScope) -> Assembled:
         models = tuple(_limited(model, limited) for model in models)
         assembly = RoleAssembly(roles=models, unresolved=assembly.unresolved)
     matched = {key: frozenset(accounts) for key, accounts in assembler.supplied_matched.items()}
-    return Assembled(assembly, facts, matched)
+    found = {address: tuple(met) for address, met in limited.items()}
+    return Assembled(assembly, facts, matched, found)
 
 
 def _limited(role: RoleModel, limited: Mapping[str, _Met]) -> RoleModel:

@@ -339,7 +339,7 @@ def test_a_walked_template_with_comments_is_judged_by_its_text_without_them(
     tmp_path: Path, comment: str, refused: bool
 ) -> None:
     """A file that reads like a template and that nothing claims is an input error only when
-    it is not well formed even without its comments (pipeline._well_formed). Its text
+    it is not well formed even without its comments (pipeline._malformed). Its text
     without them is counted, so the outcome is the same on every Python."""
     (tmp_path / "in").mkdir()
     (tmp_path / "in" / "good.json").write_text(template("[]"), encoding="utf-8")
@@ -354,6 +354,27 @@ def test_a_walked_template_with_comments_is_judged_by_its_text_without_them(
     assert (code, [error["code"] for error in errors]) == (
         (2, ["parse.failed"]) if refused else (0, [])
     ), stderr
+
+
+def test_a_walked_template_too_deep_without_its_comments_is_refused_for_its_depth(
+    tmp_path: Path,
+) -> None:
+    """The parser decodes the text as written and fails on the comments; the refusal is
+    for the depth of the text without them, and says so, as every other reader does."""
+    (tmp_path / "in").mkdir()
+    (tmp_path / "in" / "good.json").write_text(template("[]"), encoding="utf-8")
+    comment = '// "\n "x": ' + lists(900) + ', // "\n'
+    text = '{"AWSTemplateFormatVersion": "2010-09-09", ' + comment + '"Resources": {}}'
+    (tmp_path / "in" / "t.json").write_text(text, encoding="utf-8")
+    out = tmp_path / "report.json"
+    code, stderr = run(
+        "scan", str(tmp_path / "in"), "--no-llm", "--fail-on", "none", "-f", "json", "-o", str(out)
+    )
+    errors = json.loads(out.read_text(encoding="utf-8"))["coverage"]["errors"]
+    assert code == 2, stderr
+    assert errors == [
+        {"file": "t.json", "code": "parse.failed", "message": f"Invalid JSON in t.json: {TOO_DEEP}"}
+    ]
 
 
 def test_the_cloudformation_parser_s_own_api_refuses_alike(tmp_path: Path) -> None:

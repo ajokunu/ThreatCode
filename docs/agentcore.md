@@ -628,6 +628,19 @@ So does a document that holds a parameter, when AWS would refuse it whatever the
 A document whose `Version`, an `Effect` or a whole statement is a parameter keeps the reason of its part, such as `policy_opaque`, because the parameter may be what makes it unreadable.
 A path that depends on such a policy is never dropped without a notice.
 
+An input without an AgentCore resource whose IAM roles the scan could not all read has one more coverage gap, `agentcore.roles_not_read`, at the level of a warning.
+Such an input is analyzed for the role rules only when a role's trust policy names the AgentCore service (see [The single-resource rules](#the-single-resource-rules)), and a role that could not be read names nothing.
+That is a role that the resolution budget cut short, or one whose trust policy raised a question that met a limit of the IAM evaluator.
+The gap names those roles, at most 20 by address and the count of the rest, gives the cause, and says that the AgentCore role rules were not evaluated for them:
+
+```text
+the AgentCore role rules were not evaluated for 1 IAM role whose trust policy was not read because the resolution budget ran out: aws_iam_role.z
+```
+
+Nothing shows that such a role is an AgentCore execution role, so the gap is not an input error: it leaves the exit code as it is, and `--strict` turns it into code 2.
+There is no gap when every role was read, nor on an input that holds an AgentCore resource or an execution role, where the analysis lists what it did not evaluate itself.
+An agent whose role the budget left unresolved is listed with `role_reference_unknown`, and its detail says that the resolution budget ran out.
+
 ### Exit codes
 
 `threatcode scan` keeps ThreatCode's exit codes, and what was not evaluated is part of the coverage block every report has.
@@ -1193,6 +1206,10 @@ Some come from static analysis in general, and some from what has not been built
 - Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 - Managed policies other than the 37 whose documents are included are not evaluated, and the role they are attached to is listed as not evaluated.
 - Each input of a scan is analyzed by itself, so an agent in one file and its role in another file of the same scan do not meet: the role is outside the agent's input.
+- On a very large Terraform plan the resolution budget can run out before an IAM role is read.
+  The plan's entries are resolved in their order, so the order then decides which roles are read: a role listed after a large fan-out of `count` instances may be cut short, and the same role listed first is read.
+  On an input without an AgentCore resource such a role is not judged by the role rules, and the scan names it in the coverage gap `agentcore.roles_not_read` (see [What was not evaluated](#what-was-not-evaluated)).
+  Only a plan's fan-out of counted instances has been seen to run the budget out; the templates and the Terraform source tried for it, of up to 20 MB, spent a sixth of it or less.
 - On a snapshot, ThreatCode's exposure and reachability analysis and the context it sends to an LLM read a stated null, and a key missing from a block the snapshot holds in full, as unknown, where the rules read the null as a value and the missing key as absent.
   Both readings err toward unknown.
 
