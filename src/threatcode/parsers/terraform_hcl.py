@@ -1852,9 +1852,11 @@ class _BodyResolver:
             return self._list(raw, depth)
         if isinstance(raw, str) and self._no_strings:
             return self._not_evaluated("a heredoc stands in the block")
-        if isinstance(raw, str) and "\\" in raw:
+        if isinstance(raw, str) and (
+            "\\" in raw if self._json_syntax else _hcl_adapter.holds_escape(raw)
+        ):
             # The parsed file keeps a backslash escape as written, so the text is not
-            # what Terraform makes of it
+            # what Terraform makes of it (python-hcl2 4.x adds backslashes of its own)
             return self._not_evaluated("an escape sequence")
         if isinstance(raw, str) and _quote_outside_interpolation(raw):
             # python-hcl2 4.x takes the outer quotes off an expression that starts and

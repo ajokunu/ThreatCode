@@ -905,3 +905,39 @@ class TestNormalizeLayoutProperties:
         result = normalize_layout(text)
         if result is not None:
             assert result.count("\n") <= text.replace("\r\n", "\n").count("\n")
+
+
+# A backslash escape is the file's on both majors; 4.x adds the escapes of a Python repr to a
+# string inside a list or an object of an expression, which are not
+_ESCAPES = [
+    ('jsonencode({ S = join(".", ["bedrock-agentcore", "amazonaws", "com"]) })', False),
+    ('jsonencode({ S = join("\'", ["a", "b"]) })', False),
+    ('jsonencode({ S = "${var.a}-it\'s" })', False),
+    ('join(",", ["it\'s", "b"])', False),
+    ('jsonencode({ S = "x\\\\y" })', True),
+    ('jsonencode({ S = join(".", ["a\\"b"]) })', True),
+    ('"it\'s \\"q\\""', True),
+]
+
+
+class TestHoldsEscape:
+    @pytest.mark.parametrize(("expression", "escaped"), _ESCAPES)
+    def test_only_the_files_own_escapes_count(self, expression: str, escaped: bool) -> None:
+        value = load_attributes(f"a = {expression}\n")["a"]
+        assert _hcl_adapter.holds_escape(value) is escaped
+
+    @pytest.mark.parametrize(
+        ("hcl2_4", "escaped"),
+        [
+            (
+                "${jsonencode({'S': '${join(\".\", [\\'bedrock-agentcore\\', "
+                "\\'amazonaws\\', \\'com\\'])}'})}",
+                False,
+            ),
+            ("${jsonencode({'S': 'x\\\\\\\\y'})}", True),
+            ("it\\'s", True),
+        ],
+    )
+    def test_the_4x_shape_is_read_on_every_major(self, hcl2_4: str, escaped: bool) -> None:
+        """The 4.x reading itself, so that the 8.x job holds it too."""
+        assert _hcl_adapter._holds_escape_4x(hcl2_4, 0) is escaped

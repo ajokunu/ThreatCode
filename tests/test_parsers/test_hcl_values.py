@@ -194,6 +194,42 @@ class TestNormalizeValue:
         value = normalize_value('${jsonencode({Version = "2012-10-17", Statement = []})}')
         assert value == '{"Statement":[],"Version":"2012-10-17"}'
 
+    # What python-hcl2 4.3.5 and 8.x give for the same jsonencode: 4.x prints a string inside
+    # it as the Python repr of the string, HCL escapes kept, so an expression in it carries
+    # repr escapes (\') and a backslash is escaped twice
+    @pytest.mark.parametrize(
+        ("hcl2_4", "hcl2_8", "expected"),
+        [
+            (
+                "${jsonencode({'Service': '${join(\".\", [\\'bedrock-agentcore\\', "
+                "\\'amazonaws\\', \\'com\\'])}'})}",
+                '${jsonencode({Service = join(".", ["bedrock-agentcore", "amazonaws", "com"])})}',
+                {"Service": "bedrock-agentcore.amazonaws.com"},
+            ),
+            (
+                "${jsonencode({'S': '${join(\"\\'\", [\\'a\\', \\'b\\'])}'})}",
+                '${jsonencode({S = join("\'", ["a", "b"])})}',
+                {"S": "a'b"},
+            ),
+            (
+                "${jsonencode({'S': '${join(\".\", [\\'a\\\\\\\\\"b\\', "
+                "\\'c\\\\\\\\\\\\\\\\d\\'])}'})}",
+                '${jsonencode({S = join(".", ["a\\"b", "c\\\\d"])})}',
+                {"S": 'a"b.c\\d'},
+            ),
+            (
+                "${jsonencode({'S': 'x\\\\\\\\y', 'T': 'q\\\\\"z'})}",
+                '${jsonencode({S = "x\\\\y", T = "q\\"z"})}',
+                {"S": "x\\y", "T": 'q"z'},
+            ),
+        ],
+    )
+    def test_jsonencode_reads_the_same_from_either_python_hcl2_major(
+        self, hcl2_4: str, hcl2_8: str, expected: dict[str, str]
+    ) -> None:
+        assert json.loads(normalize_value(hcl2_4)) == expected
+        assert json.loads(normalize_value(hcl2_8)) == expected
+
     def test_jsonencode_keeps_a_resource_reference_as_an_unknown_leaf(self) -> None:
         value = normalize_value(
             "${jsonencode({'Statement': [{'Resource': '${aws_s3_bucket.b.arn}'}]})}"

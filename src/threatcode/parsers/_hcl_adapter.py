@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from threatcode.exceptions import ParseError
+from threatcode.parsers._hcl_values import decode_escapes
 from threatcode.parsers._json_lines import json_line_index
 
 # Block kinds read by the parser, with the number of labels each has
@@ -878,6 +879,61 @@ def load_attributes(text: str, name: str = "<input>") -> dict[str, Any]:
     data = _parse(text, name)
     with _bounded(name):
         return {key: _strip_meta(value) for key, value in data.items() if key not in _META_KEYS}
+
+
+def holds_escape(text: str) -> bool:
+    """Whether a parsed string holds a backslash escape that the file writes.
+
+    8.x shows an expression as the file writes it, so every backslash is the file's.
+    4.x shows a string inside a list or an object of an expression (in the value of
+    ``jsonencode(...)``, for one) as its Python repr in single quotes, and the repr escapes a
+    quote of an expression the string holds as ``\\'``: that backslash is not the file's.
+    """
+    if "\\" not in text:
+        return False
+    return True if _is_modern() else _holds_escape_4x(text, 0)
+
+
+def _holds_escape_4x(text: str, depth: int) -> bool:
+    """``holds_escape`` on the 4.x shape: a single-quoted string in an expression (HCL has
+    none) is read without the escapes of its repr, as the 4.x string it stands for."""
+    if depth > _MAX_NESTING:
+        return True
+    # One entry per open expression (its brace nesting) and -1 per open quoted string in one;
+    # the text outside every expression is template text, as a quoted string is
+    stack: list[int] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            return True
+        if not stack or stack[-1] < 0:
+            if text.startswith(("$${", "%%{"), i):
+                i += 3
+                continue
+            if text.startswith(("${", "%{"), i):
+                stack.append(1)
+                i += 2
+                continue
+            if ch == '"' and stack:
+                stack.pop()
+        elif ch == '"':
+            stack.append(-1)
+        elif ch == "'":
+            end = i + 1
+            while end < n and text[end] != "'":
+                end += 2 if text[end] == "\\" else 1
+            if _holds_escape_4x(decode_escapes(text[i + 1 : end]), depth + 1):
+                return True
+            i = end
+        elif ch == "{":
+            stack[-1] += 1
+        elif ch == "}":
+            stack[-1] -= 1
+            if stack[-1] == 0:
+                stack.pop()
+        i += 1
+    return False
 
 
 def load_json_syntax(

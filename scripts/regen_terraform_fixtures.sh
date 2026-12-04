@@ -267,13 +267,13 @@ check_plan_is_offline() {
 # ids, no user name, no home directory, no host name.
 check_scrubbed() {
   local file="$1" found="" id allowed user host
-  for id in $(grep -Eo '[0-9]+' "$file" | awk 'length($0) == 12' | sort -u); do
+  while IFS= read -r id; do
     allowed=no
     for ok in $ALLOWED_ACCOUNT_IDS; do
       [ "$id" = "$ok" ] && allowed=yes
     done
     [ "$allowed" = yes ] || found="$found account-id-like number $id;"
-  done
+  done < <(grep -Eo '[0-9]+' "$file" | awk 'length($0) == 12' | sort -u)
   user="$(id -un)"
   host="$(hostname -s 2>/dev/null || hostname)"
   if grep -qF -- "$user" "$file"; then found="$found the user name;"; fi
