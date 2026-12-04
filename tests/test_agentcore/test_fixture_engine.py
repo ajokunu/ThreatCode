@@ -898,7 +898,7 @@ class TestAnAddressOrATypeThatIsNotText:
     role are still listed, and their role is reported as not evaluated: it is never read
     as a role the input does not hold. The role itself is listed as a resource that
     cannot be read, as an entry of a template that 1.0.0 skips (amendment A14 b of
-    plans/port-1.0.0.md): input that was not analyzed, as the branch before the port
+    the port to 1.0.0): input that was not analyzed, as the branch before the port
     (2a34042) refused such a plan outright."""
 
     @pytest.mark.parametrize(("field_", "found"), STATED, ids=[f"{f}-{v}" for f, v in STATED])

@@ -1,6 +1,6 @@
 """The role-only gate on the ways an input can write the AgentCore service principal.
 
-Amendment A29 C1 of plans/port-1.0.0.md: the gate first reads the trust policies of the
+Amendment A29 C1 of the port to 1.0.0: the gate first reads the trust policies of the
 roles alone (``access_scope.may_hold_execution_role``) and leaves the answer to the role
 pass on the resolved input (``resolved_for_its_roles``) only where a role may name the
 service. Its answer is the one the gate gave before (pinned here from ``4eaa5f54``): a

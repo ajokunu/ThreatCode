@@ -1156,7 +1156,7 @@ def test_a_plan_with_an_address_that_is_not_text_does_not_fail_in_the_normalizer
 
     1.0.0 makes the address of the resource from its type and name. The entry does not
     state its address as text, so the resource is unknown as a whole and states no fact
-    (amendment A14 b of plans/port-1.0.0.md), as an entry of a template 1.0.0 skips; a
+    (amendment A14 b of the port to 1.0.0), as an entry of a template 1.0.0 skips; a
     scan lists it as input that was not analyzed, where the branch before the port
     (2a34042) refused the plan outright.
     """

@@ -3,7 +3,7 @@
 1.0.0 evaluates ``count`` and ``for_each`` with variable defaults and leaves out a block
 that comes to nothing by them. A default is no proof of what is deployed, so the parser
 records such a block in ``UnitResolution.left_out`` (amendment A12 of
-plans/port-1.0.0.md), and the AgentCore analysis reads it as a resource that exists under
+the port to 1.0.0), and the AgentCore analysis reads it as a resource that exists under
 a condition: an agent in it is analyzed, and a role in it is a role of the input. A block
 whose ``count`` or ``for_each`` the input itself shows to be 0 or empty is absent.
 """

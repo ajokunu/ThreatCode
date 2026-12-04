@@ -5,7 +5,7 @@ one: the parsers drop the key, and every key that starts with ``_tc.``, from the
 properties of every resource of every input they read, AgentCore or not
 (``drop_planted_facts``). This is the part of the normalizer every scan of a template or of
 Terraform runs, and it loads nothing else of the AgentCore package (amendment A29 C1 of
-plans/port-1.0.0.md); ``threatcode.agentcore.normalize`` and ``model`` hold the same names.
+the port to 1.0.0); ``threatcode.agentcore.normalize`` and ``model`` hold the same names.
 """
 
 from __future__ import annotations

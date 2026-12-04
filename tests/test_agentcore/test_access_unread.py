@@ -1281,7 +1281,7 @@ _HCL_RESOURCE = {
 def test_a_raw_terraform_file_keeps_the_kind_of_a_literal_where_one_reference_belongs(
     tmp_path: Path, fixture: str, attribute: str, written: str, literal: str, held: str | None
 ) -> None:
-    """Amendment A14 d of plans/port-1.0.0.md: the analysis reads a raw Terraform file as
+    """Amendment A14 d of the port to 1.0.0: the analysis reads a raw Terraform file as
     its resolution states it, which holds the text of a literal; a number or a boolean
     keeps its kind, as on the branch before the port, so the resource is listed as input
     that was not analyzed instead of naming a role or a gateway called "5"."""

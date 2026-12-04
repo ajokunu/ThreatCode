@@ -1663,7 +1663,7 @@ def _space(action: str) -> _Space:
     prefix = action.split(":", 1)[0]
     unlisted = f"the vendored service reference does not list {action}"
     # Imported here: a trust question, which every role-only gate asks, reads no service
-    # reference (amendment A29 C1 of plans/port-1.0.0.md)
+    # reference (amendment A29 C1 of the port to 1.0.0)
     from threatcode.agentcore import snapshots
 
     try:

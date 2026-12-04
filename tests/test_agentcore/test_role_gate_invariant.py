@@ -1,6 +1,6 @@
 """The first half of the role-only gate never says no where the role pass finds an execution role.
 
-Amendment A29 C1 of plans/port-1.0.0.md split the gate of an input that holds an IAM role
+Amendment A29 C1 of the port to 1.0.0 split the gate of an input that holds an IAM role
 and no AgentCore resource in two: the first half reads the trust policies of the roles
 alone (``access_scope.may_hold_execution_role``), and only where it says yes does the
 second half resolve the input and run the role pass on it (``resolved_for_its_roles``),

@@ -777,7 +777,7 @@ Where the results are kept: `corpus/agentcore/results.json` holds every count be
    `corpus/agentcore/README.md` says how they were found and synthesized.
    141 scanner inputs were scanned and 7 could not be.
    They hold 3966 resources and 97 agents (runtimes, harnesses and gateways open to anyone, the entry points of the analysis).
-2. The first scan used the scanner at commit `ec86b5c4`, on 2026-11-23.
+2. The first scan used the scanner at commit `02b0075c`, on 2026-11-23.
    The findings of the four rule families of this work were all labelled, not sampled: 809 findings.
    Each was labelled true, false or cannot tell against the input, by the rubric `corpus/agentcore/LABELLING.md`.
    The labels are those of AI models, not of people.
@@ -789,7 +789,7 @@ Where the results are kept: `corpus/agentcore/results.json` holds every count be
    Cases the rubric did not decide were ruled once per group by the orchestrating model, and the ruling was applied to every finding of the group.
    A human review of the attack-path labels has not been done yet.
 3. Every false label was traced to a cause in the scanner, the causes were fixed, and the fixes were reviewed by independent reviewers.
-4. The second scan used the scanner at commit `665c6c7`, on 2026-11-24, over the same inputs.
+4. The second scan used the scanner at commit `1a2bd82`, on 2026-11-24, over the same inputs.
    Each finding was compared with its counterpart of the first scan.
    A finding whose claim had not changed kept its label.
    A finding whose claim had changed (its certainty, the statements it cites, or the agents it names) was labelled again, blind, without its earlier label: 142 findings.
@@ -799,7 +799,7 @@ Where the results are kept: `corpus/agentcore/results.json` holds every count be
 
 ### The first scan
 
-Scanner at commit `ec86b5c4`.
+Scanner at commit `02b0075c`.
 
 | Rule family | Findings | Repositories | True | False | Cannot tell | Precision | 95% interval |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -828,7 +828,7 @@ Why the 40 findings were false:
 
 ### The second scan
 
-Scanner at commit `665c6c7`.
+Scanner at commit `1a2bd82`.
 
 | Rule family | Findings | Repositories | True | False | Cannot tell |
 | --- | --- | --- | --- | --- | --- |
@@ -846,10 +846,10 @@ The totals of the second scan are 4025 findings of all rules of the scanner, of 
 
 ### Later scans
 
-The scan was repeated twice after later changes to how the analysis decides whether a target is the agent's own: with the scanner at commit `7356e59` on 2026-11-26, and at commit `89ebd94` on 2026-11-29.
+The scan was repeated twice after later changes to how the analysis decides whether a target is the agent's own: with the scanner at commit `d306d6f` on 2026-11-26, and at commit `5ecd0be` on 2026-11-29.
 Both gave the same 792 findings as the second scan, none gone and none new.
 The attack paths whose claim changed were labelled again, 3 and then 12, each by two readers working blind, and all came out true, so the counts of the table of the second scan hold for both.
-What moved in the counts is the certainty of the attack paths: 23 of the 41 were definite in the second scan, 21 at `7356e59` and 16 at `89ebd94`.
+What moved in the counts is the certainty of the attack paths: 23 of the 41 were definite in the second scan, 21 at `d306d6f` and 16 at `5ecd0be`.
 Each of the 7 that became conditional rests on a value of the agent that the input does not state, a value imported from another stack or an attribute of a custom resource, which could be the name of the target, so whether the target is the agent's own is left open.
 
 ### What the figures do not show

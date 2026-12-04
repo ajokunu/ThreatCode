@@ -3,7 +3,7 @@
 1.0.0 evaluates ``count`` and ``for_each`` with variable defaults and drops a block that
 comes to nothing by them (``hcl.default_disabled``). A default is no proof of what is
 deployed, so the parser records such a block in ``UnitResolution.left_out`` (amendment
-A12 of plans/port-1.0.0.md). The rules of ``bedrock_agentcore.yml`` (the resource rules,
+A12 of the port to 1.0.0). The rules of ``bedrock_agentcore.yml`` (the resource rules,
 and the role rules gated on ``_tc.is_agentcore_execution_role``) are evaluated on it,
 from the facts its strict reading gives, with the rule's own id and severity and a text
 that says that the block exists under a condition and what switches it off. Nothing is

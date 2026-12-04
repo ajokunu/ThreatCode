@@ -3,7 +3,7 @@
 The execution role of an agent often lives in another stack than the agent. Before the
 port the role rules (``AGENTCORE_ROLE_*``) judged such a role all the same, because the
 role pass ran on every input. On 1.0.0 only an input that holds an AgentCore resource is
-resolved, so amendment A14 a of plans/port-1.0.0.md decides: an input that holds an IAM
+resolved, so amendment A14 a of the port to 1.0.0 decides: an input that holds an IAM
 role whose trust policy names the AgentCore service, as the role pass reads it
 (``is_agentcore_execution_role``), is resolved as well, and the role pass and the role
 rules run there as before the port. A trust policy that only may name the service (an

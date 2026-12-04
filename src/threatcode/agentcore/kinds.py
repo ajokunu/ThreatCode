@@ -4,7 +4,7 @@ The part of the typed model (``threatcode.agentcore.model``) that the graph's ca
 the parsers read on every scan, whatever the input holds: the kinds, the table of the
 CloudFormation and the Terraform type of each, and the prefixes of the types. It loads
 nothing else of the AgentCore package, so that a scan of an input without AgentCore pays
-for no more of it (amendment A29 C1 of plans/port-1.0.0.md). ``model`` holds the same
+for no more of it (amendment A29 C1 of the port to 1.0.0). ``model`` holds the same
 names.
 """
 

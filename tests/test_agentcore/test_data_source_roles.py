@@ -3,7 +3,7 @@
 The role pass reads a resource the parser gives no resolution (a data source) from its
 stated values (``access_scope.stated_resolution``), so a data role whose trust policy names
 the AgentCore service is an execution role, and the gate admits its input
-(amendment A14 a of plans/port-1.0.0.md). The first half of the gate (A29 C1) read only the
+(amendment A14 a of the port to 1.0.0). The first half of the gate (A29 C1) read only the
 managed roles of a plan and the resource blocks of a Terraform directory, and lost these
 inputs; it now reads every node the pass reads as a role. The reports pinned here are
 those of ``4eaa5f54``, the gate before the split.

@@ -2,7 +2,7 @@
 
 A memory has no authorizer property, so whoever its resource policy lets in calls it with
 AWS credentials: the policy's ``attached_to_inbound_auth`` is ``aws_iam``
-(``normalize._attached_to_inbound_auth``, amendment A11 of plans/port-1.0.0.md). An
+(``normalize._attached_to_inbound_auth``, amendment A11 of the port to 1.0.0). An
 open policy on a memory is therefore reported, as one on a runtime that takes IAM
 callers is.
 """

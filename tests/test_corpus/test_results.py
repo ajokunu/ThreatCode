@@ -191,7 +191,7 @@ class TestConsistency:
 
     def test_the_later_scans_have_the_families_of_the_second_scan(self) -> None:
         data = _results()
-        assert [scan["commit"] for scan in data["later_scans"]] == ["7356e59", "89ebd94"]
+        assert [scan["commit"] for scan in data["later_scans"]] == ["d306d6f", "5ecd0be"]
         for scan in data["later_scans"]:
             assert scan["families"] == data["second_scan"]["families"]
             assert scan["findings"] == data["second_scan"]["findings"]

@@ -834,7 +834,8 @@ class TestLoneSurrogates:
         self, tmp_path: Path, run_cli: Any
     ) -> None:
         """Nothing of a file that no parser claims reaches the report, so a lone surrogate in
-        it is no input error: the scan ends as 1.0.0 ends it (plans/port-1.0.0.md, A8a)."""
+        it is no input error: the scan ends as 1.0.0 ends it (amendment A8a of the port to
+        1.0.0)."""
         _write(tmp_path / "template.yml", BUCKET_YAML)
         _write(tmp_path / "data.json", '{"name": "x' + LONE + '"}')
         out = tmp_path / "out" / "report.json"
@@ -860,7 +861,7 @@ class TestLoneSurrogates:
         self, tmp_path: Path, run_cli: Any
     ) -> None:
         """A ``.tf.json`` of a directory module is read by the HCL parser, not the registry:
-        1.0.0 crashed on it with no report (plans/port-1.0.0.md, A8b)."""
+        1.0.0 crashed on it with no report (amendment A8b of the port to 1.0.0)."""
         module = tmp_path / "module"
         module.mkdir()
         _write(module / "main.tf.json", SURROGATE_INPUTS[3][1])
@@ -1167,7 +1168,8 @@ class TestByteOrderMark:
     ) -> None:
         """The mark is dropped before the text is read: every literal is still shown.
 
-        Restored from the branch (plans/port-1.0.0.md, A8c) on the resolution of port step 6.
+        Restored from the branch (amendment A8c of the port to 1.0.0) on the resolution of
+        port step 6.
         """
         from threatcode.parsers.terraform_hcl import TerraformHCLParser
 

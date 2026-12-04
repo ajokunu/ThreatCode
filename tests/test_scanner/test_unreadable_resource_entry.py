@@ -9,7 +9,7 @@ entry must not vanish: an agent or a role that names it must read as naming a re
 that cannot be read (``properties_unreadable``), never as naming nothing
 (``role_not_in_input``). Every entry 1.0.0 skips therefore gets a stand-in in the unit's
 resolution, unknown as a whole with the reason "malformed_input", whatever its type
-holds (amendment A9 of plans/port-1.0.0.md). An entry that is not a mapping is also a
+holds (amendment A9 of the port to 1.0.0). An entry that is not a mapping is also a
 gap of the unit (``entries_not_resources``), and one whose properties are not a mapping
 one of ``properties_not_readable``.
 

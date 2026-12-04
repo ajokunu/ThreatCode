@@ -4,7 +4,7 @@ Terraform writes the address and the type of every entry. An entry that leaves o
 them out is read from the other, as 1.0.0 reads an address from the type and the name:
 the type is the one its address names. One that states either as something else than
 text (a number, a list, null, empty text) cannot be read. Amendment A16, items 1, 2 and
-4, of plans/port-1.0.0.md decides that there is one reading of an entry's type and
+4, of the port to 1.0.0 decides that there is one reading of an entry's type and
 address, for the parser, the gate that decides whether an input is resolved, the
 normalizer and the role pass, so an entry is read as what it is everywhere or is an
 unreadable resource everywhere; never present for one and absent for another. Before

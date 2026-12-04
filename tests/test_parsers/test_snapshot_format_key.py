@@ -3,7 +3,7 @@
 The quick check reads the head of a file for the format key; a snapshot written with its
 keys in another order is found by the detector that reads the parsed object
 (``parsers._detect_agentcore_snapshot``), which imports the collector's modules only for
-an object whose ``format`` is text (amendment A29 C1 of plans/port-1.0.0.md).
+an object whose ``format`` is text (amendment A29 C1 of the port to 1.0.0).
 """
 
 from __future__ import annotations

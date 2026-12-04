@@ -1,6 +1,6 @@
 """A failure inside the AgentCore code never reads as an analysed scan, through ``scan``.
 
-Amendment A29 of plans/port-1.0.0.md: an exception inside the normalizer (C5) ends as a
+Amendment A29 of the port to 1.0.0: an exception inside the normalizer (C5) ends as a
 coverage error that names the resource, and exit 2; the access phase is imported only for
 a graph that holds an AgentCore input (C1), and where it cannot be imported the scan of
 such an input is incomplete the same way, while a scan of any other input never imports
@@ -131,7 +131,7 @@ def test_an_input_without_agentcore_is_not_touched_by_a_broken_access_phase(
 
 
 # What a scan loads of the AgentCore and IAM packages, and of the resolution layer, by its
-# input (amendment A29 C1 of plans/port-1.0.0.md). Run in a new process, because this one
+# input (amendment A29 C1 of the port to 1.0.0). Run in a new process, because this one
 # has imported everything already.
 _PROBE = """
 import sys

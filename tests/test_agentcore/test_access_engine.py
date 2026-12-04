@@ -760,7 +760,7 @@ class TestAFactKeyTheConfigurationAssigns:
     resolver reads the configuration, so the resolution gets no dependency from it and
     the analysis no fact. 1.0.0's reference extraction reads the plan as it is: the
     expression stays in the references and makes 1.0.0's dependency edge, as on 1.0.0,
-    because an edge is not a fact (amendment A14 c of plans/port-1.0.0.md, as decided
+    because an edge is not a fact (amendment A14 c of the port to 1.0.0, as decided
     for a template in ``test_reserved_keys``).
     """
 

@@ -807,7 +807,8 @@ class TestParserEdges:
         )
 
     def test_an_entry_whose_type_is_not_text_gets_a_stand_in(self) -> None:
-        # Every entry 1.0.0 skips gets one, whatever its type holds (plans/port-1.0.0.md A9)
+        # Every entry 1.0.0 skips gets one, whatever its type holds (amendment A9 of the port
+        # to 1.0.0)
         template = {
             "Resources": {
                 "A": {"Type": {"Fn::Rain::Module": "m.yml"}, "Properties": 7},
@@ -855,7 +856,7 @@ class TestParserEdges:
         }
         parsed = CloudFormationParser(resolve=True).parse(template)
         # The entry is not a resource that can be read; 1.0.0 skips it, the unit holds a
-        # stand-in for it without a type (plans/port-1.0.0.md A9), and the gap names it
+        # stand-in for it without a type (amendment A9 of the port to 1.0.0), and the gap names it
         assert [resource.address for resource in parsed.resources] == ["Role"]
         assert parsed.resolution is not None
         assert [item.address for item in parsed.resolution.stand_ins] == ["Odd"]

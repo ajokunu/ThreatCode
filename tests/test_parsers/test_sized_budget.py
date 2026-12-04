@@ -3,7 +3,7 @@
 ``budget_for(data)`` gives ``BASE_BUDGET`` and ``BUDGET_PER_INPUT_VALUE`` units for each
 distinct value of ``data``. The limit is never below ``BASE_BUDGET``, so up to that much is
 spent without counting; the input is counted when more is asked for or the limit is read
-(amendment A29 C1 of plans/port-1.0.0.md). Every answer is the one of a budget given the
+(amendment A29 C1 of the port to 1.0.0). Every answer is the one of a budget given the
 counted limit at the start.
 """
 

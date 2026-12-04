@@ -3,7 +3,7 @@
 On the branch before the port the matcher asked ``InfraNode.holds_not_collected`` of every
 node, a cache the node kept of whether its resolved tree held a value not collected, and
 three tests held that cache. The port uses 1.0.0's three-valued matcher instead
-(plans/port-1.0.0.md step 10): a snapshot's value not collected is a ``values.Unknown`` in
+(step 10 of the port to 1.0.0): a snapshot's value not collected is a ``values.Unknown`` in
 the properties a rule reads, and a property a snapshot does not hold is unknown by the
 node's evidence (``values.missing_is_unknown``), so the matcher reads no resolved tree and
 the cache and its tests are gone. What stays is that the matcher keeps no state on objects

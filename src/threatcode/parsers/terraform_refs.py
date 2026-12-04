@@ -1931,7 +1931,7 @@ _EPHEMERAL_PREFIX: Final = "ephemeral."
 
 def entry_type(entry: Mapping[str, Any], address: object = None) -> str:
     """The type of a plan entry: the one reading of it for the plan parser, its gate,
-    the resolver, the normalizer and the role pass (amendment A16 of plans/port-1.0.0.md).
+    the resolver, the normalizer and the role pass (amendment A16 of the port to 1.0.0).
 
     An entry of planned_values, resource_changes or a module of configuration. The type
     it states as text; otherwise the type its address names: the address the entry

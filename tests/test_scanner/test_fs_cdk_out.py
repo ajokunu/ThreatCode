@@ -4,7 +4,7 @@
 asset manifest per stack and a directory per asset. A scan of the directory must give, for
 each template, the agent blast radius a scan of that template alone gives, and the summary
 line counts the agents of both. On the branch before the port this was ``threatcode fs``;
-1.0.0 scans a directory with ``scan`` (plans/port-1.0.0.md step 10).
+1.0.0 scans a directory with ``scan`` (step 10 of the port).
 """
 
 from __future__ import annotations

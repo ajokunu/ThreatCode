@@ -454,7 +454,7 @@ def test_a_parameter_that_differs_from_the_case_s_makes_the_run_fail(
 def test_the_snapshot_command_exits_2_exactly_when_a_scan_of_its_file_is_incomplete(
     monkeypatch: pytest.MonkeyPatch, out: Path, case: str
 ) -> None:
-    """1.0.0's exit contract (plans/port-1.0.0.md step 10): the command exits 0 for a
+    """1.0.0's exit contract (step 10 of the port to 1.0.0): the command exits 0 for a
     complete snapshot and 2 for an incomplete one, with the path on standard output either
     way, and a scan of the file is incomplete (input errors, exit 2) exactly then. A scan of
     a complete snapshot exits on its findings, 0 or 1, never 2."""

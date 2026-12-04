@@ -55,7 +55,7 @@ Checked on 2026-11-22.
 `results.json` holds the counts of the scans of this corpus and of the labels of their findings, and nothing else.
 It also holds the two later scans, whose findings and labels are those of the second scan.
 `docs/agentcore.md`, in the section "What a run on public samples showed", says how they were made, by whom, and what they do not show.
-In short: every finding of the four rule families of the AgentCore work was labelled by AI models following `LABELLING.md`, first with the scanner at commit `ec86b5c4` and again, after the causes of the false labels were fixed, at commit `665c6c7`.
+In short: every finding of the four rule families of the AgentCore work was labelled by AI models following `LABELLING.md`, first with the scanner at commit `02b0075c` and again, after the causes of the false labels were fixed, at commit `1a2bd82`.
 The second scan is not a second measurement of precision, and a human review of the attack-path labels has not been done.
 The labels, the per-finding trail and the names of the samples' resources are not in the repository.
 `tests/test_corpus/test_results.py` keeps the page and the file equal.

@@ -994,7 +994,7 @@ PROCESS_MODULES = frozenset({"subprocess", "pty", "multiprocessing", "concurrent
 # The only modules of the package that may connect or start a process, and why.
 NETWORK_ALLOWED = {
     "engine/llm/client.py": "the optional model client and its address check",
-    # Named change of the AgentCore port (plans/port-1.0.0.md step 10): the collector of
+    # Named change of the AgentCore port (step 10): the collector of
     # `threatcode agentcore snapshot`, which reads an account with the aws extra
     "agentcore/collector/aws.py": "the optional AgentCore collector (agentcore snapshot)",
 }

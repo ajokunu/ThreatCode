@@ -6,7 +6,7 @@ input of the scan uses its address as well, and that other input may be one the
 analysis does not resolve at all: a plan without an AgentCore resource and without a
 role that trusts the AgentCore service. Its node is then the graph's only node at the
 address, so a notice of the stand-in written unqualified would name that node, and be
-filed under that other input (amendment A16, item 3, of plans/port-1.0.0.md).
+filed under that other input (amendment A16, item 3, of the port to 1.0.0).
 """
 
 from __future__ import annotations

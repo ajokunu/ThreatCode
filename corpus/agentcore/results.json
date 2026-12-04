@@ -9,7 +9,7 @@
     "agents": 97
   },
   "first_scan": {
-    "commit": "ec86b5c4",
+    "commit": "02b0075c",
     "date": "2026-11-23",
     "findings": 809,
     "families": {
@@ -126,7 +126,7 @@
     }
   },
   "second_scan": {
-    "commit": "665c6c7",
+    "commit": "1a2bd82",
     "date": "2026-11-24",
     "findings": 792,
     "families": {
@@ -201,7 +201,7 @@
   },
   "later_scans": [
     {
-      "commit": "7356e59",
+      "commit": "d306d6f",
       "date": "2026-11-26",
       "findings": 792,
       "gone": 0,
@@ -247,7 +247,7 @@
       "became_conditional": 2
     },
     {
-      "commit": "89ebd94",
+      "commit": "5ecd0be",
       "date": "2026-11-29",
       "findings": 792,
       "gone": 0,

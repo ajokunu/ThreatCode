@@ -1,7 +1,7 @@
 """Every name of ``threatcode.iam`` loads, from the module that defines it, on first use.
 
 The package loads its modules only when a name of theirs is asked for (amendment A29 C1 of
-plans/port-1.0.0.md), so that importing ``threatcode.iam.supplied``, which every scan does,
+the port to 1.0.0), so that importing ``threatcode.iam.supplied``, which every scan does,
 loads nothing else of it. No name of the package disappears for that.
 """
 

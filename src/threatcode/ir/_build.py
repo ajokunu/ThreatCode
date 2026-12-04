@@ -146,7 +146,7 @@ class _SizedBudget(ResolutionBudget):
     spent without counting, and the input is counted when more is asked for or the limit
     is read. Every answer is the one of a budget given the counted limit at the start;
     an input that resolution reads only in part (the role-only gate, which resolves the
-    IAM roles alone) is not walked as a whole (amendment A29 C1 of plans/port-1.0.0.md).
+    IAM roles alone) is not walked as a whole (amendment A29 C1 of the port to 1.0.0).
     """
 
     __slots__ = ("_data",)

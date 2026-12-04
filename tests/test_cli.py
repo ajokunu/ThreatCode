@@ -1437,7 +1437,7 @@ class TestSlimmedSurface:
     """The scanning layer is gone: the CLI has scan and diff and nothing else."""
 
     def test_only_scan_and_diff_are_commands(self) -> None:
-        # Named change of the AgentCore port (plans/port-1.0.0.md step 10): the agentcore
+        # Named change of the AgentCore port (step 10): the agentcore
         # group (policy, snapshot) reads a deployed account into a snapshot that scan reads
         visible = sorted(name for name, command in cli.commands.items() if not command.hidden)
         assert visible == ["agentcore", "diff", "scan"]

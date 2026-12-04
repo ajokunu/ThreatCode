@@ -1173,7 +1173,7 @@ def _attach_resolution(
 
     An entry of planned_values that does not state its address and its type as text
     cannot be read, as a CloudFormation entry 1.0.0 skips (amendment A14 b of
-    plans/port-1.0.0.md): where 1.0.0 made a resource of it, that resource is unknown as
+    the port to 1.0.0): where 1.0.0 made a resource of it, that resource is unknown as
     a whole with the reason "malformed_input"; where 1.0.0 dropped it, each resource
     the plan changes into one that exists and planned_values does not hold gets a
     stand-in (``_unread_changes``), so that an agent or a role that names it reads as

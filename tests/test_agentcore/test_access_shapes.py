@@ -1,10 +1,9 @@
-"""The access analysis on the shapes of the plan's fixtures: the paths equal the expected set.
+"""The access analysis on the shapes of the attack-path fixtures: the paths equal the expected set.
 
-Each stack here is the in-memory twin of one fixture of ``tests/fixtures/agentcore``
-(the list under "Fixtures" in ``plans/agentcore-attack-paths.md``), built with the
-stand-ins of ``test_access_fakes``. What is compared is what the plan stores beside a
-fixture: for every path its rule id, entry, target, hops and certainty, as one set, so
-that a path too many fails a test as a path too few does.
+Each stack here is the in-memory twin of one fixture of ``tests/fixtures/agentcore``,
+built with the stand-ins of ``test_access_fakes``. What is compared is what its
+``expected.json`` stores beside a fixture: for every path its rule id, entry, target, hops
+and certainty, as one set, so that a path too many fails a test as a path too few does.
 """
 
 from __future__ import annotations

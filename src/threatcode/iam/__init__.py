@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Final
 
 # The names of the package are loaded with the module that defines them, on first use, so
 # that importing one module of the package (``threatcode.iam.supplied``, which every scan
-# imports) loads no other (amendment A29 C1 of plans/port-1.0.0.md)
+# imports) loads no other (amendment A29 C1 of the port to 1.0.0)
 if TYPE_CHECKING:
     from threatcode.iam.evaluate import (
         DECLINED,

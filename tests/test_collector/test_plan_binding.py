@@ -1,6 +1,6 @@
 """Which shapes of a no-op plan without ``configuration`` bind (step 1 of the collector plan).
 
-The collector (``plans/step-13-agentcore-collector.md``) turns the answers of read calls
+The collector turns the answers of read calls
 into a Terraform plan over deployed infrastructure and hands it to the plan parser. Such
 a plan has every value as known text and no ``configuration``: nothing was written in
 HCL, so no expression records what it reads. Every plan here is built by hand in that
