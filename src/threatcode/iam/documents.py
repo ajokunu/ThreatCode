@@ -192,12 +192,16 @@ _WHO: Final = ("Effect", "Principal", "NotPrincipal", "Action", "NotAction")
 def principals_only(
     node: ScopeNode, attribute: AttributePath, graph: AccessScope
 ) -> PolicyDocument | None:
-    """The policy at ``attribute`` of ``node`` with each statement cut down to ``_WHO``.
+    """The policy at ``attribute`` of ``node`` cut down to whom it may let in.
 
     For a document a limit of the scanner left unread (``iam.roles.may_name_the_service``):
     a value of a condition or of a resource that is over a size cap, or that combines more
     ``Fn::If`` choices than are followed, does not keep the principals from being read.
-    Without its conditions a statement lets in at least whom it lets in with them. None
+    Each statement keeps ``_WHO`` and nothing else, with one exception: a Deny statement
+    that carries a ``Condition`` is left out, because it may not apply. So an Allow
+    statement without its conditions lets in at least whom it lets in with them, and the
+    Deny statements that are left deny at most what they deny with their conditions:
+    the cut-down document lets in at least whom the document may let in. None
     where even that cannot be read: a document that is not one known tree (an opaque
     value, a choice of documents), or principals and actions that are themselves over a
     cap or not readable.
@@ -226,6 +230,11 @@ def principals_only(
         if isinstance(statement, dict)
         else statement
         for statement in statements
+        if not (
+            isinstance(statement, dict)
+            and statement.get("Effect") == "Deny"
+            and "Condition" in statement
+        )
     ]
     slim = {"Version": tree.get("Version", "2012-10-17"), "Statement": kept}
     document = load_policy(slim, source=policy_label(node.id, attribute))

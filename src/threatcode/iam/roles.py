@@ -1388,6 +1388,38 @@ def may_name_the_service(role: ScopeNode, graph: AccessScope) -> bool:
         return True
 
 
+def chooses_between_documents(
+    role: ScopeNode, attribute: AttributePath, policy: RolePolicy
+) -> bool:
+    """Whether ``policy``, read from ``attribute`` of ``role``, is a choice between whole
+    documents (``Fn::If`` around them) that are not all the same: the AgentCore role rules
+    judge one trust policy, and such a choice is not judged. Branches that are the same
+    document are one document."""
+    from threatcode.ir import policy_documents as ir_documents  # see role_policy
+
+    if not isinstance(role.policy_document(attribute), ir_documents.DocumentChoice):
+        return False
+    ways = policy.alternatives
+    return policy.too_many_ways or any(way != ways[0] for way in ways[1:])
+
+
+def a_choice_may_name_the_service(policy: RolePolicy) -> bool:
+    """Whether one of the documents a trust policy chooses between (``Fn::If`` around
+    whole documents: ``RolePolicy.alternatives``) may let the AgentCore service in; True
+    where the ways are more than are followed, or one of them cannot be read."""
+    if policy.too_many_ways:
+        return True
+    for way in policy.alternatives:
+        if isinstance(way, OpaquePolicy):
+            return True
+        try:
+            if trust(way, ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL)).certainty is not None:
+                return True
+        except MatchLimitError:
+            return True
+    return False
+
+
 def too_many_alternatives(role: ScopeNode, graph: AccessScope) -> str:
     """The function of the trust policy of ``role`` that combines more ``Fn::If``
     choices than the resolver follows (``UnknownReason.TOO_MANY_ALTERNATIVES``), where

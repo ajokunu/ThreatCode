@@ -522,10 +522,11 @@ def test_a_trust_document_unread_past_the_choices_is_named_and_under_it_judged(
         "the AgentCore role rules were not evaluated for 1 IAM role whose trust policy holds "
         "a value with more Fn::If combinations than the scanner follows: R (Fn::Join)"
     ]
-    # Under the cap the choice of documents is read, and the scan is as at ce735c32
+    # Under the cap the trust policy is a choice of 16 documents, which is named as such
     path.write_text(json.dumps(_whole_choices(4)), encoding="utf-8")
     code, report = _report(path, tmp_path)
-    assert (code, _gaps(report)) == (0, [])
+    assert (code, _judged(report)) == (0, [])
+    assert [message for _, _, message in _gaps(report)] == [_CHOICE]
 
 
 def test_an_execution_role_with_a_limit_in_a_condition_is_judged_and_not_named(
@@ -561,3 +562,231 @@ def test_a_long_condition_value_is_not_named_after_the_first_half_said_yes(
     path.write_text(json.dumps(data), encoding="utf-8")
     code, report = _report(path, tmp_path)
     assert (code, _gaps(report), _judged(report)) == (0, [], [])
+
+
+# -- A conditional Deny may not apply (FINAL-FIX-B3, third round) ---------------------------
+
+
+def _deny_trust(denied: str, condition_value: str) -> dict[str, Any]:
+    """Allow the service, and Deny ``denied`` under a condition on the source account."""
+    trust = _trust(SERVICE)
+    trust["Statement"].append(
+        {
+            "Effect": "Deny",
+            "Principal": {"Service": denied},
+            "Action": "sts:AssumeRole",
+            "Condition": {"StringNotEquals": {"aws:SourceAccount": condition_value}},
+        }
+    )
+    return trust
+
+
+def test_a_deny_with_a_long_condition_does_not_rule_the_service_out(tmp_path: Path) -> None:
+    for path in _three_forms(tmp_path, "deny", _deny_trust(SERVICE, "x" * 3000)):
+        code, report = _report(path, tmp_path)
+        assert code == 0
+        assert [message.split(":")[0] for _, _, message in _gaps(report)] == [
+            "the AgentCore role rules were not evaluated for 1 IAM role whose trust policy "
+            "is larger than the scanner reads"
+        ], path.name
+
+
+def test_the_controls_of_the_conditional_deny(tmp_path: Path) -> None:
+    """A short condition is read, so the role is judged; a Deny of another service with a
+    long condition leaves the service let in, so the role is named."""
+    short = tmp_path / "short.json"
+    short.write_text(json.dumps(_template({"R": _deny_trust(SERVICE, "123456789012")})))
+    code, report = _report(short, tmp_path)
+    assert (code, _gaps(report)) == (0, [])
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "R")]
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(_template({"R": _deny_trust("ec2.amazonaws.com", "x" * 3000)})))
+    assert len(_gaps(_report(other, tmp_path)[1])) == 1
+
+
+def test_a_single_statement_not_in_a_list_is_read(tmp_path: Path) -> None:
+    trust = _lambda_trust()
+    trust["Statement"] = trust["Statement"][0]
+    path = tmp_path / "single.json"
+    path.write_text(json.dumps(_template({"R": trust})), encoding="utf-8")
+    assert _gaps(_report(path, tmp_path)[1]) == []
+
+
+def test_a_not_principal_is_kept_when_the_principals_are_read(tmp_path: Path) -> None:
+    """Every principal but Lambda: the service may be among them."""
+    trust = _lambda_trust()
+    statement = trust["Statement"][0]
+    statement["NotPrincipal"] = statement.pop("Principal")
+    path = tmp_path / "not_principal.json"
+    path.write_text(json.dumps(_template({"R": trust})), encoding="utf-8")
+    assert len(_gaps(_report(path, tmp_path)[1])) == 1
+
+
+def test_a_recovered_trust_document_is_read_for_its_principals() -> None:
+    """A trust policy known only from its aws_iam_policy_document (recovered, not rendered):
+    a Lambda statement over the value cap is read for its principals and not named; the
+    same with the service is."""
+    from tests.test_agentcore.scope_support import scope_of
+    from threatcode.ir import resolved as ir
+    from threatcode.ir._build import Unknowns, parse_policy_json
+    from threatcode.ir.attributes import Resolution
+    from threatcode.ir.policy_documents import RecoveredDocument
+    from threatcode.parsers.base import ParsedResource
+
+    def may_name(service: str) -> bool:
+        trust = _lambda_trust()
+        trust["Statement"][0]["Principal"] = {"Service": service}
+        stated = parse_policy_json(json.dumps(trust))
+        assert stated is not None
+        unknown = Unknowns("R").scalar(ir.UnknownReason.EXPRESSION_NOT_IN_PLAN)
+        role = ParsedResource(
+            resource_type="aws_iam_role",
+            address="R",
+            name="R",
+            provider="aws",
+            properties={},
+            resolution=Resolution(
+                address="R",
+                resolved=ir.MapValue((("assume_role_policy", unknown),)),
+                recovered_policies={
+                    ("assume_role_policy",): RecoveredDocument(
+                        stated, "data.aws_iam_policy_document.t", "why"
+                    )
+                },
+            ),
+        )
+        graph = scope_of([role], "terraform_plan")
+        node = graph.get_node("R")
+        assert node is not None
+        assert roles.role_policy(node, ("assume_role_policy",), graph).document.over_limit
+        return roles.may_name_the_service(node, graph)
+
+    assert may_name("lambda.amazonaws.com") is False
+    assert may_name(SERVICE) is True
+
+
+def test_a_limit_met_while_reading_the_principals_does_not_rule_the_service_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(roles, "trust", _limited_by_service)
+    path = tmp_path / "lambda.json"
+    path.write_text(json.dumps(_template({"R": _lambda_trust()})), encoding="utf-8")
+    assert len(_gaps(_report(path, tmp_path)[1])) == 1
+
+
+# -- A choice between whole trust documents is named, not judged ---------------------------
+
+
+def _choice(first: str, second: str, *, agent: bool = False) -> dict[str, Any]:
+    """Role R whose trust policy is an Fn::If between a document for ``first`` without a
+    source condition and one for ``second`` with one; with ``agent``, a runtime runs as R."""
+    conditioned = _trust(second)
+    conditioned["Statement"][0]["Condition"] = {
+        "StringEquals": {"aws:SourceAccount": "123456789012"}
+    }
+    data = _template({"R": {"Fn::If": ["C", _trust(first), conditioned]}})
+    data["Parameters"] = {"P": {"Type": "String", "Default": "a"}}
+    data["Conditions"] = {"C": {"Fn::Equals": [{"Ref": "P"}, "a"]}}
+    if agent:
+        data["Resources"]["A"] = {
+            "Type": "AWS::BedrockAgentCore::Runtime",
+            "Properties": {
+                "AgentRuntimeName": "a",
+                "RoleArn": {"Fn::GetAtt": ["R", "Arn"]},
+                "NetworkConfiguration": {"NetworkMode": "PUBLIC"},
+                "AgentRuntimeArtifact": {
+                    "ContainerConfiguration": {
+                        "ContainerUri": "1.dkr.ecr.us-east-1.amazonaws.com/a:1"
+                    }
+                },
+            },
+        }
+    return data
+
+
+_CHOICE = (
+    "the AgentCore role rules were not evaluated for 1 IAM role whose trust policy is a "
+    "choice between documents (Fn::If), which is not judged: R"
+)
+
+
+def test_a_choice_between_trust_documents_is_named_when_one_may_let_the_service_in(
+    tmp_path: Path,
+) -> None:
+    cases = {
+        "both": (_choice(SERVICE, SERVICE), [_CHOICE]),
+        "one": (_choice("lambda.amazonaws.com", SERVICE), [_CHOICE]),
+        "none": (_choice("lambda.amazonaws.com", "ec2.amazonaws.com"), []),
+    }
+    for name, (data, expected) in cases.items():
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        code, report = _report(path, tmp_path)
+        assert (code, _judged(report)) == (0, []), name
+        assert [message for _, _, message in _gaps(report)] == expected, name
+
+
+def test_the_same_document_on_both_branches_is_judged(tmp_path: Path) -> None:
+    data = _template({"R": {"Fn::If": ["C", _trust(SERVICE), _trust(SERVICE)]}})
+    data["Parameters"] = {"P": {"Type": "String", "Default": "a"}}
+    data["Conditions"] = {"C": {"Fn::Equals": [{"Ref": "P"}, "a"]}}
+    path = tmp_path / "same.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _gaps(report), report.get("not_evaluable", [])) == (0, [], [])
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "R")]
+
+
+def test_an_agent_on_a_choice_of_trust_documents_gets_a_row_and_no_gap(tmp_path: Path) -> None:
+    path = tmp_path / "agent.json"
+    path.write_text(json.dumps(_choice(SERVICE, SERVICE, agent=True)), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert code == 0
+    assert [
+        (row["address"], row["reason"], row["reason_class"]) for row in report["not_evaluable"]
+    ] == [("R", "trust_policy_opaque", "outside_the_input")]
+    assert report["not_evaluable"][0]["detail"].endswith(
+        "the trust policy is a choice between documents (Fn::If), which the AgentCore role "
+        "rules do not judge"
+    )
+    assert ("AGENTCORE_ROLE_NOT_EVALUABLE", "R") in _judged(report)
+    assert _gaps(report) == []
+
+
+def test_branches_that_write_one_document_two_ways_are_judged(tmp_path: Path) -> None:
+    """A list of one value and the value itself are the same document to IAM."""
+    listed = _trust([SERVICE])
+    listed["Statement"][0]["Action"] = ["sts:AssumeRole"]
+    data = _template({"R": {"Fn::If": ["C", _trust(SERVICE), listed]}})
+    data["Parameters"] = {"P": {"Type": "String", "Default": "a"}}
+    data["Conditions"] = {"C": {"Fn::Equals": [{"Ref": "P"}, "a"]}}
+    path = tmp_path / "two_ways.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _gaps(report)) == (0, [])
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "R")]
+
+
+def test_a_choice_that_names_no_service_is_not_named_beside_a_role_that_admits_the_input(
+    tmp_path: Path,
+) -> None:
+    data = _choice("lambda.amazonaws.com", "ec2.amazonaws.com")
+    data["Resources"]["Ok"] = {
+        "Type": "AWS::IAM::Role",
+        "Properties": {"AssumeRolePolicyDocument": _trust(SERVICE)},
+    }
+    path = tmp_path / "beside.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _gaps(report)) == (0, [])
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "Ok")]
+
+
+def test_a_single_statement_not_in_a_list_is_read_in_a_plan_and_in_source(
+    tmp_path: Path,
+) -> None:
+    trust = _lambda_trust()
+    trust["Statement"] = trust["Statement"][0]
+    for path in _three_forms(tmp_path, "single", trust):
+        code, report = _report(path, tmp_path)
+        assert (code, _gaps(report)) == (0, []), path.name

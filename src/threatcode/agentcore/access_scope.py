@@ -52,6 +52,8 @@ from threatcode.diagnostics import Diagnostic
 from threatcode.iam.policy import OpaquePolicy
 from threatcode.iam.roles import (
     RoleAssembly,
+    a_choice_may_name_the_service,
+    chooses_between_documents,
     may_name_the_service,
     may_trust_the_service,
     too_many_alternatives,
@@ -735,6 +737,7 @@ class _Unread(Enum):
     LIMIT = "raised a question that met a limit of the IAM evaluator"
     SIZE = "is larger than the scanner reads"
     ALTERNATIVES = "holds a value with more Fn::If combinations than the scanner follows"
+    CHOICE = "is a choice between documents (Fn::If), which is not judged"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1014,10 +1017,19 @@ def unread_roles(scope: AccessScope, assembled: Assembled) -> tuple[UnreadRole, 
     scanner and is left out.
     """
     found: list[UnreadRole] = []
+    path = (trust_attribute(scope.format_type),)
     for role in assembled.roles.roles:
+        node = scope.get_node(role.address)
+        if (
+            node is not None
+            and chooses_between_documents(node, path, role.trust)
+            and a_choice_may_name_the_service(role.trust)
+        ):
+            # Not judged, an execution role or not: named where no row names it
+            found.append(UnreadRole(role.address, _Unread.CHOICE))
+            continue
         if assembled.facts.get(role.address, {}).get(_EXECUTION_ROLE_FACT) is True:
             continue
-        node = scope.get_node(role.address)
         document = role.trust.document
         if node is not None and _cut_by_the_budget(node.truncated, node.unresolved):
             found.append(UnreadRole(role.address, _Unread.BUDGET))

@@ -134,6 +134,7 @@ from threatcode.iam.roles import (
     RolePolicy,
     UnresolvedRole,
     ValuePosition,
+    chooses_between_documents,
     deployment_partition,
     may_trust_the_service,
     node_arn,
@@ -1464,6 +1465,14 @@ class _Assembler:
         else:
             trust_policy = read_policy(role, trust_path, self.graph)
         self.opaque_gap(role.id, trust_policy, NotEvaluableReason.TRUST_POLICY_OPAQUE)
+        if not cut and chooses_between_documents(role, trust_path, trust_policy):
+            # The AgentCore role rules judge one trust policy; a choice is not judged
+            # (``access_scope.unread_roles`` names such a role that no row names)
+            self.gap(
+                role.id,
+                NotEvaluableReason.TRUST_POLICY_OPAQUE,
+                f"{trust_policy.label}: {CHOICE_NOT_JUDGED}",
+            )
         boundary = None if cut else self._boundary(role)
         identity = self.identity[role.id]
         arn = node_arn(role)
@@ -2163,6 +2172,13 @@ class Assembled:
     # its trust policy names the service, so for it they are the limits that question met
     # (``access_scope.unread_roles`` names such a role in a gap)
     limited: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+# What the gap of a role whose trust policy is a choice between documents says
+CHOICE_NOT_JUDGED: Final = (
+    "the trust policy is a choice between documents (Fn::If), which the AgentCore role "
+    "rules do not judge"
+)
 
 
 def assemble(graph: AccessScope) -> Assembled:

@@ -309,3 +309,23 @@ def test_terraform_source_keeps_its_unknown_role_reference(tmp_path: Path) -> No
     assert [(row["reason"], row["reason_class"]) for row in report["not_evaluable"]] == [
         ("role_reference_unknown", "outside_the_input")
     ]
+
+
+def _severities(report: dict[str, Any], rule: str) -> list[str]:
+    return [threat["severity"] for threat in report["threats"] if threat["rule_id"] == rule]
+
+
+def test_a_path_through_a_data_source_role_is_one_severity_lower_and_passes_the_default_gate(
+    tmp_path: Path,
+) -> None:
+    """The read of the secret through the assumed data-source role is conditional, so its
+    finding is medium where the managed twin's is high: the plan passes the default gate
+    (exit 1 at ce735c32) and fails ``--fail-on medium``."""
+    path = _assume_plan(tmp_path, "data.aws_iam_role.z")
+    code, report = _report(path, tmp_path)
+    assert code == 0
+    assert _severities(report, "AGENTCORE_PATH_SECRETS_READ") == ["medium"]
+    assert _scan(path, tmp_path / "medium.json", "-f", "json", "--fail-on", "medium") == 1
+    code, managed = _report(_assume_plan(tmp_path, "aws_iam_role.z"), tmp_path)
+    assert code == 1
+    assert _severities(managed, "AGENTCORE_PATH_SECRETS_READ") == ["high"]
