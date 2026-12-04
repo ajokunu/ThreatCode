@@ -80,11 +80,11 @@ A snapshot of an AgentCore account that a directory walk finds and that is large
 It is the coverage gap `discovery.snapshot_too_large`, not an input error, so it leaves the exit code as it is unless `--strict` is given.
 Name the file as a path to scan it; a named snapshot is read up to 256 MiB.
 
-An input whose IAM roles the scan could not all read, because the resolution budget ran out, a question met a limit of the IAM evaluator a trust policy is larger than the policy reader reads (such as a value longer than 2,048 characters), or a value of it combines more `Fn::If` choices than the scan follows where that leaves open whether the service is let in, has the coverage gap `agentcore.roles_not_read`, which names those roles.
+An input whose IAM roles the scan could not all read, because the resolution budget ran out, a question met a limit of the IAM evaluator, a trust policy is larger than the policy reader reads (such as a value longer than 2,048 characters), or a value of it combines more `Fn::If` choices than the scan follows, and the AgentCore service may be among the principals it names or they cannot be read, has the coverage gap `agentcore.roles_not_read`, which names those roles.
 It appears on an input without AgentCore resources, and on one the analysis reads for another role or an agent, for each such role that the analysis does not list as not evaluated itself.
 It is a warning, not an input error, so it leaves the exit code as it is unless `--strict` is given.
 
-An Amazon Bedrock AgentCore agent that runs as a role a Terraform plan reads through a data source has the coverage gap `agentcore.role_not_in_input`, because the plan holds none of the role's policies.
+A role a Terraform plan reads through a data source, that an Amazon Bedrock AgentCore agent runs as or gains, has the coverage gap `agentcore.policy_opaque`, because the policies attached to it outside the plan are not in it; what the plan's own policies grant it is listed at most `conditional`.
 It is a warning too, so it leaves the exit code as it is unless `--strict` is given.
 
 ## The LLM

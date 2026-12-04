@@ -1307,6 +1307,7 @@ def may_trust_the_service(
     *,
     limit: list[str] | None = None,
     capped: list[str] | None = None,
+    combined: list[str] | None = None,
 ) -> bool:
     """Whether the trust policy of ``role`` may let the AgentCore service in.
 
@@ -1344,14 +1345,19 @@ def may_trust_the_service(
     the pass adds it to the gaps of the role, so that a no for that cause is not taken for
     a no of the trust policy (``access_scope.may_hold_execution_role``). So is the reason
     of a trust policy larger than a size cap of the policy reader
-    (``OpaquePolicy.over_limit``) to ``capped``.
+    (``OpaquePolicy.over_limit``) to ``capped``, and the function whose ``Fn::If``
+    choices left the document unread (``too_many_alternatives``) to ``combined``, each
+    only where the service may be among the principals (``may_name_the_service``).
     """
     if role.truncated or role.unresolved is not None:
         return False
     document = role_policy(role, (trust_attribute(graph.format_type),), graph).document
     if isinstance(document, OpaquePolicy):
-        if document.over_limit and capped is not None:
-            capped.append(document.reason)
+        if document.over_limit:
+            if capped is not None and may_name_the_service(role, graph):
+                capped.append(document.reason)
+        elif combined is not None and (function := too_many_alternatives(role, graph)):
+            combined.append(function)
         return False
     try:
         trusted = trust(document, ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL))
@@ -1360,6 +1366,40 @@ def may_trust_the_service(
             limit.append(str(met))
         return False
     return trusted.certainty is not None
+
+
+def may_name_the_service(role: ScopeNode, graph: AccessScope) -> bool:
+    """Whether the AgentCore service may be among the principals the trust policy of
+    ``role`` lets in, for a policy a limit of the scanner left unread in part or whole.
+
+    The rule for every such limit: where the principals can still be read
+    (``documents.principals_only``: each statement without its conditions and
+    resources), the answer is the trust question asked of them; where they cannot, the
+    service cannot be ruled out, and the answer is True.
+    """
+    from threatcode.iam import documents  # it imports this module
+
+    found = documents.principals_only(role, (trust_attribute(graph.format_type),), graph)
+    if found is None:
+        return True
+    try:
+        return trust(found, ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL)).certainty is not None
+    except MatchLimitError:
+        return True
+
+
+def too_many_alternatives(role: ScopeNode, graph: AccessScope) -> str:
+    """The function of the trust policy of ``role`` that combines more ``Fn::If``
+    choices than the resolver follows (``UnknownReason.TOO_MANY_ALTERNATIVES``), where
+    the service may be among the principals (``may_name_the_service``); else "".
+
+    The template states every combination, so such a value is not one the input leaves
+    open: it is a limit of the scanner.
+    """
+    for part in unknown_parts(role.attribute((trust_attribute(graph.format_type),))):
+        if part.reason is ir.UnknownReason.TOO_MANY_ALTERNATIVES:
+            return part.detail if may_name_the_service(role, graph) else ""
+    return ""
 
 
 def assemble_roles(graph: AccessScope) -> RoleAssembly:

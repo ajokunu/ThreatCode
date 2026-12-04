@@ -52,9 +52,10 @@ from threatcode.diagnostics import Diagnostic
 from threatcode.iam.policy import OpaquePolicy
 from threatcode.iam.roles import (
     RoleAssembly,
+    may_name_the_service,
     may_trust_the_service,
+    too_many_alternatives,
     trust_attribute,
-    unknown_parts,
 )
 from threatcode.iam.supplied import SuppliedPolicies
 from threatcode.ir._build import (
@@ -856,8 +857,9 @@ def may_hold_execution_role(
             continue
         limit: list[str] = []
         capped: list[str] = []
+        combined: list[str] = []
         node = ScopeNode(key, _IAM_ROLE, found)
-        if may_trust_the_service(node, scope, limit=limit, capped=capped):
+        if may_trust_the_service(node, scope, limit=limit, capped=capped, combined=combined):
             return True
         if held is None:
             if unread is not None and _cut_by_the_budget(found.truncated, found.unresolved):
@@ -868,6 +870,8 @@ def may_hold_execution_role(
             met = UnreadRole(key, _Unread.LIMIT, limit[0])
         elif capped:
             met = UnreadRole(key, _Unread.SIZE, capped[0])
+        elif combined:
+            met = UnreadRole(key, _Unread.ALTERNATIVES, combined[0])
         asked[held] = met
         if met is not None and unread is not None:
             unread.append(met)
@@ -1000,7 +1004,9 @@ def unread_roles(scope: AccessScope, assembled: Assembled) -> tuple[UnreadRole, 
     whose trust question met a limit of the evaluator (``Assembled.limited``), and one
     whose trust policy is larger than a size cap of the policy reader
     (``OpaquePolicy.over_limit``), or which holds a value with more ``Fn::If``
-    combinations than the resolver follows (``_too_many_alternatives``). A role the pass
+    combinations than the resolver follows (``iam.roles.too_many_alternatives``), the last
+    two only where the service may be among its principals (``may_name_the_service``:
+    where they can be read, the question is asked of them). A role the pass
     finds to be an AgentCore execution role is left out: its rules were evaluated, and
     what they could not read is in the rows of the analysis. A role that is no execution
     role is asked nothing but whether its trust policy names the service, so a limit it
@@ -1019,30 +1025,14 @@ def unread_roles(scope: AccessScope, assembled: Assembled) -> tuple[UnreadRole, 
             found.append(
                 UnreadRole(role.address, _Unread.LIMIT, assembled.limited[role.address][0])
             )
+        elif node is None:
+            continue
         elif isinstance(document, OpaquePolicy) and document.over_limit:
-            found.append(UnreadRole(role.address, _Unread.SIZE, document.reason))
-        elif node is not None and (combined := _too_many_alternatives(node, scope)):
+            if may_name_the_service(node, scope):
+                found.append(UnreadRole(role.address, _Unread.SIZE, document.reason))
+        elif combined := too_many_alternatives(node, scope):
             found.append(UnreadRole(role.address, _Unread.ALTERNATIVES, combined))
     return tuple(found)
-
-
-def _too_many_alternatives(node: ScopeNode, scope: AccessScope) -> str:
-    """The function of the trust policy of ``node`` whose ``Fn::If`` combinations are more
-    than the resolver follows (``UnknownReason.TOO_MANY_ALTERNATIVES``), where that leaves
-    open whether the policy lets the AgentCore service in; "" otherwise.
-
-    Such a value is unknown, and the role pass reads no execution role in a policy that
-    only may name the service. The input states every combination, so the value is not
-    one the input leaves open. A trust policy that does not let the service in whatever
-    the value is (``may_trust_the_service``, the question of the first half of the gate)
-    was read, and is not named: the value then stands in a condition or for another
-    principal.
-    """
-    value = node.attribute((trust_attribute(scope.format_type),))
-    for part in unknown_parts(value):
-        if part.reason is UnknownReason.TOO_MANY_ALTERNATIVES:
-            return part.detail if may_trust_the_service(node, scope) else ""
-    return ""
 
 
 # -- Qualifying what the analysis found ------------------------------------------------------

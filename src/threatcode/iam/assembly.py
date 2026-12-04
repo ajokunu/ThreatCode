@@ -890,6 +890,7 @@ class _Assembler:
             self._managed(role)
         self._strays()
         self._unseen()
+        self._looked_up()
         if self.graph.resolution_truncated:
             for role in self.roles:
                 self.gap(
@@ -1319,6 +1320,30 @@ class _Assembler:
                 )
                 self.gap(role.id, reason, detail)
 
+    def _looked_up(self) -> None:
+        """A role the input reads through a data source (a plan entry of mode "data") is
+        known in part: the input holds its trust policy and every policy the input itself
+        attaches to it, and none that is attached to it elsewhere.
+
+        So it gets one policy that stands for those and that may allow and may deny
+        anything, as ``_unseen`` gives one: what the policies of the input allow it stays
+        listed, at most conditional, and the role says why it is not evaluated in full
+        (``POLICY_OPAQUE``, a reason of a role whose answer lies outside the input).
+        """
+        for role in self.roles:
+            if role.mode != "data":
+                continue
+            label = policy_label(role.id, ("policies attached outside the input",))
+            detail = (
+                "the role is read through a data source, so the policies attached to it "
+                "outside this input are not in it: it may reach more than is listed, and "
+                "a Deny among them may stop what is listed"
+            )
+            self.identity[role.id][label] = RolePolicy(
+                label, PolicyProvenance.OPAQUE, OpaquePolicy(detail, label)
+            )
+            self.gap(role.id, NotEvaluableReason.POLICY_OPAQUE, f"{label}: {detail}")
+
     def _uncollected(self, role: str, details: Sequence[str]) -> None:
         """A role whose policies a read of the account did not return; see ``_UNSEEN``.
 
@@ -1358,21 +1383,10 @@ class _Assembler:
             self.unresolved.append(UnresolvedRole(node.id, path, reason, cut))
             return
         for named in self.named(node, path, node.attribute(path), by_arn=True):
-            # A role the input reads through a data source is not bound: the input holds
-            # none of its policies, so the resource runs as a role outside the input
-            looked_up = [link.address for link in named.links if self._looked_up(link.address)]
             for link in named.links:
-                if link.address not in looked_up:
-                    self.bound[link.address].append(
-                        BoundResource(node.id, path, link.certainty, link.assumptions)
-                    )
-            if looked_up:
-                text = (
-                    f"{', '.join(looked_up)}, a role the input reads through a data source, "
-                    "so none of its policies is in the input"
+                self.bound[link.address].append(
+                    BoundResource(node.id, path, link.certainty, link.assumptions)
                 )
-                reason = NotEvaluableReason.ROLE_NOT_IN_INPUT
-                self.unresolved.append(UnresolvedRole(node.id, path, reason, text))
             if named.links:
                 continue
             # A value a read of the account did not return is said as such, never as
@@ -1398,12 +1412,6 @@ class _Assembler:
             else:
                 text = named.text
             self.unresolved.append(UnresolvedRole(node.id, path, reason, text, named.candidates))
-
-    def _looked_up(self, address: str) -> bool:
-        """Whether ``address`` is a node the input reads through a data source (mode
-        "data"), whose content, the policies of a role among it, the input does not hold."""
-        found = self.graph.get_node(address)
-        return found is not None and found.mode == "data"
 
     def _unreadable_reads(self, node: ScopeNode, path: AttributePath) -> list[str]:
         """The resources of the input that ``path`` of ``node`` names and that cannot be

@@ -221,6 +221,11 @@ BUILDERS: dict[tuple[str, str], tuple[int, str]] = {
         1,
         "a gap that says what was not collected goes to _uncollected, never here",
     ),
+    ("iam/assembly.py", "_looked_up"): (
+        1,
+        "stands for the policies attached outside the input to a role a plan reads through "
+        "a data source, none of them a value of its own; a snapshot holds no data source",
+    ),
 }
 
 

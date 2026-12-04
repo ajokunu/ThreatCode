@@ -397,3 +397,167 @@ def test_each_limit_is_stated_with_its_own_roles_within_twenty_names(
         f"raised a question that met a limit of the IAM evaluator: {ones} (limit one); "
         f"{twos} (limit two) and 5 more"
     ]
+
+
+def test_exactly_twenty_roles_are_all_named_and_twenty_one_count_one_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(roles, "trust", _limited_by_service)
+    for count, tail in ((20, ""), (21, " and 1 more")):
+        trusts = {f"One{i:02d}": _trust("one.amazonaws.com") for i in range(count)}
+        path = tmp_path / f"limits{count}.json"
+        path.write_text(json.dumps(_template(trusts)), encoding="utf-8")
+        names = ", ".join(f"One{i:02d}" for i in range(20))
+        assert [message for _, _, message in _gaps(_report(path, tmp_path)[1])] == [
+            f"the AgentCore role rules were not evaluated for {count} IAM roles whose trust "
+            f"policy raised a question that met a limit of the IAM evaluator: {names} "
+            f"(limit one){tail}"
+        ]
+
+
+# -- One rule for every limit: named only where the service may be among the principals ---
+
+
+_LONG_CONDITION = {"StringEquals": {"aws:SourceArn": "x" * 3000}}
+
+
+def _lambda_trust() -> dict[str, Any]:
+    trust = _trust("lambda.amazonaws.com")
+    trust["Statement"][0]["Condition"] = _LONG_CONDITION
+    return trust
+
+
+def _one_role_plan(trust: dict[str, Any]) -> dict[str, Any]:
+    text = json.dumps(trust)
+    entry = {"address": "aws_iam_role.r", "mode": "managed", "type": "aws_iam_role", "name": "r"}
+    values = {"name": "r", "assume_role_policy": text}
+    change = {
+        "actions": ["create"],
+        "before": None,
+        "after": values,
+        "after_unknown": {"arn": True},
+    }
+    expressions = {"assume_role_policy": {"constant_value": text}}
+    return {
+        "format_version": "1.2",
+        "terraform_version": "1.9.0",
+        "planned_values": {
+            "root_module": {"resources": [{**entry, "values": values, "sensitive_values": {}}]}
+        },
+        "resource_changes": [{**entry, "change": change}],
+        "configuration": {"root_module": {"resources": [{**entry, "expressions": expressions}]}},
+    }
+
+
+def _three_forms(tmp: Path, name: str, trust: dict[str, Any]) -> list[Path]:
+    """The role ``r`` with ``trust`` as a template, a plan and Terraform source."""
+    template = tmp / f"{name}_template.json"
+    template.write_text(json.dumps(_template({"R": trust})), encoding="utf-8")
+    plan = tmp / f"{name}_plan.json"
+    plan.write_text(json.dumps(_one_role_plan(trust)), encoding="utf-8")
+    source = tmp / f"{name}_tf"
+    source.mkdir()
+    (source / "main.tf").write_text(
+        'resource "aws_iam_role" "r" {\n  name = "r"\n'
+        f"  assume_role_policy = jsonencode({json.dumps(trust)})\n}}\n",
+        encoding="utf-8",
+    )
+    return [template, plan, source]
+
+
+def test_a_long_condition_value_of_a_role_for_another_service_is_not_named(
+    tmp_path: Path,
+) -> None:
+    """The value cap leaves the document unread, but its principals can be read: a Lambda
+    role is not named, in any form, and ``--strict`` keeps exit 0."""
+    for path in _three_forms(tmp_path, "lambda", _lambda_trust()):
+        code, report = _report(path, tmp_path)
+        assert (code, _gaps(report), _judged(report)) == (0, [], []), path.name
+        assert _scan(path, tmp_path / "strict.json", "-f", "json", "--strict") == 0, path.name
+
+
+def test_a_long_value_beside_the_service_is_named_in_every_form(tmp_path: Path) -> None:
+    for path in _three_forms(tmp_path, "capped", _CAPPED):
+        code, report = _report(path, tmp_path)
+        assert code == 0
+        assert [message.split(":")[0] for _, _, message in _gaps(report)] == [
+            "the AgentCore role rules were not evaluated for 1 IAM role whose trust policy "
+            "is larger than the scanner reads"
+        ], path.name
+
+
+def test_a_trust_policy_the_input_leaves_open_is_not_named(tmp_path: Path) -> None:
+    """A parameter is not a limit of the scanner (amendment A14)."""
+    data = _template({"R": {"Ref": "Doc"}})
+    data["Parameters"] = {"Doc": {"Type": "String"}}
+    path = tmp_path / "open.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, report["coverage"]["gaps"]) == (0, [])
+
+
+def _whole_choices(count: int) -> dict[str, Any]:
+    """A trust policy that is one Fn::Join string over ``count`` Fn::If, each way of which
+    names the service: the document is unread as a whole past the cap."""
+    head = (
+        '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"'
+        + SERVICE
+        + '"},"Action":"sts:AssumeRole","Condition":{"StringEquals":{"aws:SourceAccount":"'
+    )
+    pieces = [{"Fn::If": [f"C{i}", f"p{i}a", f"p{i}b"]} for i in range(count)]
+    data = _template({"R": {"Fn::Join": ["", [head, *pieces, '"}}}]}']]}})
+    data["Parameters"] = {f"P{i}": {"Type": "String", "Default": "a"} for i in range(count)}
+    data["Conditions"] = {f"C{i}": {"Fn::Equals": [{"Ref": f"P{i}"}, "a"]} for i in range(count)}
+    return data
+
+
+def test_a_trust_document_unread_past_the_choices_is_named_and_under_it_judged(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "whole.json"
+    path.write_text(json.dumps(_whole_choices(5)), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _judged(report)) == (0, [])
+    assert [message for _, _, message in _gaps(report)] == [
+        "the AgentCore role rules were not evaluated for 1 IAM role whose trust policy holds "
+        "a value with more Fn::If combinations than the scanner follows: R (Fn::Join)"
+    ]
+    # Under the cap the choice of documents is read, and the scan is as at ce735c32
+    path.write_text(json.dumps(_whole_choices(4)), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _gaps(report)) == (0, [])
+
+
+def test_an_execution_role_with_a_limit_in_a_condition_is_judged_and_not_named(
+    tmp_path: Path,
+) -> None:
+    """The first statement lets the service in, so the role is an execution role and
+    judged; the choices in the condition of its second statement, for Lambda, are no
+    reason to name it."""
+    data = _choices(5)
+    joined = data["Resources"]["R"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]
+    trust = _trust(SERVICE)
+    lambda_trust = _trust("lambda.amazonaws.com")
+    lambda_trust["Statement"][0]["Condition"] = {
+        "StringEquals": {"aws:SourceAccount": joined["Principal"]["Service"]}
+    }
+    trust["Statement"].append(lambda_trust["Statement"][0])
+    data["Resources"]["R"]["Properties"]["AssumeRolePolicyDocument"] = trust
+    path = tmp_path / "execution.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _gaps(report)) == (0, [])
+    assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "R")]
+
+
+def test_a_long_condition_value_is_not_named_after_the_first_half_said_yes(
+    tmp_path: Path,
+) -> None:
+    """A principal that only may be the service sends the gate to its second half, which
+    reads the Lambda role over the value cap the same way: not named."""
+    data = _template({"Lambda": _lambda_trust(), "Maybe": _trust({"Ref": "Svc"})})
+    data["Parameters"] = {"Svc": {"Type": "String"}}
+    path = tmp_path / "maybe_lambda.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert (code, _gaps(report), _judged(report)) == (0, [], [])

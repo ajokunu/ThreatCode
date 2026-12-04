@@ -47,9 +47,10 @@ other statements of the policy stay as they are written.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from threatcode.iam.policy import (
     OpaquePolicy,
@@ -75,7 +76,14 @@ from threatcode.models.threat import AssumptionKind, PathAssumption, PolicyProve
 if TYPE_CHECKING:
     from threatcode.agentcore.access_scope import AccessScope, ScopeNode
 
-__all__ = ["conditional_as_a_whole", "read_policy", "holds_choice", "unknown_reason", "ways_of"]
+__all__ = [
+    "conditional_as_a_whole",
+    "holds_choice",
+    "principals_only",
+    "read_policy",
+    "unknown_reason",
+    "ways_of",
+]
 
 _NEGATED = frozenset({"NotAction", "NotResource", "NotPrincipal"})
 _VALUE_LISTS = {
@@ -175,6 +183,53 @@ def read_policy(node: ScopeNode, attribute: AttributePath, graph: AccessScope) -
         alternatives=ways or (),
         too_many_ways=ways is None,
     )
+
+
+# What ``principals_only`` keeps of a statement: who it lets do what, and nothing else
+_WHO: Final = ("Effect", "Principal", "NotPrincipal", "Action", "NotAction")
+
+
+def principals_only(
+    node: ScopeNode, attribute: AttributePath, graph: AccessScope
+) -> PolicyDocument | None:
+    """The policy at ``attribute`` of ``node`` with each statement cut down to ``_WHO``.
+
+    For a document a limit of the scanner left unread (``iam.roles.may_name_the_service``):
+    a value of a condition or of a resource that is over a size cap, or that combines more
+    ``Fn::If`` choices than are followed, does not keep the principals from being read.
+    Without its conditions a statement lets in at least whom it lets in with them. None
+    where even that cannot be read: a document that is not one known tree (an opaque
+    value, a choice of documents), or principals and actions that are themselves over a
+    cap or not readable.
+    """
+    reading = _Reading(node, attribute, graph)
+    try:
+        found = node.policy_document(attribute)
+        if not isinstance(found, (ir_documents.RenderedDocument, ir_documents.RecoveredDocument)):
+            return None
+        text = _text(node.attribute(attribute))
+        if text is not None and isinstance(found, ir_documents.RenderedDocument):
+            tree: object = json.loads(text)
+        else:
+            tree = _tree(found.document, reading)
+    except (_UnreadableError, ValueError, RecursionError):
+        return None
+    if not isinstance(tree, dict):
+        return None
+    statements = tree.get("Statement")
+    if isinstance(statements, dict):
+        statements = [statements]
+    if not isinstance(statements, list):
+        return None
+    kept = [
+        {key: statement[key] for key in _WHO if key in statement}
+        if isinstance(statement, dict)
+        else statement
+        for statement in statements
+    ]
+    slim = {"Version": tree.get("Version", "2012-10-17"), "Statement": kept}
+    document = load_policy(slim, source=policy_label(node.id, attribute))
+    return None if isinstance(document, OpaquePolicy) else document
 
 
 def _alternatives(
