@@ -1388,6 +1388,14 @@ def may_name_the_service(role: ScopeNode, graph: AccessScope) -> bool:
         return True
 
 
+# What the gap of a role whose trust policy is a choice between documents says
+# (``iam.assembly``, ``agentcore.access_threats``)
+CHOICE_NOT_JUDGED: Final = (
+    "the trust policy is a choice between documents (Fn::If), which the AgentCore role "
+    "rules do not judge"
+)
+
+
 def chooses_between_documents(
     role: ScopeNode, attribute: AttributePath, policy: RolePolicy
 ) -> bool:

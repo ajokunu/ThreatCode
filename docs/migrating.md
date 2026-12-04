@@ -86,7 +86,8 @@ It is a warning, not an input error, so it leaves the exit code as it is unless 
 
 A role a Terraform plan reads through a data source, that an Amazon Bedrock AgentCore agent runs as or gains, has the coverage gap `agentcore.policy_opaque`, because the policies attached to it outside the plan are not in it; what the plan's own policies grant it is listed at most `conditional`.
 The gap is a warning too, and gives exit 2 only with `--strict`.
-Findings through such a role are therefore `conditional` and one severity lower than through a role the plan creates, such as `AGENTCORE_PATH_SECRETS_READ` at medium instead of high, so a plan that failed the default gate (`--fail-on high`) only through such findings now passes it; `--fail-on medium` brings them back, as for every conditional agent path, and the role's row says why.
+So a path that would be `definite` through a role the plan creates is `conditional`, and its finding one severity lower, through such a role, such as `AGENTCORE_PATH_SECRETS_READ` at medium instead of high; a path that is `conditional` anyway, such as one through `iam:PassRole`, keeps its severity.
+A plan that failed the default gate (`--fail-on high`) only through such findings now passes it; `--fail-on medium` brings them back, as for every conditional agent path, and the role's row says why.
 
 ## The LLM
 

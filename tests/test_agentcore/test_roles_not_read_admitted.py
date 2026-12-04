@@ -11,6 +11,7 @@ and each limit is stated with its own roles, at most 20 names in a gap.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -790,3 +791,191 @@ def test_a_single_statement_not_in_a_list_is_read_in_a_plan_and_in_source(
     for path in _three_forms(tmp_path, "single", trust):
         code, report = _report(path, tmp_path)
         assert (code, _gaps(report)) == (0, []), path.name
+
+
+# -- Fourth round: an empty condition, a hop into a choice, the rest of the choice rule ----
+
+
+def _carried(deny: dict[str, Any]) -> dict[str, Any]:
+    """Allow the service, ``deny``, and a Lambda statement whose condition value is over
+    the cap, which leaves the document unread and its principals to be read."""
+    trust = _trust(SERVICE)
+    trust["Statement"].append(deny)
+    trust["Statement"].append(_lambda_trust()["Statement"][0])
+    return trust
+
+
+def test_a_deny_with_an_empty_condition_applies_always(tmp_path: Path) -> None:
+    """An empty Condition holds always, so the Deny keeps the service out: not named; nor
+    is it with no Condition at all."""
+    for name, extra in (("empty", {"Condition": {}}), ("none", {})):
+        deny = {
+            "Effect": "Deny",
+            "Principal": {"Service": SERVICE},
+            "Action": "sts:AssumeRole",
+            **extra,
+        }
+        template, plan, _ = _three_forms(tmp_path, f"deny_{name}", _carried(deny))
+        for path in (template, plan):
+            code, report = _report(path, tmp_path)
+            assert (code, _gaps(report)) == (0, []), (name, path.name)
+
+
+def _hop_template() -> dict[str, Any]:
+    """Runtime A runs as Hop, whose policy may assume R; R's trust policy is a choice
+    between two documents that both let Hop in."""
+    hop_arn = {"Fn::GetAtt": ["Hop", "Arn"]}
+    conditioned = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"AWS": hop_arn},
+                "Action": "sts:AssumeRole",
+                "Condition": {"StringEquals": {"aws:SourceAccount": "123456789012"}},
+            }
+        ],
+    }
+    plain = json.loads(json.dumps(conditioned))
+    del plain["Statement"][0]["Condition"]
+    data = _choice(SERVICE, SERVICE, agent=True)
+    data["Resources"]["R"]["Properties"]["AssumeRolePolicyDocument"] = {
+        "Fn::If": ["C", plain, conditioned]
+    }
+    assume = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": "sts:AssumeRole",
+                "Resource": {"Fn::GetAtt": ["R", "Arn"]},
+            }
+        ],
+    }
+    data["Resources"]["Hop"] = {
+        "Type": "AWS::IAM::Role",
+        "Properties": {
+            "AssumeRolePolicyDocument": _trust(SERVICE),
+            "Policies": [{"PolicyName": "hop", "PolicyDocument": assume}],
+        },
+    }
+    data["Resources"]["A"]["Properties"]["RoleArn"] = hop_arn
+    return data
+
+
+def test_a_choice_of_trust_documents_gained_by_a_hop_says_only_that_it_was_not_judged(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "hop.json"
+    path.write_text(json.dumps(_hop_template()), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert code == 0
+    (radius,) = report["agent_blast_radius"]
+    assert radius["roles"] == ["Hop", "R"]
+    assert [(entry["capability"], entry["role"]) for entry in radius["reach"]] == [
+        ("sts.assume", "Hop")
+    ]
+    assert [(row["address"], row["reason"]) for row in report["not_evaluable"]] == [
+        ("R", "trust_policy_opaque")
+    ]
+    (finding,) = [
+        threat
+        for threat in report["threats"]
+        if threat["rule_id"] == "AGENTCORE_ROLE_NOT_EVALUABLE"
+    ]
+    assert finding["description"] == (
+        "The trust policy of the role R is a choice between documents (Fn::If), which the "
+        "AgentCore role rules do not judge. What the role allows was worked out, and the "
+        "paths of the agents that run as it or gain it are listed."
+    )
+    assert "says nothing" not in finding["description"]
+    assert _gaps(report) == []
+
+
+def test_a_choice_with_more_ways_than_are_followed_is_named(tmp_path: Path) -> None:
+    """One document holds seven choices of its own (128 ways), so the ways are not
+    followed: the choice is named although no way was read."""
+    choices = {f"aws:k{i}": {"Fn::If": [f"C{i}", f"v{i}a", f"v{i}b"]} for i in range(7)}
+    lambda_trust = _trust("lambda.amazonaws.com")
+    lambda_trust["Statement"][0]["Condition"] = {"StringEquals": choices}
+    data = _choice("lambda.amazonaws.com", "ec2.amazonaws.com")
+    data["Resources"]["R"]["Properties"]["AssumeRolePolicyDocument"] = {
+        "Fn::If": ["C", lambda_trust, _trust("ec2.amazonaws.com")]
+    }
+    data["Parameters"].update({f"P{i}": {"Type": "String", "Default": "a"} for i in range(7)})
+    data["Conditions"].update({f"C{i}": {"Fn::Equals": [{"Ref": f"P{i}"}, "a"]} for i in range(7)})
+    ok = _trust(SERVICE)
+    ok["Statement"].append(_trust("ec2.amazonaws.com")["Statement"][0])
+    data["Resources"]["Ok"] = {
+        "Type": "AWS::IAM::Role",
+        "Properties": {"AssumeRolePolicyDocument": ok},
+    }
+    path = tmp_path / "many_ways.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, report = _report(path, tmp_path)
+    assert code == 0
+    assert [message for _, _, message in _gaps(report)] == [_CHOICE]
+
+
+def test_a_choice_is_named_once_whatever_else_it_holds(tmp_path: Path) -> None:
+    """One document of the choice also holds a value of five Fn::If (more than are
+    followed): the role is named for the choice and for nothing else."""
+    joined = {"Fn::Join": ["", [{"Fn::If": [f"C{i}", f"v{i}a", f"v{i}b"]} for i in range(5)]]}
+    first = _trust(SERVICE)
+    first["Statement"][0]["Condition"] = {"StringEquals": {"aws:SourceAccount": joined}}
+    data = _choice(SERVICE, SERVICE)
+    data["Resources"]["R"]["Properties"]["AssumeRolePolicyDocument"] = {
+        "Fn::If": ["C", first, _trust("lambda.amazonaws.com")]
+    }
+    data["Parameters"].update({f"P{i}": {"Type": "String", "Default": "a"} for i in range(5)})
+    data["Conditions"].update({f"C{i}": {"Fn::Equals": [{"Ref": f"P{i}"}, "a"]} for i in range(5)})
+    path = tmp_path / "once.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert [message for _, _, message in _gaps(_report(path, tmp_path)[1])] == [_CHOICE]
+
+
+def test_a_choice_whose_ways_cannot_all_be_read_may_let_the_service_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Too many ways, a way that cannot be read, a way whose question meets a limit: each
+    leaves the service possibly let in."""
+    from threatcode.iam.policy import OpaquePolicy, load_policy
+    from threatcode.models.threat import PolicyProvenance
+
+    lambda_only = load_policy(_trust("lambda.amazonaws.com"), source="R#t")
+    base = roles.RolePolicy("R#t", PolicyProvenance.RENDERED, lambda_only)
+    assert (
+        roles.a_choice_may_name_the_service(
+            dataclasses.replace(base, alternatives=(lambda_only, lambda_only))
+        )
+        is False
+    )
+    assert (
+        roles.a_choice_may_name_the_service(dataclasses.replace(base, too_many_ways=True)) is True
+    )
+    assert (
+        roles.a_choice_may_name_the_service(
+            dataclasses.replace(base, alternatives=(lambda_only, OpaquePolicy("unread", "R#t")))
+        )
+        is True
+    )
+    monkeypatch.setattr(roles, "trust", _limited_by_service)
+    assert (
+        roles.a_choice_may_name_the_service(
+            dataclasses.replace(base, alternatives=(lambda_only, lambda_only))
+        )
+        is True
+    )
+
+
+def test_a_choice_is_not_named_again_for_a_limit_its_union_met(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The role pass asks its question of the documents together and meets a limit (the
+    evaluator stubbed as in ``test_roles_not_read``); the choice is named once, as such."""
+    from threatcode.iam import assembly
+
+    monkeypatch.setattr(assembly, "trust", _limited_by_service)
+    path = tmp_path / "choice_limited.json"
+    path.write_text(json.dumps(_choice(SERVICE, SERVICE)), encoding="utf-8")
+    assert [message for _, _, message in _gaps(_report(path, tmp_path)[1])] == [_CHOICE]

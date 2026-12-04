@@ -198,7 +198,8 @@ def principals_only(
     a value of a condition or of a resource that is over a size cap, or that combines more
     ``Fn::If`` choices than are followed, does not keep the principals from being read.
     Each statement keeps ``_WHO`` and nothing else, with one exception: a Deny statement
-    that carries a ``Condition`` is left out, because it may not apply. So an Allow
+    that carries a ``Condition`` that is not empty is left out, because it may not apply
+    (an empty one applies always). So an Allow
     statement without its conditions lets in at least whom it lets in with them, and the
     Deny statements that are left deny at most what they deny with their conditions:
     the cut-down document lets in at least whom the document may let in. None
@@ -233,7 +234,7 @@ def principals_only(
         if not (
             isinstance(statement, dict)
             and statement.get("Effect") == "Deny"
-            and "Condition" in statement
+            and bool(statement.get("Condition"))
         )
     ]
     slim = {"Version": tree.get("Version", "2012-10-17"), "Statement": kept}

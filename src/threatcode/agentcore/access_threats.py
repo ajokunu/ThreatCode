@@ -33,6 +33,7 @@ from threatcode.agentcore.access_paths import merge_gaps
 from threatcode.agentcore.access_scope import ScopeNode
 from threatcode.constants import VALID_STRIDE_CATEGORIES
 from threatcode.engine.mitre import tactics_for_techniques
+from threatcode.iam.roles import CHOICE_NOT_JUDGED
 from threatcode.models.report import (
     EntryKind,
     NotEvaluable,
@@ -314,24 +315,36 @@ def _not_evaluable_threat(
     for gap in gaps:
         reason = gap.reason.value.replace("_", " ")
         reasons.append(f"{reason} ({gap.detail})" if gap.detail else reason)
+    mitigation = (
+        "Give the scanner the policies it could not read: write them into the same "
+        "input, attach AWS managed policies whose documents are known, or scan the "
+        "plan after the values it lacks are known."
+    )
+    description = (
+        f"What {whose} allows could not be worked out in full: {'; '.join(reasons)}. "
+        "What is reported about the agents that act with it is a lower bound, and the "
+        "absence of a path through it says nothing."
+    )
+    if gaps and all(gap.detail.endswith(CHOICE_NOT_JUDGED) for gap in gaps):
+        # Only the trust policy was not judged: what the role allows was worked out
+        description = (
+            f"The trust policy of {whose} is a choice between documents (Fn::If), which "
+            "the AgentCore role rules do not judge. What the role allows was worked out, "
+            "and the paths of the agents that run as it or gain it are listed."
+        )
+        mitigation = (
+            "Write the trust policy as one document, so that the AgentCore role rules judge it."
+        )
     return Threat(
         id=path_threat_id(ROLE_NOT_EVALUABLE_RULE_ID, address, NO_TARGET, ""),
         title="Role of an agent could not be evaluated in full",
-        description=(
-            f"What {whose} allows could not be worked out in full: {'; '.join(reasons)}. "
-            "What is reported about the agents that act with it is a lower bound, and the "
-            "absence of a path through it says nothing."
-        ),
+        description=description,
         stride_category="information_disclosure",
         severity=Severity.INFO,
         source=ThreatSource.AGENT_PATH,
         resource_type=resource_type,
         resource_address=address,
-        mitigation=(
-            "Give the scanner the policies it could not read: write them into the same "
-            "input, attach AWS managed policies whose documents are known, or scan the "
-            "plan after the values it lacks are known."
-        ),
+        mitigation=mitigation,
         rule_id=ROLE_NOT_EVALUABLE_RULE_ID,
         confidence=path_confidence(ReachCertainty.DEFINITE),
         metadata={

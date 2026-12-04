@@ -123,6 +123,7 @@ from threatcode.iam.policy import (
     load_policy,
 )
 from threatcode.iam.roles import (
+    CHOICE_NOT_JUDGED,
     PARTITION_REFERENCE,
     PLAN_TRUST,
     TEMPLATE_TRUST,
@@ -2172,13 +2173,6 @@ class Assembled:
     # its trust policy names the service, so for it they are the limits that question met
     # (``access_scope.unread_roles`` names such a role in a gap)
     limited: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-
-
-# What the gap of a role whose trust policy is a choice between documents says
-CHOICE_NOT_JUDGED: Final = (
-    "the trust policy is a choice between documents (Fn::If), which the AgentCore role "
-    "rules do not judge"
-)
 
 
 def assemble(graph: AccessScope) -> Assembled:
