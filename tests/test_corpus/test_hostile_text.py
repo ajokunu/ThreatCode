@@ -217,12 +217,14 @@ def run_everything(
     labels = root / "labels.jsonl"
     population = label.findings(label.load_results(manifest, corpus.cache))
     meta, drawn = label.draw(population, seed=label.DEFAULT_SEED, size=label.DEFAULT_SIZE)
-    labels.write_text(label.render_labels(meta, drawn), encoding="utf-8")
+    labels.write_text(label.render_labels(meta, drawn), encoding="utf-8", newline="\n")
     meta, drawn = label.read_labels(labels)
     for record in drawn:
         record.update(label="true", reason=text, labeller="me", labelled="2026-11-22")
     # as a labeller's tool may write it: JSON escapes, which read_labels decodes
-    labels.write_text("".join(json.dumps(r) + "\n" for r in [meta, *drawn]), encoding="utf-8")
+    labels.write_text(
+        "".join(json.dumps(r) + "\n" for r in [meta, *drawn]), encoding="utf-8", newline="\n"
+    )
     meta, drawn = label.read_labels(labels)
     print("\n".join(label.label_errors(meta, drawn) + label.draw_errors(meta, drawn, population)))
     print(label.render_estimate(label.estimate(meta, drawn, population)))

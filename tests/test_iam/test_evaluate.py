@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from tests.helpers.deadline import deadline
 from tests.test_iam.builders import (
     ACCOUNT,
     CONDITIONAL,
@@ -19,10 +20,8 @@ from tests.test_iam.builders import (
     UNKNOWN,
     allow,
     certainties,
-    deadline,
     deny,
     document,
-    needs_a_deadline,
     policy,
     role,
 )
@@ -3470,7 +3469,6 @@ class TestProposedAssumptions:
         with pytest.raises(MatchLimitError, match="the resource is of size 2049"):
             propose_assumptions("*", "a" * (MAX_PATTERN_LENGTH + 1))
 
-    @needs_a_deadline
     def test_many_references_do_not_make_proposing_run_on(self) -> None:
         # 400 fields with a reference each: every one is proposed, and leaving
         # each out in turn is paid for by the step
@@ -3780,7 +3778,6 @@ def boundary_statements(count: int) -> list[dict[str, Any]]:
 SERVICE = ServiceCaller(AGENTCORE_SERVICE)
 
 
-@needs_a_deadline
 class TestTheWorkOfOneCallIsBounded:
     """Each call runs inside ``deadline``: none of these tests waits for a runaway."""
 
@@ -4237,7 +4234,9 @@ class TestAnExclusionOfEveryResourceInAScan:
         import threatcode
 
         fixture = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
-        template = json.loads((fixture / "shared_wildcard_role" / "template.json").read_text())
+        template = json.loads(
+            (fixture / "shared_wildcard_role" / "template.json").read_text(encoding="utf-8")
+        )
         role = template["Resources"]["ReportsInterpreterRole1BD71753"]["Properties"]
         role["Policies"][0]["PolicyDocument"]["Statement"].append(statement)
         path = tmp_path / "template.json"

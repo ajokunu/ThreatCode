@@ -66,8 +66,10 @@ def _cdk_out(root: Path) -> Path:
         encoding="utf-8",
     )
     (out / "cdk.out").write_text('{"version":"36.0.0"}', encoding="utf-8")
-    (asset / "app.py").write_text("def handler(event, context):\n    return event\n")
-    (asset / "requirements.txt").write_text("boto3\n")
+    (asset / "app.py").write_text(
+        "def handler(event, context):\n    return event\n", encoding="utf-8"
+    )
+    (asset / "requirements.txt").write_text("boto3\n", encoding="utf-8")
     return out
 
 

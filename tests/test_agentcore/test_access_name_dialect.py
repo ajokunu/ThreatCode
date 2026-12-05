@@ -40,7 +40,9 @@ def _not_written(value: ir.Value | None) -> bool:
 @pytest.mark.parametrize("snapshot", SNAPSHOTS, ids=[path.parent.name for path in SNAPSHOTS])
 def test_no_name_of_a_snapshot_is_read_from_a_property_it_never_writes(snapshot: Path) -> None:
     graph = only_scope(
-        InfraGraph.from_parsed(AgentCoreSnapshotParser().parse(snapshot.read_text()))
+        InfraGraph.from_parsed(
+            AgentCoreSnapshotParser().parse(snapshot.read_text(encoding="utf-8"))
+        )
     )
     read = 0
     for node in graph.nodes.values():

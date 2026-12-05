@@ -147,7 +147,7 @@ FIXTURE_OTHER_URI = "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/other:l
 
 
 def fixture_plan() -> dict[str, Any]:
-    data: dict[str, Any] = json.loads((OWN_BY_NAME / "plan.json").read_text())
+    data: dict[str, Any] = json.loads((OWN_BY_NAME / "plan.json").read_text(encoding="utf-8"))
     return data
 
 
@@ -709,7 +709,7 @@ class TestThePathsAreTheSchemas:
     def test_a_recorded_plan_has_the_plan_paths(
         self, kind: str, fixture: str, address: str
     ) -> None:
-        plan = json.loads((FIXTURES / fixture / "plan.json").read_text())
+        plan = json.loads((FIXTURES / fixture / "plan.json").read_text(encoding="utf-8"))
         (change,) = [c for c in plan["resource_changes"] if c["address"] == address]
         stated = ENTRY_CONFIGURATION[kind][tc_facts.Dialect.TERRAFORM]
         known = {**change["change"]["after_unknown"], **change["change"]["after"]}

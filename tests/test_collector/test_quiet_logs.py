@@ -94,14 +94,15 @@ def _helper(directory: Path, *, first: str) -> Path:
         f"    sys.stderr.write({CANARY!r})\n"
         "    sys.exit(1)\n"
         "marker.write_text('1')\n"
-        f"print({first!r})\n"
+        f"print({first!r})\n",
+        encoding="utf-8",
     )
     path.chmod(0o700)
     return path
 
 
 def _profile(home: Path, helper: Path) -> None:
-    with (home / ".aws" / "config").open("a") as config:
+    with (home / ".aws" / "config").open("a", encoding="utf-8") as config:
         config.write(f"\n[profile process]\ncredential_process = {helper}\n")
 
 
@@ -124,7 +125,9 @@ def test_a_process_that_fails_at_first_use_reaches_no_handler(
     home: Path, out_dir: Path, handlers: tuple[Records, Records]
 ) -> None:
     require_botocore()
-    (home / "credential-helper-ran").write_text("1")  # it fails from its first run
+    (home / "credential-helper-ran").write_text(
+        "1", encoding="utf-8"
+    )  # it fails from its first run
     _profile(home, _helper(home, first=""))
     before = _state()
     said: list[str] = []

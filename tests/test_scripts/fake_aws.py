@@ -236,8 +236,8 @@ def main(argv: list[str]) -> int:
         return 0
     if operation == ["iam", "simulate-custom-policy"]:
         counter = state / "simulations"
-        index = int(counter.read_text()) if counter.exists() else 0
-        counter.write_text(str(index + 1))
+        index = int(counter.read_text(encoding="utf-8")) if counter.exists() else 0
+        counter.write_text(str(index + 1), encoding="utf-8")
         steps = plan.get("simulate", [])
         step = steps[index] if index < len(steps) else "ok"
         if isinstance(step, dict) and "error" in step:

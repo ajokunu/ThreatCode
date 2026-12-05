@@ -35,7 +35,7 @@ ESCAPE = "\x1b]0;owned\x07\x1b[2J"
 
 
 def fixture(case: str = "lambda_target_modify") -> Json:
-    loaded: Json = json.loads(cases.path_of(case).read_text())
+    loaded: Json = json.loads(cases.path_of(case).read_text(encoding="utf-8"))
     return loaded
 
 

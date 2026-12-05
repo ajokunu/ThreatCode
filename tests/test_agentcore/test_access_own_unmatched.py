@@ -526,7 +526,9 @@ def test_the_value_itself_is_in_no_output(tmp_path: Path, fmt: str) -> None:
     """An environment value can be a secret: the sentence names the variable, never what
     it holds."""
     path = tmp_path / "template.json"
-    path.write_text(json.dumps(stack({"API_KEY": CANARY}, Target=resource("bucket", None))))
+    path.write_text(
+        json.dumps(stack({"API_KEY": CANARY}, Target=resource("bucket", None))), encoding="utf-8"
+    )
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", fmt])
     assert result.exit_code == 1, result.output
     assert "API_KEY" in result.stdout or fmt in ("matrix", "diagram", "bitbucket")

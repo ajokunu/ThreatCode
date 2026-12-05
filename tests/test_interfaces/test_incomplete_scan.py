@@ -243,7 +243,13 @@ def _scan(template: Path, *flags: str) -> subprocess.CompletedProcess[str]:
     command = [sys.executable, "-m", "threatcode", "scan", str(template), "--no-llm", *flags]
     environment = {**os.environ, "PYTHONPATH": str(SOURCE)}
     return subprocess.run(
-        command, capture_output=True, text=True, timeout=120, check=False, env=environment
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+        env=environment,
     )
 
 

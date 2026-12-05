@@ -66,7 +66,7 @@ def test_no_argument_of_a_converted_plan_is_reserved(case: str) -> None:
 
 @pytest.mark.parametrize("key", ["_tc", "_tc.network_public", "_tc.kind"])
 def test_a_reserved_key_planted_in_an_answer_is_refused_at_load(key: str) -> None:
-    data = json.loads(cases.path_of("deployed_stack").read_text())
+    data = json.loads(cases.path_of("deployed_stack").read_text(encoding="utf-8"))
     call = next(call for call in data["calls"] if call["operation"] == "GetAgentRuntime")
     call["result"]["pages"][0]["data"][key] = {"value": True} if key == "_tc" else True
     with pytest.raises(SnapshotError) as refused:

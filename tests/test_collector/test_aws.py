@@ -2,7 +2,8 @@
 
 No test here makes an AWS call or reads a real profile:
 
-- every test runs with ``HOME`` set to a temporary directory that holds fake
+- every test runs with ``HOME`` (``USERPROFILE`` on Windows) set to a temporary
+  directory that holds fake
   ``~/.aws/config`` and ``~/.aws/credentials`` files, and with every ``AWS_*``
   variable removed;
 - every socket connection and name lookup raises (``no_network``), which also
@@ -163,10 +164,23 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(aws.urllib.request, "getproxies", lambda: {})
     home = tmp_path / "home"
     (home / ".aws").mkdir(parents=True)
-    (home / ".aws" / "config").write_text(CONFIG)
-    (home / ".aws" / "credentials").write_text(CREDENTIALS)
+    (home / ".aws" / "config").write_text(CONFIG, encoding="utf-8")
+    (home / ".aws" / "credentials").write_text(CREDENTIALS, encoding="utf-8")
+    # Path.home() reads USERPROFILE on Windows and HOME elsewhere
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     return home
+
+
+# Where the operating system lacks a call that ``write_snapshot`` takes (Windows), the
+# snapshot command refuses before it reads anything (``test_a_platform_without_...``), so
+# the checks of the file and its directory have nothing to run on there.
+writes_private_files = pytest.mark.skipif(
+    bool(aws.missing_for_private_files()),
+    reason="this operating system lacks "
+    + ", ".join(aws.missing_for_private_files())
+    + ", so a snapshot is refused before any file is checked or written",
+)
 
 
 @pytest.fixture
@@ -311,7 +325,7 @@ def assert_no_stub_error(path: Path) -> None:
 
 
 def recording() -> list[dict[str, Any]]:
-    entries: list[dict[str, Any]] = json.loads(RECORDING.read_text())
+    entries: list[dict[str, Any]] = json.loads(RECORDING.read_text(encoding="utf-8"))
     for entry in entries:
         assert entry["format"] == 1 and entry["recorded_utc"]
     return entries
@@ -670,7 +684,7 @@ class TestGuard:
     ) -> None:
         monkeypatch.setenv("AWS_ENDPOINT_URL", "https://evil.example.com")
         monkeypatch.setenv("AWS_ENDPOINT_URL_IAM", "https://evil.example.com")
-        with (home / ".aws" / "config").open("a") as config:
+        with (home / ".aws" / "config").open("a", encoding="utf-8") as config:
             config.write("endpoint_url = https://evil.example.com\n")
         session = aws.open_session(settings(out_dir), boto)
         client = aws._new_client(session, "iam", REGION, boto, lambda: SCOPE)
@@ -680,7 +694,7 @@ class TestGuard:
 class TestOnlyThisModuleTalksToAws:
     def modules(self) -> Iterator[tuple[Path, ast.Module]]:
         for path in sorted((ROOT / "src" / "threatcode").rglob("*.py")):
-            yield path, ast.parse(path.read_text(), str(path))
+            yield path, ast.parse(path.read_text(encoding="utf-8"), str(path))
 
     def test_only_the_aws_module_imports_boto3_or_botocore(self) -> None:
         found: set[str] = set()
@@ -700,7 +714,7 @@ class TestOnlyThisModuleTalksToAws:
 
     def test_the_aws_module_imports_botocore_lazily_and_makes_clients_once(self) -> None:
         path = ROOT / "src" / "threatcode" / "agentcore" / "collector" / "aws.py"
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 module = node.module if isinstance(node, ast.ImportFrom) else node.names[0].name
@@ -727,9 +741,10 @@ class TestOnlyThisModuleTalksToAws:
             "print(sorted(m for m in sys.modules if m.split('.')[0] in ('boto3', 'botocore')))"
         )
         done = subprocess.run(
-            [sys.executable, "-I", "-c", code],
+            [*CHILD_PYTHON, "-c", code],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
             cwd=ROOT,
             env={**clean_environment(), "PYTHONPATH": str(ROOT / "src")},
@@ -790,7 +805,8 @@ class TestCredentials:
         boto_config = home / "boto.cfg"
         boto_config.write_text(
             f"[Credentials]\naws_access_key_id = {FAKE_KEY}\n"
-            f"aws_secret_access_key = {FAKE_SECRET}\n"
+            f"aws_secret_access_key = {FAKE_SECRET}\n",
+            encoding="utf-8",
         )
         monkeypatch.setenv("BOTO_CONFIG", str(boto_config))
         monkeypatch.setenv("AWS_CREDENTIAL_FILE", str(boto_config))
@@ -832,7 +848,7 @@ class TestCredentials:
     def test_a_profile_of_the_credentials_file_alone_is_found(
         self, home: Path, out_dir: Path, boto: aws._Botocore
     ) -> None:
-        (home / ".aws" / "config").write_text("")
+        (home / ".aws" / "config").write_text("", encoding="utf-8")
         session = aws.open_session(settings(out_dir), boto)
         assert session.get_credentials() is not None
 
@@ -843,9 +859,9 @@ class TestCredentials:
         boto: aws._Botocore,
         no_network: list[str],
     ) -> None:
-        with (home / ".aws" / "config").open("a") as config:
+        with (home / ".aws" / "config").open("a", encoding="utf-8") as config:
             config.write(f"\n[profile auto]\nregion = {REGION}\ndefaults_mode = auto\n")
-        with (home / ".aws" / "credentials").open("a") as credentials:
+        with (home / ".aws" / "credentials").open("a", encoding="utf-8") as credentials:
             credentials.write(
                 f"\n[auto]\naws_access_key_id = {FAKE_KEY}\naws_secret_access_key = {FAKE_SECRET}\n"
             )
@@ -866,7 +882,7 @@ class TestCredentials:
         self, home: Path, out_dir: Path, boto: aws._Botocore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         elsewhere = home / "elsewhere"
-        elsewhere.write_text("[profile other]\nregion = us-east-1\n")
+        elsewhere.write_text("[profile other]\nregion = us-east-1\n", encoding="utf-8")
         monkeypatch.setenv("AWS_CONFIG_FILE", str(elsewhere))
         monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(elsewhere))
         monkeypatch.setenv("AWS_PROFILE", "other")
@@ -878,7 +894,7 @@ class TestCredentials:
     @staticmethod
     def helper(directory: Path, script: str) -> Path:
         path = directory / "credential-helper"
-        path.write_text(f"#!{sys.executable}\n{script}\n")
+        path.write_text(f"#!{sys.executable}\n{script}\n", encoding="utf-8")
         path.chmod(0o700)
         return path
 
@@ -905,7 +921,7 @@ class TestCredentials:
         require_botocore()
         caplog.set_level(logging.DEBUG)
         helper = self.helper(home, script)
-        with (home / ".aws" / "config").open("a") as config:
+        with (home / ".aws" / "config").open("a", encoding="utf-8") as config:
             config.write(f"\n[profile process]\ncredential_process = {helper}\n")
         done = CliRunner().invoke(
             cli,
@@ -934,7 +950,7 @@ class TestCredentials:
             {"Version": 1, "AccessKeyId": FAKE_KEY, "SecretAccessKey": FAKE_SECRET}
         )
         helper = self.helper(home, f"print({document!r})")
-        with (home / ".aws" / "config").open("a") as config:
+        with (home / ".aws" / "config").open("a", encoding="utf-8") as config:
             config.write(f"\n[profile process]\ncredential_process = {helper}\n")
         session = aws.open_session(settings(out_dir, profile="process"), boto)
         credentials = session.get_credentials()
@@ -944,7 +960,9 @@ class TestCredentials:
         self, home: Path, out_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         require_botocore()
-        (home / ".aws" / "config").write_text(f"[profile {PROFILE}\nregion = {CANARY}\n= x\n")
+        (home / ".aws" / "config").write_text(
+            f"[profile {PROFILE}\nregion = {CANARY}\n= x\n", encoding="utf-8"
+        )
         done = CliRunner().invoke(cli, [*SNAPSHOT, "--output", str(out_dir / "snap.json")])
         assert done.exit_code == aws.EXIT_REFUSED, done.output
         assert "~/.aws/config or ~/.aws/credentials cannot be read" in done.output
@@ -956,7 +974,7 @@ class TestCredentials:
     ) -> None:
         # Only the profile on the command line may not be default; a chain the user
         # wrote may start from it
-        with (home / ".aws" / "config").open("a") as config:
+        with (home / ".aws" / "config").open("a", encoding="utf-8") as config:
             config.write(
                 f"\n[profile from-default]\nrole_arn = arn:aws:iam::{ACCOUNT}:role/c\n"
                 "source_profile = default\n"
@@ -1007,9 +1025,9 @@ class TestCredentials:
     def test_a_ca_bundle_of_the_profile_is_said(
         self, home: Path, out_dir: Path, boto: aws._Botocore
     ) -> None:
-        with (home / ".aws" / "config").open("a") as config:
+        with (home / ".aws" / "config").open("a", encoding="utf-8") as config:
             config.write(f"\n[profile bundled]\nca_bundle = {home}/ca.pem\n")
-        with (home / ".aws" / "credentials").open("a") as credentials:
+        with (home / ".aws" / "credentials").open("a", encoding="utf-8") as credentials:
             credentials.write(
                 f"\n[bundled]\naws_access_key_id = {FAKE_KEY}\n"
                 f"aws_secret_access_key = {FAKE_SECRET}\n"
@@ -1075,6 +1093,7 @@ class TestSettings:
         assert aws.partition_of("cn-north-1", boto) == ("cn-north-1", "aws-cn")
         assert aws.partition_of("us-gov-west-1", boto) == ("us-gov-west-1", "aws-us-gov")
 
+    @writes_private_files
     def test_the_default_file_goes_into_a_private_directory_of_the_home(
         self, home: Path, boto: aws._Botocore
     ) -> None:
@@ -1085,6 +1104,7 @@ class TestSettings:
         assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
+    @writes_private_files
     def test_a_default_directory_others_can_read_is_refused(self, home: Path) -> None:
         directory = home / "threatcode-snapshots"
         directory.mkdir(mode=0o755)
@@ -1092,6 +1112,7 @@ class TestSettings:
         with pytest.raises(aws.RefusedError, match="chmod 700"):
             aws.check_output(None, REGION, allow_inside_git=False, now=NOW)
 
+    @writes_private_files
     def test_a_directory_others_can_write_is_refused(self, out_dir: Path) -> None:
         os.chmod(out_dir, 0o777)
         with pytest.raises(aws.RefusedError, match="writable by others"):
@@ -1099,13 +1120,13 @@ class TestSettings:
 
     def test_an_existing_file_or_link_is_never_overwritten(self, out_dir: Path) -> None:
         existing = out_dir / "s.json"
-        existing.write_text("keep me")
+        existing.write_text("keep me", encoding="utf-8")
         link = out_dir / "link.json"
         link.symlink_to(out_dir / "missing.json")
         for path in (existing, link):
             with pytest.raises(aws.RefusedError, match="never overwrites"):
                 aws.check_output(path, REGION, allow_inside_git=False, now=NOW)
-        assert existing.read_text() == "keep me"
+        assert existing.read_text(encoding="utf-8") == "keep me"
 
     def test_a_missing_directory_or_a_linked_one_is_refused(self, out_dir: Path) -> None:
         with pytest.raises(aws.RefusedError, match="does not exist"):
@@ -1115,6 +1136,7 @@ class TestSettings:
         with pytest.raises(aws.RefusedError, match="symbolic link"):
             aws.check_output(linked / "s.json", REGION, allow_inside_git=False, now=NOW)
 
+    @writes_private_files
     def test_a_path_inside_git_is_refused_unless_allowed(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
         (repo / ".git").mkdir(parents=True)
@@ -1129,18 +1151,21 @@ class TestSettings:
         with pytest.raises(aws.RefusedError, match="git work tree"):
             aws.refuse_inside_git(outside / "s.json")
 
+    @writes_private_files
     def test_the_default_path_is_checked_for_git_too(self, home: Path) -> None:
         (home / ".git").mkdir()
         with pytest.raises(aws.RefusedError, match="git work tree"):
             aws.check_output(None, REGION, allow_inside_git=False, now=NOW)
 
+    @writes_private_files
     def test_a_file_that_appears_meanwhile_is_not_overwritten(self, out_dir: Path) -> None:
         path = out_dir / "s.json"
-        path.write_text("someone else")
+        path.write_text("someone else", encoding="utf-8")
         with pytest.raises(aws.RefusedError, match="never overwrites"):
             aws.write_snapshot(path, b"{}", create_directory=False)
-        assert path.read_text() == "someone else"
+        assert path.read_text(encoding="utf-8") == "someone else"
 
+    @writes_private_files
     def test_a_link_put_in_place_of_the_directory_is_refused(self, out_dir: Path) -> None:
         linked = out_dir.parent / "swapped"
         linked.symlink_to(out_dir)
@@ -1148,6 +1173,7 @@ class TestSettings:
             aws.write_snapshot(linked / "s.json", b"{}", create_directory=False)
         assert list(out_dir.iterdir()) == []
 
+    @writes_private_files
     def test_a_write_that_fails_removes_the_file(
         self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1159,6 +1185,7 @@ class TestSettings:
             aws.write_snapshot(out_dir / "s.json", b"{}", create_directory=False)
         assert list(out_dir.iterdir()) == []
 
+    @writes_private_files
     @pytest.mark.parametrize("umask", [0o000, 0o277])
     def test_the_file_and_the_directory_are_private_whatever_the_umask(
         self, home: Path, umask: int
@@ -1208,7 +1235,7 @@ class TestCollection:
             ]
             expected.append((service, model_operation[0]))
         assert made == expected
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         assert ACCOUNT not in text
         assert CANARY not in text
         assert all(CANARY not in line for line in said)
@@ -1327,7 +1354,7 @@ class TestCollection:
             "BUCKET_ARN": "arn:aws:s3:::agent-data-here",
         }
         assert function["withheld"] == ["Environment.Variables.TOKEN"]
-        assert CANARY not in path.read_text()
+        assert CANARY not in path.read_text(encoding="utf-8")
 
     def test_a_secret_equal_to_no_resource_never_reaches_file_log_or_terminal(
         self,
@@ -1362,7 +1389,7 @@ class TestCollection:
             captured.out,
             captured.err,
             caplog.text,
-            (out_dir / "snap.json").read_text(),
+            (out_dir / "snap.json").read_text(encoding="utf-8"),
         ):
             assert CANARY not in text
             assert FAKE_SECRET not in text
@@ -1441,7 +1468,7 @@ class TestCollection:
             f"Reading IAM, AgentCore and the resources they name in {REGION}.",
             "  iam GetAccountAuthorizationDetails: denied (AccessDenied)",
         ]
-        assert CANARY not in (out_dir / "snap.json").read_text()
+        assert CANARY not in (out_dir / "snap.json").read_text(encoding="utf-8")
 
     @pytest.mark.parametrize(
         ("code", "outcome"),
@@ -1469,7 +1496,7 @@ class TestCollection:
         expected_code = code if " " not in code else "UnknownError"
         assert memories == {"outcome": outcome, "code": expected_code}
         assert result.exit_code == aws.EXIT_INCOMPLETE
-        assert CANARY not in (out_dir / "snap.json").read_text()
+        assert CANARY not in (out_dir / "snap.json").read_text(encoding="utf-8")
 
     def test_a_missing_thing_is_absent_and_complete(
         self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -1883,7 +1910,7 @@ class TestCollection:
         assert "  s3 GetBucketPolicy: not made (follow_up_refused)" in said
         assert by_operation(result.path, "ListTables")[0]["outcome"] == "ok"
         assert all(CANARY not in line for line in said)
-        assert CANARY not in result.path.read_text()
+        assert CANARY not in result.path.read_text(encoding="utf-8")
 
     def test_a_trust_policy_that_is_no_document_is_withheld_and_the_run_incomplete(
         self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -1906,7 +1933,7 @@ class TestCollection:
         assert result.gaps == (line,)
         assert f"  {line}" in said
         assert not load_snapshot(result.path.read_bytes()).complete
-        assert CANARY not in result.path.read_text()
+        assert CANARY not in result.path.read_text(encoding="utf-8")
 
     def test_account_ids_are_kept_when_asked(
         self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -1922,7 +1949,7 @@ class TestCollection:
     ) -> None:
         require_botocore()
         run(monkeypatch, out_dir, keep_account_ids=True)
-        text = (out_dir / "snap.json").read_text()
+        text = (out_dir / "snap.json").read_text(encoding="utf-8")
         assert "assumed-role" not in text and "AIDAFIXTURE" not in text
         (identity,) = by_operation(out_dir / "snap.json", "GetCallerIdentity")
         assert identity == {"outcome": "ok", "pages": [{"data": {}, "withheld": []}]}
@@ -1942,6 +1969,23 @@ def spec_names(service: str) -> list[str]:
 def clean_environment() -> dict[str, str]:
     kept = ("PATH", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT")
     return {name: os.environ[name] for name in kept if name in os.environ}
+
+
+def child_environment(home: Path) -> dict[str, str]:
+    """The environment of a ``threatcode`` child: ``clean_environment`` and ``home`` as its
+    home directory, which ``Path.home()`` reads from ``USERPROFILE`` on Windows and from
+    ``HOME`` elsewhere, so the child is the same on every platform."""
+    return {
+        **clean_environment(),
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "PYTHONPATH": str(ROOT / "src"),
+    }
+
+
+# ``-X utf8``: the child writes UTF-8 whatever the locale, as the parent reads it; ``-I``
+# ignores PYTHONUTF8 and every other PYTHON* variable
+CHILD_PYTHON = (sys.executable, "-I", "-X", "utf8")
 
 
 BLOCKER = """
@@ -1966,13 +2010,39 @@ def without_extra(tmp_path: Path, *arguments: str) -> subprocess.CompletedProces
     home = tmp_path / "home-no-extra"
     home.mkdir(exist_ok=True)
     return subprocess.run(
-        [sys.executable, "-I", "-c", BLOCKER, *arguments],
+        [*CHILD_PYTHON, "-c", BLOCKER, *arguments],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=tmp_path,
-        env={**clean_environment(), "HOME": str(home), "PYTHONPATH": str(ROOT / "src")},
+        env=child_environment(home),
         timeout=300,
     )
+
+
+def _without_attribute(name: str) -> Callable[[pytest.MonkeyPatch], None]:
+    def take_away(monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delattr(os, name, raising=False)
+
+    return take_away
+
+
+def _without_dir_fd(call: Callable[..., Any]) -> Callable[[pytest.MonkeyPatch], None]:
+    def take_away(monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd - {call})
+
+    return take_away
+
+
+PRIVATE_FILE_CALLS: dict[str, Callable[[pytest.MonkeyPatch], None]] = {
+    **{
+        f"os.{name}": _without_attribute(name)
+        for name in ("getuid", "fchmod", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC")
+    },
+    "dir_fd of os.open": _without_dir_fd(os.open),
+    "dir_fd of os.unlink": _without_dir_fd(os.unlink),
+}
+"""What Windows lacks of the calls ``write_snapshot`` takes, each taken away on its own."""
 
 
 class TestCommandLine:
@@ -1986,8 +2056,61 @@ class TestCommandLine:
             tmp_path, "agentcore", "snapshot", "--profile", PROFILE, "--region", REGION
         )
         assert done.returncode == aws.EXIT_REFUSED, done.stderr
-        assert aws.INSTALL_HINT in done.stderr
+        if aws.missing_for_private_files():
+            # Where no snapshot can be written, that refusal comes first (see below)
+            assert "cannot write a snapshot" in done.stderr
+        else:
+            assert aws.INSTALL_HINT in done.stderr
         assert "Traceback" not in done.stderr
+
+    @pytest.mark.parametrize("missing", list(PRIVATE_FILE_CALLS))
+    def test_a_platform_without_a_call_of_the_private_file_refuses_before_anything(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+    ) -> None:
+        """Windows lacks every one of these; any one missing is a refusal, with code 2,
+        before botocore is loaded, a session is made or a path is checked."""
+        PRIVATE_FILE_CALLS[missing](monkeypatch)
+        touched: list[str] = []
+
+        def must_not_run(name: str) -> Callable[..., Any]:
+            def run(*_: object, **__: object) -> Any:
+                touched.append(name)
+                raise AssertionError(f"{name} ran on a platform that cannot write the file")
+
+            return run
+
+        for name in ("require_extra", "settle", "open_session", "write_snapshot"):
+            monkeypatch.setattr(aws, name, must_not_run(name))
+        done = CliRunner().invoke(cli, SNAPSHOT)
+        assert done.exit_code == aws.EXIT_REFUSED == 2, done.output
+        assert done.output.startswith("Error: this operating system cannot write a snapshot")
+        assert "private to the user and safe from a link put in its place" in done.output
+        assert missing in done.output
+        assert touched == []
+        assert list(home.iterdir()) == [home / ".aws"]
+
+    def test_policy_and_scan_of_a_snapshot_need_neither_those_calls_nor_a_home(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for take_away in PRIVATE_FILE_CALLS.values():
+            take_away(monkeypatch)
+        assert len(aws.missing_for_private_files()) == len(PRIVATE_FILE_CALLS)
+
+        def no_home() -> Path:
+            raise RuntimeError("Could not determine home directory.")
+
+        monkeypatch.setattr(Path, "home", staticmethod(no_home))
+        monkeypatch.delenv("CI", raising=False)  # the home is searched for a config outside CI
+        done = CliRunner().invoke(cli, ["agentcore", "policy"])
+        assert done.exit_code == 0, done.output
+        assert done.output == shipped_policy_text()
+        snapshot = ROOT / "tests" / "fixtures" / "agentcore_snapshot" / "deployed_stack"
+        done = CliRunner().invoke(
+            cli, ["scan", str(snapshot / "snapshot.json"), "--no-llm", "--format", "json"]
+        )
+        # 1: the deployed stack's high findings meet the default gate
+        assert done.exit_code == 1, done.output
+        assert json.loads(done.stdout)["threats"]
 
     def test_policy_and_scan_run_without_the_extra(self, tmp_path: Path) -> None:
         done = without_extra(tmp_path, "agentcore", "policy")
@@ -2013,11 +2136,12 @@ class TestCommandLine:
         blocked = without_extra(tmp_path, *arguments)
         assert blocked.returncode == code, blocked.stderr
         with_extra = subprocess.run(
-            [sys.executable, "-I", "-m", "threatcode", *arguments],
+            [*CHILD_PYTHON, "-m", "threatcode", *arguments],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=tmp_path,
-            env={**clean_environment(), "HOME": str(tmp_path), "PYTHONPATH": str(ROOT / "src")},
+            env=child_environment(tmp_path),
             timeout=300,
         )
         assert with_extra.returncode == code, with_extra.stderr

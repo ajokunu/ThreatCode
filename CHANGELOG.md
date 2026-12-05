@@ -247,6 +247,7 @@ Until the package is live on PyPI (`curl -s -o /dev/null -w '%{http_code}' https
   A runtime whose configuration was not collected is one `not_collected` entry, which says once that its role was not collected too, and the scan is incomplete.
   A resource policy whose read did not return is a node whose existence is not known: it takes part in the access analysis and raises no rule finding and no trust-boundary threat of its own.
   The collector has not yet been run against a real account; `docs/agentcore.md` says what it reads, what it never reads and what it keeps.
+  The collector writes snapshots on Linux and macOS and refuses on Windows (exit code 2, before any AWS call), because Windows lacks the calls that make the file private to the user and safe from a link put in its place; a snapshot scans on every platform.
 - **ThreatCode's rules run on a snapshot.**
   Enrichment runs on the resources of a snapshot too, and there it concludes only from the values the snapshot holds: no provider default is applied, a setting of a companion resource is unknown unless the snapshot holds it in full (the bucket policy of a bucket, the policies of a role, the policy of an ECR repository), and a stated null is a value while an absent key is unknown.
   So the rules on Secrets Manager, ECR, IAM and Lambda fire on what the collector collected, and never on a setting it did not collect; the `settings_not_collected` entry of each kind names the settings and the rules that were not evaluated.
@@ -772,6 +773,7 @@ Four Docker rules that could never fire were revived on the properties the new p
 - **A scan of paths on different Windows drives works.**
   `threatcode scan C:\app D:\infra` used to stop with "the paths are on different drives".
   The scan root is now the current directory and paths under it are relative to it.
+- **A scan no longer stops when no home directory can be determined** (on Windows, neither `USERPROFILE` nor `HOMEDRIVE` and `HOMEPATH` set); the search for a configuration file leaves the home directory out instead.
   A path on another drive is named by the drive and its place under the inputs on that drive (`D/net/main.tf`), never by an absolute path, so two files of one name stay apart in SARIF and the fingerprints do not change with the checkout.
   SARIF and Bitbucket still say such a file is outside the repository root (`AnalysisResult.other_drives`).
 - **On Windows, SARIF and Bitbucket locations keep their directory.**

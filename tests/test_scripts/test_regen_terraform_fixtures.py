@@ -208,6 +208,7 @@ class Sandbox:
             env=environment,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=120,
             check=False,
         )
@@ -228,6 +229,11 @@ class Sandbox:
 
 @pytest.fixture
 def sandbox(tmp_path: Path) -> Sandbox:
+    if sys.platform == "win32":
+        pytest.skip(
+            "the script is a bash script for Linux and macOS, run here with a stand-in "
+            "terraform, a shebang script, found through a POSIX PATH"
+        )
     box = Sandbox(tmp_path)
     (box.repo / "scripts").mkdir(parents=True)
     shutil.copy(SCRIPT, box.repo / "scripts" / SCRIPT.name)
@@ -1294,6 +1300,7 @@ class TestTheLockFileIsCheckedAfterInit:
                 [sys.executable, str(CHECKS), "lock", str(path), PROVIDER_VERSION],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=False,
             )
             assert completed.returncode == code, completed.stderr
@@ -1505,7 +1512,12 @@ class TestFixturesAreComparedWithoutWhatVariesBetweenRuns:
 def test_the_committed_fixtures_are_what_terraform_produces() -> None:
     """Every committed plan equals a fresh one but for what varies between runs."""
     completed = subprocess.run(
-        ["bash", str(SCRIPT), "--check"], capture_output=True, text=True, timeout=900, check=False
+        ["bash", str(SCRIPT), "--check"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=900,
+        check=False,
     )
     assert completed.returncode == 0, completed.stderr
 

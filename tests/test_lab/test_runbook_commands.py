@@ -26,7 +26,7 @@ from click.testing import CliRunner
 
 from tests.test_collector.test_aws import home  # noqa: F401 - a fixture, used by name
 from tests.test_docs import check_command, command_tokens, extract_blocks, logical_lines
-from tests.test_lab.conftest import LAB_DIR
+from tests.test_lab.conftest import LAB_DIR, runs_in_the_lab_shell
 
 RUNBOOK = LAB_DIR / "RUNBOOK.md"
 REPOSITORY = LAB_DIR.parents[1]
@@ -186,6 +186,7 @@ def test_the_run_id_profile_and_region_are_typed_once() -> None:
             assert "${RUN_DIR:?}" in line or "${PROFILE:?}" in line, (where, line)
 
 
+@runs_in_the_lab_shell
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
 def test_a_line_that_reads_the_run_runs_nothing_while_its_variable_is_not_set(
     tmp_path: Path,
@@ -209,6 +210,7 @@ def test_a_line_that_reads_the_run_runs_nothing_while_its_variable_is_not_set(
             env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=30,
             check=False,
         )
@@ -220,6 +222,7 @@ def test_a_line_that_reads_the_run_runs_nothing_while_its_variable_is_not_set(
         )
 
 
+@runs_in_the_lab_shell
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
 @pytest.mark.usefixtures("home")
 def test_the_check_of_step_4_on_a_good_recording_ends_as_the_runbook_says_it_passes(
@@ -249,6 +252,7 @@ def test_the_check_of_step_4_on_a_good_recording_ends_as_the_runbook_says_it_pas
         env=environment,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=600,
         check=False,
     )

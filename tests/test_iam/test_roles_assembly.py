@@ -2768,6 +2768,7 @@ class TestDeterminism:
                 [sys.executable, "-c", SEED_SCRIPT],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 cwd=REPO_ROOT,
                 env=env,
                 check=True,

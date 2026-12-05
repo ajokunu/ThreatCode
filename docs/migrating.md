@@ -25,6 +25,7 @@ Besides `scan` and `diff`, the CLI has one group of commands, `threatcode agentc
 `threatcode agentcore policy` prints the IAM policy that allows exactly the read calls of the collector, and needs no AWS access.
 `threatcode agentcore snapshot` makes those calls in one account and Region and writes a snapshot file that `threatcode scan` reads like a template.
 The snapshot command needs the `aws` extra: `pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git"`.
+It writes snapshots on Linux and macOS and refuses on Windows, because Windows lacks the calls that make the file private to the user and safe from a link put in its place.
 [Amazon Bedrock AgentCore](agentcore.md#scanning-a-deployed-account) describes both.
 
 ## Renamed

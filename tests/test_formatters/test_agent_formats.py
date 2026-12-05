@@ -118,6 +118,7 @@ class TestEveryFormat:
                 },
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=True,
             ).stdout.split()
             for seed in ("0", "1", "4242")

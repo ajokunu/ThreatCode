@@ -141,7 +141,9 @@ def test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires(
     not read the public access block, so the rule cannot decide, does not fire, and the entry
     says it was not evaluated (on the branch before the port the rule did not read the block
     and fired on the collected policy)."""
-    data = json.loads((SNAPSHOTS / "resource_policy_deny" / "snapshot.json").read_text())
+    data = json.loads(
+        (SNAPSHOTS / "resource_policy_deny" / "snapshot.json").read_text(encoding="utf-8")
+    )
     (call,) = [
         call
         for call in data["calls"]
@@ -153,7 +155,7 @@ def test_the_entry_in_json_and_markdown_and_the_rule_that_no_longer_fires(
         {"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "*"}
     )
     path = tmp_path / "snapshot.json"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     graph = InfraGraph.from_parsed(detect_and_parse(str(path)))
     derived = graph.nodes["aws_s3_bucket.agentcore_fixture_archive"].properties["derived"]
     assert derived["allows_any_principal"] is True

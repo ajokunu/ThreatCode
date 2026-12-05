@@ -52,7 +52,7 @@ Path_ = tuple[str, str, str, str, str]
 
 
 def _snapshot() -> Json:
-    data: Json = json.loads(SNAPSHOT.read_text())
+    data: Json = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     return data
 
 
@@ -84,7 +84,7 @@ def name_withheld() -> Json:
 
 def scan(tmp_path: Path, data: Json) -> tuple[int, Json]:
     path = tmp_path / f"snapshot-{len(list(tmp_path.iterdir()))}.json"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
     # The callers pin the code (2 is 1.0.0's code of an incomplete scan, the branch's 3); a
     # crash is never one of them

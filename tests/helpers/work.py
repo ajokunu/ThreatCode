@@ -13,10 +13,14 @@ other sees.
   the small one. It sees work in C as in Python. CPU time, unlike wall-clock time, does not
   count the time the process waits for a processor, and the least of a few repetitions
   leaves out what other processes cost it on a busy machine (caches they evicted).
+  Each sample runs the call until it holds ``STEPS_PER_SAMPLE`` steps of the CPU clock
+  (``clock_step``): on Windows the clock advances in steps of about 15.6 ms, so a call of a
+  few milliseconds measured once reads as zero there.
 """
 
 from __future__ import annotations
 
+import functools
 import gc
 import sys
 import time
@@ -68,20 +72,52 @@ def lines_executed(call: Callable[[], Any], modules: Iterable[ModuleType | Path]
     return count
 
 
-def cpu_seconds(call: Callable[[], Any]) -> float:
+STEPS_PER_SAMPLE = 20
+"""How many steps of the CPU clock one sample holds at least: the clock's rounding then
+moves a sample by at most 5 percent, and a ratio of two by about 10."""
+
+
+@functools.cache
+def clock_step() -> float:
+    """The least CPU time ``time.process_time`` tells apart, in seconds.
+
+    The larger of the resolution the clock reports and of the steps it is seen to take:
+    on Windows it reports 100 ns but advances in steps of the scheduler's tick, about
+    15.6 ms, so the step is observed as well as asked for.
+    """
+    observed = 0.0
+    for _ in range(3):
+        started = now = time.process_time()
+        while now == started:
+            now = time.process_time()
+        observed = max(observed, now - started)
+    return max(time.get_clock_info("process_time").resolution, observed)
+
+
+def cpu_seconds(call: Callable[[], Any], *, collect: bool = True) -> float:
     """The CPU time of the process that one ``call`` takes, with the garbage collector off.
 
     The collector runs when allocations cross a threshold and then walks every object alive,
     so on a larger input it runs more often over more objects; left on, it would make linear
-    code look worse than linear.
+    code look worse than linear. The call runs as many times as it takes for the sample to
+    hold ``STEPS_PER_SAMPLE`` steps of the clock, and the time of one call is the mean.
+    ``collect=False`` leaves out the full collection before the sample, which in a session
+    of the whole suite walks every object it holds.
     """
-    gc.collect()
+    least = STEPS_PER_SAMPLE * clock_step()
+    if collect:
+        gc.collect()
     enabled = gc.isenabled()
     gc.disable()
     try:
+        runs = 0
         started = time.process_time()
-        call()
-        return time.process_time() - started
+        while True:
+            call()
+            runs += 1
+            spent = time.process_time() - started
+            if spent >= least:
+                return spent / runs
     finally:
         if enabled:
             gc.enable()

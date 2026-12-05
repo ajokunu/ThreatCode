@@ -580,7 +580,7 @@ def test_every_value_a_review_exempted_is_on_the_keep_list_and_named_by_no_part(
     """An exempt value is a kept leaf that the converter never reads by name, so that
     withholding it cannot change the plan (the test above shows it for those the cases
     hold)."""
-    source = (Path(aws.__file__).parent / "convert.py").read_text()
+    source = (Path(aws.__file__).parent / "convert.py").read_text(encoding="utf-8")
     for key, exempt in NOT_NEEDED.items():
         leaves = {path for path, _ in leaf_paths(ALLOWLIST[key].tree)}
         for path, reason in exempt.items():
@@ -592,7 +592,7 @@ def test_every_value_a_review_exempted_is_on_the_keep_list_and_named_by_no_part(
 def test_the_collector_derives_a_read_from_no_value_but_those_of_follow_ups() -> None:
     """Every ``follow`` of the collector names a source of ``FOLLOW_UPS``, and every source
     is followed: the table and the code say the same."""
-    tree = ast.parse(Path(aws.__file__).read_text())
+    tree = ast.parse(Path(aws.__file__).read_text(encoding="utf-8"))
     followed: set[str] = set()
     for node in ast.walk(tree):
         if (
@@ -693,7 +693,7 @@ def test_an_endpoint_whose_arn_is_withheld_is_a_read_not_made_and_a_gap(
 def test_a_value_missing_from_an_item_is_a_read_not_made_and_a_gap() -> None:
     """A gateway target whose Lambda block holds no ARN: the collector records the read
     of the function as not made (``value_missing``), and the converter states its gap."""
-    snapshot = json.loads(cases.path_of("lambda_target_modify").read_text())
+    snapshot = json.loads(cases.path_of("lambda_target_modify").read_text(encoding="utf-8"))
     calls = []
     for call in snapshot["calls"]:
         if call["operation"] == "GetFunctionConfiguration":

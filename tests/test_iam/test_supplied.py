@@ -42,6 +42,10 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore" / "perm
 BOUNDARY = "AgentBoundary560CA9BF"
 ROLE = "AgentRoleF4A42D6B"
 NAME = "agent-boundary"
+NEEDS_FIFO = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes on this platform")
+NEEDS_DEV_ZERO = pytest.mark.skipif(
+    not Path("/dev/zero").exists(), reason="no /dev/zero device on this platform"
+)
 ACCOUNT = "123456789012"
 PARTITION = ir.PseudoParameter("AWS::Partition")
 DEPLOYED_ACCOUNT = ir.PseudoParameter("AWS::AccountId")
@@ -228,7 +232,16 @@ class TestFiles:
         (loaded,) = SuppliedPolicies.load({NAME: link}).entries
         assert isinstance(loaded.document, Policy)
 
-    @pytest.mark.parametrize("kind", ["fifo", "device", "directory", "symlink-loop", "to-fifo"])
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            pytest.param("fifo", marks=NEEDS_FIFO),
+            pytest.param("device", marks=NEEDS_DEV_ZERO),
+            "directory",
+            "symlink-loop",
+            pytest.param("to-fifo", marks=NEEDS_FIFO),
+        ],
+    )
     def test_what_is_no_regular_file_is_refused_at_once(self, tmp_path: Path, kind: str) -> None:
         """Without waiting for a writer, and without reading past the cap.
 
@@ -267,6 +280,7 @@ class TestFiles:
                 [sys.executable, "-c", script, NAME, str(target)],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=10,
                 check=False,
             )
@@ -275,6 +289,7 @@ class TestFiles:
         assert done.returncode == 0, done.stderr
         assert message in done.stdout, done.stdout
 
+    @NEEDS_FIFO
     def test_the_command_line_refuses_it_as_a_usage_error(self, tmp_path: Path) -> None:
         from click.testing import CliRunner
 
@@ -504,7 +519,7 @@ class TestInATemplate:
     def test_a_boundary_a_condition_of_the_template_chooses_only_caps(self, tmp_path: Path) -> None:
         document = written(tmp_path / "boundary.json", _boundary_document())
         template = json.loads(
-            _template_without_the_boundary(tmp_path, IN_THE_DEPLOYMENT).read_text()
+            _template_without_the_boundary(tmp_path, IN_THE_DEPLOYMENT).read_text(encoding="utf-8")
         )
         template.setdefault("Conditions", {})["Bounded"] = {
             "Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]

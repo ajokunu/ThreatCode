@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from labkit import cli, costs, guard, naming, proofs, runner
 
-from tests.test_lab.conftest import LAB_DIR, REPO_DIR, iam_resource_matches
+from tests.test_lab.conftest import LAB_DIR, REPO_DIR, iam_resource_matches, runs_in_the_lab_shell
 from threatcode.agentcore import snapshots
 from threatcode.iam.match import Tri, match_arn
 
@@ -1179,12 +1179,18 @@ def test_the_code_of_the_kit_is_python_3_10_and_uses_the_standard_library_only()
     ast.parse((LAB_DIR / "labctl.py").read_text(encoding="utf-8"), feature_version=(3, 7))
 
 
+@runs_in_the_lab_shell
 def test_every_shell_script_parses(tmp_path: Path) -> None:
     scripts = sorted([*(LAB_DIR / "bin").glob("*.sh"), *(LAB_DIR / "proofs").glob("*.sh")])
     assert len(scripts) == 16
     for script in scripts:
         done = subprocess.run(
-            ["bash", "-n", str(script)], capture_output=True, text=True, timeout=30, check=False
+            ["bash", "-n", str(script)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
         )
         assert done.returncode == 0, f"{script.name}: {done.stderr}"
 

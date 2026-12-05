@@ -37,6 +37,11 @@ def test_importing_one_module_of_the_package_loads_no_other() -> None:
         "print(sorted(m for m in sys.modules if m.startswith('threatcode.iam')))"
     )
     done = subprocess.run(
-        [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=120,
     )
     assert done.stdout.strip() == "['threatcode.iam', 'threatcode.iam.supplied']"

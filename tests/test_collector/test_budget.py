@@ -72,7 +72,7 @@ def with_secret_policies(count: int, length: int) -> bytes:
     """``deployed_stack`` with ``count`` more secrets, each with a resource policy whose
     resource is a path of ``length`` characters made of ``/a``, each its own from the
     first character on, so that no two share a prefix."""
-    snapshot: Json = json.loads(cases.path_of("deployed_stack").read_text())
+    snapshot: Json = json.loads(cases.path_of("deployed_stack").read_text(encoding="utf-8"))
     names = [f"s{index:03d}-AbCdEf" for index in range(count)]
     for call in snapshot["calls"]:
         if call["operation"] == "ListSecrets":
@@ -168,7 +168,7 @@ def test_a_conversion_over_the_budget_uses_memory_linear_in_the_snapshot(
 def _flooded(kind: str, count: int) -> bytes:
     """``lambda_target_modify`` with ``count`` more tables (a kind that sorts before
     ``aws_iam_role``) or secrets (one that sorts after), none of which any policy names."""
-    snapshot: Json = json.loads(cases.path_of("lambda_target_modify").read_text())
+    snapshot: Json = json.loads(cases.path_of("lambda_target_modify").read_text(encoding="utf-8"))
     added: list[Json] = []
     if kind == "tables":
         names = [f"flood_{index:03d}" for index in range(count)]
@@ -259,7 +259,7 @@ def test_a_flood_keeps_the_role_of_the_function_a_gateway_target_names(
 def _with_flood(kind: str, count: int, case: str = "lambda_target_modify") -> bytes:
     """``lambda_target_modify`` with ``count`` more resources of an AgentCore kind that is
     no agent: workload identities, memories or credential providers."""
-    snapshot: Json = json.loads(cases.path_of(case).read_text())
+    snapshot: Json = json.loads(cases.path_of(case).read_text(encoding="utf-8"))
     arn = f"arn:aws:bedrock-agentcore:{cases.REGION}:{cases.ACCOUNT}:"
     added: list[Json] = []
     for index in range(count):
@@ -406,7 +406,7 @@ def _reached_through(kind: str, providers: int = 60) -> Json:
     interpreter by its exact ARN, and 60 API key credential providers no policy names.
     The interpreter runs as reports-interpreter, whose policy reads the warehouse secret.
     For ``browser`` a custom browser that runs as that role takes the interpreter's place."""
-    data: Json = json.loads(cases.path_of("shared_wildcard_role").read_text())
+    data: Json = json.loads(cases.path_of("shared_wildcard_role").read_text(encoding="utf-8"))
     statements = _shared_statements(data)
     sandbox = next(s for s in statements if s["Sid"] == "BedrockAgentCoreCodeInterpreter")
     if kind == "interpreter":
@@ -631,7 +631,7 @@ def test_the_customer_managed_policy_of_an_agent_s_role_is_kept_before_a_flood(
     which sort before ``aws_iam_policy``; no fixture held such a policy."""
     case = "customer_managed_policy"
     whole = convert(load_snapshot(cases.path_of(case).read_bytes()))
-    data: Json = json.loads(cases.path_of(case).read_text())
+    data: Json = json.loads(cases.path_of(case).read_text(encoding="utf-8"))
     names = [f"flood_{index:03d}" for index in range(60)]
     _page(data, "ListTables")["TableNames"] += names
     spec = spec_for("dynamodb", "GetResourcePolicy")
@@ -646,7 +646,7 @@ def test_the_customer_managed_policy_of_an_agent_s_role_is_kept_before_a_flood(
         for name in names
     ]
     secret = "aws_secretsmanager_secret.finance_ledger_credentials"
-    before = _scan(json.loads(cases.path_of(case).read_text()))
+    before = _scan(json.loads(cases.path_of(case).read_text(encoding="utf-8")))
     assert ("high", "definite", secret) in before[1]
     monkeypatch.setattr(
         converter,

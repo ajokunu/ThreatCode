@@ -397,7 +397,7 @@ def test_an_endpoint_whose_arn_was_withheld_has_no_resource_policy_and_these_gap
     three: the two withheld values, and the read of its policy that was not made. A
     policy written for it would add a false gap, that the allowlist does not let the
     read carry a value."""
-    data = json.loads(cases.path_of("deployed_stack").read_text())
+    data = json.loads(cases.path_of("deployed_stack").read_text(encoding="utf-8"))
     endpoints = next(c for c in data["calls"] if c["operation"] == "ListAgentRuntimeEndpoints")
     page = endpoints["result"]["pages"][0]
     item = page["data"]["runtimeEndpoints"][0]
@@ -454,7 +454,7 @@ def test_the_gap_of_an_aws_managed_policy_names_the_role_and_the_policy(denied: 
     """Review V4b (J-5): the gap of an AWS managed policy whose document was not read
     named the role and not the policy; it names both, as that of a customer managed
     policy does."""
-    data = json.loads(cases.path_of("harness_engine_browser").read_text())
+    data = json.loads(cases.path_of("harness_engine_browser").read_text(encoding="utf-8"))
     call = next(c for c in data["calls"] if c["operation"] == denied)
     call["result"] = {"outcome": "denied", "code": "AccessDenied"}
     gaps = [gap.sentence for gap in convert(load_snapshot(json.dumps(data).encode())).gaps]

@@ -585,9 +585,9 @@ NOT_IT: dict[str, str] = {
 def _package(tmp_path: Path, files: dict[str, str]) -> list[Module]:
     root = tmp_path / "pkg"
     root.mkdir()
-    (root / "__init__.py").write_text("")
+    (root / "__init__.py").write_text("", encoding="utf-8")
     for name, text in files.items():
-        (root / name).write_text(text)
+        (root / name).write_text(text, encoding="utf-8")
     return [*modules_under(SOURCE, "threatcode"), *modules_under(root, "pkg", "pkg/")]
 
 

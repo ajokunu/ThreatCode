@@ -899,7 +899,9 @@ class TestRecord:
         record(fixture_dir)
         kept = recorded(fixture_dir)
         text = recorded_file(fixture_dir).read_text(encoding="utf-8")
-        recorded_file(fixture_dir).write_text(text.replace(oracle._today(), "2026-01-02"))
+        recorded_file(fixture_dir).write_text(
+            text.replace(oracle._today(), "2026-01-02"), encoding="utf-8"
+        )
         put_cases(fixture_dir, cases[:2])
         assert oracle.check(cases_file(fixture_dir), recorded_file(fixture_dir)) == 1
         aws.forget()
@@ -1728,9 +1730,10 @@ class TestCommandLine:
         ]
         for arguments in (["record", "--profile", PROFILE, *files], ["check", *files]):
             finished = subprocess.run(
-                [sys.executable, "-I", str(alone / SCRIPT.name), *arguments],
+                [sys.executable, "-I", "-X", "utf8", str(alone / SCRIPT.name), *arguments],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 cwd=alone,
                 check=False,
             )
@@ -1738,9 +1741,10 @@ class TestCommandLine:
         assert list(recorded(fixture_dir)) == list(SMALL[:2])
         # generate is the one command that needs the corpus, and says so by failing
         finished = subprocess.run(
-            [sys.executable, "-I", str(alone / SCRIPT.name), "generate", *files[:2]],
+            [sys.executable, "-I", "-X", "utf8", str(alone / SCRIPT.name), "generate", *files[:2]],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=alone,
             check=False,
         )

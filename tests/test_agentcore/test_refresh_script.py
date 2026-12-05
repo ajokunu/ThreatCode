@@ -379,7 +379,9 @@ class TestWrite:
             "partitions/partitions.json",
         ]
         data = runner.data_dir
-        schema = json.loads((data / "cloudformation/aws-bedrockagentcore-runtime.json").read_text())
+        schema = json.loads(
+            (data / "cloudformation/aws-bedrockagentcore-runtime.json").read_text(encoding="utf-8")
+        )
         assert schema == {
             "typeName": "AWS::BedrockAgentCore::Runtime",
             "definitions": {"NetworkMode": {"type": "string", "enum": ["PUBLIC", "VPC"]}},
@@ -392,14 +394,16 @@ class TestWrite:
             "primaryIdentifier": ["/properties/AgentRuntimeId"],
             "readOnlyProperties": ["/properties/AgentRuntimeId"],
         }
-        assert json.loads((data / "cloudformation/return-values.json").read_text()) == {
+        assert json.loads(
+            (data / "cloudformation/return-values.json").read_text(encoding="utf-8")
+        ) == {
             "AWS::BedrockAgentCore::Runtime": {
                 "ref_example": "arn:aws:x:runtime/abc",
                 "getatt": ["AgentRuntimeId"],
             },
             "AWS::IAM::Role": {"ref_example": None, "getatt": ["Arn"]},
         }
-        sts = json.loads((data / "iam/sts.json").read_text())
+        sts = json.loads((data / "iam/sts.json").read_text(encoding="utf-8"))
         assert "SupportedBy" not in sts["Actions"][0]
         assert sts["Actions"][0]["Resources"] == [{"Name": "role"}]
         # Operations keep what authorizes a call and lose the SDK method names
@@ -417,17 +421,19 @@ class TestWrite:
             },
             {"Name": "GetCallerIdentity", "AuthorizedActions": []},
         ]
-        assert "SDK" not in (data / "iam/sts.json").read_text()
-        assert json.loads((data / "managed_policies/index.json").read_text()) == {
+        assert "SDK" not in (data / "iam/sts.json").read_text(encoding="utf-8")
+        assert json.loads((data / "managed_policies/index.json").read_text(encoding="utf-8")) == {
             "allow_only": ["PolicyA"],
             "has_deny": ["PolicyB"],
         }
         # The Regions each partition's own pattern matches, its URL suffix, and nothing else
-        assert json.loads((data / "partitions/partitions.json").read_text()) == {
+        assert json.loads((data / "partitions/partitions.json").read_text(encoding="utf-8")) == {
             "aws": {"regions": ["eu-west-1", "us-east-1"], "url_suffix": "amazonaws.com"},
             "aws-cn": {"regions": ["cn-north-1"], "url_suffix": "amazonaws.com.cn"},
         }
-        policy = json.loads((data / "managed_policies/documents/PolicyA.json").read_text())
+        policy = json.loads(
+            (data / "managed_policies/documents/PolicyA.json").read_text(encoding="utf-8")
+        )
         assert policy == {
             "name": "PolicyA",
             "arn": "arn:aws:iam::aws:policy/service-role/PolicyA",
@@ -438,7 +444,7 @@ class TestWrite:
         }
 
     def test_the_manifest(self, runner: Runner) -> None:
-        manifest = json.loads((runner.data_dir / "manifest.json").read_text())
+        manifest = json.loads((runner.data_dir / "manifest.json").read_text(encoding="utf-8"))
         assert manifest["retrieved"] == "2026-11-20" and manifest["format"] == 1
         stored = runner.stored()
         assert {entry["path"]: entry["sha256"] for entry in manifest["files"]} == {
@@ -513,7 +519,7 @@ class TestCheck:
         assert "cloudformation/aws-iam-role.json: the stored bytes do not match the manifest" in out
 
     def test_stored_files_and_manifest_must_list_the_same_files(self, runner: Runner) -> None:
-        (runner.data_dir / "iam" / "extra.json").write_text("{}")
+        (runner.data_dir / "iam" / "extra.json").write_text("{}", encoding="utf-8")
         (runner.data_dir / "managed_policies" / "index.json").unlink()
         code, out, _ = runner("--check")
         assert code == 1
@@ -616,7 +622,7 @@ class TestFailures:
         del runner.upstream.sts["Operations"]
         runner.upstream.write()
         assert runner("--date", "2026-11-20")[0] == 0
-        sts = json.loads((runner.data_dir / "iam/sts.json").read_text())
+        sts = json.loads((runner.data_dir / "iam/sts.json").read_text(encoding="utf-8"))
         assert sts["Operations"] == []
 
     def test_a_policy_page_without_a_document_is_an_error(self, runner: Runner) -> None:

@@ -63,7 +63,8 @@ class TestCommandLines:
             assert len(binds) == 1 and len(mounts) == 2
             (sample,) = binds
             assert sample.endswith(",target=/sample,readonly")
-            assert f"source={cache.root}/repos/awslabs/example-samples," in sample
+            sample_root = cache.root / "repos" / "awslabs" / "example-samples"
+            assert f"source={sample_root}," in sample
             assert mounts[1].startswith("type=volume,source=tc-corpus-")
             assert mounts[1].endswith(",target=/work")
             assert "--volume" not in command and "-v" not in command

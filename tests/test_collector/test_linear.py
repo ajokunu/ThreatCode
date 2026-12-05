@@ -43,7 +43,7 @@ RUNTIME_ARN = f"arn:aws:bedrock-agentcore:{cases.REGION}:{cases.ACCOUNT}:runtime
 
 
 def _deployed() -> Json:
-    data: Json = json.loads(cases.path_of("deployed_stack").read_text())
+    data: Json = json.loads(cases.path_of("deployed_stack").read_text(encoding="utf-8"))
     return data
 
 

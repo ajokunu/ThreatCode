@@ -1408,7 +1408,7 @@ SECRETS = 12_000
 
 def many_secrets(tmp_path: Path) -> tuple[Path, str]:
     """``deployed_stack`` with 12,000 secrets, the last of which a role's policy names."""
-    snapshot = json.loads(cases.path_of("deployed_stack").read_text())
+    snapshot = json.loads(cases.path_of("deployed_stack").read_text(encoding="utf-8"))
     calls = [call for call in snapshot["calls"] if call["service"] != "secretsmanager"]
     arn = f"arn:aws:secretsmanager:{cases.REGION}:{cases.ACCOUNT}:secret:s{{:05d}}-AbCdEf"
     pages = [
@@ -1447,7 +1447,7 @@ def many_secrets(tmp_path: Path) -> tuple[Path, str]:
     }
     snapshot["calls"] = [*calls, listing, *policies]
     path = tmp_path / "many.json"
-    path.write_text(json.dumps(snapshot))
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
     return path, named
 
 

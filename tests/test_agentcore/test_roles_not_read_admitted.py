@@ -596,12 +596,16 @@ def test_the_controls_of_the_conditional_deny(tmp_path: Path) -> None:
     """A short condition is read, so the role is judged; a Deny of another service with a
     long condition leaves the service let in, so the role is named."""
     short = tmp_path / "short.json"
-    short.write_text(json.dumps(_template({"R": _deny_trust(SERVICE, "123456789012")})))
+    short.write_text(
+        json.dumps(_template({"R": _deny_trust(SERVICE, "123456789012")})), encoding="utf-8"
+    )
     code, report = _report(short, tmp_path)
     assert (code, _gaps(report)) == (0, [])
     assert _judged(report) == [("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "R")]
     other = tmp_path / "other.json"
-    other.write_text(json.dumps(_template({"R": _deny_trust("ec2.amazonaws.com", "x" * 3000)})))
+    other.write_text(
+        json.dumps(_template({"R": _deny_trust("ec2.amazonaws.com", "x" * 3000)})), encoding="utf-8"
+    )
     assert len(_gaps(_report(other, tmp_path)[1])) == 1
 
 

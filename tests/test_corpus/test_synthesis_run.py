@@ -111,12 +111,16 @@ class Corpus:
             unit_entry("cdk-app", "second"),
             unit_entry("cloudformation-template", "template.yaml"),
         ]
-        self.path.write_text(common.render_manifest(manifest_data(units)), encoding="utf-8")
+        self.path.write_text(
+            common.render_manifest(manifest_data(units)), encoding="utf-8", newline="\n"
+        )
         self.manifest = common.load_manifest(self.path)
         self.cache = common.Cache(root / "cache")
         repo = self.manifest.repositories[0]
         (self.cache.worktree(repo)).mkdir(parents=True)
-        (self.cache.worktree(repo) / "template.yaml").write_text("Resources: {}\n", "utf-8")
+        (self.cache.worktree(repo) / "template.yaml").write_text(
+            "Resources: {}\n", "utf-8", newline="\n"
+        )
         synthesize.record_selftest(self.cache, synthesize.image_tag(), IMAGE_ID, True)
         self.units = list(self.manifest.units())
 

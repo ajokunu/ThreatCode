@@ -48,7 +48,7 @@ Json = dict[str, Any]
 
 
 def fixture(case: str) -> Json:
-    loaded: Json = json.loads(cases.path_of(case).read_text())
+    loaded: Json = json.loads(cases.path_of(case).read_text(encoding="utf-8"))
     return loaded
 
 
@@ -274,13 +274,13 @@ def test_a_scan_of_a_withheld_iam_value_is_incomplete_and_names_it(
 ) -> None:
     snapshot, _ = withheld_case("iam", "GetAccountAuthorizationDetails", path)
     source = tmp_path / "snapshot.json"
-    source.write_text(json.dumps(snapshot))
+    source.write_text(json.dumps(snapshot), encoding="utf-8")
     report = tmp_path / "report.json"
     done = CliRunner().invoke(
         cli, ["scan", str(source), "--no-llm", "-f", "json", "-o", str(report)]
     )
     assert done.exit_code == EXIT_INCOMPLETE_SCAN, done.output
-    text = report.read_text()
+    text = report.read_text(encoding="utf-8")
     assert PLAN_WORDING not in text and PLAN_WORDING not in done.output
     entries = json.loads(text)["not_evaluable"]
     collected = [entry for entry in entries if entry["reason"] == "not_collected"]

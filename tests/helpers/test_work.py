@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import gc
+import math
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from tests.helpers import work
 from tests.helpers.work import cpu_growth, cpu_seconds, lines_executed
 
 THIS_FILE = Path(__file__)
@@ -76,6 +82,31 @@ class TestLinesExecuted:
         assert sys.gettrace() is previous
 
 
+WINDOWS_STEP = 0.005
+"""A coarse CPU clock, as Windows has (15.6 ms there): far longer than one call of the
+small sizes below, so a single call measures zero."""
+
+
+@pytest.fixture
+def coarse_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """``process_time`` in steps of ``WINDOWS_STEP``, which the clock reports as 100 ns, as
+    Windows does."""
+
+    def process_time() -> float:
+        return math.floor(time.process_time() / WINDOWS_STEP) * WINDOWS_STEP
+
+    def get_clock_info(name: str) -> SimpleNamespace:
+        assert name == "process_time"
+        return SimpleNamespace(resolution=1e-7)
+
+    monkeypatch.setattr(
+        work, "time", SimpleNamespace(process_time=process_time, get_clock_info=get_clock_info)
+    )
+    work.clock_step.cache_clear()
+    yield
+    work.clock_step.cache_clear()
+
+
 class TestCpuGrowth:
     BOUND = 50.0
 
@@ -85,6 +116,21 @@ class TestCpuGrowth:
     def test_a_scan_inside_a_builtin_misses_it(self) -> None:
         """Sixteen times the input is 256 times the work, all but a trace of it in C."""
         assert cpu_growth(_c_quadratic, 500, 8_000, bound=self.BOUND) > self.BOUND
+
+    @pytest.mark.usefixtures("coarse_clock")
+    def test_the_step_of_a_coarse_clock_is_seen_whatever_it_reports(self) -> None:
+        assert work.clock_step() == pytest.approx(WINDOWS_STEP)
+
+    @pytest.mark.usefixtures("coarse_clock")
+    def test_a_sample_holds_enough_steps_of_a_coarse_clock(self) -> None:
+        """A call far shorter than one step is measured by repeating it, not as zero."""
+        seconds = cpu_seconds(_python_linear(1_000))
+        assert 0 < seconds < WINDOWS_STEP
+
+    @pytest.mark.usefixtures("coarse_clock")
+    def test_growth_is_measured_on_a_coarse_clock(self) -> None:
+        assert cpu_growth(_python_linear, 2_000, 32_000, bound=self.BOUND) < self.BOUND
+        assert cpu_growth(_c_quadratic, 200, 3_200, bound=self.BOUND) > self.BOUND
 
     def test_the_collector_is_left_as_it_was(self) -> None:
         assert gc.isenabled()

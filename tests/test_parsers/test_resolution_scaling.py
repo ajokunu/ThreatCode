@@ -28,16 +28,14 @@ so that the whole file takes a few seconds when the cost is linear.
 from __future__ import annotations
 
 import gc
-import signal
 import sys
-import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
-from types import FrameType
 from typing import Any
 
 import pytest
 
+from tests.helpers.deadline import deadline
+from tests.helpers.work import cpu_seconds
 from tests.test_parsers.terraform_plans import (
     Json,
     address,
@@ -78,10 +76,6 @@ from threatcode.parsers.terraform_addresses import Index, planned_instance
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 from threatcode.parsers.terraform_refs import PlanResolver, _select
 
-pytestmark = pytest.mark.skipif(
-    not hasattr(signal, "SIGALRM"), reason="the deadline of these tests needs SIGALRM"
-)
-
 # How many times as long four times the input may take
 MOST = 12.0
 # How many times each of the two sizes is timed; the fastest run of each counts
@@ -92,38 +86,16 @@ MOST_UNITS = 4.5
 DEADLINE = 60.0
 
 
-@contextmanager
-def deadline(seconds: float = DEADLINE) -> Iterator[None]:
-    """Fail, instead of hanging, when the block runs longer than ``seconds``."""
-
-    def expire(_signal: int, _frame: FrameType | None) -> None:
-        raise TimeoutError(f"still running after {seconds:.0f} s: the cost is not linear")
-
-    previous = signal.signal(signal.SIGALRM, expire)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
-    try:
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
-
-
 def processor_time(run: Callable[[], object]) -> float:
-    """The processor time ``run`` takes, without garbage collection.
+    """The processor time ``run`` takes, without garbage collection (``cpu_seconds``).
 
     Processor time leaves out the time spent waiting for other load. The collector is
     off for the run: what a collection costs depends on how many objects the process
     holds, which in a test session is the whole suite and not the input that is timed.
+    A run shorter than the clock can tell apart (15.6 ms on Windows) is repeated until
+    it is not, and the time of one run is the mean.
     """
-    collecting = gc.isenabled()
-    gc.disable()
-    try:
-        start = time.process_time()
-        run()
-        return time.process_time() - start
-    finally:
-        if collecting:
-            gc.enable()
+    return cpu_seconds(run, collect=False)
 
 
 def fastest_ratio(small: Callable[[], object], large: Callable[[], object]) -> float:
@@ -148,7 +120,7 @@ def assert_linear_time(
     build: Callable[[int], Any], parse: Callable[[Any], object], size: int
 ) -> None:
     """Four times the input takes at most ``MOST`` times as long."""
-    with deadline():
+    with deadline(DEADLINE):
         small, large = build(size), build(4 * size)
         parse(small)  # warm up: imports, caches
         ratio = fastest_ratio(lambda: parse(small), lambda: parse(large))
@@ -160,7 +132,7 @@ def assert_linear_time(
 
 def assert_linear_units(units: Callable[[int], int], size: int) -> None:
     """Four times the input costs at most ``MOST_UNITS`` times the units."""
-    with deadline():
+    with deadline(DEADLINE):
         base, grown = units(size), units(4 * size)
     assert 0 < base < grown <= MOST_UNITS * base, (base, grown)
 
@@ -243,7 +215,8 @@ class TestTheComparisonOfTimes:
         seen: list[bool] = []
         assert gc.isenabled()
         processor_time(lambda: seen.append(gc.isenabled()))
-        assert seen == [False]
+        # A run too short for the clock is repeated: the collector is off in every one
+        assert seen and set(seen) == {False}
         assert gc.isenabled()
 
     def test_a_collector_that_was_off_stays_off(self) -> None:

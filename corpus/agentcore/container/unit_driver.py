@@ -1346,7 +1346,9 @@ def selftest(expect_network: bool, work_bytes: int = 0) -> int:
     checks["IPv6 unreachable"] = not six
     if expect_network:
         try:
-            disabled = Path("/proc/sys/net/ipv6/conf/all/disable_ipv6").read_text().strip()
+            disabled = (
+                Path("/proc/sys/net/ipv6/conf/all/disable_ipv6").read_text(encoding="utf-8").strip()
+            )
         except OSError:
             disabled = ""
         checks["IPv6 is disabled"] = disabled == "1"

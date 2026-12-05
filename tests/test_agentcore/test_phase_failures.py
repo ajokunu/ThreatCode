@@ -238,6 +238,7 @@ def _imported(path: Path, tmp_path: Path, *prefixes: str) -> list[str]:
         [sys.executable, "-c", _PROBE, str(path), str(tmp_path / "out.json"), *prefixes],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=dict(os.environ),
         check=True,
         timeout=300,

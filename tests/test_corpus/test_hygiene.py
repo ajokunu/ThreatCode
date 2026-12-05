@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,44 @@ def test_a_script_is_python_3_10_syntax(path: Path) -> None:
         ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 10))
     except SyntaxError as error:
         pytest.fail(f"{path.name} is not Python 3.10 syntax: {error}")
+
+
+def _text_writes(tree: ast.AST) -> Iterator[ast.Call]:
+    """``write_text`` calls and ``open`` calls of a text mode that writes."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "attr", getattr(node.func, "id", None))
+        if name == "write_text":
+            yield node
+        elif name == "open" and not (
+            isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in ("os", "tarfile")
+        ):
+            modes = [k.value for k in node.keywords if k.arg == "mode"] + node.args[:2]
+            for mode in modes:
+                if isinstance(mode, ast.Constant) and isinstance(mode.value, str):
+                    if "b" not in mode.value and set(mode.value) & set("wax+"):
+                        yield node
+
+
+@pytest.mark.parametrize("path", sorted(CORPUS_DIR.glob("*.py")), ids=lambda path: path.name)
+def test_a_host_script_writes_utf8_text_with_lf_newlines(path: Path) -> None:
+    """The host scripts run on any machine and write files that are committed (the
+    manifest, the results) or compared as bytes. Text mode on Windows would turn each
+    ``\\n`` into ``\\r\\n``, and the default encoding there is not UTF-8 without
+    ``PYTHONUTF8``, so every text write names both."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for call in _text_writes(tree):
+        keywords = {k.arg: k.value for k in call.keywords}
+        newline = keywords.get("newline")
+        where = f"{path.name}:{call.lineno}"
+        assert isinstance(newline, ast.Constant) and newline.value == "\n", where
+        positional_encoding = (
+            getattr(call.func, "attr", None) == "write_text" and len(call.args) >= 2
+        )
+        assert "encoding" in keywords or positional_encoding, where
 
 
 def test_no_script_runs_the_aws_cli_or_reads_credentials() -> None:

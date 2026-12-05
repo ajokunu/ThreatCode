@@ -368,7 +368,7 @@ def _billing_runtime(data: Json) -> Json:
 
 def _image_pulls(data: Json, tmp_path: Path) -> list[tuple[str, str, str]]:
     path = tmp_path / "artifact.json"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     parsed = detect_and_parse(path)
     report = HybridEngine().analyze(InfraGraph.from_parsed(parsed), input_file=str(path))
     assert not parsed.resolution.gaps
@@ -394,7 +394,7 @@ def test_an_artifact_aws_answered_none_of_is_none_and_one_withheld_is_unknown(
     collected. Absent is absent: the runtime runs no image the answer names, both
     repositories are another's, and both paths are definite. A withheld artifact is
     unknown as before."""
-    data: Json = json.loads(cases.path_of("shared_wildcard_role").read_text())
+    data: Json = json.loads(cases.path_of("shared_wildcard_role").read_text(encoding="utf-8"))
     whole = _image_pulls(data, tmp_path)
     assert whole == [("medium", "definite", "aws_ecr_repository.agents_support")]
     page = _billing_runtime(data)
@@ -424,7 +424,7 @@ def test_an_artifact_aws_answered_none_of_is_none_and_one_withheld_is_unknown(
 def test_a_live_version_aws_answered_none_of_is_none() -> None:
     """An endpoint names the version it serves in ``liveVersion``, an optional member: when
     AWS answers none, the endpoint's version is none, not unknown (review V4b, J-4)."""
-    data: Json = json.loads(cases.path_of("deployed_stack").read_text())
+    data: Json = json.loads(cases.path_of("deployed_stack").read_text(encoding="utf-8"))
     listing = next(c for c in data["calls"] if c["operation"] == "ListAgentRuntimeEndpoints")
     del listing["result"]["pages"][0]["data"]["runtimeEndpoints"][0]["liveVersion"]
     data["calls"] = [

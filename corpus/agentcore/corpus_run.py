@@ -480,7 +480,7 @@ def run(
             results.append(result)
             target = cache.scan(unit)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+            target.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
             found = sum(
                 len(entry["report"]["threats"])
                 for entry in result["inputs"]
@@ -490,8 +490,10 @@ def run(
             print(f"[{index}/{len(units)}] {result['status']:15} {unit.key}  {note}", flush=True)
     summary = summarize(results, scanner=version)
     cache.summary.parent.mkdir(parents=True, exist_ok=True)
-    cache.summary.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
-    cache.summary.with_suffix(".md").write_text(render_summary(summary), encoding="utf-8")
+    cache.summary.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8", newline="\n")
+    cache.summary.with_suffix(".md").write_text(
+        render_summary(summary), encoding="utf-8", newline="\n"
+    )
     return summary
 
 

@@ -21,6 +21,7 @@ import yaml
 from packaging.requirements import Requirement
 from packaging.version import Version
 
+from tests.helpers.work import cpu_seconds
 from threatcode.config import load_config
 from threatcode.engine.rules.loader import load_rules_from_file
 from threatcode.exceptions import ConfigError, ParseError, RuleLoadError, ThreatCodeError
@@ -771,17 +772,13 @@ STR_TAG = "tag:yaml.org,2002:str"
 
 
 def least_cpu_seconds(run: Callable[[], object], repeats: int = 3) -> float:
-    """The least CPU time ``run`` takes in a few calls.
+    """The least CPU time ``run`` takes in a few samples (``cpu_seconds``).
 
     CPU time, not wall time, and the best of several, so that a busy machine cannot
-    fail the test.
+    fail the test. Each sample holds enough steps of the clock to be measured, also on
+    Windows, where the clock advances in steps of 15.6 ms.
     """
-    best = float("inf")
-    for _ in range(repeats):
-        started = time.process_time()
-        run()
-        best = min(best, time.process_time() - started)
-    return best
+    return min(cpu_seconds(run, collect=False) for _ in range(repeats))
 
 
 def calls_made(run: Callable[[], object]) -> int:

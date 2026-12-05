@@ -12,6 +12,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import time
 from pathlib import Path
@@ -122,6 +123,11 @@ def entry(tmp_path: Path) -> EntryScript:
     return EntryScript(tmp_path)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="entry.sh runs only inside the Linux container, and its stand-ins are POSIX "
+    "shell scripts started through PATH",
+)
 class TestEntryScript:
     def test_the_firewall_is_exactly_this_sequence_and_then_root_is_dropped(
         self, entry: EntryScript
@@ -400,7 +406,43 @@ class TestExtraction:
         assert synthesize.extract_output(stream, tmp_path / "d", self.limits) is None
         assert len(opened) == 2
         for flags in opened:
-            assert flags & os.O_CREAT and flags & os.O_EXCL and flags & os.O_NOFOLLOW
+            assert flags & os.O_CREAT and flags & os.O_EXCL
+            if hasattr(os, "O_NOFOLLOW"):  # Windows has none: see the test below
+                assert flags & os.O_NOFOLLOW
+
+    def test_without_o_nofollow_a_name_that_is_already_there_is_never_opened(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows has no ``O_NOFOLLOW``, and there ``O_EXCL`` follows a dangling link and
+        creates its target; so a name that is already there, as a link or anything
+        else, is left alone before anything is opened."""
+        monkeypatch.setattr(synthesize, "_NOFOLLOW", 0)
+        opened: list[str] = []
+        real_open = os.open
+
+        def recording_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            if flags & os.O_WRONLY:
+                opened.append(Path(path).name)
+            return real_open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(synthesize.os, "open", recording_open)
+        destination = tmp_path / "d"
+        destination.mkdir()
+        (destination / "plan.json").write_bytes(b"host")
+        os.symlink(tmp_path / "nowhere", destination / "dangling.json")
+        stream = tar_of(
+            [
+                ("out", None),
+                ("out/plan.json", b"container"),
+                ("out/dangling.json", b"container"),
+                ("out/new.json", b"container"),
+            ]
+        )
+        assert synthesize.extract_output(stream, destination, self.limits) is None
+        assert opened == ["new.json"]
+        assert (destination / "plan.json").read_bytes() == b"host"
+        assert not (tmp_path / "nowhere").exists()
+        assert (destination / "new.json").read_bytes() == b"container"
 
     def test_a_deep_tree_costs_one_check_per_directory(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -467,7 +509,9 @@ class TestDockerClient:
         config = tmp_path / "config"
         config.mkdir()
         # what a user's configuration may hold, proxies included, never reaches docker
-        (config / "config.json").write_text('{"proxies": {"default": {"httpProxy": "x"}}}')
+        (config / "config.json").write_text(
+            '{"proxies": {"default": {"httpProxy": "x"}}}', encoding="utf-8"
+        )
         (config / "contexts").mkdir()
         self.calls: list[list[str]] = []
         self.started: list[list[str]] = []

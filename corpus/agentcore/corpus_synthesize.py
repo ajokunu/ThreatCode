@@ -375,6 +375,11 @@ def _member_parts(name: str) -> tuple[str, ...] | None:
     return parts[1:]
 
 
+_NOFOLLOW: int = getattr(os, "O_NOFOLLOW", 0)
+"""``O_NOFOLLOW`` where the system has it; 0 on Windows, where ``extract_output`` checks
+for a link before it creates a file instead."""
+
+
 def extract_output(stream: IO[bytes], destination: Path, limits: Limits) -> str | None:
     """Write the regular files of a tar stream of the output directory to ``destination``.
 
@@ -405,9 +410,14 @@ def extract_output(stream: IO[bytes], destination: Path, limits: Limits) -> str 
                     source = archive.extractfile(member)
                     if source is None:
                         continue
-                    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                    target_path = parent / parts[-1]
+                    if not _NOFOLLOW and os.path.lexists(target_path):
+                        # Without O_NOFOLLOW (Windows), O_EXCL follows a dangling link
+                        # and creates its target: anything already there is left alone
+                        continue
+                    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW
                     try:
-                        descriptor = os.open(parent / parts[-1], flags, 0o644)
+                        descriptor = os.open(target_path, flags, 0o644)
                     except FileExistsError:
                         continue
                     with os.fdopen(descriptor, "wb") as target:
@@ -466,7 +476,7 @@ def read_container_outcome(output: Path) -> tuple[Any, str | None]:
     if path is None:
         return None, "the outcome is not a regular file"
     try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        descriptor = os.open(path, os.O_RDONLY | _NOFOLLOW)
         with os.fdopen(descriptor, "rb") as handle:
             text = handle.read(MAX_OUTCOME_BYTES + 1).decode("utf-8")
         # where the container's text enters: nothing unprintable goes further
@@ -910,7 +920,9 @@ def write_outcome(cache: Cache, unit: Unit, outcome: Mapping[str, Any]) -> dict[
     path = directory / OUTCOME_FILE
     if path.is_symlink():
         path.unlink()
-    path.write_text(json.dumps(recorded, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(recorded, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+    )
     return recorded
 
 
@@ -1045,7 +1057,9 @@ def synthesize_unit(
     outcome = result or failed_outcome("the container left no outcome")
     outcome.setdefault("tools", {})["image"] = image
     # the console of the container, kept for reading: printable, like every text it gave
-    (directory / "docker.log").write_text(common.safe_text("\n".join(log)), encoding="utf-8")
+    (directory / "docker.log").write_text(
+        common.safe_text("\n".join(log)), encoding="utf-8", newline="\n"
+    )
     return write_outcome(cache, unit, outcome)
 
 
@@ -1054,7 +1068,7 @@ def single_run(cache: Cache) -> Iterator[None]:
     """One synthesis at a time on a cache: one container at a time on the machine."""
     cache.root.mkdir(parents=True, exist_ok=True)
     path = cache.root / "synthesize.lock"
-    with path.open("w", encoding="utf-8") as handle:
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
         try:
             import fcntl
 
@@ -1101,7 +1115,9 @@ def record_selftest(cache: Cache, tag: str, image_id: str, passed: bool) -> None
     else:
         record.pop(tag, None)
     cache.root.mkdir(parents=True, exist_ok=True)
-    (cache.root / SELFTEST_RECORD).write_text(json.dumps(record, indent=2) + "\n", "utf-8")
+    (cache.root / SELFTEST_RECORD).write_text(
+        json.dumps(record, indent=2) + "\n", "utf-8", newline="\n"
+    )
 
 
 def require_selftest(cache: Cache, docker: Docker, tag: str) -> None:
@@ -1188,7 +1204,7 @@ def record(manifest: Manifest, cache: Cache) -> tuple[int, int]:
             have += 1
             entry["outcome"] = recorded_form(outcome)
     checked = common.parse_manifest(data, manifest.path)
-    manifest.path.write_text(common.render_manifest(checked.data), encoding="utf-8")
+    manifest.path.write_text(common.render_manifest(checked.data), encoding="utf-8", newline="\n")
     return have, missing
 
 

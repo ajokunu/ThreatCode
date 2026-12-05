@@ -481,7 +481,7 @@ def _template(tmp_path: Path, other_name: Any) -> Path:
     template = copy.deepcopy(TEMPLATE)
     template["Resources"]["OtherInterpreter"]["Properties"]["Name"] = other_name
     path = tmp_path / f"template-{len(list(tmp_path.iterdir()))}.json"
-    path.write_text(json.dumps(template))
+    path.write_text(json.dumps(template), encoding="utf-8")
     return path
 
 
@@ -523,7 +523,7 @@ def undetermined_plan(tmp_path: Path) -> Path:
     plan = plan_of()
     twin(plan, BILLING_MEMORY, COPY, lambda values: None)
     path = tmp_path / "plan.json"
-    path.write_text(json.dumps(plan))
+    path.write_text(json.dumps(plan), encoding="utf-8")
     return path
 
 
@@ -588,7 +588,7 @@ def test_the_summary_line_does_not_count_such_a_path_as_definite(
     undetermined_plan: Path, tmp_path: Path
 ) -> None:
     complete = tmp_path / "complete.json"
-    complete.write_text(json.dumps(plan_of()))
+    complete.write_text(json.dumps(plan_of()), encoding="utf-8")
     before = "".join(_run(complete, "--format", "json", "-o", str(tmp_path / "a.json")))
     after = "".join(_run(undetermined_plan, "--format", "json", "-o", str(tmp_path / "b.json")))
     line = next(line for line in before.splitlines() if "agent path" in line)

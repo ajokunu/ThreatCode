@@ -209,7 +209,9 @@ class Fetcher:
             shutil.rmtree(worktree, ignore_errors=True)
             shutil.rmtree(git_dir, ignore_errors=True)
             raise
-        (git_dir / "threatcode-sparse.json").write_text(json.dumps(patterns), encoding="utf-8")
+        (git_dir / "threatcode-sparse.json").write_text(
+            json.dumps(patterns), encoding="utf-8", newline="\n"
+        )
         return self._record(repo, git_dir, worktree, fetched=True)
 
     def _clone(
@@ -228,7 +230,7 @@ class Fetcher:
             self._git("config", "core.sparseCheckoutCone", "false", git_dir=git_dir)
             (git_dir / "info").mkdir(exist_ok=True)
             (git_dir / "info" / "sparse-checkout").write_text(
-                "\n".join(patterns) + "\n", encoding="utf-8"
+                "\n".join(patterns) + "\n", encoding="utf-8", newline="\n"
             )
         self._git(
             "fetch",
@@ -350,7 +352,9 @@ def fetch_all(
         print(f"{state:8}{known[url]}  {entry['commit'][:12]}  {megabytes:.1f} MB")
         cache.root.mkdir(parents=True, exist_ok=True)
         record["cache_bytes"] = common.directory_size(cache.root)
-        record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", "utf-8")
+        record_path.write_text(
+            json.dumps(record, indent=2, sort_keys=True) + "\n", "utf-8", newline="\n"
+        )
     return record, problems
 
 

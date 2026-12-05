@@ -264,6 +264,7 @@ class TestIdsAndTheMachinery:
                 + ["-f", "json", "--no-timestamp"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 env={**os.environ, "PYTHONHASHSEED": seed},
                 cwd=tmp_path,
                 check=False,

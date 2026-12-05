@@ -300,7 +300,9 @@ def test_a_plan_whose_values_read_the_same_attribute_proves_nothing() -> None:
     """A plan records what an expression refers to, not its text: the memory's name and the
     agent's value both read ``random_pet.p.id`` and may still be different text."""
     plan = json.loads(
-        (Path(__file__).parents[1] / "fixtures/agentcore/own_by_name/plan.json").read_text()
+        (Path(__file__).parents[1] / "fixtures/agentcore/own_by_name/plan.json").read_text(
+            encoding="utf-8"
+        )
     )
     runtime_address = "aws_bedrockagentcore_agent_runtime.concierge"
     memory_address = "aws_bedrockagentcore_memory.concierge"
@@ -472,7 +474,7 @@ def test_a_rival_in_a_plan_is_conditional() -> None:
 
 def _snapshot_scan(tmp_path: Path, data: Json) -> Json:
     path = tmp_path / f"snapshot-{len(list(tmp_path.iterdir()))}.json"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
     report: Json = json.loads(result.stdout)
     # 2 (1.0.0's, the branch's 3) for a scan left incomplete, else 1 on its findings

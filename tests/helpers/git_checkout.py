@@ -22,6 +22,7 @@ def is_a_git_checkout_with_a_commit(root: Path) -> bool:
         ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     return result.returncode == 0

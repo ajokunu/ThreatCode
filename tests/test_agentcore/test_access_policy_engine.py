@@ -293,8 +293,12 @@ def plan_of(
     Terraform's ``aws_bedrockagentcore_policy`` has no enforcement mode argument, so
     the policy's own mode is never known in a plan.
     """
-    plan: dict[str, Any] = json.loads((FIXTURES / "hardened_gateway" / "plan.json").read_text())
-    agents: dict[str, Any] = json.loads((FIXTURES / "harness" / "plan.json").read_text())
+    plan: dict[str, Any] = json.loads(
+        (FIXTURES / "hardened_gateway" / "plan.json").read_text(encoding="utf-8")
+    )
+    agents: dict[str, Any] = json.loads(
+        (FIXTURES / "harness" / "plan.json").read_text(encoding="utf-8")
+    )
     for values in (
         _at(plan, "planned_values", TF_GATEWAY)["values"],
         _at(plan, "resource_changes", TF_GATEWAY)["change"]["after"],

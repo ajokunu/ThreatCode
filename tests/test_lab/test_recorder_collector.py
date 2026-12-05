@@ -19,6 +19,7 @@ import copy
 import json
 import os
 import re
+import sys
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -241,7 +242,9 @@ def _record(
     if state is not None:
         # What a run with Terraform leaves in its working copy
         (settings.run_dir / "terraform").mkdir(parents=True, exist_ok=True)
-        (settings.run_dir / "terraform" / "terraform.tfstate").write_text(json.dumps(state))
+        (settings.run_dir / "terraform" / "terraform.tfstate").write_text(
+            json.dumps(state), encoding="utf-8"
+        )
     said: list[str] = []
     code = collector.record(settings, say=said.append)
     return code, settings.run_dir / "collector", said, fakes
@@ -403,8 +406,10 @@ def test_a_recording_of_the_lab_replays_through_the_collector_with_no_edit(
     """The file the recorder writes, scrubbed, for what the lab makes."""
     code, target, said, _fakes = _record(tmp_path, monkeypatch, recorder_world.lab_deployment())
     assert code == guard.EXIT_OK, said
-    entries: list[Json] = json.loads((target / collector.RECORDING_FILE).read_text())
-    index = json.loads((target / collector.INDEX_FILE).read_text())
+    entries: list[Json] = json.loads(
+        (target / collector.RECORDING_FILE).read_text(encoding="utf-8")
+    )
+    index = json.loads((target / collector.INDEX_FILE).read_text(encoding="utf-8"))
     assert index["problems"] == [] and index["calls"] == len(entries)
     assert index["files"] == [collector.RECORDING_FILE, collector.STACK_FILE]
     assert {entry["recorded_utc"] for entry in entries} == {index["recorded_utc"]}
@@ -414,7 +419,7 @@ def test_a_recording_of_the_lab_replays_through_the_collector_with_no_edit(
     stubs.assert_done()
     assert_no_stub_error(result.path)
     assert result.exit_code == aws.EXIT_COMPLETE, result
-    snapshot = json.loads(result.path.read_text())
+    snapshot = json.loads(result.path.read_text(encoding="utf-8"))
     assert snapshot["source"]["region"] == recorder_world.REGION
     lab_reads = {
         ("bedrock-agentcore-control", operation)
@@ -504,7 +509,8 @@ def test_nothing_secret_identifying_or_of_others_reaches_a_file(
             "LabOperatorRole",
         ):
             assert planted not in text, (name, planted)
-        assert (target / name).stat().st_mode & 0o777 == 0o600
+        if sys.platform != "win32":  # Windows keeps no mode bits, only a read-only flag
+            assert (target / name).stat().st_mode & 0o777 == 0o600
     for line in said:
         for planted in (*recorder_world.CANARIES, *fake_tools.IDENTIFYING, "zz9"):
             assert planted not in line
@@ -515,7 +521,7 @@ def test_an_error_of_aws_is_recorded_by_its_code_without_its_message(
 ) -> None:
     code, target, said, _fakes = _record(tmp_path, monkeypatch, recorder_world.lab_deployment())
     assert code == guard.EXIT_OK, said
-    entries = json.loads((target / collector.RECORDING_FILE).read_text())
+    entries = json.loads((target / collector.RECORDING_FILE).read_text(encoding="utf-8"))
     errors = [entry for entry in entries if "error_code" in entry]
     assert {entry["error_code"] for entry in errors} == {
         "ResourceNotFoundException",
@@ -539,9 +545,9 @@ def test_a_denied_call_is_recorded_and_makes_the_recording_fail(
     answers[("bedrock-agentcore-control", "list-harnesses")] = {"error": "AccessDeniedException"}
     code, target, said, _fakes = _record(tmp_path, monkeypatch, answers)
     assert code == guard.EXIT_FAILED
-    index = json.loads((target / collector.INDEX_FILE).read_text())
+    index = json.loads((target / collector.INDEX_FILE).read_text(encoding="utf-8"))
     assert index["problems"] == ["bedrock-agentcore-control list-harnesses: AccessDeniedException"]
-    entries = json.loads((target / collector.RECORDING_FILE).read_text())
+    entries = json.loads((target / collector.RECORDING_FILE).read_text(encoding="utf-8"))
     assert [e for e in entries if e["operation"] == "list-harnesses"][0]["error_code"] == (
         "AccessDeniedException"
     )
@@ -572,9 +578,11 @@ def test_another_code_for_a_runtime_without_a_resource_policy_is_a_gap_and_a_pro
         "collector lists this read as a gap"
     )
     assert f"  PROBLEM: {line}" in said
-    index = json.loads((target / collector.INDEX_FILE).read_text())
+    index = json.loads((target / collector.INDEX_FILE).read_text(encoding="utf-8"))
     assert index["problems"] == [line]
-    entries: list[Json] = json.loads((target / collector.RECORDING_FILE).read_text())
+    entries: list[Json] = json.loads(
+        (target / collector.RECORDING_FILE).read_text(encoding="utf-8")
+    )
     recorded = [
         entry.get("error_code")
         for entry in entries
@@ -657,7 +665,7 @@ def test_a_value_the_scrubber_changes_in_an_argument_is_a_problem(
     answers[(ac, "get-memory", "--memory-id", odd)] = memory
     code, target, said, _fakes = _record(tmp_path, monkeypatch, answers)
     assert code == guard.EXIT_FAILED
-    index = json.loads((target / collector.INDEX_FILE).read_text())
+    index = json.loads((target / collector.INDEX_FILE).read_text(encoding="utf-8"))
     assert index["problems"] == [
         f"{ac} get-memory: the scrubber changed a value the call carries, so the recording "
         "cannot replay it"
@@ -675,7 +683,7 @@ def test_a_key_the_collector_keeps_that_the_scrubber_withholds_is_a_problem(
             answer["environmentVariables"]["QX_ZZV_PASSWORD"] = "x"
     code, target, said, _fakes = _record(tmp_path, monkeypatch, answers)
     assert code == guard.EXIT_FAILED
-    index = json.loads((target / collector.INDEX_FILE).read_text())
+    index = json.loads((target / collector.INDEX_FILE).read_text(encoding="utf-8"))
     assert index["problems"] == [
         "bedrock-agentcore-control get-agent-runtime: the scrubber withheld a key of "
         "environmentVariables, which the collector keeps, so the recording cannot stand for "
@@ -694,7 +702,7 @@ def test_a_member_name_the_scrubber_withholds_is_a_problem(
     ]["qxZzvSetting"] = "on"
     code, target, said, _fakes = _record(tmp_path, monkeypatch, answers)
     assert code == guard.EXIT_FAILED
-    index = json.loads((target / collector.INDEX_FILE).read_text())
+    index = json.loads((target / collector.INDEX_FILE).read_text(encoding="utf-8"))
     assert index["problems"] == [
         "bedrock-agentcore-control get-memory: the scrubber withheld the name of a member of "
         "memory, so the recording cannot replay it"
@@ -709,7 +717,9 @@ def test_the_version_ids_of_a_secret_are_data_the_scrubber_may_replace(
     that is no problem, since the collector drops the map and botocore takes the stand-in."""
     code, target, said, _fakes = _record(tmp_path, monkeypatch, recorder_world.lab_deployment())
     assert code == guard.EXIT_OK, said
-    entries: list[Json] = json.loads((target / collector.RECORDING_FILE).read_text())
+    entries: list[Json] = json.loads(
+        (target / collector.RECORDING_FILE).read_text(encoding="utf-8")
+    )
     (listed,) = [entry for entry in entries if entry["operation"] == "list-secrets"]
     versions = [secret["SecretVersionsToStages"] for secret in listed["response"]["SecretList"]]
     assert versions == [
@@ -717,7 +727,7 @@ def test_the_version_ids_of_a_secret_are_data_the_scrubber_may_replace(
         {"00000000-0000-4000-8000-aaaa00000002": ["AWSCURRENT", "AWSPENDING"]},
     ]
     for planted in (recorder_world.VERSION_A, recorder_world.VERSION_B):
-        assert planted not in (target / collector.RECORDING_FILE).read_text()
+        assert planted not in (target / collector.RECORDING_FILE).read_text(encoding="utf-8")
 
 
 def _gateway_target(answers: dict[tuple[str, ...], Any]) -> Json:
@@ -1430,7 +1440,9 @@ def check_recorded_run(
     """RUNBOOK step 4 on the files of one run: what fails, as lines; none is the pass."""
     index = json.loads((directory / collector.INDEX_FILE).read_text(encoding="utf-8"))
     failures = [f"the recorder: {problem}" for problem in index["problems"]]
-    entries: list[Json] = json.loads((directory / collector.RECORDING_FILE).read_text())
+    entries: list[Json] = json.loads(
+        (directory / collector.RECORDING_FILE).read_text(encoding="utf-8")
+    )
     live_path = directory / "snapshot.json"
     live = json.loads(live_path.read_text(encoding="utf-8"))
     from tests.test_collector import test_aws
@@ -1488,15 +1500,19 @@ def test_the_check_of_step_4_fails_without_botocore(tmp_path: Path) -> None:
     plugins = tmp_path / "plugins"
     plugins.mkdir()
     (plugins / "lab_without_botocore.py").write_text(
-        'import sys\nsys.modules["botocore"] = None\nsys.modules["boto3"] = None\n'
+        'import sys\nsys.modules["botocore"] = None\nsys.modules["boto3"] = None\n',
+        encoding="utf-8",
     )
     run = tmp_path / "collector"
     run.mkdir()
     (run / collector.INDEX_FILE).write_text(
-        json.dumps({"problems": [], "region": recorder_world.REGION, "run_id": "r1a"})
+        json.dumps({"problems": [], "region": recorder_world.REGION, "run_id": "r1a"}),
+        encoding="utf-8",
     )
-    (run / collector.RECORDING_FILE).write_text("[]")
-    (run / "snapshot.json").write_text(json.dumps({"source": {"threatcode_version": __version__}}))
+    (run / collector.RECORDING_FILE).write_text("[]", encoding="utf-8")
+    (run / "snapshot.json").write_text(
+        json.dumps({"source": {"threatcode_version": __version__}}), encoding="utf-8"
+    )
     environment = {
         key: value for key, value in os.environ.items() if key not in (REQUIRE_ENV, "PYTHONPATH")
     }
@@ -1517,6 +1533,7 @@ def test_the_check_of_step_4_fails_without_botocore(tmp_path: Path) -> None:
         env=environment,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=300,
         check=False,
     )
@@ -1598,7 +1615,7 @@ def test_a_recording_of_the_lab_beside_its_live_snapshot_passes_step_4(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = _recorded_run(tmp_path, monkeypatch)
-    live = json.loads((target / "snapshot.json").read_text())
+    live = json.loads((target / "snapshot.json").read_text(encoding="utf-8"))
     # The live snapshot read the whole account, with the denials the lab identity gets
     outcomes = {(c["operation"], c["result"]["outcome"]) for c in live["calls"]}
     assert ("GetPolicy", "denied") in outcomes and ("GetMemory", "denied") in outcomes
@@ -1612,14 +1629,16 @@ def test_a_recording_that_says_another_thing_than_aws_said_live_fails_step_4(
     """The divergence review V7b made: the recording's inline policy says DeleteMemory where
     the live snapshot says GetMemory. Outcomes and names agree; the content does not."""
     target = _recorded_run(tmp_path, monkeypatch)
-    entries: list[Json] = json.loads((target / collector.RECORDING_FILE).read_text())
+    entries: list[Json] = json.loads(
+        (target / collector.RECORDING_FILE).read_text(encoding="utf-8")
+    )
     for entry in entries:
         if entry["operation"] == "get-account-authorization-details":
             role = entry["response"]["RoleDetailList"][0]
             document = json.loads(role["RolePolicyList"][0]["PolicyDocument"])
             document["Statement"][0]["Action"] = "bedrock-agentcore:DeleteMemory"
             role["RolePolicyList"][0]["PolicyDocument"] = json.dumps(document)
-    (target / collector.RECORDING_FILE).write_text(json.dumps(entries))
+    (target / collector.RECORDING_FILE).write_text(json.dumps(entries), encoding="utf-8")
     failures = check_recorded_run(target, tmp_path, monkeypatch)
     assert len(failures) == 1, failures
     assert failures[0].startswith("iam GetAccountAuthorizationDetails ")
@@ -1747,7 +1766,9 @@ def test_a_state_that_is_a_symbolic_link_is_not_read(
     """The state of the run is read only where Terraform writes it, never through a link to
     another file, which could be any file of the machine (review V7b, R14)."""
     elsewhere = tmp_path / "elsewhere.json"
-    elsewhere.write_text(json.dumps({"resources": [{"note": recorder_world.CANARIES[0]}]}))
+    elsewhere.write_text(
+        json.dumps({"resources": [{"note": recorder_world.CANARIES[0]}]}), encoding="utf-8"
+    )
     run_dir = tmp_path / "runs" / recorder_world.RUN
     (run_dir / "terraform").mkdir(parents=True)
     (run_dir / "terraform" / "terraform.tfstate").symlink_to(elsewhere)
@@ -1755,7 +1776,7 @@ def test_a_state_that_is_a_symbolic_link_is_not_read(
     answers[recorder_world.STACK_CALL] = recorder_world.NO_STACK
     code, target, said, _fakes = _record(tmp_path, monkeypatch, answers)
     assert code == guard.EXIT_FAILED
-    index = json.loads((target / collector.INDEX_FILE).read_text())
+    index = json.loads((target / collector.INDEX_FILE).read_text(encoding="utf-8"))
     assert index["problems"] == [
         "the Terraform state of the run is a symbolic link; it was not read"
     ]
@@ -1900,7 +1921,9 @@ def test_the_runbook_s_snapshot_command_is_one_the_cli_takes() -> None:
         runbook
     )
     # The check selects the one test that reads the run, and no other
-    selected = re.findall(r"^def (test_\w*recorded_run\w*)\(", Path(__file__).read_text(), re.M)
+    selected = re.findall(
+        r"^def (test_\w*recorded_run\w*)\(", Path(__file__).read_text(encoding="utf-8"), re.M
+    )
     assert selected == ["test_a_recorded_run_replays_to_what_the_collector_saw_live"]
     # No ThreatCode command of the runbook runs from another environment
     for line in runbook.splitlines():

@@ -65,7 +65,9 @@ class TestTerraform:
     @pytest.fixture(scope="class")
     @classmethod
     def assumed(cls) -> ParsedOutput:
-        plan = json.loads((FIXTURES / "terraform_refs/assumed_policies/plan.json").read_text())
+        plan = json.loads(
+            (FIXTURES / "terraform_refs/assumed_policies/plan.json").read_text(encoding="utf-8")
+        )
         return TerraformPlanParser(resolve=True).parse(plan)
 
     def test_an_arn_and_a_pattern_built_on_it_are_not_the_same_value(
@@ -106,7 +108,9 @@ class TestTerraform:
         assert len(set(others)) == len(others) > 3
 
     def test_the_same_plan_gives_the_same_occurrences(self, assumed: ParsedOutput) -> None:
-        plan = json.loads((FIXTURES / "terraform_refs/assumed_policies/plan.json").read_text())
+        plan = json.loads(
+            (FIXTURES / "terraform_refs/assumed_policies/plan.json").read_text(encoding="utf-8")
+        )
         again = TerraformPlanParser(resolve=True).parse(plan)
         for one, other in zip(assumed.resources, again.resources, strict=True):
             assert one.resolution == other.resolution

@@ -120,17 +120,17 @@ def scan(resources: dict[str, Any], form: str, directory: Path) -> set[tuple[str
     template = {"Conditions": CONDITIONS, "Resources": {**resources, "Memory": MEMORY}}
     if form == "json":
         path = directory / "template.json"
-        path.write_text(json.dumps(template))
+        path.write_text(json.dumps(template), encoding="utf-8")
     else:
         path = directory / "template.yaml"
         text = yaml.dump(template, Dumper=_ShortForm, sort_keys=False)
         assert ("!If" in text) is ("Fn::If" in json.dumps(resources))
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
     output = directory / "report.json"
     result = CliRunner().invoke(
         cli, ["scan", str(path), "--no-llm", "-f", "json", "-o", str(output), "--fail-on", "none"]
     )
-    report = json.loads(output.read_text())
+    report = json.loads(output.read_text(encoding="utf-8"))
     # Under --fail-on none findings do not gate: 0, and never an input error
     assert result.exit_code == 0, (report["coverage"]["errors"], result.output)
     return {(threat["rule_id"], threat["resource_address"]) for threat in report["threats"]}

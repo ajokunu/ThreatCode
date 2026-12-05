@@ -77,6 +77,11 @@ def iam_resource_matches(pattern: str, arn: str) -> bool:
     return all(_component(part).fullmatch(value) for part, value in zip(wanted, given))
 
 
+runs_in_the_lab_shell = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the lab is driven from bash on Linux or macOS (RUNBOOK.md); these lines run in it",
+)
+
 needs_a_launcher = pytest.mark.skipif(
     sys.platform == "win32", reason="the stand-in tools are started through shell launchers"
 )
@@ -147,6 +152,7 @@ def no_real_tools(
     # Nothing a test writes by default may land in the real home directory
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # what Path.home() reads on Windows
 
 
 @pytest.fixture
@@ -224,6 +230,7 @@ def run_script(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=300,
         check=False,
         # No controlling terminal either: a script that opened one would hang the suite
@@ -271,6 +278,7 @@ def run_script_at_a_terminal(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
             start_new_session=True,
         )
         os.close(terminal)

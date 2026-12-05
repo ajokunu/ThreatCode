@@ -39,7 +39,7 @@ BILLING = "aws_bedrockagentcore_agent_runtime.billing_agent"
 
 def role_withheld(tmp_path: Path) -> Path:
     """The snapshot with only the billing runtime's ``roleArn`` withheld."""
-    data: dict[str, Any] = json.loads(SNAPSHOT.read_text())
+    data: dict[str, Any] = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     (call,) = (
         call
         for call in data["calls"]
@@ -50,7 +50,7 @@ def role_withheld(tmp_path: Path) -> Path:
     del page["data"]["roleArn"]
     page["withheld"] = sorted({*page["withheld"], "roleArn"})
     path = tmp_path / "snapshot.json"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
 
@@ -135,7 +135,7 @@ def test_a_role_arn_withheld_alone_ends_the_scan_as_incomplete(tmp_path: Path) -
 
 def runtime_denied(tmp_path: Path) -> Path:
     """The snapshot with the read of the billing runtime denied."""
-    data: dict[str, Any] = json.loads(SNAPSHOT.read_text())
+    data: dict[str, Any] = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     (call,) = (
         call
         for call in data["calls"]
@@ -144,7 +144,7 @@ def runtime_denied(tmp_path: Path) -> Path:
     )
     call["result"] = {"outcome": "denied", "code": "AccessDeniedException"}
     path = tmp_path / "snapshot.json"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
 

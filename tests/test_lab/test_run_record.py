@@ -196,7 +196,11 @@ def test_a_record_that_cannot_be_read_stops_everything_but_a_flagged_teardown(
 ) -> None:
     tools.deploy("vulnerable")
     path = out_dir() / RUN_ID / "run.json"
-    for broken in ("not json", "{}", json.dumps({**json.loads(path.read_text()), "region": "x"})):
+    for broken in (
+        "not json",
+        "{}",
+        json.dumps({**json.loads(path.read_text(encoding="utf-8")), "region": "x"}),
+    ):
         path.write_text(broken, encoding="utf-8")
         for script, extra in SCRIPTS_FOR_A_RUN:
             done = run_script(LAB_DIR / script, *_arguments(), *extra)

@@ -9,6 +9,7 @@ text that still holds something identifying must not be written at all.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -241,7 +242,8 @@ def test_a_written_file_is_private(tmp_path: Path) -> None:
     target = tmp_path / "run" / "transcripts" / "one.json"
     scrub.write_scrubbed(target, {"ok": True}, _scrubber())
     assert json.loads(target.read_text(encoding="utf-8")) == {"ok": True}
-    assert target.stat().st_mode & 0o777 == 0o600
+    if sys.platform != "win32":  # Windows keeps no mode bits, only a read-only flag
+        assert target.stat().st_mode & 0o777 == 0o600
     assert not [path for path in target.parent.iterdir() if path.name.startswith(".")]
 
 

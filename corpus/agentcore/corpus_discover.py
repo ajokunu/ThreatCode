@@ -285,7 +285,10 @@ def content_test(
         except (CorpusError, subprocess.TimeoutExpired, OSError) as error:
             return {"repo": name, "error": str(error)}
 
-    with ThreadPoolExecutor(max(1, jobs)) as pool, output.open("a", encoding="utf-8") as handle:
+    with (
+        ThreadPoolExecutor(max(1, jobs)) as pool,
+        output.open("a", encoding="utf-8", newline="\n") as handle,
+    ):
         for index, row in enumerate(pool.map(one, todo), 1):
             handle.write(json.dumps(row) + "\n")
             handle.flush()
@@ -369,7 +372,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if arguments.command == "search":
             candidates = search(block)
-            candidates_path.write_text(json.dumps(candidates, indent=1, sort_keys=True), "utf-8")
+            candidates_path.write_text(
+                json.dumps(candidates, indent=1, sort_keys=True), "utf-8", newline="\n"
+            )
             print(f"{len(candidates)} candidates in {candidates_path}")
             return 0
         if not candidates_path.is_file():

@@ -664,8 +664,8 @@ class TestHostileInput:
         }
         as_json = _write(tmp_path / "stack.json", template)
 
-        loaded = _preparse(as_yaml, as_yaml.read_text())
-        assert loaded == _preparse(as_json, as_json.read_text()) == template
+        loaded = _preparse(as_yaml, as_yaml.read_text(encoding="utf-8"))
+        assert loaded == _preparse(as_json, as_json.read_text(encoding="utf-8")) == template
         assert list(loaded["Mappings"]["Limits"]) == [str(key) for key in keys]
         assert _resources(as_yaml) == _resources(as_json)
 
@@ -696,7 +696,7 @@ class TestHostileInput:
             },
         )
         assert _resources(as_yaml) == _resources(as_json)
-        loaded = _preparse(as_yaml, as_yaml.read_text())
+        loaded = _preparse(as_yaml, as_yaml.read_text(encoding="utf-8"))
         version = loaded["Resources"]["Policy"]["Properties"]["PolicyDocument"]["Version"]
         assert version == "2012-10-17" and type(version) is str
 
@@ -901,6 +901,7 @@ class TestLoneSurrogates:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=120,
             check=False,
         )

@@ -869,7 +869,7 @@ def write_provenance(plan_path: str, out_path: str, source: str, version: str, d
             existing = None
         if isinstance(existing, dict) and {**existing, "date": date} == record:
             return
-    out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 # -- Command line ----------------------------------------------------------------------------

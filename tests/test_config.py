@@ -225,6 +225,19 @@ class TestAutoDiscovery:
         monkeypatch.setenv("CI", "true")
         assert discover_config(None, [empty]).config.min_severity is None
 
+    def test_without_a_home_directory_the_home_is_left_out_of_the_search(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def no_home() -> Path:
+            raise RuntimeError("Could not determine home directory.")
+
+        monkeypatch.setattr(Path, "home", staticmethod(no_home))
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        assert discover_config(None, [empty]).config.min_severity is None
+        write_config(empty, "min_severity: low\n")
+        assert discover_config(None, [empty]).config.min_severity == "low"
+
     def test_restricted_fields_are_dropped_and_reported(self, tmp_path: Path) -> None:
         write_config(
             tmp_path,

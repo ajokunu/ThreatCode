@@ -883,6 +883,7 @@ The collector has not yet been run against a real AWS account by its authors.
 Every call it makes, every answer it keeps and every file it writes has been tested only against answers written by hand and checked by botocore's own Stubber against the service models.
 The pull-request job installs botocore and boto3 1.44.18, the release the lab recorder's maps are written against; the monthly drift workflow runs the same tests against the newest release.
 Treat the first run in your account as a test of the collector, and read the snapshot before you share it.
+The collector writes snapshots on Linux and macOS and refuses on Windows, with exit code 2 before it reads anything, because Windows lacks the calls that make the file private to the user and safe from a link put in its place (`os.getuid`, `O_NOFOLLOW`, `os.fchmod`); `threatcode scan` and `threatcode agentcore policy` work on every platform.
 
 ### What it reads
 

@@ -46,7 +46,9 @@ need botocore:
 - **The file** (``write_snapshot``): account ids replaced unless asked otherwise,
   written with mode 0600 and ``O_EXCL|O_NOFOLLOW`` into a directory opened with
   ``O_NOFOLLOW``, never over an existing file. An incomplete collection is written
-  and says so; the exit code tells it apart.
+  and says so; the exit code tells it apart. Where the operating system lacks a call
+  this takes (Windows has no ``os.getuid``, ``O_NOFOLLOW`` or ``os.fchmod``), the
+  command refuses before it reads anything (``require_private_files``).
 
 Nothing withheld from an answer is written, logged or put into an exception message:
 no record of botocore's loggers reaches a handler while a snapshot is taken
@@ -327,9 +329,57 @@ def partition_of(region: object, boto: _Botocore) -> tuple[str, str]:
     raise RefusedError(f"the Region {region} is not one that botocore {boto.version} knows")
 
 
+def missing_for_private_files() -> tuple[str, ...]:
+    """The calls of this operating system that ``write_snapshot`` and ``check_output``
+    take and that it lacks; empty on Linux and macOS, not on Windows.
+
+    Each is what keeps the file private to the user and safe from a link put in its
+    place: the owner of the directory (``os.getuid``), a directory and a file opened
+    without following a link (``O_DIRECTORY``, ``O_NOFOLLOW``, ``O_CLOEXEC``, and
+    ``dir_fd`` for ``os.open`` and ``os.unlink``) and a mode set on the open file
+    (``os.fchmod``).
+    """
+    missing = [
+        f"os.{name}" for name in ("getuid", "fchmod") if not callable(getattr(os, name, None))
+    ]
+    missing += [
+        f"os.{flag}" for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC") if not hasattr(os, flag)
+    ]
+    missing += [
+        f"dir_fd of os.{call.__name__}"
+        for call in (os.open, os.unlink)
+        if call not in os.supports_dir_fd
+    ]
+    return tuple(missing)
+
+
+def require_private_files() -> None:
+    """Refuse a snapshot where ``missing_for_private_files`` names a call; before any
+    session, file or AWS call."""
+    missing = missing_for_private_files()
+    if missing:
+        raise RefusedError(
+            "this operating system cannot write a snapshot: the file could not be made "
+            "private to the user and safe from a link put in its place, which takes "
+            f"{', '.join(missing)}. Take snapshots on Linux or macOS; "
+            "threatcode scan reads a snapshot on every platform."
+        )
+
+
+def home_directory() -> Path:
+    """The home directory, or a refusal that names what needs it."""
+    try:
+        return Path.home()
+    except RuntimeError:
+        raise RefusedError(
+            "no home directory can be determined; it holds ~/.aws and the default output "
+            "directory. Set HOME (USERPROFILE on Windows)."
+        ) from None
+
+
 def default_output(region: str, now: datetime.datetime) -> Path:
     stamp = now.astimezone(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return Path.home() / DEFAULT_DIRECTORY / f"agentcore-{region}-{stamp}.json"
+    return home_directory() / DEFAULT_DIRECTORY / f"agentcore-{region}-{stamp}.json"
 
 
 def refuse_inside_git(path: Path) -> None:
@@ -505,7 +555,7 @@ def open_session(
     """
     session = cast(_Session, boto.session.Session())
     session.register_component("data_loader", _builtin_loader(boto))
-    home = Path.home()
+    home = home_directory()
     pinned: dict[str, object] = {
         "profile": settings.profile,
         "region": settings.region,
@@ -1370,6 +1420,8 @@ def take_snapshot(
 
     Raises ``CollectorError`` (or ``RefusedError``) with the exit code to end with.
     """
+    # First: on a platform that cannot write the file, nothing else is worth asking for
+    require_private_files()
     boto = require_extra()
     with quiet_loggers():
         return _take_snapshot(

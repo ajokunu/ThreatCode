@@ -262,7 +262,14 @@ def discover_config(
     candidates = [d / name for d in directories for name in (".threatcode.yml", ".threatcode.yaml")]
     # Skip the home directory when running in CI
     if not os.environ.get("CI"):
-        candidates.append(Path.home() / ".threatcode.yml")
+        try:
+            home: Path | None = Path.home()
+        except RuntimeError:
+            # No home directory can be determined (on Windows: neither USERPROFILE nor
+            # HOMEDRIVE and HOMEPATH set), so there is no file there to discover
+            home = None
+        if home is not None:
+            candidates.append(home / ".threatcode.yml")
 
     for candidate in candidates:
         if candidate.is_file():

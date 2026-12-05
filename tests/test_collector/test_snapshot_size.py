@@ -35,7 +35,7 @@ MIB = 2**20
 def _write_large(path: Path, at_least: int) -> int:
     """``deployed_stack`` with as many secrets as it takes to pass ``at_least`` bytes, each
     with a resource policy of about 16 KB (AWS allows 20 KB), written to ``path``."""
-    data: Json = json.loads(cases.path_of("deployed_stack").read_text())
+    data: Json = json.loads(cases.path_of("deployed_stack").read_text(encoding="utf-8"))
     listing = next(call for call in data["calls"] if call["operation"] == "ListSecrets")
     listed = listing["result"]["pages"][0]["data"]["SecretList"]
     principals = [f"arn:aws:iam::{cases.ACCOUNT}:role/readers/reader-{i:03d}" for i in range(300)]
@@ -159,7 +159,7 @@ def test_any_other_input_over_its_limit_is_refused_as_before(
     """Only a file that begins as the collector writes a snapshot is read past the 50 MB
     limit (lowered here); every other one is refused before it is read."""
     path = tmp_path / name
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     monkeypatch.setattr(text_module, "MAX_INPUT_SIZE_BYTES", 100)
     with pytest.raises(ParseError, match=f"Input file {name} is 0.0 MB, exceeding the 0 MB limit"):
         detect_and_parse(path)

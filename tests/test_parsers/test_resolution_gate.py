@@ -320,11 +320,14 @@ class TestOnlyWhatTheBlockStatesIsProof:
 
     def test_a_module_output_is_not_known(self, tmp_path: Path) -> None:
         (tmp_path / "mod").mkdir()
-        (tmp_path / "mod" / "main.tf").write_text('output "o" {\n  value = "x"\n}\n')
+        (tmp_path / "mod" / "main.tf").write_text(
+            'output "o" {\n  value = "x"\n}\n', encoding="utf-8"
+        )
         (tmp_path / "main.tf").write_text(
             'module "m" {\n  source = "./mod"\n}\n'
             'resource "aws_bedrockagentcore_agent_runtime" "a" {\n'
-            "  description = module.m.o\n}\n"
+            "  description = module.m.o\n}\n",
+            encoding="utf-8",
         )
         graph = _analyze(tmp_path)
         (runtime,) = [n for n in graph.nodes.values() if n.resource_type.endswith("runtime")]
@@ -339,7 +342,8 @@ class TestOnlyWhatTheBlockStatesIsProof:
             'data "aws_iam_policy_document" "d" {\n'
             '  statement {\n    actions = ["s3:GetObject"]\n    resources = ["*"]\n  }\n}\n'
             'resource "aws_bedrockagentcore_agent_runtime" "a" {\n'
-            "  description = data.aws_iam_policy_document.d.json\n}\n"
+            "  description = data.aws_iam_policy_document.d.json\n}\n",
+            encoding="utf-8",
         )
         graph = _analyze(tmp_path)
         (runtime,) = [n for n in graph.nodes.values() if n.resource_type.endswith("runtime")]
@@ -350,7 +354,8 @@ class TestOnlyWhatTheBlockStatesIsProof:
 
     def test_an_escape_in_the_block_is_not_known(self, tmp_path: Path) -> None:
         (tmp_path / "main.tf").write_text(
-            'resource "aws_bedrockagentcore_agent_runtime" "a" {\n  description = "a\\nb"\n}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "a" {\n  description = "a\\nb"\n}\n',
+            encoding="utf-8",
         )
         description = _runtime(_analyze(tmp_path)).attribute("description")
         assert _unknown_reason(description) is UnknownReason.HCL_NOT_EVALUATED
@@ -360,7 +365,7 @@ class TestOnlyWhatTheBlockStatesIsProof:
         # writes it on every version
         body = {"description": '"p" == var.x ? "x" : "y"', "role_arn": "arn"}
         data = {"resource": {"aws_bedrockagentcore_agent_runtime": {"a": body}}}
-        (tmp_path / "main.tf.json").write_text(json.dumps(data))
+        (tmp_path / "main.tf.json").write_text(json.dumps(data), encoding="utf-8")
         runtime = _runtime(_analyze(tmp_path))
         description = runtime.attribute("description")
         assert _unknown_reason(description) is UnknownReason.HCL_NOT_EVALUATED
@@ -369,7 +374,8 @@ class TestOnlyWhatTheBlockStatesIsProof:
     def test_an_object_whose_key_is_an_expression_is_not_known(self, tmp_path: Path) -> None:
         (tmp_path / "main.tf").write_text(
             'resource "aws_bedrockagentcore_agent_runtime" "a" {\n'
-            '  tags = { (var.k) = "v" }\n  labels = { team = "v" }\n}\n'
+            '  tags = { (var.k) = "v" }\n  labels = { team = "v" }\n}\n',
+            encoding="utf-8",
         )
         runtime = _runtime(_analyze(tmp_path))
         assert _unknown_reason(runtime.attribute("tags")) is UnknownReason.HCL_NOT_EVALUATED
@@ -392,11 +398,13 @@ class TestOnlyWhatTheBlockStatesIsProof:
         (tmp_path / "mod").mkdir()
         (tmp_path / "mod" / "main.tf").write_text(
             'variable "n" {}\nvariable "m" {}\n'
-            f'resource "aws_bedrockagentcore_agent_runtime" "a" {{\n  {meta}\n}}\n'
+            f'resource "aws_bedrockagentcore_agent_runtime" "a" {{\n  {meta}\n}}\n',
+            encoding="utf-8",
         )
         (tmp_path / "main.tf").write_text(
             'variable "n" {}\nvariable "m" {}\n'
-            f'module "w" {{\n  source = "./mod"\n  {module_meta}\n  n = var.n\n  m = var.m\n}}\n'
+            f'module "w" {{\n  source = "./mod"\n  {module_meta}\n  n = var.n\n  m = var.m\n}}\n',
+            encoding="utf-8",
         )
         assert _runtime(_analyze(tmp_path)).existence.value == existence
 
@@ -423,7 +431,8 @@ class TestWhatADefaultLeavesOut:
             'resource "aws_bedrockagentcore_agent_runtime" "gone" {\n'
             f'  {meta}\n  agent_runtime_name = "x"\n}}\n'
             'resource "aws_bedrockagentcore_agent_runtime" "kept" {\n'
-            '  agent_runtime_name = "y"\n}\n'
+            '  agent_runtime_name = "y"\n}\n',
+            encoding="utf-8",
         )
         graph = _analyze(tmp_path)
         # 1.0.0 does not model it
@@ -438,11 +447,13 @@ class TestWhatADefaultLeavesOut:
     def test_a_module_a_default_leaves_out_still_holds_an_agent(self, tmp_path: Path) -> None:
         (tmp_path / "mod").mkdir()
         (tmp_path / "mod" / "main.tf").write_text(
-            'resource "aws_bedrockagentcore_agent_runtime" "r" {\n  agent_runtime_name = "x"\n}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "r" {\n  agent_runtime_name = "x"\n}\n',
+            encoding="utf-8",
         )
         (tmp_path / "main.tf").write_text(
             'variable "on" {\n  default = false\n}\n'
-            'module "m" {\n  count = var.on ? 1 : 0\n  source = "./mod"\n}\n'
+            'module "m" {\n  count = var.on ? 1 : 0\n  source = "./mod"\n}\n',
+            encoding="utf-8",
         )
         # The module's directory, which 1.0.0 does not follow, is a unit of its own too
         unit = _analyze(tmp_path).unit_resolutions["."]
@@ -458,7 +469,8 @@ class TestWhatADefaultLeavesOut:
         (tmp_path / "main.tf").write_text(
             'resource "aws_bedrockagentcore_agent_runtime" "gone" {\n'
             f"  {meta}\n}}\n"
-            'resource "aws_bedrockagentcore_agent_runtime" "kept" {\n}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "kept" {\n}\n',
+            encoding="utf-8",
         )
         (unit,) = _analyze(tmp_path).unit_resolutions.values()
         assert unit.left_out == []
@@ -470,12 +482,17 @@ class TestWhatADefaultLeavesOut:
         # reading opens, holds a file that does not parse and a directory that cannot
         # be listed; the scan is what 1.0.0 makes of it
         (tmp_path / "mod" / "deeper").mkdir(parents=True)
-        (tmp_path / "mod" / "broken.tf").write_text('resource "aws_s3_bucket" {\n')
-        (tmp_path / "mod" / "main.tf").write_text('module "d" {\n  source = "./deeper"\n}\n')
+        (tmp_path / "mod" / "broken.tf").write_text(
+            'resource "aws_s3_bucket" {\n', encoding="utf-8"
+        )
+        (tmp_path / "mod" / "main.tf").write_text(
+            'module "d" {\n  source = "./deeper"\n}\n', encoding="utf-8"
+        )
         (tmp_path / "main.tf").write_text(
             'variable "on" {\n  default = false\n}\n'
             'module "m" {\n  count = var.on ? 1 : 0\n  source = "./mod"\n}\n'
-            'resource "aws_s3_bucket" "b" {\n}\n'
+            'resource "aws_s3_bucket" "b" {\n}\n',
+            encoding="utf-8",
         )
         (tmp_path / "mod" / "deeper").chmod(0)
         try:
@@ -493,9 +510,12 @@ class TestWhatADefaultLeavesOut:
         module holds a file that does not parse, or cannot be listed."""
         (tmp_path / "root").mkdir()
         (tmp_path / "mod").mkdir()
-        (tmp_path / "mod" / "main.tf").write_text('resource "aws_s3_bucket" "b" {\n}\n')
+        (tmp_path / "mod" / "main.tf").write_text(
+            'resource "aws_s3_bucket" "b" {\n}\n', encoding="utf-8"
+        )
         (tmp_path / "mod" / "agent.tf").write_text(
-            'resource "aws_bedrockagentcore_agent_runtime" "hidden" {\n  agent_runtime_name =\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "hidden" {\n  agent_runtime_name =\n',
+            encoding="utf-8",
         )
         if broken == "listing":
             (tmp_path / "mod" / "agent.tf").unlink()
@@ -503,7 +523,8 @@ class TestWhatADefaultLeavesOut:
             f'variable "on" {{\n  default = {default}\n}}\n'
             'module "m" {\n  count = var.on ? 1 : 0\n  source = "../mod"\n}\n'
             'resource "aws_bedrockagentcore_agent_runtime" "kept" {\n'
-            '  agent_runtime_name = "y"\n}\n'
+            '  agent_runtime_name = "y"\n}\n',
+            encoding="utf-8",
         )
         return tmp_path / "root"
 
@@ -525,7 +546,10 @@ class TestWhatADefaultLeavesOut:
         ]
         assert errors[0]["message"].startswith("Invalid HCL in agent.tf")
         # The oracle: a default that opens the module in 1.0.0 too gives the same error
-        (root / "main.tf").write_text((root / "main.tf").read_text().replace("false", "true"))
+        (root / "main.tf").write_text(
+            (root / "main.tf").read_text(encoding="utf-8").replace("false", "true"),
+            encoding="utf-8",
+        )
         assert self._errors(root) == (errors, 2)
 
     @pytest.mark.skipif(
@@ -551,13 +575,14 @@ class TestWhatADefaultLeavesOut:
         # follows; the strict reading notes the skip, and the scan is still 1.0.0's
         (tmp_path / "mod").mkdir()
         (tmp_path / "mod" / "main.tf").write_text(
-            'module "vpc" {\n  source = "terraform-aws-modules/vpc/aws"\n}\n'
+            'module "vpc" {\n  source = "terraform-aws-modules/vpc/aws"\n}\n', encoding="utf-8"
         )
         (tmp_path / "root").mkdir()
         (tmp_path / "root" / "main.tf").write_text(
             'variable "on" {\n  default = false\n}\n'
             'module "m" {\n  count = var.on ? 1 : 0\n  source = "../mod"\n}\n'
-            'resource "aws_bedrockagentcore_agent_runtime" "r" {\n}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "r" {\n}\n',
+            encoding="utf-8",
         )
         resolved, analysis = _scan(tmp_path / "root")
         assert analysis.graph.unit_resolutions
@@ -572,11 +597,13 @@ class TestWhatADefaultLeavesOut:
         runtime = 'resource "aws_bedrockagentcore_agent_runtime" "gone" {\n'
         if module:
             (tmp_path / "mod").mkdir()
-            (tmp_path / "mod" / "main.tf").write_text(runtime + "}\n")
+            (tmp_path / "mod" / "main.tf").write_text(runtime + "}\n", encoding="utf-8")
             gated = 'module "m" {\n  count = var.on ? 1 : 0\n  source = "./mod"\n}\n'
         else:
             gated = runtime + "  count = var.on ? 1 : 0\n}\n"
-        (tmp_path / "main.tf").write_text('variable "on" {\n  default = false\n}\n' + gated)
+        (tmp_path / "main.tf").write_text(
+            'variable "on" {\n  default = false\n}\n' + gated, encoding="utf-8"
+        )
         resolved, analysis = _scan(tmp_path)
         assert len(analysis.graph.unit_resolutions["."].left_out) == 1
         _gate_off(monkeypatch)

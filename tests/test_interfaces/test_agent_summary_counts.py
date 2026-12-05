@@ -48,7 +48,7 @@ def _scan(path: Path, tmp_path: Path) -> tuple[str, dict[str, Any]]:
         cli, ["scan", str(path), "--no-llm", "-f", "json", "-o", str(output), "--fail-on", "none"]
     )
     (line,) = [line for line in done.stderr.splitlines() if " agent path" in line]
-    return line, json.loads(output.read_text())
+    return line, json.loads(output.read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("name", sorted(CASES))

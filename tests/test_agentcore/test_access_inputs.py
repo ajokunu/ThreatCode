@@ -30,6 +30,7 @@ def _scan(path: Path, *, seed: str = "0") -> tuple[int, str]:
         + ["--no-timestamp"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
         cwd=path.parent,
         check=False,
