@@ -2101,7 +2101,7 @@ class TestCommandLine:
 
             return run
 
-        for name in ("require_extra", "settle", "open_session", "write_snapshot"):
+        for name in ("require_extra", "settle", "check_locally", "open_session", "write_snapshot"):
             monkeypatch.setattr(aws, name, must_not_run(name))
         done = CliRunner().invoke(cli, SNAPSHOT)
         assert done.exit_code == aws.EXIT_REFUSED == 2, done.output

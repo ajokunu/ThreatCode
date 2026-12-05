@@ -88,13 +88,17 @@ WINDOWS_STEP = 0.005
 small sizes below, so a single call measures zero."""
 
 
-@pytest.fixture
-def coarse_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """``process_time`` in steps of ``WINDOWS_STEP``, which the clock reports as 100 ns, as
-    Windows does."""
+def _install_coarse_clock(monkeypatch: pytest.MonkeyPatch, base: Callable[[], float]) -> None:
+    """``process_time`` in steps of ``WINDOWS_STEP`` of ``base``, which the clock reports as
+    100 ns, as Windows does.
+
+    ``base`` must be finer than the step and not the real ``process_time``: on Windows that
+    one is coarse itself (15.6 ms), and a step of it would leak into the fake and make the
+    steps it takes a multiple of ``WINDOWS_STEP``.
+    """
 
     def process_time() -> float:
-        return math.floor(time.process_time() / WINDOWS_STEP) * WINDOWS_STEP
+        return math.floor(base() / WINDOWS_STEP) * WINDOWS_STEP
 
     def get_clock_info(name: str) -> SimpleNamespace:
         assert name == "process_time"
@@ -104,6 +108,13 @@ def coarse_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         work, "time", SimpleNamespace(process_time=process_time, get_clock_info=get_clock_info)
     )
     work.clock_step.cache_clear()
+
+
+@pytest.fixture
+def coarse_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A coarse CPU clock that runs while the test does (the wall clock stands in for the
+    CPU clock: the calls timed here do not wait)."""
+    _install_coarse_clock(monkeypatch, time.perf_counter)
     yield
     work.clock_step.cache_clear()
 
@@ -118,9 +129,18 @@ class TestCpuGrowth:
         """Sixteen times the input is 256 times the work, all but a trace of it in C."""
         assert cpu_growth(_c_quadratic, 500, 8_000, bound=self.BOUND) > self.BOUND
 
-    @pytest.mark.usefixtures("coarse_clock")
-    def test_the_step_of_a_coarse_clock_is_seen_whatever_it_reports(self) -> None:
-        assert work.clock_step() == pytest.approx(WINDOWS_STEP)
+    def test_the_step_of_a_coarse_clock_is_seen_whatever_it_reports(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A clock that advances by one microsecond each time it is read, so that the step
+        seen is exactly the step it takes and no machine, loaded or with a coarse clock of
+        its own, can change it."""
+        reads = iter(range(10**9))
+        _install_coarse_clock(monkeypatch, lambda: next(reads) * 1e-6)
+        try:
+            assert work.clock_step() == pytest.approx(WINDOWS_STEP)
+        finally:
+            work.clock_step.cache_clear()
 
     @pytest.mark.usefixtures("coarse_clock")
     def test_a_sample_holds_enough_steps_of_a_coarse_clock(self) -> None:
@@ -136,31 +156,41 @@ class TestCpuGrowth:
     def test_a_call_that_uses_no_cpu_time_is_refused_not_repeated_for_ever(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A clock that never advances: the sample ends at the cap on runs, and, with the
-        cap on runs out of reach, at the cap on wall time."""
+        """A clock that never advances: the sample ends at the cap on wall time. The wall
+        clock is faked to tick once a second and the cap is 7 seconds, so the test takes
+        milliseconds (without the cap the sample never ends, so it runs under a ceiling and
+        fails in seconds instead of hanging)."""
         monkeypatch.setattr(
             work, "time", SimpleNamespace(process_time=lambda: 1.0, get_clock_info=None)
         )
         monkeypatch.setattr(work, "clock_step", lambda: 0.001)
         calls: list[int] = []
-        monkeypatch.setattr(work, "MOST_RUNS", 50)
-        # With the caps taken out the sample never ends, so each part runs under a ceiling: the
-        # test then fails in seconds instead of hanging. The clocks are fake and the parts take
-        # milliseconds.
-        with deadline(10.0):
-            with pytest.raises(AssertionError, match="too little CPU time to be measured"):
-                cpu_seconds(lambda: calls.append(1))
-        assert len(calls) == 50
-
         ticks = iter(range(10_000))
-        monkeypatch.setattr(work, "MOST_RUNS", 10**9)
         monkeypatch.setattr(work, "monotonic", lambda: float(next(ticks)))
         monkeypatch.setattr(work, "MOST_WALL_SECONDS", 7.0)
-        calls.clear()
         with deadline(10.0):
             with pytest.raises(AssertionError, match="too little CPU time to be measured"):
                 cpu_seconds(lambda: calls.append(1))
         assert len(calls) == 7
+
+    def test_a_call_cheaper_than_a_run_cap_could_allow_is_measured_on_a_coarse_clock(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A no-op costs under a microsecond, so 20 steps of a 15.625 ms clock hold millions
+        of runs of it: a cap on the number of runs refused it on Windows. Here the clock
+        advances by one step every 100,000 reads (20 steps are 2 million runs)."""
+        reads = 0
+
+        def process_time() -> float:
+            nonlocal reads
+            reads += 1
+            return (reads // 100_000) * 0.015625
+
+        monkeypatch.setattr(
+            work, "time", SimpleNamespace(process_time=process_time, get_clock_info=None)
+        )
+        monkeypatch.setattr(work, "clock_step", lambda: 0.015625)
+        assert cpu_seconds(lambda: None, collect=False) > 0
 
     def test_the_collector_is_left_as_it_was(self) -> None:
         assert gc.isenabled()

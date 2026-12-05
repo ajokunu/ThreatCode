@@ -325,6 +325,33 @@ class _Capped:
         return chunk
 
 
+class _Directory:
+    """One directory of an extraction: where it is, the directories below it seen so far,
+    and whether this extraction made it.
+
+    A directory it made is empty, so no name in it is taken. One that was already there is
+    listed once, the first time a name in it is asked about, and not again for each file.
+    """
+
+    __slots__ = ("path", "children", "made", "_names")
+
+    def __init__(self, path: Path, *, made: bool) -> None:
+        self.path = path
+        self.children: dict[str, _Directory] = {}
+        self.made = made
+        self._names: frozenset[str] | None = None
+
+    def holds(self, name: str) -> bool:
+        """Whether ``name`` was in the directory before the extraction, as a link or
+        anything else; a dangling link counts. Names compare as the system compares them
+        (``normcase``: folded on Windows, where a file system ignores the case)."""
+        if self.made:
+            return False
+        if self._names is None:
+            self._names = frozenset(os.path.normcase(entry) for entry in os.listdir(self.path))
+        return os.path.normcase(name) in self._names
+
+
 class _Directories:
     """The directories of one extraction below ``base``, each checked or made once.
 
@@ -334,24 +361,26 @@ class _Directories:
     """
 
     def __init__(self, base: Path) -> None:
-        self.root: tuple[Path, dict[str, Any]] = (base, {})
+        self.root = _Directory(base, made=False)
 
-    def make(self, parts: Sequence[str]) -> Path:
+    def make(self, parts: Sequence[str]) -> _Directory:
         """``base/parts...`` as real directories, refusing anything that is not one."""
-        current, children = self.root
+        current = self.root
         for part in parts:
-            node = children.get(part)
+            node = current.children.get(part)
             if node is None:
-                path = current / part
+                path = current.path / part
+                made = False
                 try:
                     status = os.lstat(path)
                 except FileNotFoundError:
                     os.mkdir(path, 0o755)
+                    made = True
                 else:
                     if not stat.S_ISDIR(status.st_mode):
                         raise OSError(f"{part!r} is not a directory")
-                node = children[part] = (path, {})
-            current, children = node
+                node = current.children[part] = _Directory(path, made=made)
+            current = node
         return current
 
 
@@ -410,10 +439,11 @@ def extract_output(stream: IO[bytes], destination: Path, limits: Limits) -> str 
                     source = archive.extractfile(member)
                     if source is None:
                         continue
-                    target_path = parent / parts[-1]
-                    if not _NOFOLLOW and os.path.lexists(target_path):
+                    target_path = parent.path / parts[-1]
+                    if not _NOFOLLOW and parent.holds(parts[-1]):
                         # Without O_NOFOLLOW (Windows), O_EXCL follows a dangling link
-                        # and creates its target: anything already there is left alone
+                        # and creates its target: anything already there is left alone.
+                        # A directory is listed once, not each name looked up on its own
                         continue
                     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW
                     try:

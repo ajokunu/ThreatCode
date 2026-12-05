@@ -444,9 +444,42 @@ class TestExtraction:
         assert not (tmp_path / "nowhere").exists()
         assert (destination / "new.json").read_bytes() == b"container"
 
-    def test_a_deep_tree_costs_one_check_per_directory(
+    def test_without_o_nofollow_a_directory_that_was_there_is_listed_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """The link is in a directory below the destination, which was there before; the
+        directory is listed once for all its files, and one that the extraction made not
+        at all."""
+        monkeypatch.setattr(synthesize, "_NOFOLLOW", 0)
+        listed: list[str] = []
+        real_listdir = os.listdir
+
+        def recording_listdir(path: Any = ".") -> list[str]:
+            listed.append(Path(path).name)
+            return real_listdir(path)
+
+        monkeypatch.setattr(synthesize.os, "listdir", recording_listdir)
+        destination = tmp_path / "d"
+        (destination / "old").mkdir(parents=True)
+        os.symlink(tmp_path / "nowhere", destination / "old" / "dangling.json")
+        entries: list[tuple[str, Any]] = [("out", None), ("out/old/dangling.json", b"container")]
+        entries += [(f"out/old/f{number}", b"x") for number in range(200)]
+        entries += [(f"out/fresh/f{number}", b"x") for number in range(200)]
+        assert synthesize.extract_output(tar_of(entries), destination, self.limits) is None
+        assert not (tmp_path / "nowhere").exists()
+        assert len(files_under(destination / "old")) == 201  # 200 files and the link
+        assert (destination / "old" / "dangling.json").is_symlink()
+        assert listed == ["old"]
+        assert len(files_under(destination / "fresh")) == 200
+
+    @pytest.mark.parametrize("nofollow", [True, False], ids=["o_nofollow", "no_o_nofollow"])
+    def test_a_deep_tree_costs_one_check_per_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nofollow: bool
+    ) -> None:
+        """Also where there is no ``O_NOFOLLOW`` (Windows), which checks each name for a
+        link before it creates the file: that check was one ``lstat`` per file."""
+        if not nofollow:
+            monkeypatch.setattr(synthesize, "_NOFOLLOW", 0)
         depth = synthesize.MAX_MEMBER_DEPTH - 1
         chain = ["out/" + "/".join(["d"] * level) for level in range(1, depth + 1)]
         entries: list[tuple[str, Any]] = [("out", None), *((name, None) for name in chain)]

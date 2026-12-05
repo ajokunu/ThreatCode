@@ -46,9 +46,10 @@ def report_width(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every test lays the text report out for 100 columns, whatever process runs it.
 
     The report takes its width from ``COLUMNS`` before anything else (``terminal_width`` in
-    ``formatters/text.py``), and a Linux runner has one of its own: pytest imports ``readline``
-    (``_pytest/capture.py``), and the GNU readline of a runner's Python writes ``COLUMNS=80``
-    into the environment when there is no terminal to measure. A header that fits one line in
+    ``formatters/text.py``), and a Linux runner has one of its own. The probable cause (not
+    confirmed) is that pytest imports ``readline`` (``_pytest/capture.py``) and the GNU readline
+    of a runner's Python writes ``COLUMNS=80`` into the environment when there is no terminal
+    to measure. A header that fits one line in
     100 columns then wraps and elides its input. A test that wants another width, or none, sets
     or removes ``COLUMNS`` itself.
     """
