@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import _thread
 import signal
+import threading
 import time
 
 import pytest
@@ -43,8 +44,16 @@ class TestDeadline:
     def test_the_handlers_and_the_timer_are_put_back(self) -> None:
         sigint = signal.getsignal(signal.SIGINT)
         sigalrm = signal.getsignal(signal.SIGALRM) if has_the_alarm() else None
-        with deadline(0.2):
+        with deadline(5.0):
             pass
+        # A timer left running would fire in 5 seconds: look for it now, not by waiting
+        if has_the_alarm():
+            assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+        else:
+            for timer in threading.enumerate():
+                if isinstance(timer, threading.Timer) and timer.interval == 5.0:
+                    timer.join(1.0)  # cancelled: its thread ends at once
+                    assert not timer.is_alive()
         with pytest.raises(pytest.fail.Exception), deadline(0.05):
             while True:
                 pass

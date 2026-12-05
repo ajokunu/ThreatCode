@@ -10,7 +10,7 @@ was parallel.
 
 ``tests/conftest.py`` puts the marker on every test that ``SERIAL`` names, in one place, so the
 test files carry no marker of their own. ``tests/test_serial_timing.py`` fails the suite when a
-test module uses one of these measurements and is not named here.
+test uses one of these measurements and is not named here.
 
 What stays in the parallel pass, and why:
 
@@ -197,6 +197,11 @@ SERIAL: tuple[tuple[str, str], ...] = (
         "the placeholder scan must finish in 3 seconds",
     ),
     (
+        "tests/test_parsers/test_resolution_scaling.py::TestTheComparisonOfTimes",
+        "processor_time reads the CPU clock (cpu_seconds): three tests run it for real, the others "
+        "replace it by a fake and stay with them",
+    ),
+    (
         "tests/test_parsers/test_resolution_scaling.py::TestWideJoins::test_time_grows*",
         "assert_linear_time compares the processor time at two sizes",
     ),
@@ -268,21 +273,59 @@ SERIAL: tuple[tuple[str, str], ...] = (
     ),
 )
 
-# Whole words. A test module that uses one of these and is in no entry of SERIAL fails
-# tests/test_serial_timing.py. ``scan_in_child`` and ``run_python`` return the seconds and
-# the peak memory of a child process.
+# Names a test or a helper uses to take a measurement. tests/test_serial_timing.py reads the
+# source with ``ast``: a test (function or class) that uses one of these as a name, an attribute
+# or a parameter, or that calls a helper of its own module that does, must be named by an entry of
+# SERIAL, whatever else its module holds. A name in a string or a comment counts for nothing.
+# ``scan_in_child`` and ``run_python`` return the seconds and the peak memory of a child process.
 MEASUREMENTS: tuple[str, ...] = (
     "monotonic",
+    "monotonic_ns",
     "perf_counter",
+    "perf_counter_ns",
     "process_time",
+    "process_time_ns",
+    "thread_time",
+    "thread_time_ns",
+    "time_ns",
+    "getrusage",
     "peak_memory_mb",
     "ru_maxrss",
     "FAST_SECONDS",
     "scan_in_child",
+    "run_python",
     "cpu_growth",
     "cpu_seconds",
     "run_within",
     "assert_linear_time",
+)
+
+# Attributes that hold a measurement: ``Outcome.seconds`` and ``Outcome.peak_mb`` of
+# tests/hostile/support.py, and ``CliRun.seconds`` of tests/helpers/cli.py, which ``run_cli``
+# and the helpers that call it fill from the wall clock.
+MEASURED_ATTRIBUTES: tuple[str, ...] = ("seconds", "peak_mb")
+
+# Public names in a helper module (any module under tests/ that is not ``test_*.py``) that use a
+# measurement and are on neither list above, each with the reason a test that calls it is not
+# held to the rule. tests/test_serial_timing.py fails on a helper that is on no list.
+HELPERS_NOT_MEASURING: tuple[tuple[str, str, str], ...] = (
+    (
+        "tests/helpers/deadline.py",
+        "deadline",
+        "a ceiling against a hang, not a timing assertion; the module reads the clock only to "
+        "wait for an interruption it has already sent",
+    ),
+    (
+        "tests/helpers/work.py",
+        "clock_step",
+        "the step of the CPU clock, a property of the machine; no test asserts on it",
+    ),
+    (
+        "tests/helpers/cli.py",
+        "run_cli",
+        "puts the wall-clock seconds of the child in CliRun.seconds, which the guard reads as an "
+        "attribute (MEASURED_ATTRIBUTES), so a test that asserts on it is held to the rule",
+    ),
 )
 
 

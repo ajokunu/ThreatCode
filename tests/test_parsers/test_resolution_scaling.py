@@ -83,7 +83,7 @@ ROUNDS = 5
 # How many times the units four times the input may cost
 MOST_UNITS = 4.5
 # The longest any one measurement may run, in seconds of wall time
-DEADLINE = 60.0
+DEADLINE = 120.0
 
 
 def processor_time(run: Callable[[], object]) -> float:

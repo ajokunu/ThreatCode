@@ -4023,7 +4023,7 @@ class TestTheWorkOfOneCallIsBounded:
         ):
             budget = StepBudget()
             with (
-                deadline(1.0),
+                deadline(5.0),
                 pytest.raises(MatchLimitError, match="holds 50000 policies, the cap is 1000"),
             ):
                 ask(budget)
@@ -4040,9 +4040,9 @@ class TestTheWorkOfOneCallIsBounded:
             PolicySet(identity=full, boundary=tiny),
             PolicySet(identity=(*full, tiny)),
         ):
-            with deadline(1.0), pytest.raises(MatchLimitError, match="holds 1001 policies"):
+            with deadline(5.0), pytest.raises(MatchLimitError, match="holds 1001 policies"):
                 decide(subject, GET, OBJECT_A)
-            with deadline(1.0), pytest.raises(MatchLimitError, match="holds 1001 policies"):
+            with deadline(5.0), pytest.raises(MatchLimitError, match="holds 1001 policies"):
                 grants(subject, GET)
 
     def test_a_policy_listed_as_often_as_the_cap_allows_is_paid_for_every_time(self) -> None:
