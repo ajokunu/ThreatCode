@@ -313,6 +313,13 @@ def check_profile(profile: object) -> str:
     return profile
 
 
+def check_region_name(region: object) -> str:
+    """The Region, if it is written as one; needs no AWS library."""
+    if not isinstance(region, str) or _REGION_NAME.fullmatch(region) is None:
+        raise RefusedError("no Region: pass --region REGION, for example --region us-west-2.")
+    return region
+
+
 def partition_of(region: object, boto: _Botocore) -> tuple[str, str]:
     """The Region and its partition, as botocore's endpoint data lists them.
 
@@ -320,8 +327,7 @@ def partition_of(region: object, boto: _Botocore) -> tuple[str, str]:
     from a rule set, so a Region is accepted when some partition lists it; a Region
     without AgentCore makes the AgentCore calls fail, which the snapshot records.
     """
-    if not isinstance(region, str) or _REGION_NAME.fullmatch(region) is None:
-        raise RefusedError("no Region: pass --region REGION, for example --region us-west-2.")
+    region = check_region_name(region)
     endpoints = _builtin_loader(boto).load_data("endpoints")
     for partition in endpoints.get("partitions", []):
         if region in partition.get("regions", {}):
@@ -440,26 +446,44 @@ def check_output(
     return path, default
 
 
-def settle(
+@dataclass(frozen=True)
+class LocalChecks:
+    """What ``check_locally`` settled: the options that need no AWS library to check."""
+
+    profile: str
+    region: str
+    output: Path
+    create_directory: bool
+
+
+def check_locally(
     *,
     profile: object,
     region: object,
     output: Path | None,
     allow_inside_git: bool,
-    keep_account_ids: bool,
     now: datetime.datetime,
-    boto: _Botocore,
-) -> Settings:
-    """Check every option. Reads no profile and asks AWS nothing."""
+) -> LocalChecks:
+    """Check every option that needs no AWS library: the profile name, the Region's
+    spelling, the output path and the home directory. Reads no profile and asks AWS
+    nothing; it runs before the check for the aws extra, so a mistake of the input
+    reads the same with or without the extra."""
     name = check_profile(profile)
-    known_region, partition = partition_of(region, boto)
+    known_region = check_region_name(region)
     path, default = check_output(output, known_region, allow_inside_git=allow_inside_git, now=now)
+    return LocalChecks(profile=name, region=known_region, output=path, create_directory=default)
+
+
+def settle(*, checked: LocalChecks, keep_account_ids: bool, boto: _Botocore) -> Settings:
+    """The settings of a snapshot: the local checks and the Region's partition, which
+    botocore's endpoint data names. Reads no profile and asks AWS nothing."""
+    known_region, partition = partition_of(checked.region, boto)
     return Settings(
-        profile=name,
+        profile=checked.profile,
         region=known_region,
         partition=partition,
-        output=path,
-        create_directory=default,
+        output=checked.output,
+        create_directory=checked.create_directory,
         keep_account_ids=keep_account_ids,
     )
 
@@ -1433,44 +1457,39 @@ def take_snapshot(
     """
     # First: on a platform that cannot write the file, nothing else is worth asking for
     require_private_files()
+    moment = now or datetime.datetime.now(datetime.timezone.utc)
+    # Then every refusal that needs no AWS library, so an input error reads the same with or
+    # without the aws extra
+    checked = check_locally(
+        profile=profile,
+        region=region,
+        output=output,
+        allow_inside_git=allow_inside_git,
+        now=moment,
+    )
     boto = require_extra()
     with quiet_loggers():
         return _take_snapshot(
             boto,
-            profile=profile,
-            region=region,
-            output=output,
-            allow_inside_git=allow_inside_git,
+            checked=checked,
             keep_account_ids=keep_account_ids,
             say=say,
-            now=now,
+            now=moment,
         )
 
 
 def _take_snapshot(
     boto: _Botocore,
     *,
-    profile: object,
-    region: object,
-    output: Path | None,
-    allow_inside_git: bool,
+    checked: LocalChecks,
     keep_account_ids: bool,
     say: Callable[[str], None],
-    now: datetime.datetime | None,
+    now: datetime.datetime,
 ) -> Result:
-    moment = now or datetime.datetime.now(datetime.timezone.utc)
-    settings = settle(
-        profile=profile,
-        region=region,
-        output=output,
-        allow_inside_git=allow_inside_git,
-        keep_account_ids=keep_account_ids,
-        now=moment,
-        boto=boto,
-    )
+    settings = settle(checked=checked, keep_account_ids=keep_account_ids, boto=boto)
     session = open_session(settings, boto, say)
     try:
-        snapshot = collect(session, settings, boto, now=moment, say=say)
+        snapshot = collect(session, settings, boto, now=now, say=say)
         if not settings.keep_account_ids:
             snapshot = replace_account_ids(snapshot)
         content = dump_snapshot(snapshot)

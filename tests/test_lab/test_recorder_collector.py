@@ -1915,7 +1915,8 @@ def test_the_runbook_s_snapshot_command_is_one_the_cli_takes() -> None:
     # The profile, the Region and the run's directory of the runbook's block of variables
     assert context.params["profile"] == "${PROFILE:?}"
     assert context.params["region"] == "${REGION:?}"
-    assert str(context.params["output_path"]) == "${RUN_DIR:?}/collector/snapshot.json"
+    # As a path, so that a Windows path with backslashes is the same one
+    assert Path(context.params["output_path"]) == Path("${RUN_DIR:?}/collector/snapshot.json")
     assert "-k recorded_run" in runbook
     assert ".venv/bin/pytest -q -p no:cacheprovider tests/test_lab/test_recorder_collector.py" in (
         runbook

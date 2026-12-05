@@ -198,6 +198,12 @@ _OPEN_FLAGS: Final = (
 )
 
 
+def _not_regular(source: str) -> SuppliedPolicyError:
+    return SuppliedPolicyError(
+        f"{source} is not a regular file; a policy document is read from a file"
+    )
+
+
 def _read_capped(source: str) -> bytes:
     """The bytes of a regular file of at most ``MAX_FILE_BYTES``; else ``SuppliedPolicyError``.
 
@@ -207,7 +213,14 @@ def _read_capped(source: str) -> bytes:
     system reports, no more than one byte past the cap is read: a file that grows while
     it is read is refused as one over the cap.
     """
-    descriptor = os.open(source, _OPEN_FLAGS)
+    try:
+        descriptor = os.open(source, _OPEN_FLAGS)
+    except PermissionError:
+        # Windows cannot open a directory and says so as a refused permission; a directory
+        # is then named as POSIX names it, where it opens and the check below refuses it
+        if os.path.isdir(source):
+            raise _not_regular(source) from None
+        raise
     try:
         regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
     except OSError:
@@ -215,9 +228,7 @@ def _read_capped(source: str) -> bytes:
         raise
     if not regular:
         os.close(descriptor)
-        raise SuppliedPolicyError(
-            f"{source} is not a regular file; a policy document is read from a file"
-        )
+        raise _not_regular(source)
     with os.fdopen(descriptor, "rb", buffering=0) as handle:
         chunks: list[bytes] = []
         held = 0

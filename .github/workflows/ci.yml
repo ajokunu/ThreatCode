@@ -86,7 +86,9 @@ jobs:
   # parallel on every core, one worker per test file so a module-scoped fixture runs once, without
   # the tests marked wall_clock; then those tests alone, in one process, so a busy neighbour cannot
   # fail a duration they assert. -n and --dist are on these command lines and not in addopts,
-  # because the suite runs pytest inside itself (pytester, tests/test_meta.py).
+  # because the suite runs pytest inside itself (pytester, tests/test_meta.py). The second pass
+  # runs also when the first failed (not when the run was cancelled), so one run shows the
+  # failures of both; the job still fails when either does.
   #
   # The time limits of the pytest jobs are twice an estimate, to be tightened after the first
   # green run. The estimate is the time of both passes on a 2026 Apple silicon laptop with the
@@ -125,7 +127,8 @@ jobs:
       # The parallel pass writes the coverage data and no report; the serial pass adds its own
       # and writes the report.
       - run: pytest -n auto --dist loadfile -m "not wall_clock" --cov=threatcode --cov-report= -q
-      - run: pytest -m wall_clock --cov=threatcode --cov-append --cov-report=term-missing --cov-report=xml -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock --cov=threatcode --cov-append --cov-report=term-missing --cov-report=xml -q
       - name: Upload coverage
         if: matrix.python-version == '3.12'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -158,7 +161,8 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
       - run: pytest -n auto --dist loadfile -m "not wall_clock" -q
-      - run: pytest -m wall_clock -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock -q
 
   # The HCL parser sits behind an adapter that normalizes python-hcl2 output across majors. The
   # lowest version the metadata allows and the newest major both have to pass, so a release of the
@@ -182,7 +186,8 @@ jobs:
       # The whole suite, not a selection: the HCL values reach rules, graph edges, goldens and
       # every output format.
       - run: pytest -n auto --dist loadfile -m "not wall_clock" -q
-      - run: pytest -m wall_clock -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock -q
 
   # What a YAML file means must not depend on the PyYAML release that is installed: 6.0.4 changed
   # how merge keys are resolved, and up to 6.0.3 they are expanded without a limit. The loader
@@ -212,7 +217,8 @@ jobs:
       - run: pip install -e ".[dev]" "${{ matrix.pyyaml }}"
       - run: python -c "import yaml; print('PyYAML', yaml.__version__)"
       - run: pytest -n auto --dist loadfile -m "not wall_clock" -q
-      - run: pytest -m wall_clock -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock -q
 
   # The AgentCore collector (`threatcode agentcore snapshot`) needs the aws extra, which the
   # other jobs do not install, so its tests skip there. Here the extra is installed and
@@ -241,7 +247,8 @@ jobs:
       - run: pip install -e ".[dev,aws]" "boto3==1.44.18" "botocore==1.44.18"
       - run: python -c "import botocore; print('botocore', botocore.__version__)"
       - run: pytest -n auto --dist loadfile -m "not wall_clock" -q
-      - run: pytest -m wall_clock -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock -q
 
   # Runs the composite action from this checkout, so a bad pin or a broken script fails a pull
   # request rather than a user's build. upload is false: the job needs no Code Scanning permission.

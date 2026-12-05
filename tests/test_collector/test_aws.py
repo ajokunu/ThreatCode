@@ -969,6 +969,7 @@ class TestCredentials:
         assert CANARY not in done.output
         assert done.exception is None or isinstance(done.exception, SystemExit)
 
+    @writes_private_files
     def test_an_output_under_a_home_that_cannot_be_found_is_refused_with_code_2(
         self, home: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

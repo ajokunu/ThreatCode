@@ -289,6 +289,38 @@ class TestFiles:
         assert done.returncode == 0, done.stderr
         assert message in done.stdout, done.stdout
 
+    def test_a_directory_is_refused_the_same_where_opening_it_is_a_refused_permission(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows raises ``PermissionError`` from ``os.open`` of a directory, where POSIX opens
+        it; the refusal reads the same on both."""
+        from threatcode.iam import supplied
+
+        def open_as_windows(path: str, flags: int, *args: object, **kwargs: object) -> int:
+            if os.path.isdir(path):
+                raise PermissionError(13, "Permission denied", path)
+            return real_open(path, flags, *args, **kwargs)
+
+        real_open = os.open
+        monkeypatch.setattr(supplied.os, "open", open_as_windows)
+        with pytest.raises(SuppliedPolicyError, match="is not a regular file"):
+            SuppliedPolicies.load({NAME: str(tmp_path)})
+
+    def test_a_file_that_may_not_be_opened_is_still_one_that_cannot_be_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from threatcode.iam import supplied
+
+        target = tmp_path / "policy.json"
+        target.write_text("{}", encoding="utf-8")
+
+        def refuse(path: str, flags: int, *args: object, **kwargs: object) -> int:
+            raise PermissionError(13, "Permission denied", path)
+
+        monkeypatch.setattr(supplied.os, "open", refuse)
+        with pytest.raises(SuppliedPolicyError, match="cannot be read"):
+            SuppliedPolicies.load({NAME: str(target)})
+
     @NEEDS_FIFO
     def test_the_command_line_refuses_it_as_a_usage_error(self, tmp_path: Path) -> None:
         from click.testing import CliRunner

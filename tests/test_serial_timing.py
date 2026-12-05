@@ -357,3 +357,30 @@ def test_the_marker_is_put_on_exactly_the_tests_of_the_serial_set(
     marked = {item.nodeid for item in items if item.get_closest_marker("wall_clock")}
     expected = {item.nodeid for item in items if serial_timing.is_serial(item.nodeid)}
     assert marked == expected
+
+
+def test_ci_runs_the_serial_pass_after_a_failed_parallel_pass() -> None:
+    """One CI run shows the failures of both passes: the serial step does not wait on success.
+
+    A step with no ``if`` runs only when every step before it passed; ``!cancelled()`` runs it
+    after a failure too, and the job still fails when either pass does.
+    """
+    import yaml
+
+    workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    serial = [
+        (name, step)
+        for name, job in jobs.items()
+        for step in job["steps"]
+        if "pytest -m wall_clock" in step.get("run", "")
+    ]
+    assert serial, "no job runs the serial pass"
+    for name, step in serial:
+        assert step.get("if") == "${{ !cancelled() }}", name
+    # And each of those jobs runs the parallel pass before it
+    for name, _ in serial:
+        runs = [step.get("run", "") for step in jobs[name]["steps"]]
+        first = next(i for i, run in enumerate(runs) if "not wall_clock" in run)
+        second = next(i for i, run in enumerate(runs) if "pytest -m wall_clock" in run)
+        assert first < second, name

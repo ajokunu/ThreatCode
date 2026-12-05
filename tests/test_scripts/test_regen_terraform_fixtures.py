@@ -188,10 +188,10 @@ class Sandbox:
     def write_source(self, text: str, relative: str = "main.tf") -> None:
         path = self.repo / SOURCE_DIR / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     def write_plan(self, plan: dict[str, Any]) -> None:
-        (self.bin / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        (self.bin / "plan.json").write_text(json.dumps(plan), encoding="utf-8", newline="\n")
 
     def run(self, *arguments: str) -> Run:
         environment = {
@@ -243,10 +243,12 @@ def sandbox(tmp_path: Path) -> Sandbox:
     # A home directory with credentials in it, which Terraform must never be pointed at
     aws = box.root / "real-home" / ".aws"
     aws.mkdir(parents=True)
-    (aws / "credentials").write_text("[default]\naws_access_key_id = AKIAREAL\n", encoding="utf-8")
+    (aws / "credentials").write_text(
+        "[default]\naws_access_key_id = AKIAREAL\n", encoding="utf-8", newline="\n"
+    )
     box.bin.mkdir()
     stub = box.bin / "terraform"
-    stub.write_text(STUB, encoding="utf-8")
+    stub.write_text(STUB, encoding="utf-8", newline="\n")
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
     box.write_source(SAFE_SOURCE)
     box.write_plan(canned_plan())
@@ -1044,6 +1046,7 @@ class TestFunctionsAndNamesThatReadTheMachineAreRefused:
         (tmp_path / "main.tf").write_text(
             SAFE_SOURCE + '\noutput "leak" {\n  value = fileset("/etc", "*")\n}\n',
             encoding="utf-8",
+            newline="\n",
         )
         problems = checks.check_sources(tmp_path)
         assert len(problems) == 1 and "the function fileset is not allowed" in problems[0]
@@ -1079,7 +1082,9 @@ class TestFunctionsAndNamesThatReadTheMachineAreRefused:
         ids=["path_argument", "path_attribute", "path_key", "type", "calls", "calls_in_template"],
     )
     def test_what_only_looks_like_it_is_accepted(self, block: str, tmp_path: Path) -> None:
-        (tmp_path / "main.tf").write_text(SAFE_SOURCE + "\n" + block + "\n", encoding="utf-8")
+        (tmp_path / "main.tf").write_text(
+            SAFE_SOURCE + "\n" + block + "\n", encoding="utf-8", newline="\n"
+        )
         assert checks.check_sources(tmp_path) == []
 
     def test_the_list_of_functions_holds_none_that_reads_anything(self) -> None:
@@ -1172,7 +1177,9 @@ class TestOnlyTheAwsProviderWithItsListedArguments:
 
     def test_a_block_that_names_the_aws_provider_is_accepted(self, tmp_path: Path) -> None:
         block = 'resource "aws_s3_bucket" "b" {\n  provider = aws\n  bucket   = "x"\n}'
-        (tmp_path / "main.tf").write_text(SAFE_SOURCE + "\n" + block + "\n", encoding="utf-8")
+        (tmp_path / "main.tf").write_text(
+            SAFE_SOURCE + "\n" + block + "\n", encoding="utf-8", newline="\n"
+        )
         assert checks.check_sources(tmp_path) == []
 
 
@@ -1193,7 +1200,9 @@ class TestTheLockFileIsCheckedAfterInit:
     def init_writes(sandbox: Sandbox, shell: str) -> None:
         """Make the stub's ``init`` change the lock file of the run with ``shell``."""
         stub = sandbox.bin / "terraform"
-        stub.write_text(STUB + f'if [ "$1" = "init" ]; then\n{shell}\nfi\n', encoding="utf-8")
+        stub.write_text(
+            STUB + f'if [ "$1" = "init" ]; then\n{shell}\nfi\n', encoding="utf-8", newline="\n"
+        )
 
     def assert_stopped_after_init(self, sandbox: Sandbox, expected: str, *arguments: str) -> None:
         lock = sandbox.repo / "scripts" / LOCK_FILE.name
@@ -1211,7 +1220,7 @@ class TestTheLockFileIsCheckedAfterInit:
         self, sandbox: Sandbox, tmp_path: Path, arguments: tuple[str, ...]
     ) -> None:
         extra = tmp_path / "extra.hcl"
-        extra.write_text(EXTERNAL_PROVIDER, encoding="utf-8")
+        extra.write_text(EXTERNAL_PROVIDER, encoding="utf-8", newline="\n")
         self.init_writes(sandbox, f'cat "{extra}" >>.terraform.lock.hcl')
         self.assert_stopped_after_init(
             sandbox,
@@ -1288,13 +1297,17 @@ class TestTheLockFileIsCheckedAfterInit:
         self, tmp_path: Path, text: str, expected: str
     ) -> None:
         lock = tmp_path / "lock.hcl"
-        lock.write_text(text, encoding="utf-8")
+        lock.write_text(text, encoding="utf-8", newline="\n")
         problems = checks.check_lock(lock, PROVIDER_VERSION)
         assert any(expected in problem for problem in problems), problems
 
     def test_the_command_line_says_why(self, tmp_path: Path) -> None:
         lock = tmp_path / "lock.hcl"
-        lock.write_text(LOCK_FILE.read_text(encoding="utf-8") + EXTERNAL_PROVIDER, encoding="utf-8")
+        lock.write_text(
+            LOCK_FILE.read_text(encoding="utf-8") + EXTERNAL_PROVIDER,
+            encoding="utf-8",
+            newline="\n",
+        )
         for path, code in ((LOCK_FILE, 0), (lock, 1)):
             completed = subprocess.run(
                 [sys.executable, str(CHECKS), "lock", str(path), PROVIDER_VERSION],
@@ -1467,6 +1480,7 @@ class TestFixturesAreComparedWithoutWhatVariesBetweenRuns:
         stub.write_text(
             STUB + 'if [ "$1" = "init" ]; then echo "# added by init" >>.terraform.lock.hcl; fi\n',
             encoding="utf-8",
+            newline="\n",
         )
         sandbox.write_plan(FIRST_RUN)
         lock = sandbox.repo / "scripts" / LOCK_FILE.name
