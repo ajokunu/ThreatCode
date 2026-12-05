@@ -90,23 +90,22 @@ jobs:
   # runs also when the first failed (not when the run was cancelled), so one run shows the
   # failures of both; the job still fails when either does.
   #
-  # The time limits of the pytest jobs are twice an estimate, to be tightened after the first
-  # green run. The estimate is the time of both passes on a 2026 Apple silicon laptop with the
-  # same number of workers as the runner, times 2.4 (what a runner takes per test compared with
-  # that laptop), plus 3 minutes to check out and install:
-  #   ubuntu with coverage, 4 workers: 8.8 min * 2.4 = 21 min, 24 with the install. Python 3.10
-  #     and 3.11 measure lines with the tracer instead of sys.monitoring: 11.2 min * 2.4 = 27
-  #     min, 30 with the install. Limit 60.
-  #   ubuntu without coverage, 4 workers (hcl2, pyyaml-bounds, aws-extra): 6.8 min * 2.4 = 16
-  #     min, 19 with the install. Limit 40.
-  #   macOS, 3 workers: 9.6 min * 2.4 = 23 min, 26 with the install. Windows, 4 workers: the
-  #     ubuntu figure plus 4 minutes for the slower install and process start. Limit 50.
-  # The suite took 21 minutes in one process on the laptop, and 1.0.0's 14,000 tests took 5 to 8
-  # minutes in these jobs.
+  # The time limits of the pytest jobs are about twice the slowest time each job took in the
+  # first green run (47523653262, 2026-12-05), checkout and install included:
+  #   test: 11 to 19 minutes on Python 3.12 and later, where coverage uses sys.monitoring, and
+  #     24 on 3.10, where the tracer measures lines. Limit 50.
+  #   test-platforms: macOS 15 minutes (3 workers), Windows 14. Limit 30.
+  #   hcl2: 13 and 19 minutes. Limit 40.
+  #   pyyaml-bounds: 17 minutes on 3.13, 21 on 3.10. Limit 45.
+  #   aws-extra: 14 minutes on 3.12 and 3.13. Limit 30.
+  # Runners vary: jobs of the same shape took 13 to 19 minutes in that run, so a limit much
+  # closer than twice the slowest would cancel healthy runs. The suite takes 21 minutes in one
+  # process on a 2026 Apple silicon laptop, and 1.0.0's 14,000 tests took 5 to 8 minutes in
+  # these jobs.
   test:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -146,7 +145,7 @@ jobs:
   test-platforms:
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -197,7 +196,7 @@ jobs:
   pyyaml-bounds:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -231,7 +230,7 @@ jobs:
   aws-extra:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
