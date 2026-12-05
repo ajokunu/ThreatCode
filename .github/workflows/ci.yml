@@ -90,22 +90,22 @@ jobs:
   # runs also when the first failed (not when the run was cancelled), so one run shows the
   # failures of both; the job still fails when either does.
   #
-  # The time limits of the pytest jobs are about twice the slowest time each job took in the
-  # first green run (47523653262, 2026-12-05), checkout and install included:
-  #   test: 11 to 19 minutes on Python 3.12 and later, where coverage uses sys.monitoring, and
-  #     24 on 3.10, where the tracer measures lines. Limit 50.
-  #   test-platforms: macOS 15 minutes (3 workers), Windows 14. Limit 30.
-  #   hcl2: 13 and 19 minutes. Limit 40.
-  #   pyyaml-bounds: 17 minutes on 3.13, 21 on 3.10. Limit 45.
-  #   aws-extra: 14 minutes on 3.12 and 3.13. Limit 30.
-  # Runners vary: jobs of the same shape took 13 to 19 minutes in that run, so a limit much
+  # The time limits of the pytest jobs are about twice the slowest time each job took in two
+  # runs on 2026-12-05 (47517761447 and 47523653262), checkout and install included:
+  #   test: 11 to 19 minutes on Python 3.12 and later, where coverage uses sys.monitoring; 20 to
+  #     43 on 3.10 and 3.11, where the tracer measures lines. Limit 80.
+  #   test-platforms: macOS 15 to 18 minutes (3 workers), Windows 12 to 14. Limit 35.
+  #   hcl2: 11 to 19 minutes. Limit 40.
+  #   pyyaml-bounds: 13 to 17 minutes on 3.13, 20 to 21 on 3.10. Limit 45.
+  #   aws-extra: 14 to 20 minutes. Limit 40.
+  # Runners vary: the same job took 24 minutes in one run and 43 in the other, so a limit much
   # closer than twice the slowest would cancel healthy runs. The suite takes 21 minutes in one
   # process on a 2026 Apple silicon laptop, and 1.0.0's 14,000 tests took 5 to 8 minutes in
   # these jobs.
   test:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
@@ -145,7 +145,7 @@ jobs:
   test-platforms:
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -230,7 +230,7 @@ jobs:
   aws-extra:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
