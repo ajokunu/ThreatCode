@@ -60,7 +60,13 @@ class TestDeadline:
         """A SIGINT that the timer did not send goes to the handler before the block:
         Python's own, which raises KeyboardInterrupt."""
         monkeypatch.delattr(signal, "SIGALRM", raising=False)
-        with pytest.raises(KeyboardInterrupt), deadline(5.0):
-            _thread.interrupt_main(signal.SIGINT)
-            while True:
-                pass
+        # The guard leaves a SIGINT that the process started with as ignored (nohup, a
+        # background job) ignored, by design; the test runs with Python's own handler.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            with pytest.raises(KeyboardInterrupt), deadline(5.0):
+                _thread.interrupt_main(signal.SIGINT)
+                while True:
+                    pass
+        finally:
+            signal.signal(signal.SIGINT, previous)

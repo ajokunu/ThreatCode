@@ -969,6 +969,27 @@ class TestCredentials:
         assert CANARY not in done.output
         assert done.exception is None or isinstance(done.exception, SystemExit)
 
+    def test_an_output_under_a_home_that_cannot_be_found_is_refused_with_code_2(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``--output ~/x/s.json`` with no home directory: the collector's own refusal, not
+        "unexpected RuntimeError", and no session is created."""
+
+        def no_home(*_: object, **__: object) -> Path:
+            raise RuntimeError("Could not determine home directory.")
+
+        def no_session(*_: object, **__: object) -> None:
+            raise AssertionError("a session was created")
+
+        monkeypatch.setattr(Path, "home", staticmethod(no_home))
+        monkeypatch.setattr(Path, "expanduser", no_home)
+        monkeypatch.setattr(aws, "open_session", no_session)
+        done = CliRunner().invoke(cli, [*SNAPSHOT, "--output", "~/x/s.json"])
+        assert done.exit_code == aws.EXIT_REFUSED == 2, done.output
+        assert aws.NO_HOME_DIRECTORY in done.output
+        assert "unexpected" not in done.output
+        assert done.exception is None or isinstance(done.exception, SystemExit)
+
     def test_a_source_profile_named_default_is_followed(
         self, home: Path, out_dir: Path, boto: aws._Botocore
     ) -> None:

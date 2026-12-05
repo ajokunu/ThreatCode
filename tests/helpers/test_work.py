@@ -132,6 +132,30 @@ class TestCpuGrowth:
         assert cpu_growth(_python_linear, 2_000, 32_000, bound=self.BOUND) < self.BOUND
         assert cpu_growth(_c_quadratic, 200, 3_200, bound=self.BOUND) > self.BOUND
 
+    def test_a_call_that_uses_no_cpu_time_is_refused_not_repeated_for_ever(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A clock that never advances: the sample ends at the cap on runs, and, with the
+        cap on runs out of reach, at the cap on wall time."""
+        monkeypatch.setattr(
+            work, "time", SimpleNamespace(process_time=lambda: 1.0, get_clock_info=None)
+        )
+        monkeypatch.setattr(work, "clock_step", lambda: 0.001)
+        calls: list[int] = []
+        monkeypatch.setattr(work, "MOST_RUNS", 50)
+        with pytest.raises(AssertionError, match="too little CPU time to be measured"):
+            cpu_seconds(lambda: calls.append(1))
+        assert len(calls) == 50
+
+        ticks = iter(range(10_000))
+        monkeypatch.setattr(work, "MOST_RUNS", 10**9)
+        monkeypatch.setattr(work, "monotonic", lambda: float(next(ticks)))
+        monkeypatch.setattr(work, "MOST_WALL_SECONDS", 7.0)
+        calls.clear()
+        with pytest.raises(AssertionError, match="too little CPU time to be measured"):
+            cpu_seconds(lambda: calls.append(1))
+        assert len(calls) == 7
+
     def test_the_collector_is_left_as_it_was(self) -> None:
         assert gc.isenabled()
         cpu_seconds(_python_linear(10))

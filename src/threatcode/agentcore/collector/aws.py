@@ -366,15 +366,26 @@ def require_private_files() -> None:
         )
 
 
+NO_HOME_DIRECTORY = (
+    "no home directory can be determined; it holds ~/.aws and the default output "
+    "directory. Set HOME (USERPROFILE on Windows)."
+)
+
+
 def home_directory() -> Path:
     """The home directory, or a refusal that names what needs it."""
     try:
         return Path.home()
     except RuntimeError:
-        raise RefusedError(
-            "no home directory can be determined; it holds ~/.aws and the default output "
-            "directory. Set HOME (USERPROFILE on Windows)."
-        ) from None
+        raise RefusedError(NO_HOME_DIRECTORY) from None
+
+
+def expand_home(path: Path) -> Path:
+    """``path`` with a leading ``~`` made the home directory, or the same refusal."""
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        raise RefusedError(NO_HOME_DIRECTORY) from None
 
 
 def default_output(region: str, now: datetime.datetime) -> Path:
@@ -414,7 +425,7 @@ def check_output(
     if output is None:
         path, default = default_output(region, now), True
     else:
-        path, default = Path(os.path.abspath(output.expanduser())), False
+        path, default = Path(os.path.abspath(expand_home(output))), False
     if path.exists() or path.is_symlink():
         raise RefusedError(f"{path} exists; a snapshot never overwrites a file")
     parent = path.parent

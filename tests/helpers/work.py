@@ -26,6 +26,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from time import monotonic
 from types import FrameType, ModuleType
 from typing import Any
 
@@ -77,6 +78,15 @@ STEPS_PER_SAMPLE = 20
 moves a sample by at most 5 percent, and a ratio of two by about 10."""
 
 
+MOST_RUNS = 1_000_000
+"""The most times one sample runs the call. The callers' samples hold a few thousand runs at
+most (a call of tens of microseconds against 20 steps of 15.6 ms on Windows)."""
+
+MOST_WALL_SECONDS = 30.0
+"""The longest one sample may take, by the wall clock. The callers' samples take under a
+second, 20 steps of the CPU clock each."""
+
+
 @functools.cache
 def clock_step() -> float:
     """The least CPU time ``time.process_time`` tells apart, in seconds.
@@ -103,6 +113,9 @@ def cpu_seconds(call: Callable[[], Any], *, collect: bool = True) -> float:
     hold ``STEPS_PER_SAMPLE`` steps of the clock, and the time of one call is the mean.
     ``collect=False`` leaves out the full collection before the sample, which in a session
     of the whole suite walks every object it holds.
+    A call that uses too little CPU time to move the clock (it sleeps, or the clock does not
+    advance) would repeat for ever: after ``MOST_RUNS`` runs or ``MOST_WALL_SECONDS`` of wall
+    time the sample raises ``AssertionError`` instead.
     """
     least = STEPS_PER_SAMPLE * clock_step()
     if collect:
@@ -112,12 +125,18 @@ def cpu_seconds(call: Callable[[], Any], *, collect: bool = True) -> float:
     try:
         runs = 0
         started = time.process_time()
+        wall_started = monotonic()
         while True:
             call()
             runs += 1
             spent = time.process_time() - started
             if spent >= least:
                 return spent / runs
+            if runs >= MOST_RUNS or monotonic() - wall_started >= MOST_WALL_SECONDS:
+                raise AssertionError(
+                    f"the call used too little CPU time to be measured on this clock: "
+                    f"{spent:.6f} s of CPU time in {runs} runs, where a sample needs {least:.6f} s"
+                )
     finally:
         if enabled:
             gc.enable()
