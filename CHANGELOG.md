@@ -799,6 +799,11 @@ Four Docker rules that could never fire were revived on the properties the new p
 - **The source distribution could not run its tests.**
   A new `MANIFEST.in` ships the tests with their fixtures and the documentation, examples and scripts they read, and the CI package job checks the archive; the suite expects a git checkout, so run `git init` in an unpacked sdist first.
 - **`tomli` is a development dependency;** the package never reads TOML, but it was installed for every Python 3.10 user.
+- **`pytest-xdist` is a development dependency, and CI runs the suite in two passes.**
+  The first spreads the tests over every core, one worker per test file, and leaves out the tests marked `wall_clock`.
+  The second runs those alone in one process: they assert a duration, a CPU-time ratio or a peak memory, which a busy neighbour can fail.
+  `tests/serial_timing.py` names them and `tests/test_serial_timing.py` fails a test module that measures time or memory and is not named.
+  Hypothesis no longer fails an example for taking over 200 ms.
 - **`scripts/check_golden_scope.py` called a deleted recording out of scope** when its globs were given unquoted, because the shell expanded them; its help and `CONTRIBUTING.md` say to quote them.
 - **Fixture paths in tests no longer depend on the working directory** (the Dockerfile parser and rule tests, and the Kubernetes parser tests).
 - **The test suite passes on Windows.**
