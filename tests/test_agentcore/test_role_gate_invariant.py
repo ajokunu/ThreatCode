@@ -19,7 +19,7 @@ and the gate's is the parser's.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +28,7 @@ import pytest
 from tests.test_agentcore import role_gate_cases
 from threatcode.agentcore import access_scope
 from threatcode.parsers.base import ParsedOutput
-from threatcode.parsers.cloudformation import CloudFormationParser
+from threatcode.parsers.cloudformation import CloudFormationParser, LineIndex
 from threatcode.parsers.terraform_hcl import TerraformHCLParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
@@ -40,12 +40,14 @@ ASKED = 11972
 SECOND_HALF_YES = 4428
 
 
-def _parse(path: Path, budget: int | None, resolve: bool | None) -> ParsedOutput:
+def _parse(
+    path: Path, budget: int | None, resolve: bool | None, plan: object = None
+) -> ParsedOutput:
+    """One parse of one input; ``plan`` is its plan JSON, loaded once per input by the caller."""
     if path.is_dir():
         return TerraformHCLParser(budget_limit=budget, resolve=resolve).parse_directory(path)
     if path.name.startswith("plan_") or path.name.endswith("plan.json"):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return TerraformPlanParser(budget_limit=budget, resolve=resolve).parse(data, str(path))
+        return TerraformPlanParser(budget_limit=budget, resolve=resolve).parse(plan, str(path))
     return CloudFormationParser(budget_limit=budget, resolve=resolve).parse_file(path)
 
 
@@ -67,7 +69,49 @@ class Point:
     gate: bool
 
 
-def _points(path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Point]:
+def _is_plan(path: Path) -> bool:
+    return not path.is_dir() and (path.name.startswith("plan_") or path.name.endswith("plan.json"))
+
+
+def _remember_line_indexes(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """Build the line index of a template, and the span of each resource in it, once per text.
+
+    A CloudFormation parse reads the lines of the resources from the template text, which
+    takes a third of its time and is the same at every budget. The index is a function of the
+    text and is never changed once built, so the sweep is given the same one for the same
+    text. Returns what empties the memory, which the sweep calls between inputs.
+    """
+    indexes: dict[tuple[str | None, str], LineIndex | None] = {}
+    spans: dict[tuple[int, str], tuple[int | None, int | None]] = {}
+    load, span = LineIndex.load.__func__, LineIndex.span  # type: ignore[attr-defined]
+
+    def remembered_load(
+        cls: type[LineIndex], text: str | None, source_path: str
+    ) -> LineIndex | None:
+        key = (text, source_path)
+        if key not in indexes:
+            indexes[key] = load(cls, text, source_path)
+        return indexes[key]
+
+    def remembered_span(self: LineIndex, logical_id: str) -> tuple[int | None, int | None]:
+        key = (id(self), logical_id)  # the instances live in ``indexes`` until it is emptied
+        if key not in spans:
+            spans[key] = span(self, logical_id)
+        return spans[key]
+
+    monkeypatch.setattr(LineIndex, "load", classmethod(remembered_load))
+    monkeypatch.setattr(LineIndex, "span", remembered_span)
+
+    def forget() -> None:
+        indexes.clear()
+        spans.clear()
+
+    return forget
+
+
+def _points(
+    path: Path, monkeypatch: pytest.MonkeyPatch, forget: Callable[[], None]
+) -> Iterator[Point]:
     asked: list[bool] = []
     real = access_scope.may_hold_execution_role
 
@@ -77,28 +121,41 @@ def _points(path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Point]:
         return answer
 
     monkeypatch.setattr(access_scope, "may_hold_execution_role", first_half)
-    full = _parse(path, None, True).resolution
+    # What does not depend on the point is done once per input: the plan JSON is read once
+    # (it is checked at the end that no parse changed it), and the parse that the sweep asks
+    # for again, the whole resolution at the default budget, is the one already made
+    forget()
+    text = path.read_text(encoding="utf-8") if _is_plan(path) else None
+    plan = json.loads(text) if text is not None else None
+    resolved: dict[int | None, ParsedOutput] = {}
+
+    def resolved_at(budget: int | None) -> ParsedOutput:
+        if budget not in resolved:
+            resolved[budget] = _parse(path, budget, True, plan)
+        return resolved[budget]
+
+    full = resolved_at(None).resolution
     steps = full.steps if full is not None else 0
     for budget in _budgets(steps):
         asked.clear()
-        gate = _parse(path, budget, None).resolution is not None
+        gate = _parse(path, budget, None, plan).resolution is not None
         first = asked[0] if asked else None
         # Where the first half says yes the gate is the second half's answer; where it
         # says no, the second half is asked on the input resolved as a whole
-        second = (
-            access_scope.holds_execution_role(_parse(path, budget, True))
-            if first is False
-            else gate
-        )
+        second = access_scope.holds_execution_role(resolved_at(budget)) if first is False else gate
         yield Point(budget, first, second, gate)
+        if budget is not None:
+            resolved.pop(budget, None)  # only the default budget is asked for twice
+    assert text is None or plan == json.loads(text), f"a parse changed the loaded plan of {path}"
 
 
 @pytest.fixture(scope="module")
 def sweep(tmp_path_factory: pytest.TempPathFactory) -> dict[str, list[Point]]:
     root = tmp_path_factory.mktemp("role_gate")
     with pytest.MonkeyPatch.context() as monkeypatch:
+        forget = _remember_line_indexes(monkeypatch)
         return {
-            name: list(_points(write(root), monkeypatch))
+            name: list(_points(write(root), monkeypatch, forget))
             for name, write in role_gate_cases.CASES.items()
         }
 

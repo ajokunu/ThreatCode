@@ -51,6 +51,7 @@ all = [
 dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
+    "pytest-xdist>=3.5",
     "ruff>=0.15",
     "mypy>=1.5",
     "pip-audit>=2.6",
@@ -135,6 +136,11 @@ max-complexity = 15
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# CI runs the suite twice: in parallel without these tests, then these alone. Which tests carry
+# the marker, and why, is in tests/serial_timing.py; tests/conftest.py applies it.
+markers = [
+    "wall_clock: measures wall-clock time, CPU time or peak memory, so it runs alone (see tests/serial_timing.py)",
+]
 
 [tool.mypy]
 python_version = "3.10"
