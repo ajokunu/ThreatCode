@@ -16,6 +16,12 @@ An attack path does not name one, so the layer picks the tactic the step plays: 
 for the entry step, and mid-path the one that moves the attacker closest to the target.
 Painting a technique in every column of the matrix would claim the path does four things where
 it does one.
+
+The findings of the AgentCore access analysis are threats and carry their techniques like any
+other. A layer shows techniques, and a resource or a role the analysis did not evaluate has none,
+so that an empty layer does not read as a clean scan the description says what was not evaluated
+and whether the scan is incomplete, and the metadata names each entry. A report without such an
+entry is written as before.
 """
 
 from __future__ import annotations
@@ -32,7 +38,14 @@ from threatcode.engine.mitre import (
     TECHNIQUE_DB,
     normalize_technique,
 )
-from threatcode.formatters._utils import collapse_whitespace, input_summary, plural, truncate
+from threatcode.formatters._utils import (
+    collapse_whitespace,
+    gap_label,
+    gap_sentence,
+    input_summary,
+    plural,
+    truncate,
+)
 from threatcode.models.report import ThreatReport, threat_severity
 from threatcode.models.threat import Severity
 
@@ -233,6 +246,9 @@ def _build_layer(report: ThreatReport) -> dict[str, Any]:
         _technique(tid, tactic, info) for (tid, tactic), info in sorted(collected.cells.items())
     ]
     distinct = len({t["techniqueID"] for t in techniques})
+    description = _description(report, mapped, distinct)
+    if report.not_evaluable:
+        description += f" {gap_sentence(report)}"
     layer: dict[str, Any] = {
         "name": "ThreatCode Threat Model",
         "versions": {
@@ -241,7 +257,7 @@ def _build_layer(report: ThreatReport) -> dict[str, Any]:
             "layer": LAYER_VERSION,
         },
         "domain": "enterprise-attack",
-        "description": truncate(collapse_whitespace(_description(report, mapped, distinct)), 1000),
+        "description": truncate(collapse_whitespace(description), 1000),
         "filters": {},
         "sorting": 3,
         "layout": {
@@ -273,14 +289,29 @@ def _build_layer(report: ThreatReport) -> dict[str, Any]:
         "selectSubtechniquesWithParent": True,
         "selectVisibleTechniques": False,
     }
+    metadata: list[dict[str, str]] = []
     if unknown:
-        layer["metadata"] = [
+        metadata.append(
             {
                 "name": "techniques not in the bundled ATT&CK data",
                 "value": ", ".join(sorted(unknown)),
             }
-        ]
+        )
+    if report.not_evaluable:
+        metadata.append({"name": "scan_complete", "value": str(not report.incomplete).lower()})
+        metadata.extend(
+            {"name": "not_evaluated", "value": _not_evaluated(entry.detail, gap_label(entry))}
+            for entry in report.not_evaluable
+        )
+    if metadata:
+        layer["metadata"] = metadata
     return layer
+
+
+def _not_evaluated(detail: str, label: str) -> str:
+    """``Queue (resource, properties unreadable): Properties is not a mapping``."""
+    detail = collapse_whitespace(detail)
+    return truncate(f"{label}: {detail}" if detail else label, 1000)
 
 
 _INPUT_NAMES = {"": "the scan", ".": "the current directory", "..": "the parent directory"}

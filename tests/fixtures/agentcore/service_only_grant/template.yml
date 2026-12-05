@@ -1,0 +1,53 @@
+# AgentCore fixture service_only_grant, YAML twin.
+# One agent with its own role, whose only grant for reading data is s3:GetObject on
+# every resource under a condition that aws:CalledViaLast equals the AgentCore service
+# principal. The agent's own calls get nothing from it; a bucket stands beside it.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture service_only_grant: one agent whose only data grant allows a call only when the AgentCore service makes it, beside a bucket. YAML twin, hand-written."
+
+Resources:
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: "agentcore-fixture-courier-reports"
+
+  CourierRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: courier-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadThroughAgentCore
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    aws:CalledViaLast: bedrock-agentcore.amazonaws.com
+
+  CourierRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    DependsOn: CourierRole
+    Properties:
+      AgentRuntimeName: courier_agent
+      RoleArn: !GetAtt CourierRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: "111122223333.dkr.ecr.us-east-1.amazonaws.com/agents/courier:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC

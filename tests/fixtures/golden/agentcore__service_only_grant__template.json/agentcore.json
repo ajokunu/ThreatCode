@@ -1,0 +1,28 @@
+{
+  "blast_radius": [
+    {
+      "agent": "CourierAgentRuntime9A5F0B37",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [],
+      "roles": [
+        "CourierAgentRole4D2C8E61"
+      ],
+      "set_aside": [
+        {
+          "capabilities": [
+            "data.read"
+          ],
+          "policy": "CourierAgentRole4D2C8E61#Policies.0.PolicyDocument",
+          "role": "CourierAgentRole4D2C8E61",
+          "service": "bedrock-agentcore.amazonaws.com",
+          "sid": "ReadThroughAgentCore",
+          "statement_index": 0,
+          "text": "Statement 0 of CourierAgentRole4D2C8E61#Policies.0.PolicyDocument allows its actions only when bedrock-agentcore.amazonaws.com makes the call; a call the agent makes directly does not meet its condition."
+        }
+      ],
+      "truncated": false
+    }
+  ]
+}

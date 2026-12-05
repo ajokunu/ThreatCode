@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from tests.helpers.git_checkout import needs_a_git_checkout
 from tests.helpers.scan import scan_files, scan_text
 
 jsonschema = pytest.importorskip("jsonschema")
@@ -969,6 +970,8 @@ class TestExampleStacks:
         for lint in self.LINTS:
             assert lint(sarif) == [], (name, lint.__name__)
 
+    # The URIs are relative to the git top level, so the test needs a checkout
+    @needs_a_git_checkout(REPO_ROOT)
     @pytest.mark.parametrize("name", sorted(EXAMPLE_SCANS))
     def test_every_uri_is_relative_to_the_repository_root(
         self, name: str, monkeypatch: pytest.MonkeyPatch

@@ -1,0 +1,681 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/threatcode/threatcode/corpus/agentcore/results.schema.json",
+  "title": "AgentCore sample corpus results",
+  "description": "Counts from the scans of the sample corpus, the two measured ones and the later ones, and the labels of their findings. Counts and figures only: no label, no finding and no name of a sample's resource.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "corpus",
+    "first_scan",
+    "second_scan",
+    "later_scans",
+    "between_scans"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "corpus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repositories",
+        "units",
+        "inputs_scanned",
+        "inputs_not_scanned",
+        "resources",
+        "agents"
+      ],
+      "properties": {
+        "repositories": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "units": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inputs_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inputs_not_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agents": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "first_scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "date",
+        "findings",
+        "families",
+        "undecided_counted_as_false",
+        "weighted",
+        "causes",
+        "second_look",
+        "attack_path_readings"
+      ],
+      "properties": {
+        "commit": {
+          "$ref": "#/$defs/commit"
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "families": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attack_paths",
+            "unscoped",
+            "role",
+            "resource"
+          ],
+          "properties": {
+            "attack_paths": {
+              "$ref": "#/$defs/family_first"
+            },
+            "unscoped": {
+              "$ref": "#/$defs/family_first"
+            },
+            "role": {
+              "$ref": "#/$defs/family_first"
+            },
+            "resource": {
+              "$ref": "#/$defs/family_first"
+            }
+          }
+        },
+        "undecided_counted_as_false": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "family",
+            "precision",
+            "interval"
+          ],
+          "properties": {
+            "family": {
+              "enum": [
+                "attack_paths",
+                "unscoped",
+                "role",
+                "resource"
+              ]
+            },
+            "precision": {
+              "$ref": "#/$defs/ratio"
+            },
+            "interval": {
+              "$ref": "#/$defs/interval"
+            }
+          }
+        },
+        "weighted": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "precision",
+            "interval"
+          ],
+          "properties": {
+            "precision": {
+              "$ref": "#/$defs/ratio"
+            },
+            "interval": {
+              "$ref": "#/$defs/interval"
+            }
+          }
+        },
+        "causes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "family",
+              "findings"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z_]+$"
+              },
+              "family": {
+                "enum": [
+                  "attack_paths",
+                  "unscoped",
+                  "role",
+                  "resource"
+                ]
+              },
+              "findings": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "second_look": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "read",
+            "agreed"
+          ],
+          "properties": {
+            "read": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "agreed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "attack_path_readings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "agreed",
+            "read",
+            "third_readings",
+            "labels_of_the_three",
+            "ruling"
+          ],
+          "properties": {
+            "agreed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "read": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "third_readings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "labels_of_the_three": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "true",
+                  "false",
+                  "cannot_tell"
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "uniqueItems": true
+            },
+            "ruling": {
+              "enum": [
+                "true",
+                "false",
+                "cannot_tell"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "second_scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "date",
+        "findings",
+        "families",
+        "all_rules_findings",
+        "not_evaluable_notes",
+        "relabelled",
+        "definite_attack_paths"
+      ],
+      "properties": {
+        "commit": {
+          "$ref": "#/$defs/commit"
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "families": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attack_paths",
+            "unscoped",
+            "role",
+            "resource"
+          ],
+          "properties": {
+            "attack_paths": {
+              "$ref": "#/$defs/family_second"
+            },
+            "unscoped": {
+              "$ref": "#/$defs/family_second"
+            },
+            "role": {
+              "$ref": "#/$defs/family_second"
+            },
+            "resource": {
+              "$ref": "#/$defs/family_second"
+            }
+          }
+        },
+        "all_rules_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_evaluable_notes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "relabelled": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "role_level",
+            "attack_paths",
+            "sonnet_labellers",
+            "second_look",
+            "wording_check"
+          ],
+          "properties": {
+            "role_level": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "attack_paths": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sonnet_labellers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "second_look": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "read",
+                "agreed"
+              ],
+              "properties": {
+                "read": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "agreed": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "wording_check": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "read",
+                "agreed"
+              ],
+              "properties": {
+                "read": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "agreed": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "definite_attack_paths": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "between_scans": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "first",
+        "second",
+        "gone",
+        "kept_label",
+        "labelled_again"
+      ],
+      "properties": {
+        "first": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "second": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gone": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attack_paths",
+            "unscoped",
+            "total"
+          ],
+          "properties": {
+            "attack_paths": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unscoped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "kept_label": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "unchanged",
+            "description_wording",
+            "catalog_sentences",
+            "total"
+          ],
+          "properties": {
+            "unchanged": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description_wording": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "catalog_sentences": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "labelled_again": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "was_false",
+            "was_false_unscoped",
+            "was_false_attack_paths",
+            "was_true",
+            "true_after",
+            "total"
+          ],
+          "properties": {
+            "was_false": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "was_false_unscoped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "was_false_attack_paths": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "was_true": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "true_after": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "later_scans": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/later_scan"
+      }
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$"
+    },
+    "ratio": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "interval": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ratio"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "family_first": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings",
+        "repositories",
+        "true",
+        "false",
+        "cannot_tell",
+        "precision",
+        "interval"
+      ],
+      "properties": {
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "repositories": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "true": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "false": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cannot_tell": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "precision": {
+          "$ref": "#/$defs/ratio"
+        },
+        "interval": {
+          "$ref": "#/$defs/interval"
+        }
+      }
+    },
+    "family_second": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings",
+        "repositories",
+        "true",
+        "false",
+        "cannot_tell"
+      ],
+      "properties": {
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "repositories": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "true": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "false": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cannot_tell": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "later_scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "date",
+        "findings",
+        "gone",
+        "new",
+        "families",
+        "carried_labels",
+        "labelled_again",
+        "definite_attack_paths",
+        "conditional_attack_paths",
+        "became_conditional"
+      ],
+      "properties": {
+        "commit": {
+          "$ref": "#/$defs/commit"
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gone": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "families": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attack_paths",
+            "unscoped",
+            "role",
+            "resource"
+          ],
+          "properties": {
+            "attack_paths": {
+              "$ref": "#/$defs/family_second"
+            },
+            "unscoped": {
+              "$ref": "#/$defs/family_second"
+            },
+            "role": {
+              "$ref": "#/$defs/family_second"
+            },
+            "resource": {
+              "$ref": "#/$defs/family_second"
+            }
+          }
+        },
+        "carried_labels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "labelled_again": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attack_paths",
+            "true",
+            "readers"
+          ],
+          "properties": {
+            "attack_paths": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "true": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "readers": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "definite_attack_paths": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conditional_attack_paths": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "became_conditional": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

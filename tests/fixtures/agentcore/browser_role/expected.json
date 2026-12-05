@@ -1,0 +1,51 @@
+{
+  "fixture": "browser_role",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "AssistantAgentRuntime4242007E",
+        "target": "PortalLoginF62010B2",
+        "hops": [
+          [
+            "AssistantAgentRuntime4242007E",
+            "PortalBrowser1330F04B",
+            "assume",
+            "browser.drive"
+          ],
+          [
+            "PortalBrowser1330F04B",
+            "PortalLoginF62010B2",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "AssistantRuntime",
+        "target": "PortalLoginSecret",
+        "hops": [
+          [
+            "AssistantRuntime",
+            "PortalBrowser",
+            "assume",
+            "browser.drive"
+          ],
+          [
+            "PortalBrowser",
+            "PortalLoginSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "terraform": []
+  }
+}

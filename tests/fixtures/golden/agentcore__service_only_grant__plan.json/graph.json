@@ -1,0 +1,64 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.courier",
+      "target": "aws_iam_role.courier",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.courier",
+      "target": "aws_iam_role.courier",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.courier",
+      "target": "aws_iam_role_policy.courier",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.courier",
+      "target": "aws_iam_role_policy.courier",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.courier",
+      "target": "aws_s3_bucket.reports",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.courier",
+      "target": "aws_iam_role.courier",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.courier",
+      "target": "aws_iam_role.courier",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.courier": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_iam_role.courier": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.courier": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_s3_bucket.reports": {
+      "category": "storage",
+      "zone": "data"
+    }
+  }
+}

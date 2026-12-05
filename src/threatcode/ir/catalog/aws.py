@@ -7,13 +7,62 @@ so the data stores, secret stores and monitoring services below need no zone ent
 
 Network helpers that sit under a data store prefix (a DB subnet group, a parameter group) are exact
 entries: they are NETWORK and PRIVATE whatever the data store they configure is.
+
+Amazon Bedrock AgentCore types are exact entries by the kind of the typed model
+(`threatcode.agentcore.model`), never prefixes: one AgentCore type is a prefix of another (a gateway
+of a gateway target, a policy of a policy engine), and a type the model does not describe gets no
+category and no zone of its own (`category_override`, `zone_override`).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from threatcode.agentcore import kinds as agentcore
 from threatcode.ir.catalog.types import NodeCategory, TrustZone
+
+# Amazon Bedrock AgentCore resources, by the kind of the typed model
+AGENTCORE_CATEGORIES: dict[agentcore.Kind, NodeCategory] = {
+    # A microVM that runs an agent, or code or a browser on an agent's behalf
+    agentcore.Kind.RUNTIME: NodeCategory.SERVERLESS,
+    agentcore.Kind.HARNESS: NodeCategory.SERVERLESS,
+    agentcore.Kind.CODE_INTERPRETER: NodeCategory.SERVERLESS,
+    agentcore.Kind.BROWSER: NodeCategory.SERVERLESS,
+    # What requests pass through on their way to a runtime or a tool
+    agentcore.Kind.RUNTIME_ENDPOINT: NodeCategory.NETWORK,
+    agentcore.Kind.GATEWAY: NodeCategory.NETWORK,
+    agentcore.Kind.GATEWAY_TARGET: NodeCategory.NETWORK,
+    # Conversation events and the records extracted from them
+    agentcore.Kind.MEMORY: NodeCategory.DATABASE,
+    # Who may do what, and the identities and credentials agents act with
+    agentcore.Kind.POLICY_ENGINE: NodeCategory.IAM,
+    agentcore.Kind.POLICY: NodeCategory.IAM,
+    agentcore.Kind.RESOURCE_POLICY: NodeCategory.IAM,
+    agentcore.Kind.WORKLOAD_IDENTITY: NodeCategory.IAM,
+    agentcore.Kind.OAUTH2_CREDENTIAL_PROVIDER: NodeCategory.IAM,
+    agentcore.Kind.API_KEY_CREDENTIAL_PROVIDER: NodeCategory.IAM,
+}
+
+# The zone of an AgentCore resource by its kind alone. zone_override moves a gateway that
+# authenticates nobody and a target that is a remote MCP server to the internet zone, each on a
+# definite value only
+AGENTCORE_TRUST_ZONES: dict[agentcore.Kind, TrustZone] = {
+    agentcore.Kind.RUNTIME: TrustZone.PRIVATE,
+    agentcore.Kind.HARNESS: TrustZone.PRIVATE,
+    agentcore.Kind.CODE_INTERPRETER: TrustZone.PRIVATE,
+    agentcore.Kind.BROWSER: TrustZone.PRIVATE,
+    agentcore.Kind.RUNTIME_ENDPOINT: TrustZone.PRIVATE,
+    # The one endpoint through which callers reach the tools behind it
+    agentcore.Kind.GATEWAY: TrustZone.DMZ,
+    agentcore.Kind.GATEWAY_TARGET: TrustZone.PRIVATE,
+    agentcore.Kind.MEMORY: TrustZone.DATA,
+    agentcore.Kind.POLICY_ENGINE: TrustZone.MANAGEMENT,
+    agentcore.Kind.POLICY: TrustZone.MANAGEMENT,
+    agentcore.Kind.RESOURCE_POLICY: TrustZone.MANAGEMENT,
+    agentcore.Kind.WORKLOAD_IDENTITY: TrustZone.MANAGEMENT,
+    agentcore.Kind.OAUTH2_CREDENTIAL_PROVIDER: TrustZone.MANAGEMENT,
+    agentcore.Kind.API_KEY_CREDENTIAL_PROVIDER: TrustZone.MANAGEMENT,
+}
 
 CATEGORIES: dict[str, NodeCategory] = {
     # Compute
@@ -131,6 +180,8 @@ CATEGORIES: dict[str, NodeCategory] = {
     "aws_flow_log": NodeCategory.MONITORING,
     # Systems Manager is operations tooling; its parameters are the SECRET entry above
     "aws_ssm": NodeCategory.MONITORING,
+    # Amazon Bedrock AgentCore, one exact entry per type of the typed model
+    **{row.terraform: AGENTCORE_CATEGORIES[row.kind] for row in agentcore.RESOURCE_TYPES},
 }
 
 ZONES: dict[str, TrustZone] = {
@@ -178,6 +229,8 @@ ZONES: dict[str, TrustZone] = {
     "aws_memorydb_parameter_group": TrustZone.PRIVATE,
     "aws_dax_subnet_group": TrustZone.PRIVATE,
     "aws_dax_parameter_group": TrustZone.PRIVATE,
+    # Amazon Bedrock AgentCore, one exact entry per type of the typed model
+    **{row.terraform: AGENTCORE_TRUST_ZONES[row.kind] for row in agentcore.RESOURCE_TYPES},
 }
 
 _LOAD_BALANCER_TYPES = frozenset({"aws_lb", "aws_alb", "aws_nlb", "aws_elb"})
@@ -232,4 +285,47 @@ def zone_override(resource_type: str, properties: dict[str, Any]) -> TrustZone |
         auth = properties.get("authorization_type")
         if isinstance(auth, str) and auth.strip().upper() == "NONE":
             return TrustZone.DMZ
+    return _agentcore_zone(resource_type, properties)
+
+
+def category_override(resource_type: str) -> NodeCategory | None:
+    """An AgentCore type the typed model does not describe has no category of its own.
+
+    Without this it would take the category of a described type it starts with
+    (`aws_bedrockagentcore_memory_strategy` that of `aws_bedrockagentcore_memory`).
+    """
+    if agentcore.kind_of_terraform_type(resource_type) is agentcore.Kind.OTHER:
+        return NodeCategory.UNKNOWN
     return None
+
+
+def _agentcore_zone(resource_type: str, properties: dict[str, Any]) -> TrustZone | None:
+    """The zone the derived facts of an AgentCore resource decide, else None.
+
+    A gateway that authenticates nobody for certain takes requests from anyone, and a gateway
+    target that is a remote MCP server is an endpoint a third party runs, as a remote MCP server of
+    a client configuration is: both are in the internet zone. The facts are those the normalizer
+    wrote under `_tc`, read through the typed model, and only a definite value decides: an unknown
+    or missing fact keeps the zone of the kind. A type the model does not describe is private, the
+    zone of no prefix it starts with.
+    """
+    kind = agentcore.kind_of_terraform_type(resource_type)
+    if kind is agentcore.Kind.OTHER:
+        return TrustZone.PRIVATE
+    if kind not in (agentcore.Kind.GATEWAY, agentcore.Kind.GATEWAY_TARGET):
+        return None
+    # The typed model is loaded for a gateway or a target, and not by the catalog itself
+    from threatcode.agentcore import model
+
+    resource = model.resource_from_facts(model.facts_of(properties))
+    open_gateway = (
+        isinstance(resource, model.Gateway)
+        and kind is agentcore.Kind.GATEWAY
+        and resource.inbound_auth is model.InboundAuth.NONE
+    )
+    remote_target = (
+        isinstance(resource, model.GatewayTarget)
+        and kind is agentcore.Kind.GATEWAY_TARGET
+        and resource.target_kind is model.TargetKind.MCP_SERVER
+    )
+    return TrustZone.INTERNET if open_gateway or remote_target else None

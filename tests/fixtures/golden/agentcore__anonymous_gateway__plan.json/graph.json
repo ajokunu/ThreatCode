@@ -1,0 +1,58 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway.tools",
+      "target": "aws_iam_role.gateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway.tools",
+      "target": "aws_iam_role.gateway",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_gateway_target.partner_tools",
+      "target": "aws_bedrockagentcore_gateway.tools",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.gateway",
+      "target": "aws_iam_role_policy.gateway",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.gateway",
+      "target": "aws_iam_role.gateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.gateway",
+      "target": "aws_iam_role.gateway",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_gateway.tools": {
+      "category": "network",
+      "zone": "internet"
+    },
+    "aws_bedrockagentcore_gateway_target.partner_tools": {
+      "category": "network",
+      "zone": "internet"
+    },
+    "aws_iam_role.gateway": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.gateway": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

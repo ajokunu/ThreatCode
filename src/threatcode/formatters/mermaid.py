@@ -18,6 +18,12 @@ closes its quotes could add any of it.
 So node ids are generated (``n1``, ``n2``, ...), every label sits in double quotes, and the
 characters that carry meaning inside a label are written as Mermaid entity codes (``#quot;``).
 Labels are one line and capped in length.
+
+The findings of the AgentCore access analysis are not edges of the graph, so the chart names each
+agent path in a comment line of its own (``%% Agent path ...``), with what the analysis did not
+evaluate; a report without them is drawn as before.
+A comment ends only at a line break, so input text in one is a single line without the braces
+that would open a directive.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from threatcode.formatters._utils import collapse_whitespace, truncate
+from threatcode.formatters._utils import collapse_whitespace, gap_label, truncate
 from threatcode.formatters.diagram_labels import edge_label, shorten_address
 from threatcode.ir.catalog.types import TrustZone
 from threatcode.ir.edges import REACHABILITY, EdgeType
@@ -83,6 +89,10 @@ _STYLES = (
 _PATH_LINK = "stroke:#d1242f,stroke-width:3px"
 _ALT_LINK = "stroke:#d1242f,stroke-width:2px,stroke-dasharray:5 3"
 _COMMENT_CHARS = re.compile(r"[^A-Za-z0-9 .,:()'-]")
+# What input text in a comment cannot hold: a line break or another control or format character,
+# and the braces of a directive (``%%{init: ...}%%``)
+_INPUT_COMMENT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u200b-\u200f\ufeff{}]")
+INPUT_COMMENT_LIMIT = 300
 
 
 def mermaid_label(text: str, limit: int = LABEL_LIMIT) -> str:
@@ -270,6 +280,34 @@ def _comment(text: str) -> str:
     return f"  %% {_COMMENT_CHARS.sub('', text)}"
 
 
+def _input_comment(text: str) -> str:
+    """A ``%%`` comment line that quotes input text: one line, no directive, capped in length."""
+    flat = truncate(collapse_whitespace(_INPUT_COMMENT_UNSAFE.sub(" ", text)), INPUT_COMMENT_LIMIT)
+    return f"  %% {flat}"
+
+
+def _agent_comments(report: ThreatReport) -> list[str]:
+    """One comment line per agent path, then one per entry of what was not evaluated."""
+    lines: list[str] = []
+    for threat in report.threats:
+        path = threat.agent_path
+        if path is None:
+            continue
+        stops = " -> ".join([path.entry, *(hop.destination for hop in path.hops)])
+        lines.append(
+            _input_comment(
+                f"Agent path ({threat.severity.value}, {path.certainty.value}, "
+                f"{path.capability}): {stops}"
+            )
+        )
+    if report.not_evaluable:
+        state = "scan incomplete" if report.incomplete else "lower bound"
+        for entry in report.not_evaluable:
+            detail = f": {entry.detail}" if entry.detail.strip() else ""
+            lines.append(_input_comment(f"Not evaluated ({state}): {gap_label(entry)}{detail}"))
+    return lines
+
+
 def _add_paths(chart: _Chart, paths: Iterable[AttackPath]) -> None:
     for path in paths:
         hops = path.hops
@@ -336,6 +374,7 @@ def format_mermaid(analysis: AnalysisResult | ThreatReport, graph: InfraGraph | 
         header.append(
             _comment(f"{omitted_nodes} nodes and {omitted_edges} edges not drawn (size cap)")
         )
+    header += _agent_comments(report)
     return chart.render(header)
 
 

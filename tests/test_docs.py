@@ -992,7 +992,12 @@ NETWORK_MODULES = frozenset(
 )  # fmt: skip
 PROCESS_MODULES = frozenset({"subprocess", "pty", "multiprocessing", "concurrent.futures"})
 # The only modules of the package that may connect or start a process, and why.
-NETWORK_ALLOWED = {"engine/llm/client.py": "the optional model client and its address check"}
+NETWORK_ALLOWED = {
+    "engine/llm/client.py": "the optional model client and its address check",
+    # Named change of the AgentCore port (step 10): the collector of
+    # `threatcode agentcore snapshot`, which reads an account with the aws extra
+    "agentcore/collector/aws.py": "the optional AgentCore collector (agentcore snapshot)",
+}
 PROCESS_ALLOWED = {"parsers/helm.py": "helm template, when helm is installed"}
 PROCESS_CALLS = frozenset({"system", "popen", "execv", "execvp", "spawnv", "spawnl", "fork"})
 

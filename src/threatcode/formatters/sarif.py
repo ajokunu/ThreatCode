@@ -33,6 +33,15 @@ ranks it by ``security-severity``, so the report is written for that:
   is shown at the resource it enters), and a step says which findings enable the hop.
 - ``invocations`` say whether the scan completed and carry the input errors, coverage gaps and
   LLM failure as notifications, so a partial scan never looks like a clean one.
+- A finding of the AgentCore access analysis (``ThreatSource.AGENT_PATH``) has a rule written from
+  its rule id alone (one rule per class of finding and capability, shared by results that each
+  name their own agent and target), so the rule never repeats the text of one result, and the
+  result says what to do about it.
+  An agent path carries its hops as a code flow: a step for the entry and one for the destination
+  of each hop, with the hop's kind, capability, certainty and grants, each step at the file and
+  line of its resource (a target the input does not hold is shown at the nearest one that has a
+  file).
+  Its fingerprint is the finding's, which the producer separates by entry and target.
 
 Everything that comes from the scanned input is data: the Markdown in ``help`` and
 ``message.markdown`` is built with the escaping helpers, and the text a model wrote is always
@@ -46,7 +55,8 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from threatcode.engine.mitre import TECHNIQUE_DB
@@ -61,8 +71,18 @@ from threatcode.formatters._utils import (
     truncate,
 )
 from threatcode.formatters.diagram_labels import edge_phrase
-from threatcode.models.report import ThreatReport, threat_severity
-from threatcode.models.threat import Severity, Threat, ThreatSource
+from threatcode.models.report import EntryKind, ThreatReport, threat_severity
+from threatcode.models.threat import (
+    PATH_RULE_PREFIX,
+    ROLE_NOT_EVALUABLE_RULE_ID,
+    UNSCOPED_GRANT_RULE_PREFIX,
+    AgentHop,
+    AgentPath,
+    AssumptionKind,
+    Severity,
+    Threat,
+    ThreatSource,
+)
 
 if TYPE_CHECKING:
     from threatcode.ir.graph import InfraGraph
@@ -176,7 +196,45 @@ def format_sarif(
     """
     paths = RepoPaths.resolve(source_root, repo_root, other_drives)
     sarif = _build_sarif(report, graph, paths, list(ingest_sources))
-    return json.dumps(sarif, indent=indent, sort_keys=False)
+    text = json.dumps(sarif, indent=indent, sort_keys=False)
+    # A surrogate is written escaped; so is an astral character, as a pair, which the walk keeps
+    if "\\ud" in text:
+        sarif, replaced = _without_surrogates(sarif)
+        if replaced:
+            run = sarif["runs"][0]
+            run["invocations"][0].setdefault("toolExecutionNotifications", []).append(
+                {
+                    "level": "warning",
+                    "message": {
+                        "text": f"{replaced} lone surrogate character(s) in the report, which "
+                        "UTF-8 cannot encode, are written as U+FFFD"
+                    },
+                    "descriptor": {"id": "sarif.surrogate_replaced"},
+                }
+            )
+            text = json.dumps(sarif, indent=indent, sort_keys=False)
+    return text
+
+
+# A lone surrogate code point. A scan refuses an input that holds one, but a report built by a
+# caller can carry one, and SARIF is UTF-8, which cannot encode it.
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _without_surrogates(value: Any) -> tuple[Any, int]:
+    """``value`` with every surrogate in its text and keys written as U+FFFD, and how many were."""
+    if isinstance(value, str):
+        return _SURROGATE.subn("\ufffd", value)
+    if isinstance(value, dict):
+        items = [(_without_surrogates(k), _without_surrogates(v)) for k, v in value.items()]
+        return (
+            {key: item for (key, _), (item, _) in items},
+            sum(a + b for (_, a), (_, b) in items),
+        )
+    if isinstance(value, (list, tuple)):
+        parts = [_without_surrogates(item) for item in value]
+        return type(value)(item for item, _ in parts), sum(count for _, count in parts)
+    return value, 0
 
 
 @dataclass
@@ -188,6 +246,8 @@ class _Context:
     path_ids_by_node: dict[str, list[str]] = field(default_factory=dict)
     # The SARIF rule id each finding's result carries, by finding id.
     rule_id_by_threat: dict[str, str] = field(default_factory=dict)
+    # The entries of agent paths that anyone can call (gateways without inbound auth)
+    gateways: frozenset[str] = frozenset()
 
     def node(self, address: str) -> InfraNode | None:
         return self.graph.get_node(address) if self.graph is not None else None
@@ -220,7 +280,10 @@ def _build_sarif(
     paths: RepoPaths,
     ingest_sources: list[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    ctx = _Context(report, graph, paths, ingest_sources)
+    gateways = frozenset(
+        agent.agent for agent in report.agent_blast_radius if agent.kind is EntryKind.GATEWAY
+    )
+    ctx = _Context(report, graph, paths, ingest_sources, gateways=gateways)
     threats = sorted(report.threats, key=_threat_order)
     attack_paths = sorted(report.attack_paths, key=lambda p: (-p.severity.rank, -p.score, p.id))
     for path in attack_paths:
@@ -242,10 +305,12 @@ def _build_sarif(
     results: list[dict[str, Any]] = []
     truncated = 0
 
-    def register(rule_id: str, rule: dict[str, Any]) -> int:
+    def register(rule_id: str, build: Callable[[], dict[str, Any]]) -> int:
+        # The rule is built only the first time its id is seen: building it reads every
+        # finding of the rule, so building it per finding would be quadratic in the findings.
         if rule_id not in rule_index:
             rule_index[rule_id] = len(rules)
-            rules.append(rule)
+            rules.append(build())
         return rule_index[rule_id]
 
     paths_by_severity: dict[Severity, list[AttackPath]] = {}
@@ -253,13 +318,13 @@ def _build_sarif(
         paths_by_severity.setdefault(path.severity, []).append(path)
     for severity, same in paths_by_severity.items():
         rule_id = _variant_id(ATTACK_PATH_RULE, severity, {ATTACK_PATH_RULE: Severity.CRITICAL})
-        index = register(rule_id, _attack_path_rule(rule_id, severity, same))
+        index = register(rule_id, partial(_attack_path_rule, rule_id, severity, same))
         results.extend(_attack_path_result(ctx, path, rule_id, index) for path in same)
 
     fingerprints = _fingerprints(threats)
     for threat in threats:
         rule_id = ctx.rule_id_by_threat[threat.id]
-        index = register(rule_id, _threat_rule(rule_id, grouped[rule_id]))
+        index = register(rule_id, partial(_threat_rule, rule_id, grouped[rule_id]))
         if len(results) >= MAX_RESULTS:
             truncated += 1
             continue
@@ -361,6 +426,8 @@ def _threat_rule(rule_id: str, threats: Sequence[Threat]) -> dict[str, Any]:
             "Authenticate the caller at the receiving end, encrypt the flow in transit "
             "(TLS or mutual TLS) and validate what crosses the boundary."
         )
+    elif first.source is ThreatSource.AGENT_PATH:
+        title, description, mitigation = _agent_rule_text(key)
     elif first.source is ThreatSource.LLM:
         title = "Advisory finding from the LLM analysis"
         description = (
@@ -371,6 +438,11 @@ def _threat_rule(rule_id: str, threats: Sequence[Threat]) -> dict[str, Any]:
         mitigation = "Review the finding against the configuration and decide whether it applies."
     else:
         title, description, mitigation = first.title, first.description, first.mitigation
+        # A finding on a block that exists under a condition ends its description with
+        # that condition, which is said of the instance (``_message``), not of the rule
+        condition = _condition_of(first)
+        if condition:
+            description = description.removesuffix(condition).rstrip()
     one_line = collapse_whitespace(description)
     help_text = collapse_whitespace(mitigation) or "See the description."
     rule: dict[str, Any] = {
@@ -389,6 +461,54 @@ def _threat_rule(rule_id: str, threats: Sequence[Threat]) -> dict[str, Any]:
     if markdown:
         rule["help"]["markdown"] = markdown
     return rule
+
+
+def _agent_rule_text(rule_id: str) -> tuple[str, str, str]:
+    """Title, description and help of a rule of the access analysis, from the rule id alone.
+
+    The rule ids are those of ``threatcode.models.threat.path_rule_id``: a prefix for the class
+    of finding and the capability in upper case.
+    The text names the class and the capability and nothing of any one result, because many
+    results with their own agents and targets share the rule.
+    """
+    if rule_id.startswith(PATH_RULE_PREFIX):
+        capability = _capability_words(rule_id[len(PATH_RULE_PREFIX) :])
+        return (
+            f"Agent path: {capability}",
+            "An agent that is taken to be prompt-injected, or a gateway that anyone can call, "
+            f"reaches a resource that is not its own and can use it ({capability}). Each result "
+            "names the agent, the target and the hops between them, with the IAM statement that "
+            "allows each hop.",
+            "Scope the grants of the agent's role to the resources of that agent, and give each "
+            "agent a role of its own.",
+        )
+    if rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX):
+        capability = _capability_words(rule_id[len(UNSCOPED_GRANT_RULE_PREFIX) :])
+        return (
+            f"Unscoped grant on an agent role: {capability}",
+            f"A role an agent acts with allows a capability ({capability}) on resources the "
+            "grant does not name, so the agent reaches every such resource. Each result names "
+            "the role, the agents that act with it and the statements.",
+            "Name the resources the role needs in place of a wildcard.",
+        )
+    if rule_id == ROLE_NOT_EVALUABLE_RULE_ID:
+        return (
+            "Agent role not evaluated in full",
+            "A role an agent acts with could not be evaluated in full, so what is reported for "
+            "the agent is a lower bound. Each result names the role and what is missing.",
+            "Scan an input that holds the policies of the role, or review the role by hand.",
+        )
+    return (
+        "Finding of the agent access analysis",
+        "A finding of the analysis of what a prompt-injected agent can reach. Each result says "
+        "what was found.",
+        "See the result.",
+    )
+
+
+def _capability_words(suffix: str) -> str:
+    """The capability part of a rule id as words: ``MEMORY_READ`` gives ``memory read``."""
+    return suffix.lower().replace("_", " ")
 
 
 def _techniques(threats: Iterable[Threat]) -> list[str]:
@@ -558,7 +678,7 @@ def _fingerprints(threats: Sequence[Threat]) -> dict[str, str]:
     address and file.
     GitHub treats results with one fingerprint as one alert, so the second would vanish.
     """
-    base = {t.id: t.fingerprint or compute_fingerprint(t) for t in threats}
+    base = {t.id: t.fingerprint or _fingerprint(t) for t in threats}
     counts: dict[str, int] = {}
     for fingerprint in base.values():
         counts[fingerprint] = counts.get(fingerprint, 0) + 1
@@ -566,6 +686,21 @@ def _fingerprints(threats: Sequence[Threat]) -> dict[str, str]:
         threat_id: fingerprint if counts[fingerprint] == 1 else f"{fingerprint}.{threat_id}"
         for threat_id, fingerprint in base.items()
     }
+
+
+def _fingerprint(threat: Threat) -> str:
+    """1.0.0's fingerprint; of the text with U+FFFD for a surrogate when one keeps it from
+    being encoded (``_without_surrogates``)."""
+    try:
+        return compute_fingerprint(threat)
+    except UnicodeEncodeError:
+        fields = ("rule_id", "resource_address", "location_file", "metadata")
+        return compute_fingerprint(
+            replace(
+                threat,
+                **{name: _without_surrogates(getattr(threat, name))[0] for name in fields},
+            )
+        )
 
 
 def _threat_result(
@@ -581,7 +716,7 @@ def _threat_result(
         "ruleId": rule_id,
         "ruleIndex": index,
         "level": _SARIF_LEVELS[severity],
-        "message": _message(threat),
+        "message": _message(threat, ctx.gateways),
         "locations": [location],
         "partialFingerprints": {FINGERPRINT_KEY: fingerprint},
         "properties": _result_properties(ctx, threat, severity),
@@ -589,6 +724,8 @@ def _threat_result(
     related = _related(ctx, threat)
     if related:
         result["relatedLocations"] = related
+    if threat.agent_path is not None:
+        result["codeFlows"] = [_agent_code_flow(ctx, threat.agent_path)]
     return result
 
 
@@ -599,7 +736,20 @@ def first_sentence(text: str, limit: int) -> str:
     return truncate(flat[: match.start() + 1] if match else flat, limit)
 
 
-def _message(threat: Threat) -> dict[str, str]:
+def _condition_of(threat: Threat) -> str:
+    """The condition under which the block of a rule finding exists; empty for most.
+
+    Set on a finding on a block 1.0.0 left out (``agentcore.left_out_rules``): its
+    description ends with the sentence, which is said of the instance, not of the rule.
+    """
+    meta = threat.metadata
+    condition = meta.get("condition")
+    if meta.get("existence") != "conditional" or not isinstance(condition, str):
+        return ""
+    return condition
+
+
+def _message(threat: Threat, gateways: frozenset[str] = frozenset()) -> dict[str, str]:
     """The instance-specific headline of a result: one sentence on one line.
 
     A rule finding reads ``<title> on <address>``: what the rule says in general is in the
@@ -607,19 +757,37 @@ def _message(threat: Threat) -> dict[str, str]:
     Findings whose description is about this instance (a crossing, a scanner's package and
     version, a secret, a model's reasoning) add its first sentence.
     A model's mitigation is not in ``text``; it is in ``markdown``, escaped, and marked advisory.
+    An agent path says in one sentence who can use what on which target, and how sure that is
+    (``gateways`` holds the entries anyone can call), and what to do about the hops its code
+    flow shows.
     """
     label = stride_label(threat.stride_category)
     title = collapse_whitespace(threat.title)
     address = threat.resource_address
     if threat.source is ThreatSource.RULE:
         text = f"{title} on {address}" if address and address not in title else title
+        condition = _condition_of(threat)
+        if condition:
+            # A block that 1.0.0 left out: the finding holds where the block is created
+            text += f". {collapse_whitespace(condition)}"
     else:
         detail = first_sentence(threat.description, _MAX_DETAIL)
         head = title if not address or address in title else f"{title} on {address}"
-        if threat.source is ThreatSource.BOUNDARY and detail:
+        if threat.agent_path is not None:
+            path = threat.agent_path
+            text = f"{head}. {_agent_path_sentence(path, path.entry in gateways)}"
+            # The rule of such a finding is generic, so what to do about this one is said here
+            text += f" Mitigation: {_agent_path_mitigation(path)}"
+        elif threat.source is ThreatSource.BOUNDARY and detail:
             text = detail
         else:
             text = f"{head}. {detail}" if detail else head
+        if (
+            threat.source is ThreatSource.AGENT_PATH
+            and threat.agent_path is None
+            and collapse_whitespace(threat.mitigation)
+        ):
+            text += f" Mitigation: {collapse_whitespace(threat.mitigation)}"
     message = {"text": truncate(text, _MAX_MESSAGE)}
     if threat.source is ThreatSource.LLM:
         parts = [
@@ -688,6 +856,16 @@ def _result_properties(ctx: _Context, threat: Threat, severity: Severity) -> dic
         props["attack_path_ids"] = path_ids
     if threat.source is ThreatSource.LLM:
         props["advisory"] = True
+    if threat.agent_path is not None:
+        path = threat.agent_path
+        props.update(
+            {
+                "entry": path.entry,
+                "target": path.target,
+                "capability": path.capability,
+                "certainty": path.certainty.value,
+            }
+        )
     return props
 
 
@@ -698,7 +876,7 @@ def _attack_path_result(
     ctx: _Context, path: AttackPath, rule_id: str, index: int
 ) -> dict[str, Any]:
     hops = path.hops
-    locations = _hop_locations(ctx, hops)
+    locations = _node_locations(ctx, [hop.node_id for hop in hops])
     steps: list[dict[str, Any]] = []
     related: list[dict[str, Any]] = []
     for number, hop in enumerate(hops, start=1):
@@ -761,24 +939,24 @@ def _attack_path_result(
     }
 
 
-def _hop_locations(
-    ctx: _Context, hops: Sequence[AttackHop]
+def _node_locations(
+    ctx: _Context, node_ids: Sequence[str]
 ) -> list[tuple[dict[str, Any], str] | None]:
     """The file and line to show each hop at, with the resource that lends it when it is not own.
 
     A hop with a resource in the scanned files is shown there.
-    One without (the internet) is shown at the next hop that has one, because that is the
-    resource it enters; failing that, at the nearest earlier one.
+    One without (the internet, a target the input does not hold) is shown at the next hop that
+    has one, because that is the resource it enters; failing that, at the nearest earlier one.
     Only when no hop has a file is the entry None.
     """
-    own = [ctx.node_location(hop.node_id) for hop in hops]
+    own = [ctx.node_location(node_id) for node_id in node_ids]
     result: list[tuple[dict[str, Any], str] | None] = []
     for i, location in enumerate(own):
         if location is not None:
-            result.append((location, hops[i].node_id))
+            result.append((location, node_ids[i]))
             continue
-        order = [*range(i + 1, len(hops)), *range(i - 1, -1, -1)]
-        lent = next(((own[j], hops[j].node_id) for j in order if own[j] is not None), None)
+        order = [*range(i + 1, len(node_ids)), *range(i - 1, -1, -1)]
+        lent = next(((own[j], node_ids[j]) for j in order if own[j] is not None), None)
         result.append(lent)
     return result
 
@@ -809,6 +987,106 @@ def _hop_text(
     if shown is not None and shown[1] != hop.node_id:
         text += f"; no file of its own, shown at {shown[1]}"
     return truncate(collapse_whitespace(text), _MAX_MESSAGE)
+
+
+# ── agent paths ───────────────────────────────────────────────────────
+
+
+def _agent_path_sentence(path: AgentPath, gateway: bool) -> str:
+    """Who can use what on which target through ``path``, and how sure that is, in one sentence.
+
+    A gateway anyone can call has no owner whose resources the target could be; an agent's
+    target is not its own, or may not be where only a value of the agent ties the two
+    (an assumption of the last hop says so).
+    """
+    certainty = path.certainty.value
+    if gateway:
+        return (
+            f"{path.entry} accepts requests from anyone, so whoever calls it can use "
+            f"{path.capability} on {path.target} (certainty: {certainty})."
+        )
+    undetermined = any(item.kind is AssumptionKind.NOT_OWN for item in path.hops[-1].assumptions)
+    whose = "may not be its own" if undetermined else "is not its own"
+    return (
+        f"{path.entry} is taken to be prompt-injected, so whoever controls it can use "
+        f"{path.capability} on {path.target}, which {whose} (certainty: {certainty})."
+    )
+
+
+def _agent_path_mitigation(path: AgentPath) -> str:
+    """What to do about ``path``, naming only what its result shows: the actions that allow
+    its hops (in its code flow) and the resources that take requests from anyone."""
+    steps = []
+    actions = list(dict.fromkeys(grant.action for hop in path.hops for grant in hop.evidence))
+    if actions:
+        steps.append(
+            "scope the grants of the role to the resources the agent needs, named by "
+            "reference and not by a wildcard, give each agent a role of its own, and remove "
+            f"the grants of {', '.join(actions)} that allow the hops of this code flow where "
+            "the agent does not need them"
+        )
+    open_to_all = list(
+        dict.fromkeys(hop.open_access.resource for hop in path.hops if hop.open_access)
+    )
+    if open_to_all:
+        steps.append(f"require inbound auth on {', '.join(open_to_all)}")
+    text = "; ".join(steps) or "review the hops of this code flow"
+    return collapse_whitespace(text[:1].upper() + text[1:] + ".")
+
+
+def _agent_code_flow(ctx: _Context, path: AgentPath) -> dict[str, Any]:
+    """The hops of an agent path as a code flow: the entry, then the destination of each hop."""
+    stops = [path.entry, *(hop.destination for hop in path.hops)]
+    shown = _node_locations(ctx, stops)
+    steps: list[dict[str, Any]] = []
+    for order, address in enumerate(stops):
+        hop = path.hops[order - 1] if order else None
+        text = _agent_step_text(order, address, hop)
+        borrowed = shown[order]
+        location: dict[str, Any] = {"logicalLocations": [_logical(address, ctx.node(address))]}
+        if borrowed is not None:
+            location["physicalLocation"] = borrowed[0]
+            if borrowed[1] != address:
+                text += f"; no file of its own, shown at {borrowed[1]}"
+        step: dict[str, Any] = {
+            "location": {**location, "message": {"text": truncate(text, _MAX_MESSAGE)}},
+            "executionOrder": order,
+        }
+        if hop is not None:
+            step["kinds"] = [hop.kind.value]
+            step["properties"] = hop.to_dict()
+        steps.append(step)
+    hops = len(path.hops)
+    flow_text = (
+        f"{path.entry} reaches {path.target} in {hops} hop{'' if hops == 1 else 's'} "
+        f"({path.capability}, {path.certainty.value})"
+    )
+    return {
+        "message": {"text": truncate(collapse_whitespace(flow_text), _MAX_MESSAGE)},
+        "threadFlows": [{"locations": steps}],
+    }
+
+
+def _agent_step_text(order: int, address: str, hop: AgentHop | None) -> str:
+    """``Entry: X, taken to be prompt-injected``, or what hop ``order`` does, what it rests on
+    and, for a conditional hop, what it assumes."""
+    if hop is None:
+        return collapse_whitespace(f"Entry: {address}, taken to be prompt-injected")
+    if hop.open_access is not None:
+        # The hop needs no credentials, so no action allows it
+        rests_on = f"no grant is needed, {hop.open_access.resource} takes requests from anyone"
+    else:
+        actions = ", ".join(dict.fromkeys(grant.action for grant in hop.evidence))
+        rests_on = f"allowed by {actions}"
+    assumed = dict.fromkeys(
+        [item.text for item in hop.assumptions]
+        + [item.text for grant in hop.evidence for item in grant.assumptions]
+    )
+    holds = f"; it holds when: {' '.join(assumed)}" if assumed else ""
+    return collapse_whitespace(
+        f"Hop {order}: {hop.kind.value} with {hop.capability} on {address} "
+        f"({hop.certainty.value}; {rests_on}){holds}"
+    )
 
 
 # ── invocation ────────────────────────────────────────────────────────

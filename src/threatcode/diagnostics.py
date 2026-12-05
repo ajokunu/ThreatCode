@@ -51,6 +51,31 @@ _CODES: dict[str, str] = {
     "graph.unit_superseded": "An input unit was replaced by a more complete one",
     "ingest.unattached": "An ingested scanner finding matched no node in the graph",
     "ingest.duplicate": "An ingested scanner finding duplicates one already present",
+    # The AgentCore access analysis: one code per NotEvaluableReason
+    # (threatcode.models.report). A reason of the class input_not_analyzed becomes an input
+    # error under its code, every other a warning gap (threatcode.pipeline)
+    "agentcore.properties_unreadable": "The properties of a resource an agent names cannot be read",
+    "agentcore.resolution_truncated": "The resolution budget ran out on a resource",
+    "agentcore.rewritten_by_transform": "A transform or macro writes a resource of an agent",
+    "agentcore.normalization_failed": "The derived facts of an AgentCore resource failed",
+    "agentcore.role_not_in_input": "An agent runs as a role the input does not create",
+    "agentcore.role_reference_unknown": "The role of an agent cannot be resolved to one role",
+    "agentcore.policy_opaque": "An identity policy of an agent's role cannot be read",
+    "agentcore.policy_unreadable": "A policy document the input holds cannot be read",
+    "agentcore.trust_policy_opaque": "The trust policy of a role cannot be read",
+    "agentcore.boundary_opaque": "A permissions boundary cannot be read or is not in the input",
+    "agentcore.managed_policy_not_vendored": "An attached AWS managed policy is not vendored",
+    "agentcore.managed_policy_unknown": "Nothing can be said of an attached managed policy",
+    "agentcore.attachment_unresolved": "A policy attachment cannot be resolved to its role",
+    "agentcore.evaluation_limit": "A role's policies exceed a limit of the IAM evaluator",
+    "agentcore.analysis_error": "The access analysis failed on an agent or a role",
+    "agentcore.not_collected": "A read of the deployed account did not return its answer",
+    "agentcore.settings_not_collected": "A snapshot does not hold settings that rules read",
+    # Not a NotEvaluableReason: a --managed-policy key the inputs leave unused (pipeline)
+    "agentcore.managed_policy_unmatched": "A --managed-policy key matches no policy of the input",
+    # Not a NotEvaluableReason: IAM roles whose trust policy a limit of the scanner left
+    # unread, which no row of the analysis names (agentcore.access_scope.unread_roles)
+    "agentcore.roles_not_read": "IAM roles were not read, so the AgentCore role rules skipped them",
 }
 
 # A read-only view: codes are added only through register_code

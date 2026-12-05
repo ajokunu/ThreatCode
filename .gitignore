@@ -24,6 +24,7 @@ env/
 
 # Testing
 .pytest_cache/
+.hypothesis/
 .coverage
 htmlcov/
 .mypy_cache/
@@ -51,3 +52,11 @@ results/
 # Local tool configs
 .claude/
 .leann/
+
+# Terraform working files. scripts/regen_terraform_fixtures.sh plans in a temporary
+# directory, so none of these belong in the repository; only its lock file is kept.
+.terraform/
+.terraform-plugin-cache/
+.terraform.lock.hcl
+*.tfplan
+tfplan

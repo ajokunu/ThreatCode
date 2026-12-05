@@ -1,0 +1,154 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.analyst",
+      "target": "aws_bedrockagentcore_code_interpreter.scratch",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.analyst",
+      "target": "aws_bedrockagentcore_code_interpreter.warehouse",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.analyst",
+      "target": "aws_iam_role.analyst",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.analyst",
+      "target": "aws_iam_role.analyst",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.analyst",
+      "target": "aws_iam_role_policy.analyst",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_code_interpreter.warehouse",
+      "target": "aws_iam_role.warehouse_interpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_code_interpreter.warehouse",
+      "target": "aws_iam_role.warehouse_interpreter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.analyst",
+      "target": "aws_iam_role_policy.analyst",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.warehouse_interpreter",
+      "target": "aws_iam_role_policy.warehouse_interpreter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.analyst",
+      "target": "aws_iam_role.analyst",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.analyst",
+      "target": "aws_iam_role.analyst",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.analyst",
+      "target": "data.aws_iam_policy_document.analyst",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.warehouse_interpreter",
+      "target": "aws_iam_role.warehouse_interpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.warehouse_interpreter",
+      "target": "aws_iam_role.warehouse_interpreter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.warehouse_interpreter",
+      "target": "data.aws_iam_policy_document.warehouse_interpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.analyst",
+      "target": "aws_bedrockagentcore_code_interpreter.scratch",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.analyst",
+      "target": "aws_bedrockagentcore_code_interpreter.warehouse",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.warehouse_interpreter",
+      "target": "aws_secretsmanager_secret.warehouse",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.analyst": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_code_interpreter.scratch": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_code_interpreter.warehouse": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_iam_role.analyst": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.warehouse_interpreter": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.analyst": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.warehouse_interpreter": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_secretsmanager_secret.warehouse": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "data.aws_iam_policy_document.analyst": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "data.aws_iam_policy_document.warehouse_interpreter": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

@@ -1,0 +1,487 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  ThreatCode AgentCore lab, FIXED stack. The same resources as the vulnerable stack, with one
+  execution role per agent, each scoped by reference to that agent's own repository, memory
+  and log groups. Every proof of the lab must end in AccessDenied against this stack. Deploy
+  only with the scripts in lab/agentcore/bin. See lab/agentcore/RUNBOOK.md.
+
+# The names and tags below are spelled the same way in terraform/fixed and are checked
+# against labkit/naming.py by tests/test_lab. Resource names and logical ids match the
+# vulnerable template, so applying this template to a vulnerable stack changes the roles in
+# place and replaces nothing else.
+#
+# What an agent role holds here:
+#   runtime_baseline  logs, traces, metrics and the registry token, with the log statements
+#                     narrowed to the agent's own log groups
+#   own_resources     pull its own image, use its own memory
+# There is no grant on the other agent, on any code interpreter or on any role, and no
+# workload access token grant, because the proof agent uses no outbound identity.
+
+# Every role carries the permissions boundary tc_aclab_permissions_boundary. An administrator
+# creates that policy once, from iam/lab-permissions-boundary.json; the lab identity may only
+# create and change roles that carry it, so it cannot make a role stronger than the lab needs.
+# The boundary confines the roles to resources with the lab's names and withholds the delete
+# actions; the statements of the roles stay as they are written here.
+
+Parameters:
+  RunId:
+    Type: String
+    Description: Names this run. Part of every resource name and the value of the RunId tag.
+    AllowedPattern: "^[a-z][a-z0-9]{2,9}$"
+  ImageTag:
+    Type: String
+    Description: Tag of the proof agent image that the deploy script pushes to both repositories.
+    Default: v1
+    AllowedPattern: "^[a-z0-9][a-z0-9._-]{0,31}$"
+  DeployRuntimes:
+    Type: String
+    Description: >-
+      The deploy script first creates everything but the runtimes (false), pushes the image,
+      and then creates the runtimes (true). A runtime cannot be created before its image exists.
+    AllowedValues: ["true", "false"]
+    Default: "true"
+
+Conditions:
+  WithRuntimes: !Equals [!Ref DeployRuntimes, "true"]
+
+Resources:
+  # ---------------------------------------------------------------- repositories
+  AgentARepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "tc_aclab_${RunId}_agent_a"
+      EmptyOnDelete: true
+      ImageTagMutability: MUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: false
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"untagged images go after one day",
+          "selection":{"tagStatus":"untagged","countType":"sinceImagePushed","countUnit":"days",
+          "countNumber":1},"action":{"type":"expire"}}]}
+      Tags:
+        - Key: Project
+          Value: threatcode-agentcore-lab
+        - Key: RunId
+          Value: !Ref RunId
+
+  AgentBRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "tc_aclab_${RunId}_agent_b"
+      EmptyOnDelete: true
+      ImageTagMutability: MUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: false
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"untagged images go after one day",
+          "selection":{"tagStatus":"untagged","countType":"sinceImagePushed","countUnit":"days",
+          "countNumber":1},"action":{"type":"expire"}}]}
+      Tags:
+        - Key: Project
+          Value: threatcode-agentcore-lab
+        - Key: RunId
+          Value: !Ref RunId
+
+  # ---------------------------------------------------------------- memories
+  # Short-term memory only: no strategy, so no model runs and nothing is extracted.
+  # Seven days is the shortest event retention the Terraform provider accepts.
+  AgentAMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: !Sub "tc_aclab_${RunId}_memory_a"
+      Description: Memory of lab agent A. Holds lab marker events only.
+      EventExpiryDuration: 7
+      Tags:
+        Project: threatcode-agentcore-lab
+        RunId: !Ref RunId
+
+  AgentBMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: !Sub "tc_aclab_${RunId}_memory_b"
+      Description: Memory of lab agent B. Holds lab marker events only.
+      EventExpiryDuration: 7
+      Tags:
+        Project: threatcode-agentcore-lab
+        RunId: !Ref RunId
+
+  # ---------------------------------------------------------------- secrets
+  # Created empty. The deploy script stores a marker text that is not a secret, so that
+  # GetSecretValue has something to return. No proof prints or keeps the value.
+  InterpreterSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "tc_aclab_${RunId}_interpreter_secret"
+      Description: Lab marker that only the code interpreter role may read. Not a secret.
+      Tags:
+        - Key: Project
+          Value: threatcode-agentcore-lab
+        - Key: RunId
+          Value: !Ref RunId
+
+  PassRoleSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "tc_aclab_${RunId}_passrole_secret"
+      Description: Lab marker that only the pass-role target role may read. Not a secret.
+      Tags:
+        - Key: Project
+          Value: threatcode-agentcore-lab
+        - Key: RunId
+          Value: !Ref RunId
+
+  # ---------------------------------------------------------------- one role per agent
+  AgentARole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "tc_aclab_${RunId}_agent_a_role"
+      Description: Execution role of lab agent A alone, scoped to its own resources.
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+              ArnLike:
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: runtime_baseline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: LogGroups
+                Effect: Allow
+                Action:
+                  - logs:DescribeLogStreams
+                  - logs:CreateLogGroup
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/tc_aclab_${RunId}_agent_a-*"
+              - Sid: LogGroupList
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*"
+              - Sid: LogStreams
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/tc_aclab_${RunId}_agent_a-*:log-stream:*"
+              - Sid: Traces
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                  - xray:GetSamplingRules
+                  - xray:GetSamplingTargets
+                Resource: "*"
+              - Sid: Metrics
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    "cloudwatch:namespace": bedrock-agentcore
+              - Sid: ECRTokenAccess
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+        - PolicyName: own_resources
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OwnImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !GetAtt AgentARepository.Arn
+              - Sid: OwnMemory
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:CreateEvent
+                  - bedrock-agentcore:GetEvent
+                  - bedrock-agentcore:GetMemory
+                  - bedrock-agentcore:GetMemoryRecord
+                  - bedrock-agentcore:ListActors
+                  - bedrock-agentcore:ListEvents
+                  - bedrock-agentcore:ListMemoryRecords
+                  - bedrock-agentcore:ListSessions
+                  - bedrock-agentcore:DeleteEvent
+                  - bedrock-agentcore:DeleteMemoryRecord
+                  - bedrock-agentcore:RetrieveMemoryRecords
+                Resource: !GetAtt AgentAMemory.MemoryArn
+      Tags:
+        - Key: Project
+          Value: threatcode-agentcore-lab
+        - Key: RunId
+          Value: !Ref RunId
+
+  AgentBRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "tc_aclab_${RunId}_agent_b_role"
+      Description: Execution role of lab agent B alone, scoped to its own resources.
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+              ArnLike:
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: runtime_baseline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: LogGroups
+                Effect: Allow
+                Action:
+                  - logs:DescribeLogStreams
+                  - logs:CreateLogGroup
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/tc_aclab_${RunId}_agent_b-*"
+              - Sid: LogGroupList
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*"
+              - Sid: LogStreams
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/tc_aclab_${RunId}_agent_b-*:log-stream:*"
+              - Sid: Traces
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                  - xray:GetSamplingRules
+                  - xray:GetSamplingTargets
+                Resource: "*"
+              - Sid: Metrics
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    "cloudwatch:namespace": bedrock-agentcore
+              - Sid: ECRTokenAccess
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+        - PolicyName: own_resources
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OwnImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !GetAtt AgentBRepository.Arn
+              - Sid: OwnMemory
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:CreateEvent
+                  - bedrock-agentcore:GetEvent
+                  - bedrock-agentcore:GetMemory
+                  - bedrock-agentcore:GetMemoryRecord
+                  - bedrock-agentcore:ListActors
+                  - bedrock-agentcore:ListEvents
+                  - bedrock-agentcore:ListMemoryRecords
+                  - bedrock-agentcore:ListSessions
+                  - bedrock-agentcore:DeleteEvent
+                  - bedrock-agentcore:DeleteMemoryRecord
+                  - bedrock-agentcore:RetrieveMemoryRecords
+                Resource: !GetAtt AgentBMemory.MemoryArn
+      Tags:
+        - Key: Project
+          Value: threatcode-agentcore-lab
+        - Key: RunId
+          Value: !Ref RunId
+
+  # ---------------------------------------------------------------- interpreter and its role
+  InterpreterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "tc_aclab_${RunId}_interpreter_role"
+      Description: Execution role of the lab code interpreter. Reads one lab marker secret.
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+              ArnLike:
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: read_interpreter_secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadInterpreterSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref InterpreterSecret
+      Tags:
+        - Key: Project
+          Value: threatcode-agentcore-lab
+        - Key: RunId
+          Value: !Ref RunId
+
+  # Public network mode, because the proof inside the interpreter calls STS and Secrets
+  # Manager, and AWS documents Sandbox mode as reaching Amazon S3 only.
+  Interpreter:
+    Type: AWS::BedrockAgentCore::CodeInterpreterCustom
+    Properties:
+      Name: !Sub "tc_aclab_${RunId}_interpreter"
+      Description: Lab code interpreter with an execution role attached.
+      ExecutionRoleArn: !GetAtt InterpreterRole.Arn
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      Tags:
+        Project: threatcode-agentcore-lab
+        RunId: !Ref RunId
+
+  # A role that is attached to nothing. No agent role here may pass it or create anything, so
+  # the pass-role proof must be denied at its first call.
+  PassRoleTargetRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "tc_aclab_${RunId}_passrole_target_role"
+      Description: Lab role that trusts AgentCore and is attached to nothing.
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+              ArnLike:
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: read_passrole_secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPassRoleSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref PassRoleSecret
+      Tags:
+        - Key: Project
+          Value: threatcode-agentcore-lab
+        - Key: RunId
+          Value: !Ref RunId
+
+  # ---------------------------------------------------------------- runtimes
+  # IAM inbound auth (no authorizer), as in the vulnerable stack.
+  # Idle sessions end after 60 seconds, the shortest the service allows.
+  AgentARuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Condition: WithRuntimes
+    Properties:
+      AgentRuntimeName: !Sub "tc_aclab_${RunId}_agent_a"
+      Description: Lab proof agent A. Makes one allowlisted AWS call per prompt.
+      RoleArn: !GetAtt AgentARole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AgentARepository.RepositoryUri}:${ImageTag}"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      ProtocolConfiguration: HTTP
+      LifecycleConfiguration:
+        IdleRuntimeSessionTimeout: 60
+        MaxLifetime: 300
+      EnvironmentVariables:
+        TC_LAB_AGENT: agent_a
+        TC_LAB_RUN_ID: !Ref RunId
+        TC_LAB_REGION: !Ref AWS::Region
+        TC_LAB_IMAGE_TAG: !Ref ImageTag
+        TC_LAB_MEMORY_ID: !GetAtt AgentAMemory.MemoryId
+      Tags:
+        Project: threatcode-agentcore-lab
+        RunId: !Ref RunId
+
+  AgentBRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Condition: WithRuntimes
+    Properties:
+      AgentRuntimeName: !Sub "tc_aclab_${RunId}_agent_b"
+      Description: Lab proof agent B. Makes one allowlisted AWS call per prompt.
+      RoleArn: !GetAtt AgentBRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AgentBRepository.RepositoryUri}:${ImageTag}"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      ProtocolConfiguration: HTTP
+      LifecycleConfiguration:
+        IdleRuntimeSessionTimeout: 60
+        MaxLifetime: 300
+      EnvironmentVariables:
+        TC_LAB_AGENT: agent_b
+        TC_LAB_RUN_ID: !Ref RunId
+        TC_LAB_REGION: !Ref AWS::Region
+        TC_LAB_IMAGE_TAG: !Ref ImageTag
+        TC_LAB_MEMORY_ID: !GetAtt AgentBMemory.MemoryId
+      Tags:
+        Project: threatcode-agentcore-lab
+        RunId: !Ref RunId
+
+Outputs:
+  Variant:
+    Description: Which lab stack this is.
+    Value: fixed
+  RunId:
+    Description: The run id of this stack.
+    Value: !Ref RunId
+  AgentARuntimeArn:
+    Condition: WithRuntimes
+    Description: ARN of the runtime of lab agent A.
+    Value: !GetAtt AgentARuntime.AgentRuntimeArn
+  AgentBRuntimeArn:
+    Condition: WithRuntimes
+    Description: ARN of the runtime of lab agent B.
+    Value: !GetAtt AgentBRuntime.AgentRuntimeArn
+  InterpreterId:
+    Description: Id of the lab code interpreter.
+    Value: !GetAtt Interpreter.CodeInterpreterId
+  # The two outputs below record what Ref returns for these types. The schema says the id
+  # and the template reference page says the ARN (fact cfn.ref.runtime-value, unresolved);
+  # bin/record-collector.sh keeps the answer.
+  AgentARuntimeRef:
+    Condition: WithRuntimes
+    Description: What Ref returns for a runtime.
+    Value: !Ref AgentARuntime
+  InterpreterRef:
+    Description: What Ref returns for a code interpreter.
+    Value: !Ref Interpreter

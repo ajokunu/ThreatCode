@@ -1,0 +1,859 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_gateway.tools",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway",
+          "name": "tools",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "authorizer_configuration": [],
+            "authorizer_type": "NONE",
+            "description": "Tools for the shop's agents",
+            "exception_level": null,
+            "interceptor_configuration": [],
+            "kms_key_arn": null,
+            "name": "tools-gateway",
+            "policy_engine_configuration": [],
+            "protocol_configuration": [],
+            "protocol_type": "MCP",
+            "region": "us-east-1",
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "authorizer_configuration": [],
+            "interceptor_configuration": [],
+            "policy_engine_configuration": [],
+            "protocol_configuration": [],
+            "tags_all": {},
+            "workload_identity_details": []
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway_target.partner_tools",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway_target",
+          "name": "partner_tools",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "credential_provider_configuration": [
+              {
+                "api_key": [],
+                "caller_iam_credentials": [],
+                "gateway_iam_role": [
+                  {
+                    "region": "us-east-1",
+                    "service": "execute-api"
+                  }
+                ],
+                "jwt_passthrough": [],
+                "oauth": []
+              }
+            ],
+            "description": "Order tools that a partner hosts as an MCP server",
+            "metadata_configuration": [],
+            "name": "partner-tools",
+            "private_endpoint": [],
+            "region": "us-east-1",
+            "target_configuration": [
+              {
+                "http": [],
+                "inference": [],
+                "mcp": [
+                  {
+                    "api_gateway": [],
+                    "connector": [],
+                    "lambda": [],
+                    "mcp_server": [
+                      {
+                        "endpoint": "https://mcp.partner-tools.example.com/mcp",
+                        "mcp_tool_schema": []
+                      }
+                    ],
+                    "open_api_schema": [],
+                    "smithy_model": []
+                  }
+                ]
+              }
+            ],
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "credential_provider_configuration": [
+              {
+                "api_key": [],
+                "caller_iam_credentials": [],
+                "gateway_iam_role": [
+                  {}
+                ],
+                "jwt_passthrough": [],
+                "oauth": []
+              }
+            ],
+            "metadata_configuration": [],
+            "private_endpoint": [],
+            "target_configuration": [
+              {
+                "http": [],
+                "inference": [],
+                "mcp": [
+                  {
+                    "api_gateway": [],
+                    "connector": [],
+                    "lambda": [],
+                    "mcp_server": [
+                      {
+                        "mcp_tool_schema": []
+                      }
+                    ],
+                    "open_api_schema": [],
+                    "smithy_model": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "aws_iam_role.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "gateway",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "tools-gateway",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "gateway",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "call-partner-tools",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":\"execute-api:Invoke\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp\",\"Sid\":\"InvokePartnerApi\"}]}"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_bedrockagentcore_gateway.tools",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_gateway",
+      "name": "tools",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "authorizer_configuration": [],
+          "authorizer_type": "NONE",
+          "description": "Tools for the shop's agents",
+          "exception_level": null,
+          "interceptor_configuration": [],
+          "kms_key_arn": null,
+          "name": "tools-gateway",
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "protocol_type": "MCP",
+          "region": "us-east-1",
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "authorizer_configuration": [],
+          "gateway_arn": true,
+          "gateway_id": true,
+          "gateway_url": true,
+          "interceptor_configuration": [],
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "authorizer_configuration": [],
+          "interceptor_configuration": [],
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_gateway_target.partner_tools",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_gateway_target",
+      "name": "partner_tools",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [
+                {
+                  "region": "us-east-1",
+                  "service": "execute-api"
+                }
+              ],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "description": "Order tools that a partner hosts as an MCP server",
+          "metadata_configuration": [],
+          "name": "partner-tools",
+          "private_endpoint": [],
+          "region": "us-east-1",
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [],
+                  "mcp_server": [
+                    {
+                      "endpoint": "https://mcp.partner-tools.example.com/mcp",
+                      "mcp_tool_schema": []
+                    }
+                  ],
+                  "open_api_schema": [],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ],
+          "timeouts": null
+        },
+        "after_unknown": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [
+                {}
+              ],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "gateway_identifier": true,
+          "metadata_configuration": [],
+          "private_endpoint": [],
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [],
+                  "mcp_server": [
+                    {
+                      "listing_mode": true,
+                      "mcp_tool_schema": [],
+                      "resource_priority": true
+                    }
+                  ],
+                  "open_api_schema": [],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ],
+          "target_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [
+                {}
+              ],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "metadata_configuration": [],
+          "private_endpoint": [],
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [],
+                  "mcp_server": [
+                    {
+                      "mcp_tool_schema": []
+                    }
+                  ],
+                  "open_api_schema": [],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.gateway",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "gateway",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "tools-gateway",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.gateway",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "gateway",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "call-partner-tools",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":\"execute-api:Invoke\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp\",\"Sid\":\"InvokePartnerApi\"}]}"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    }
+  ],
+  "prior_state": {
+    "format_version": "1.0",
+    "terraform_version": "1.17.2",
+    "values": {
+      "root_module": {
+        "resources": [
+          {
+            "address": "data.aws_iam_policy_document.agentcore_trust",
+            "mode": "data",
+            "type": "aws_iam_policy_document",
+            "name": "agentcore_trust",
+            "provider_name": "registry.terraform.io/hashicorp/aws",
+            "schema_version": 0,
+            "values": {
+              "id": "3738020557",
+              "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AssumeRolePolicy\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRole\",\n      \"Principal\": {\n        \"Service\": \"bedrock-agentcore.amazonaws.com\"\n      },\n      \"Condition\": {\n        \"ArnLike\": {\n          \"aws:SourceArn\": \"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"\n        },\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"123456789012\"\n        }\n      }\n    }\n  ]\n}",
+              "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AssumeRolePolicy\",\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}}}]}",
+              "override_json": null,
+              "override_policy_documents": null,
+              "policy_id": null,
+              "source_json": null,
+              "source_policy_documents": null,
+              "statement": [
+                {
+                  "actions": [
+                    "sts:AssumeRole"
+                  ],
+                  "condition": [
+                    {
+                      "test": "ArnLike",
+                      "values": [
+                        "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+                      ],
+                      "variable": "aws:SourceArn"
+                    },
+                    {
+                      "test": "StringEquals",
+                      "values": [
+                        "123456789012"
+                      ],
+                      "variable": "aws:SourceAccount"
+                    }
+                  ],
+                  "effect": "Allow",
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        "bedrock-agentcore.amazonaws.com"
+                      ],
+                      "type": "Service"
+                    }
+                  ],
+                  "resources": [],
+                  "sid": "AssumeRolePolicy"
+                }
+              ],
+              "version": "2012-10-17"
+            },
+            "sensitive_values": {
+              "statement": [
+                {
+                  "actions": [
+                    false
+                  ],
+                  "condition": [
+                    {
+                      "values": [
+                        false
+                      ]
+                    },
+                    {
+                      "values": [
+                        false
+                      ]
+                    }
+                  ],
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        false
+                      ]
+                    }
+                  ],
+                  "resources": []
+                }
+              ]
+            }
+          },
+          {
+            "address": "data.aws_iam_policy_document.gateway",
+            "mode": "data",
+            "type": "aws_iam_policy_document",
+            "name": "gateway",
+            "provider_name": "registry.terraform.io/hashicorp/aws",
+            "schema_version": 0,
+            "values": {
+              "id": "3558741866",
+              "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"InvokePartnerApi\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"execute-api:Invoke\",\n      \"Resource\": \"arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp\"\n    }\n  ]\n}",
+              "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"InvokePartnerApi\",\"Effect\":\"Allow\",\"Action\":\"execute-api:Invoke\",\"Resource\":\"arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp\"}]}",
+              "override_json": null,
+              "override_policy_documents": null,
+              "policy_id": null,
+              "source_json": null,
+              "source_policy_documents": null,
+              "statement": [
+                {
+                  "actions": [
+                    "execute-api:Invoke"
+                  ],
+                  "condition": [],
+                  "effect": "Allow",
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [],
+                  "resources": [
+                    "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp"
+                  ],
+                  "sid": "InvokePartnerApi"
+                }
+              ],
+              "version": "2012-10-17"
+            },
+            "sensitive_values": {
+              "statement": [
+                {
+                  "actions": [
+                    false
+                  ],
+                  "condition": [],
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [],
+                  "resources": [
+                    false
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "6.73.0",
+        "expressions": {
+          "region": {
+            "constant_value": "us-east-1"
+          },
+          "skip_credentials_validation": {
+            "constant_value": true
+          },
+          "skip_metadata_api_check": {
+            "constant_value": true
+          },
+          "skip_region_validation": {
+            "constant_value": true
+          },
+          "skip_requesting_account_id": {
+            "constant_value": true
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_gateway.tools",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway",
+          "name": "tools",
+          "provider_config_key": "aws",
+          "expressions": {
+            "authorizer_type": {
+              "constant_value": "NONE"
+            },
+            "description": {
+              "constant_value": "Tools for the shop's agents"
+            },
+            "name": {
+              "constant_value": "tools-gateway"
+            },
+            "protocol_type": {
+              "constant_value": "MCP"
+            },
+            "role_arn": {
+              "references": [
+                "aws_iam_role.gateway.arn",
+                "aws_iam_role.gateway"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway_target.partner_tools",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway_target",
+          "name": "partner_tools",
+          "provider_config_key": "aws",
+          "expressions": {
+            "credential_provider_configuration": [
+              {
+                "gateway_iam_role": [
+                  {
+                    "region": {
+                      "constant_value": "us-east-1"
+                    },
+                    "service": {
+                      "constant_value": "execute-api"
+                    }
+                  }
+                ]
+              }
+            ],
+            "description": {
+              "constant_value": "Order tools that a partner hosts as an MCP server"
+            },
+            "gateway_identifier": {
+              "references": [
+                "aws_bedrockagentcore_gateway.tools.gateway_id",
+                "aws_bedrockagentcore_gateway.tools"
+              ]
+            },
+            "name": {
+              "constant_value": "partner-tools"
+            },
+            "target_configuration": [
+              {
+                "mcp": [
+                  {
+                    "mcp_server": [
+                      {
+                        "endpoint": {
+                          "constant_value": "https://mcp.partner-tools.example.com/mcp"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "gateway",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.agentcore_trust.json",
+                "data.aws_iam_policy_document.agentcore_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "tools-gateway"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "gateway",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "call-partner-tools"
+            },
+            "policy": {
+              "references": [
+                "data.aws_iam_policy_document.gateway.json",
+                "data.aws_iam_policy_document.gateway"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.gateway.id",
+                "aws_iam_role.gateway"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.agentcore_trust",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "agentcore_trust",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "sts:AssumeRole"
+                  ]
+                },
+                "condition": [
+                  {
+                    "test": {
+                      "constant_value": "StringEquals"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "123456789012"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceAccount"
+                    }
+                  },
+                  {
+                    "test": {
+                      "constant_value": "ArnLike"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceArn"
+                    }
+                  }
+                ],
+                "principals": [
+                  {
+                    "identifiers": {
+                      "constant_value": [
+                        "bedrock-agentcore.amazonaws.com"
+                      ]
+                    },
+                    "type": {
+                      "constant_value": "Service"
+                    }
+                  }
+                ],
+                "sid": {
+                  "constant_value": "AssumeRolePolicy"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.gateway",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "gateway",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "execute-api:Invoke"
+                  ]
+                },
+                "resources": {
+                  "constant_value": [
+                    "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp"
+                  ]
+                },
+                "sid": {
+                  "constant_value": "InvokePartnerApi"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        }
+      ]
+    }
+  },
+  "relevant_attributes": [
+    {
+      "resource": "data.aws_iam_policy_document.agentcore_trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.gateway",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_bedrockagentcore_gateway.tools",
+      "attribute": [
+        "gateway_id"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.gateway",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.gateway",
+      "attribute": [
+        "id"
+      ]
+    }
+  ],
+  "timestamp": "2026-11-22T11:47:08Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}

@@ -1,0 +1,440 @@
+{
+  "fixture": "explicit_deny",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+        "entry": "BillingAgentRuntimeB8EACD0B",
+        "target": "SupportAgentMemory5357D50E",
+        "hops": [
+          [
+            "BillingAgentRuntimeB8EACD0B",
+            "SupportAgentMemory5357D50E",
+            "access",
+            "memory.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+        "entry": "BillingAgentRuntimeB8EACD0B",
+        "target": "SupportAgentMemory5357D50E",
+        "hops": [
+          [
+            "BillingAgentRuntimeB8EACD0B",
+            "SupportAgentMemory5357D50E",
+            "influence",
+            "memory.write"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "BillingAgentRuntimeB8EACD0B",
+        "target": "SupportAgentRepository8AE66C91",
+        "hops": [
+          [
+            "BillingAgentRuntimeB8EACD0B",
+            "SupportAgentRepository8AE66C91",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "BillingAgentRuntimeB8EACD0B",
+        "target": "WarehouseCredentials2C08DF26",
+        "hops": [
+          [
+            "BillingAgentRuntimeB8EACD0B",
+            "ReportsInterpreterBB854230",
+            "assume",
+            "interpreter.invoke"
+          ],
+          [
+            "ReportsInterpreterBB854230",
+            "WarehouseCredentials2C08DF26",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+        "entry": "SupportAgentRuntime36676EF7",
+        "target": "BillingAgentMemory6452B1E3",
+        "hops": [
+          [
+            "SupportAgentRuntime36676EF7",
+            "BillingAgentMemory6452B1E3",
+            "access",
+            "memory.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+        "entry": "SupportAgentRuntime36676EF7",
+        "target": "BillingAgentMemory6452B1E3",
+        "hops": [
+          [
+            "SupportAgentRuntime36676EF7",
+            "BillingAgentMemory6452B1E3",
+            "influence",
+            "memory.write"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "SupportAgentRuntime36676EF7",
+        "target": "BillingAgentRepositoryFD0FC6CB",
+        "hops": [
+          [
+            "SupportAgentRuntime36676EF7",
+            "BillingAgentRepositoryFD0FC6CB",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+        "entry": "SupportAgentRuntime36676EF7",
+        "target": "BillingAgentRuntimeB8EACD0B",
+        "hops": [
+          [
+            "SupportAgentRuntime36676EF7",
+            "BillingAgentRuntimeB8EACD0B",
+            "influence",
+            "runtime.invoke"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "SupportAgentRuntime36676EF7",
+        "target": "WarehouseCredentials2C08DF26",
+        "hops": [
+          [
+            "SupportAgentRuntime36676EF7",
+            "ReportsInterpreterBB854230",
+            "assume",
+            "interpreter.invoke"
+          ],
+          [
+            "ReportsInterpreterBB854230",
+            "WarehouseCredentials2C08DF26",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+        "entry": "BillingRuntime",
+        "target": "SupportMemory",
+        "hops": [
+          [
+            "BillingRuntime",
+            "SupportMemory",
+            "access",
+            "memory.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+        "entry": "BillingRuntime",
+        "target": "SupportMemory",
+        "hops": [
+          [
+            "BillingRuntime",
+            "SupportMemory",
+            "influence",
+            "memory.write"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "BillingRuntime",
+        "target": "SupportRepository",
+        "hops": [
+          [
+            "BillingRuntime",
+            "SupportRepository",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "BillingRuntime",
+        "target": "WarehouseSecret",
+        "hops": [
+          [
+            "BillingRuntime",
+            "ReportsInterpreter",
+            "assume",
+            "interpreter.invoke"
+          ],
+          [
+            "ReportsInterpreter",
+            "WarehouseSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+        "entry": "SupportRuntime",
+        "target": "BillingMemory",
+        "hops": [
+          [
+            "SupportRuntime",
+            "BillingMemory",
+            "access",
+            "memory.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+        "entry": "SupportRuntime",
+        "target": "BillingMemory",
+        "hops": [
+          [
+            "SupportRuntime",
+            "BillingMemory",
+            "influence",
+            "memory.write"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "SupportRuntime",
+        "target": "BillingRepository",
+        "hops": [
+          [
+            "SupportRuntime",
+            "BillingRepository",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+        "entry": "SupportRuntime",
+        "target": "BillingRuntime",
+        "hops": [
+          [
+            "SupportRuntime",
+            "BillingRuntime",
+            "influence",
+            "runtime.invoke"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "SupportRuntime",
+        "target": "WarehouseSecret",
+        "hops": [
+          [
+            "SupportRuntime",
+            "ReportsInterpreter",
+            "assume",
+            "interpreter.invoke"
+          ],
+          [
+            "ReportsInterpreter",
+            "WarehouseSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+        "entry": "aws_bedrockagentcore_agent_runtime.billing",
+        "target": "aws_bedrockagentcore_agent_runtime.support",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_agent_runtime.support",
+            "influence",
+            "runtime.invoke"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.billing",
+        "target": "aws_bedrockagentcore_memory.support",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_memory.support",
+            "access",
+            "memory.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+        "entry": "aws_bedrockagentcore_agent_runtime.billing",
+        "target": "aws_bedrockagentcore_memory.support",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_memory.support",
+            "influence",
+            "memory.write"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "aws_bedrockagentcore_agent_runtime.billing",
+        "target": "aws_ecr_repository.support",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_ecr_repository.support",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.billing",
+        "target": "aws_secretsmanager_secret.warehouse",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_code_interpreter.reports",
+            "assume",
+            "interpreter.invoke"
+          ],
+          [
+            "aws_bedrockagentcore_code_interpreter.reports",
+            "aws_secretsmanager_secret.warehouse",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+        "entry": "aws_bedrockagentcore_agent_runtime.support",
+        "target": "aws_bedrockagentcore_agent_runtime.billing",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.support",
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "influence",
+            "runtime.invoke"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.support",
+        "target": "aws_bedrockagentcore_memory.billing",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.support",
+            "aws_bedrockagentcore_memory.billing",
+            "access",
+            "memory.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+        "entry": "aws_bedrockagentcore_agent_runtime.support",
+        "target": "aws_bedrockagentcore_memory.billing",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.support",
+            "aws_bedrockagentcore_memory.billing",
+            "influence",
+            "memory.write"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "aws_bedrockagentcore_agent_runtime.support",
+        "target": "aws_ecr_repository.billing",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.support",
+            "aws_ecr_repository.billing",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.support",
+        "target": "aws_secretsmanager_secret.warehouse",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.support",
+            "aws_bedrockagentcore_code_interpreter.reports",
+            "assume",
+            "interpreter.invoke"
+          ],
+          [
+            "aws_bedrockagentcore_code_interpreter.reports",
+            "aws_secretsmanager_secret.warehouse",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ]
+  }
+}

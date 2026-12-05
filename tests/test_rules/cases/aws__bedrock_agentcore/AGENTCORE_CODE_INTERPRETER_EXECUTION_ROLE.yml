@@ -1,0 +1,40 @@
+# A code interpreter with an execution role; the fix runs it without one.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Scratch:
+          Type: AWS::BedrockAgentCore::CodeInterpreterCustom
+          Properties:
+            Name: scratch_tool
+            NetworkConfiguration:
+              NetworkMode: SANDBOX
+            ExecutionRoleArn: arn:aws:iam::123456789012:role/scratch-tool
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Scratch:
+          Type: AWS::BedrockAgentCore::CodeInterpreterCustom
+          Properties:
+            Name: scratch_tool
+            NetworkConfiguration:
+              NetworkMode: SANDBOX
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_code_interpreter" "scratch" {
+        name = "scratch_tool"
+        execution_role_arn = "arn:aws:iam::123456789012:role/scratch-tool"
+
+        network_configuration {
+          network_mode = "SANDBOX"
+        }
+      }
+    good: |
+      resource "aws_bedrockagentcore_code_interpreter" "scratch" {
+        name = "scratch_tool"
+
+        network_configuration {
+          network_mode = "SANDBOX"
+        }
+      }

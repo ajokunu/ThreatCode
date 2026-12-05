@@ -1,0 +1,32 @@
+{
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.notes",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [
+        {
+          "address": "aws_iam_role.notes",
+          "detail": "aws_iam_role_policy.notes#policy: known only after apply; the plan JSON records what the expression refers to, not its text",
+          "kind": "role",
+          "reason": "policy_opaque",
+          "reason_class": "outside_the_input"
+        }
+      ],
+      "reach": [],
+      "roles": [
+        "aws_iam_role.notes"
+      ],
+      "truncated": false
+    }
+  ],
+  "not_evaluable": [
+    {
+      "address": "aws_iam_role.notes",
+      "detail": "aws_iam_role_policy.notes#policy: known only after apply; the plan JSON records what the expression refers to, not its text",
+      "kind": "role",
+      "reason": "policy_opaque",
+      "reason_class": "outside_the_input"
+    }
+  ]
+}

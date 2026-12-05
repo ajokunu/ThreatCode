@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "AssistantRole",
+      "target": "PortalBrowser",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AssistantRole",
+      "target": "ResearchBrowser",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AssistantRuntime",
+      "target": "AssistantRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AssistantRuntime",
+      "target": "PortalBrowser",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AssistantRuntime",
+      "target": "ResearchBrowser",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "PortalBrowser",
+      "target": "PortalBrowserRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "PortalBrowserRole",
+      "target": "PortalLoginSecret",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "AssistantRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AssistantRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "PortalBrowser": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "PortalBrowserRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "PortalLoginSecret": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "ResearchBrowser": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from threatcode.exceptions import ParseError
+from threatcode.parsers._hcl_values import decode_escapes
 from threatcode.parsers._json_lines import json_line_index
 
 # Block kinds read by the parser, with the number of labels each has
@@ -100,6 +101,9 @@ class HclBlock:
     body: dict[str, Any]
     start_line: int | None = None
     end_line: int | None = None
+    # Written in Terraform's JSON syntax, where an object key is a template: text as it is
+    # written unless it holds an interpolation or a directive
+    json_syntax: bool = False
 
 
 @dataclass
@@ -107,6 +111,10 @@ class HclDocument:
     """The blocks of one file, in the order python-hcl2 groups them."""
 
     blocks: list[HclBlock] = field(default_factory=list)
+    # The labels of the resource blocks of a JSON-syntax file that hold no body that is
+    # an object: they are not among ``blocks``, and a reader that must not lose a
+    # resource the file states (the AgentCore resolution) reads them here
+    unreadable_resources: list[tuple[str, str]] = field(default_factory=list)
 
 
 # --- reading python-hcl2 ---------------------------------------------------------------
@@ -873,6 +881,61 @@ def load_attributes(text: str, name: str = "<input>") -> dict[str, Any]:
         return {key: _strip_meta(value) for key, value in data.items() if key not in _META_KEYS}
 
 
+def holds_escape(text: str) -> bool:
+    """Whether a parsed string holds a backslash escape that the file writes.
+
+    8.x shows an expression as the file writes it, so every backslash is the file's.
+    4.x shows a string inside a list or an object of an expression (in the value of
+    ``jsonencode(...)``, for one) as its Python repr in single quotes, and the repr escapes a
+    quote of an expression the string holds as ``\\'``: that backslash is not the file's.
+    """
+    if "\\" not in text:
+        return False
+    return True if _is_modern() else _holds_escape_4x(text, 0)
+
+
+def _holds_escape_4x(text: str, depth: int) -> bool:
+    """``holds_escape`` on the 4.x shape: a single-quoted string in an expression (HCL has
+    none) is read without the escapes of its repr, as the 4.x string it stands for."""
+    if depth > _MAX_NESTING:
+        return True
+    # One entry per open expression (its brace nesting) and -1 per open quoted string in one;
+    # the text outside every expression is template text, as a quoted string is
+    stack: list[int] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            return True
+        if not stack or stack[-1] < 0:
+            if text.startswith(("$${", "%%{"), i):
+                i += 3
+                continue
+            if text.startswith(("${", "%{"), i):
+                stack.append(1)
+                i += 2
+                continue
+            if ch == '"' and stack:
+                stack.pop()
+        elif ch == '"':
+            stack.append(-1)
+        elif ch == "'":
+            end = i + 1
+            while end < n and text[end] != "'":
+                end += 2 if text[end] == "\\" else 1
+            if _holds_escape_4x(decode_escapes(text[i + 1 : end]), depth + 1):
+                return True
+            i = end
+        elif ch == "{":
+            stack[-1] += 1
+        elif ch == "}":
+            stack[-1] -= 1
+            if stack[-1] == 0:
+                stack.pop()
+        i += 1
+    return False
+
+
 def load_json_syntax(
     data: dict[str, Any], text: str | None = None, name: str = "<input>"
 ) -> HclDocument:
@@ -902,19 +965,21 @@ def _json_syntax_document(data: dict[str, Any], text: str | None) -> HclDocument
             prefix = (kind,) if isinstance(content, dict) else (kind, str(position))
             if count == 0:
                 document.blocks.append(
-                    HclBlock(kind, (), _strip_meta(entry), line_for(*prefix), None)
+                    HclBlock(kind, (), _strip_meta(entry), line_for(*prefix), None, True)
                 )
             elif count == 1:
                 for label, body in entry.items():
                     for parsed in _bodies(body):
                         document.blocks.append(
-                            HclBlock(kind, (label,), parsed, line_for(*prefix, label), None)
+                            HclBlock(kind, (label,), parsed, line_for(*prefix, label), None, True)
                         )
             else:
                 for first, seconds in entry.items():
                     if not isinstance(seconds, dict):
                         continue
                     for second, body in seconds.items():
+                        if kind == "resource" and not _bodies(body):
+                            document.unreadable_resources.append((first, second))
                         for parsed in _bodies(body):
                             document.blocks.append(
                                 HclBlock(
@@ -923,6 +988,7 @@ def _json_syntax_document(data: dict[str, Any], text: str | None) -> HclDocument
                                     parsed,
                                     line_for(*prefix, first, second),
                                     None,
+                                    True,
                                 )
                             )
     return document

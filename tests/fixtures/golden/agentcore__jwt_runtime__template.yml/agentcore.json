@@ -1,0 +1,36 @@
+{
+  "blast_radius": [
+    {
+      "agent": "LedgerRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "LedgerRole",
+          "target": "LedgerSecret",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "LedgerRole"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "OpsRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [],
+      "roles": [
+        "OpsRole"
+      ],
+      "truncated": false
+    }
+  ]
+}

@@ -1,0 +1,642 @@
+[
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "sts",
+  "operation": "get-caller-identity",
+  "arguments": [],
+  "response": {
+   "UserId": "AIDAFIXTURECANARY-user-id-5e07",
+   "Account": "111122223333",
+   "Arn": "arn:aws:sts::111122223333:assumed-role/collector/session-CANARY-session-5e07"
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "iam",
+  "operation": "get-account-authorization-details",
+  "arguments": [
+   "--filter",
+   "Role",
+   "LocalManagedPolicy"
+  ],
+  "response": {
+   "RoleDetailList": [
+    {
+     "Path": "/",
+     "RoleName": "agent-role",
+     "RoleId": "AROAFIXTUREFIXTURE01",
+     "Arn": "arn:aws:iam::111122223333:role/agent-role",
+     "CreateDate": "2026-11-20T10:00:00Z",
+     "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"bedrock-agentcore.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+     "RolePolicyList": [
+      {
+       "PolicyName": "inline",
+       "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"dynamodb:*\", \"Resource\": \"*\"}]}"
+      }
+     ],
+     "AttachedManagedPolicies": [
+      {
+       "PolicyName": "ThreatCodeFixtureNotVendored",
+       "PolicyArn": "arn:aws:iam::aws:policy/ThreatCodeFixtureNotVendored"
+      },
+      {
+       "PolicyName": "AWSLambdaBasicExecutionRole",
+       "PolicyArn": "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+      }
+     ],
+     "Tags": [
+      {
+       "Key": "owner",
+       "Value": "CANARY-tag-5e07"
+      }
+     ],
+     "RoleLastUsed": {
+      "Region": "us-west-2"
+     }
+    }
+   ],
+   "Policies": [],
+   "IsTruncated": false
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "iam",
+  "operation": "get-policy",
+  "arguments": [
+   "--policy-arn",
+   "arn:aws:iam::aws:policy/ThreatCodeFixtureNotVendored"
+  ],
+  "response": {
+   "Policy": {
+    "PolicyName": "ThreatCodeFixtureNotVendored",
+    "Arn": "arn:aws:iam::aws:policy/ThreatCodeFixtureNotVendored",
+    "DefaultVersionId": "v3",
+    "Description": "CANARY-policy-description-5e07"
+   }
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "iam",
+  "operation": "get-policy-version",
+  "arguments": [
+   "--policy-arn",
+   "arn:aws:iam::aws:policy/ThreatCodeFixtureNotVendored",
+   "--version-id",
+   "v3"
+  ],
+  "response": {
+   "PolicyVersion": {
+    "VersionId": "v3",
+    "IsDefaultVersion": true,
+    "Document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}]}"
+   }
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-agent-runtimes",
+  "arguments": [],
+  "response": {
+   "agentRuntimes": [
+    {
+     "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/agent_one-AbCdEf1234",
+     "agentRuntimeId": "agent_one-AbCdEf1234",
+     "agentRuntimeVersion": "2",
+     "agentRuntimeName": "agent_one",
+     "description": "CANARY-runtime-description-5e07",
+     "lastUpdatedAt": "2026-11-20T10:00:00Z",
+     "status": "READY"
+    }
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-agent-runtime-endpoints",
+  "arguments": [
+   "--agent-runtime-id",
+   "agent_one-AbCdEf1234"
+  ],
+  "response": {
+   "runtimeEndpoints": [
+    {
+     "name": "DEFAULT",
+     "liveVersion": "1",
+     "targetVersion": "2",
+     "agentRuntimeEndpointArn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/agent_one-AbCdEf1234/runtime-endpoint/DEFAULT",
+     "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/agent_one-AbCdEf1234",
+     "status": "READY",
+     "id": "DEFAULT",
+     "createdAt": "2026-11-20T10:00:00Z",
+     "lastUpdatedAt": "2026-11-20T10:00:00Z",
+     "description": "CANARY-endpoint-description-5e07"
+    }
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "get-agent-runtime",
+  "arguments": [
+   "--agent-runtime-id",
+   "agent_one-AbCdEf1234",
+   "--agent-runtime-version",
+   "1"
+  ],
+  "response": {
+   "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/agent_one-AbCdEf1234",
+   "agentRuntimeName": "agent_one",
+   "agentRuntimeId": "agent_one-AbCdEf1234",
+   "agentRuntimeVersion": "1",
+   "createdAt": "2026-11-20T10:00:00Z",
+   "lastUpdatedAt": "2026-11-20T10:00:00Z",
+   "roleArn": "arn:aws:iam::111122223333:role/agent-role",
+   "status": "READY",
+   "lifecycleConfiguration": {
+    "idleRuntimeSessionTimeout": 900
+   },
+   "networkConfiguration": {
+    "networkMode": "PUBLIC"
+   },
+   "agentRuntimeArtifact": {
+    "containerConfiguration": {
+     "containerUri": "111122223333.dkr.ecr.us-west-2.amazonaws.com/agents/one:v1"
+    }
+   },
+   "environmentVariables": {
+    "MEMORY_ID": "agent_memory-AbCdEf1234",
+    "TABLE_NAME": "orders",
+    "OPENAI_API_KEY": "CANARY-openai-key-5e07",
+    "RUNTIME_VERSION": "1",
+    "AWS_REGION": "us-west-2"
+   },
+   "description": "CANARY-runtime-v1-description-5e07"
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "get-agent-runtime",
+  "arguments": [
+   "--agent-runtime-id",
+   "agent_one-AbCdEf1234",
+   "--agent-runtime-version",
+   "2"
+  ],
+  "response": {
+   "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/agent_one-AbCdEf1234",
+   "agentRuntimeName": "agent_one",
+   "agentRuntimeId": "agent_one-AbCdEf1234",
+   "agentRuntimeVersion": "2",
+   "createdAt": "2026-11-20T10:00:00Z",
+   "lastUpdatedAt": "2026-11-20T10:00:00Z",
+   "roleArn": "arn:aws:iam::111122223333:role/agent-role",
+   "status": "READY",
+   "lifecycleConfiguration": {
+    "idleRuntimeSessionTimeout": 900
+   },
+   "networkConfiguration": {
+    "networkMode": "PUBLIC"
+   },
+   "environmentVariables": {
+    "MEMORY_ARN": "arn:aws:bedrock-agentcore:us-west-2:111122223333:memory/agent_memory-AbCdEf1234",
+    "DB_PASSWORD": "CANARY-db-password-5e07"
+   }
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "get-resource-policy",
+  "arguments": [
+   "--resource-arn",
+   "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/agent_one-AbCdEf1234"
+  ],
+  "error_code": "ResourceNotFoundException"
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "get-resource-policy",
+  "arguments": [
+   "--resource-arn",
+   "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/agent_one-AbCdEf1234/runtime-endpoint/DEFAULT"
+  ],
+  "response": {
+   "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"Endpoint\", \"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::111122223333:root\"}, \"Action\": \"*\", \"Resource\": \"arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/agent_one-AbCdEf1234/runtime-endpoint/DEFAULT\"}]}"
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-harnesses",
+  "arguments": [],
+  "response": {
+   "harnesses": []
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-gateways",
+  "arguments": [],
+  "response": {
+   "items": [
+    {
+     "gatewayId": "gw-one-abcdef1234",
+     "name": "gw-one",
+     "status": "READY",
+     "createdAt": "2026-11-20T10:00:00Z",
+     "updatedAt": "2026-11-20T10:00:00Z",
+     "authorizerType": "NONE",
+     "protocolType": "MCP",
+     "description": "CANARY-gateway-description-5e07"
+    }
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "get-gateway",
+  "arguments": [
+   "--gateway-identifier",
+   "gw-one-abcdef1234"
+  ],
+  "response": {
+   "gatewayArn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:gateway/gw-one-abcdef1234",
+   "gatewayId": "gw-one-abcdef1234",
+   "gatewayUrl": "https://gw-one-abcdef1234.gateway.example/CANARY-gateway-url-5e07",
+   "createdAt": "2026-11-20T10:00:00Z",
+   "updatedAt": "2026-11-20T10:00:00Z",
+   "status": "READY",
+   "name": "gw-one",
+   "roleArn": "arn:aws:iam::111122223333:role/agent-role",
+   "protocolType": "MCP",
+   "authorizerType": "NONE"
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "get-resource-policy",
+  "arguments": [
+   "--resource-arn",
+   "arn:aws:bedrock-agentcore:us-west-2:111122223333:gateway/gw-one-abcdef1234"
+  ],
+  "error_code": "ResourceNotFoundException"
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-gateway-targets",
+  "arguments": [
+   "--gateway-identifier",
+   "gw-one-abcdef1234"
+  ],
+  "response": {
+   "items": [
+    {
+     "targetId": "TGT0000001",
+     "name": "CANARY-target-name-5e07",
+     "status": "READY",
+     "createdAt": "2026-11-20T10:00:00Z",
+     "updatedAt": "2026-11-20T10:00:00Z"
+    }
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "get-gateway-target",
+  "arguments": [
+   "--gateway-identifier",
+   "gw-one-abcdef1234",
+   "--target-id",
+   "TGT0000001"
+  ],
+  "response": {
+   "gatewayArn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:gateway/gw-one-abcdef1234",
+   "targetId": "TGT0000001",
+   "createdAt": "2026-11-20T10:00:00Z",
+   "updatedAt": "2026-11-20T10:00:00Z",
+   "status": "READY",
+   "name": "CANARY-target-name-5e07",
+   "targetConfiguration": {
+    "mcp": {
+     "lambda": {
+      "lambdaArn": "arn:aws:lambda:us-west-2:111122223333:function:tool-fn",
+      "toolSchema": {
+       "inlinePayload": [
+        {
+         "name": "t",
+         "description": "CANARY-tool-5e07",
+         "inputSchema": {
+          "type": "object"
+         }
+        }
+       ]
+      }
+     }
+    }
+   },
+   "credentialProviderConfigurations": [
+    {
+     "credentialProviderType": "GATEWAY_IAM_ROLE"
+    }
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-code-interpreters",
+  "arguments": [
+   "--type",
+   "CUSTOM"
+  ],
+  "response": {
+   "codeInterpreterSummaries": []
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-browsers",
+  "arguments": [
+   "--type",
+   "CUSTOM"
+  ],
+  "response": {
+   "browserSummaries": []
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-memories",
+  "arguments": [],
+  "response": {
+   "memories": [
+    {
+     "arn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:memory/agent_memory-AbCdEf1234",
+     "id": "agent_memory-AbCdEf1234",
+     "status": "ACTIVE",
+     "createdAt": "2026-11-20T10:00:00Z",
+     "updatedAt": "2026-11-20T10:00:00Z"
+    }
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "get-memory",
+  "arguments": [
+   "--memory-id",
+   "agent_memory-AbCdEf1234"
+  ],
+  "response": {
+   "memory": {
+    "arn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:memory/agent_memory-AbCdEf1234",
+    "id": "agent_memory-AbCdEf1234",
+    "name": "agent_memory",
+    "eventExpiryDuration": 30,
+    "status": "ACTIVE",
+    "createdAt": "2026-11-20T10:00:00Z",
+    "updatedAt": "2026-11-20T10:00:00Z",
+    "memoryExecutionRoleArn": "arn:aws:iam::111122223333:role/agent-role",
+    "strategies": []
+   }
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-policy-engines",
+  "arguments": [],
+  "response": {
+   "policyEngines": []
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-workload-identities",
+  "arguments": [],
+  "response": {
+   "workloadIdentities": []
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-oauth2-credential-providers",
+  "arguments": [],
+  "response": {
+   "credentialProviders": []
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "bedrock-agentcore-control",
+  "operation": "list-api-key-credential-providers",
+  "arguments": [],
+  "response": {
+   "credentialProviders": []
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "secretsmanager",
+  "operation": "list-secrets",
+  "arguments": [],
+  "response": {
+   "SecretList": [
+    {
+     "ARN": "arn:aws:secretsmanager:us-west-2:111122223333:secret:agent/db-AbCdEf",
+     "Name": "agent/db",
+     "Description": "CANARY-secret-description-5e07",
+     "Tags": [
+      {
+       "Key": "k",
+       "Value": "CANARY-secret-tag-5e07"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "secretsmanager",
+  "operation": "get-resource-policy",
+  "arguments": [
+   "--secret-id",
+   "arn:aws:secretsmanager:us-west-2:111122223333:secret:agent/db-AbCdEf"
+  ],
+  "response": {
+   "ARN": "arn:aws:secretsmanager:us-west-2:111122223333:secret:agent/db-AbCdEf",
+   "Name": "agent/db"
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "ecr",
+  "operation": "describe-repositories",
+  "arguments": [],
+  "response": {
+   "repositories": [
+    {
+     "repositoryArn": "arn:aws:ecr:us-west-2:111122223333:repository/agents/one",
+     "registryId": "111122223333",
+     "repositoryName": "agents/one",
+     "repositoryUri": "111122223333.dkr.ecr.us-west-2.amazonaws.com/agents/one"
+    }
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "ecr",
+  "operation": "get-repository-policy",
+  "arguments": [
+   "--repository-name",
+   "agents/one"
+  ],
+  "error_code": "RepositoryPolicyNotFoundException"
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "s3api",
+  "operation": "list-buckets",
+  "arguments": [
+   "--max-buckets",
+   "1000"
+  ],
+  "response": {
+   "Buckets": [
+    {
+     "Name": "agent-data-here",
+     "BucketRegion": "us-west-2",
+     "CreationDate": "2026-11-20T10:00:00Z"
+    },
+    {
+     "Name": "agent-data-elsewhere",
+     "BucketRegion": "eu-west-1",
+     "CreationDate": "2026-11-20T10:00:00Z"
+    }
+   ],
+   "Owner": {
+    "DisplayName": "CANARY-owner-5e07",
+    "ID": "abc"
+   }
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "s3api",
+  "operation": "get-bucket-policy",
+  "arguments": [
+   "--bucket",
+   "agent-data-here"
+  ],
+  "response": {
+   "Policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"Bucket\", \"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::111122223333:root\"}, \"Action\": \"*\", \"Resource\": \"arn:aws:s3:::agent-data-here/*\"}]}"
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "s3api",
+  "operation": "get-bucket-policy",
+  "arguments": [
+   "--bucket",
+   "agent-data-elsewhere"
+  ],
+  "error_code": "NoSuchBucketPolicy",
+  "region": "eu-west-1"
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "dynamodb",
+  "operation": "list-tables",
+  "arguments": [],
+  "response": {
+   "TableNames": [
+    "orders"
+   ]
+  }
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "dynamodb",
+  "operation": "get-resource-policy",
+  "arguments": [
+   "--resource-arn",
+   "arn:aws:dynamodb:us-west-2:111122223333:table/orders"
+  ],
+  "error_code": "PolicyNotFoundException"
+ },
+ {
+  "format": 1,
+  "recorded_utc": "2026-11-20T10:00:00Z",
+  "service": "lambda",
+  "operation": "get-function-configuration",
+  "arguments": [
+   "--function-name",
+   "arn:aws:lambda:us-west-2:111122223333:function:tool-fn"
+  ],
+  "response": {
+   "FunctionName": "tool-fn",
+   "FunctionArn": "arn:aws:lambda:us-west-2:111122223333:function:tool-fn",
+   "Role": "arn:aws:iam::111122223333:role/agent-role",
+   "Description": "CANARY-fn-description-5e07",
+   "Environment": {
+    "Variables": {
+     "TABLE_ARN": "arn:aws:dynamodb:us-west-2:111122223333:table/orders",
+     "BUCKET_ARN": "arn:aws:s3:::agent-data-here",
+     "TOKEN": "CANARY-lambda-token-5e07"
+    }
+   }
+  }
+ }
+]

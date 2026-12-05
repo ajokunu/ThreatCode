@@ -572,9 +572,11 @@ def load_baseline(path: Path) -> Baseline:
     """
     if not path.is_file():
         raise ConfigError(f"Baseline file not found: {path}")
+    from threatcode.parsers.loading import JSONTooDeepError, loads_within_depth
+
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        data = loads_within_depth(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, JSONTooDeepError) as exc:
         raise ConfigError(f"Cannot read baseline {path}: {exc}") from exc
     entries = data.get("entries") if isinstance(data, dict) else None
     paths = data.get("attack_paths", []) if isinstance(data, dict) else None

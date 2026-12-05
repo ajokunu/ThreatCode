@@ -1,0 +1,362 @@
+{
+  "agent_paths": [
+    {
+      "capability": "data.read",
+      "certainty": "conditional",
+      "entry": "AnalystAgentRuntime2A7C5E91",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "limited_by",
+              "subject": "ArchiveBucketPolicy0A4F7B62#PolicyDocument.Statement.0",
+              "text": "This Deny statement of the resource policy may apply to the request."
+            }
+          ],
+          "capability": "data.read",
+          "certainty": "conditional",
+          "destination": "ArchiveBucket5C9D1E27",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [],
+              "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AnalystAgentRole4C2E9A17",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "AnalystAgentRuntime2A7C5E91"
+        }
+      ],
+      "id": "272a2f5b9eef",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "low",
+      "target": "ArchiveBucket5C9D1E27"
+    },
+    {
+      "capability": "data.read",
+      "certainty": "definite",
+      "entry": "AnalystAgentRuntime2A7C5E91",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "data.read",
+          "certainty": "definite",
+          "destination": "ReportsBucketE2B8C4D6",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [],
+              "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AnalystAgentRole4C2E9A17",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "AnalystAgentRuntime2A7C5E91"
+        }
+      ],
+      "id": "501a9056d10e",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "medium",
+      "target": "ReportsBucketE2B8C4D6"
+    },
+    {
+      "capability": "image.pull",
+      "certainty": "definite",
+      "entry": "AnalystAgentRuntime2A7C5E91",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "image.pull",
+          "certainty": "definite",
+          "destination": "SharedImagesRepository4D7E1A93",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [],
+              "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AnalystAgentRole4C2E9A17",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [],
+              "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AnalystAgentRole4C2E9A17",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [],
+              "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AnalystAgentRole4C2E9A17",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            }
+          ],
+          "kind": "access",
+          "source": "AnalystAgentRuntime2A7C5E91"
+        }
+      ],
+      "id": "19b6fd3634f8",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "medium",
+      "target": "SharedImagesRepository4D7E1A93"
+    },
+    {
+      "capability": "data.read",
+      "certainty": "conditional",
+      "entry": "ReporterAgentRuntime6E3B0D48",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "limited_by",
+              "subject": "ArchiveBucketPolicy0A4F7B62#PolicyDocument.Statement.0",
+              "text": "This Deny statement of the resource policy may apply to the request."
+            }
+          ],
+          "capability": "data.read",
+          "certainty": "conditional",
+          "destination": "ArchiveBucket5C9D1E27",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [],
+              "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "ReporterAgentRole8B1D3F60",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "ReporterAgentRuntime6E3B0D48"
+        }
+      ],
+      "id": "9b79db9b17db",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "low",
+      "target": "ArchiveBucket5C9D1E27"
+    },
+    {
+      "capability": "secrets.read",
+      "certainty": "definite",
+      "entry": "ReporterAgentRuntime6E3B0D48",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "destination": "PayrollCredentials7B2F4D19",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [],
+              "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "ReporterAgentRole8B1D3F60",
+              "sid": "ReadAnySecret",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "ReporterAgentRuntime6E3B0D48"
+        }
+      ],
+      "id": "7d2c08f2904b",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "high",
+      "target": "PayrollCredentials7B2F4D19"
+    },
+    {
+      "capability": "data.read",
+      "certainty": "definite",
+      "entry": "ReporterAgentRuntime6E3B0D48",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "data.read",
+          "certainty": "definite",
+          "destination": "ReportsBucketE2B8C4D6",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [],
+              "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "ReporterAgentRole8B1D3F60",
+              "sid": "ReadAnyData",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "ReporterAgentRuntime6E3B0D48"
+        }
+      ],
+      "id": "e8deb88f8b9d",
+      "rule_id": "AGENTCORE_PATH_DATA_READ",
+      "severity": "medium",
+      "target": "ReportsBucketE2B8C4D6"
+    },
+    {
+      "capability": "image.pull",
+      "certainty": "definite",
+      "entry": "ReporterAgentRuntime6E3B0D48",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "image.pull",
+          "certainty": "definite",
+          "destination": "SharedImagesRepository4D7E1A93",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [],
+              "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "ReporterAgentRole8B1D3F60",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [],
+              "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "ReporterAgentRole8B1D3F60",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [],
+              "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "ReporterAgentRole8B1D3F60",
+              "sid": "PullAnyImage",
+              "statement_index": 2
+            }
+          ],
+          "kind": "access",
+          "source": "ReporterAgentRuntime6E3B0D48"
+        }
+      ],
+      "id": "bb5a61d9c65e",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "medium",
+      "target": "SharedImagesRepository4D7E1A93"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "AnalystAgentRuntime2A7C5E91",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "AnalystAgentRole4C2E9A17",
+          "target": "ArchiveBucket5C9D1E27",
+          "threat_id": "272a2f5b9eef"
+        },
+        {
+          "capability": "data.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AnalystAgentRole4C2E9A17",
+          "target": "ReportsBucketE2B8C4D6",
+          "threat_id": "501a9056d10e"
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AnalystAgentRole4C2E9A17",
+          "target": "SharedImagesRepository4D7E1A93",
+          "threat_id": "19b6fd3634f8"
+        }
+      ],
+      "roles": [
+        "AnalystAgentRole4C2E9A17"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "ReporterAgentRuntime6E3B0D48",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "ReporterAgentRole8B1D3F60",
+          "target": "ArchiveBucket5C9D1E27",
+          "threat_id": "9b79db9b17db"
+        },
+        {
+          "capability": "data.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "ReporterAgentRole8B1D3F60",
+          "target": "ReportsBucketE2B8C4D6",
+          "threat_id": "e8deb88f8b9d"
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "ReporterAgentRole8B1D3F60",
+          "target": "SharedImagesRepository4D7E1A93",
+          "threat_id": "bb5a61d9c65e"
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "ReporterAgentRole8B1D3F60",
+          "target": "PayrollCredentials7B2F4D19",
+          "threat_id": "7d2c08f2904b"
+        }
+      ],
+      "roles": [
+        "ReporterAgentRole8B1D3F60"
+      ],
+      "truncated": false
+    }
+  ]
+}

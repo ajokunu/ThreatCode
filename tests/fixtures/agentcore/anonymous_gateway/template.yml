@@ -1,0 +1,61 @@
+# AgentCore fixture anonymous_gateway, YAML twin.
+# A gateway with no inbound auth, no policy engine and no customer managed key.
+# Its one target is a remote MCP server of a partner, called with the gateway's own role.
+# Anyone who can reach the gateway's URL can call the partner's tools as the gateway.
+# The target names its gateway with !Ref, which returns the gateway identifier;
+# template.json uses the GatewayIdentifier attribute for the same value.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture anonymous_gateway: a gateway with no inbound auth and no policy engine in front of a remote MCP server that is called with the gateway's role. YAML twin, hand-written."
+
+Resources:
+  GatewayRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: call-partner-tools
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokePartnerApi
+                Effect: Allow
+                Action: execute-api:Invoke
+                Resource: arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp
+
+  ToolsGateway:
+    Type: AWS::BedrockAgentCore::Gateway
+    Properties:
+      Name: tools-gateway
+      Description: "Tools for the shop's agents"
+      AuthorizerType: NONE
+      ProtocolType: MCP
+      RoleArn: !GetAtt GatewayRole.Arn
+
+  PartnerToolsTarget:
+    Type: AWS::BedrockAgentCore::GatewayTarget
+    Properties:
+      Name: partner-tools
+      Description: "Order tools that a partner hosts as an MCP server"
+      GatewayIdentifier: !Ref ToolsGateway
+      CredentialProviderConfigurations:
+        - CredentialProviderType: GATEWAY_IAM_ROLE
+          CredentialProvider:
+            IamCredentialProvider:
+              Service: execute-api
+              Region: us-east-1
+      TargetConfiguration:
+        Mcp:
+          McpServer:
+            Endpoint: https://mcp.partner-tools.example.com/mcp

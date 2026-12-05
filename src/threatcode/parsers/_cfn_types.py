@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from threatcode.agentcore import kinds as agentcore_model
+
 # CloudFormation type -> Terraform type. Grouped by service, in the order of the AWS docs.
 _CFN_TO_TERRAFORM: dict[str, str] = {
     # S3
@@ -175,6 +177,10 @@ _CFN_TO_TERRAFORM: dict[str, str] = {
     "AWS::Glue::Job": "aws_glue_job",
     # Nesting
     "AWS::CloudFormation::Stack": "aws_cloudformation_stack",
+    # Amazon Bedrock AgentCore: from the typed model's one table of both names, since the
+    # two do not follow one scheme (AWS::BedrockAgentCore::Runtime is
+    # aws_bedrockagentcore_agent_runtime)
+    **{row.cloudformation: row.terraform for row in agentcore_model.RESOURCE_TYPES},
 }
 
 CFN_TO_TERRAFORM: Mapping[str, str] = MappingProxyType(_CFN_TO_TERRAFORM)

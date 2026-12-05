@@ -1,0 +1,1215 @@
+"""The operator policy, the documents and the cost estimate of the lab kit.
+
+The policy must cover every AWS CLI operation the scripts can start and hold
+nothing that neither the scripts nor CloudFormation and Terraform need. The
+documents must say what the code does: the runbook names real scripts and
+options, the cost page shows the numbers the deploy scripts print, and every
+file of the kit keeps to the writing rules of the repository.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from labkit import cli, costs, guard, naming, proofs, runner
+
+from tests.test_lab.conftest import LAB_DIR, REPO_DIR, iam_resource_matches, runs_in_the_lab_shell
+from threatcode.agentcore import snapshots
+from threatcode.iam.match import Tri, match_arn
+
+# The operator policy, in two managed policies attached to the lab identity: one managed
+# policy may hold no more than 6,144 characters. The second holds every statement on
+# AgentCore and on the log groups AgentCore makes; the first holds all the rest.
+POLICY_PATH = LAB_DIR / "iam" / "lab-operator-policy.json"
+AGENTCORE_POLICY_PATH = LAB_DIR / "iam" / "lab-operator-agentcore-policy.json"
+POLICY_PATHS = (POLICY_PATH, AGENTCORE_POLICY_PATH)
+AGENTCORE_SERVICES = ("bedrock-agentcore:", "logs:")
+BOUNDARY_PATH = LAB_DIR / "iam" / "lab-permissions-boundary.json"
+BOUNDARY_ARN = f"arn:aws:iam::*:policy/{naming.BOUNDARY_POLICY_NAME}"
+SERVICE_LINKED_ROLE_ARN = (
+    f"arn:aws:iam::*:role/aws-service-role/{naming.SERVICE_LINKED_ROLE_SERVICE}/"
+    f"{naming.SERVICE_LINKED_ROLE}"
+)
+DOCUMENTS = (LAB_DIR / "RUNBOOK.md", LAB_DIR / "COSTS.md", LAB_DIR / "iam" / "README.md")
+TEST_DIR = Path(__file__).resolve().parent
+
+
+def _policy_file(path: Path) -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return loaded
+
+
+def _policy() -> dict[str, Any]:
+    """The operator policy as the lab identity holds it: the statements of both files."""
+    statements = [
+        statement for path in POLICY_PATHS for statement in _policy_file(path)["Statement"]
+    ]
+    return {"Version": "2012-10-17", "Statement": statements}
+
+
+def _actions(statement: dict[str, Any]) -> list[str]:
+    actions = statement["Action"]
+    return [actions] if isinstance(actions, str) else list(actions)
+
+
+def _resources(statement: dict[str, Any]) -> list[str]:
+    resources = statement["Resource"]
+    return [resources] if isinstance(resources, str) else list(resources)
+
+
+def _granted() -> set[str]:
+    return {action for statement in _policy()["Statement"] for action in _actions(statement)}
+
+
+# What each AWS CLI operation of the scripts needs. For AgentCore the vendored service
+# reference is asked as well, in the test below.
+OPERATION_ACTIONS: dict[tuple[str, str], set[str]] = {
+    ("sts", "get-caller-identity"): {"sts:GetCallerIdentity"},
+    ("cloudformation", "describe-stacks"): {"cloudformation:DescribeStacks"},
+    ("cloudformation", "describe-stack-events"): {"cloudformation:DescribeStackEvents"},
+    ("cloudformation", "wait"): {"cloudformation:DescribeStacks"},
+    ("cloudformation", "deploy"): {
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DescribeStacks",
+        "cloudformation:GetTemplateSummary",
+    },
+    ("cloudformation", "delete-stack"): {"cloudformation:DeleteStack"},
+    ("bedrock-agentcore-control", "list-agent-runtimes"): {"bedrock-agentcore:ListAgentRuntimes"},
+    ("bedrock-agentcore-control", "get-agent-runtime"): {"bedrock-agentcore:GetAgentRuntime"},
+    ("bedrock-agentcore-control", "list-agent-runtime-endpoints"): {
+        "bedrock-agentcore:ListAgentRuntimeEndpoints"
+    },
+    ("bedrock-agentcore-control", "list-memories"): {"bedrock-agentcore:ListMemories"},
+    ("bedrock-agentcore-control", "get-memory"): {"bedrock-agentcore:GetMemory"},
+    ("bedrock-agentcore-control", "list-code-interpreters"): {
+        "bedrock-agentcore:ListCodeInterpreters"
+    },
+    ("bedrock-agentcore-control", "get-code-interpreter"): {"bedrock-agentcore:GetCodeInterpreter"},
+    ("bedrock-agentcore-control", "list-tags-for-resource"): {
+        "bedrock-agentcore:ListTagsForResource"
+    },
+    ("bedrock-agentcore-control", "list-workload-identities"): {
+        "bedrock-agentcore:ListWorkloadIdentities"
+    },
+    ("bedrock-agentcore-control", "delete-agent-runtime"): {"bedrock-agentcore:DeleteAgentRuntime"},
+    ("bedrock-agentcore-control", "delete-memory"): {"bedrock-agentcore:DeleteMemory"},
+    ("bedrock-agentcore-control", "delete-code-interpreter"): {
+        "bedrock-agentcore:DeleteCodeInterpreter"
+    },
+    ("bedrock-agentcore-control", "delete-workload-identity"): {
+        "bedrock-agentcore:DeleteWorkloadIdentity"
+    },
+    ("bedrock-agentcore", "list-code-interpreter-sessions"): {
+        "bedrock-agentcore:ListCodeInterpreterSessions"
+    },
+    ("bedrock-agentcore", "stop-code-interpreter-session"): {
+        "bedrock-agentcore:StopCodeInterpreterSession"
+    },
+    ("bedrock-agentcore", "invoke-agent-runtime"): {"bedrock-agentcore:InvokeAgentRuntime"},
+    ("iam", "list-roles"): {"iam:ListRoles"},
+    ("iam", "list-role-policies"): {"iam:ListRolePolicies"},
+    ("iam", "list-attached-role-policies"): {"iam:ListAttachedRolePolicies"},
+    ("iam", "list-role-tags"): {"iam:ListRoleTags"},
+    ("iam", "get-policy"): {"iam:GetPolicy"},
+    ("iam", "get-policy-version"): {"iam:GetPolicyVersion"},
+    ("iam", "delete-role-policy"): {"iam:DeleteRolePolicy"},
+    ("iam", "detach-role-policy"): {"iam:DetachRolePolicy"},
+    ("iam", "delete-role"): {"iam:DeleteRole"},
+    ("ecr", "describe-repositories"): {"ecr:DescribeRepositories"},
+    ("ecr", "list-tags-for-resource"): {"ecr:ListTagsForResource"},
+    ("ecr", "get-login-password"): {"ecr:GetAuthorizationToken"},
+    ("ecr", "delete-repository"): {"ecr:DeleteRepository"},
+    ("secretsmanager", "list-secrets"): {"secretsmanager:ListSecrets"},
+    ("secretsmanager", "put-secret-value"): {"secretsmanager:PutSecretValue"},
+    ("secretsmanager", "delete-secret"): {"secretsmanager:DeleteSecret"},
+    ("logs", "describe-log-groups"): {"logs:DescribeLogGroups"},
+    ("logs", "delete-log-group"): {"logs:DeleteLogGroup"},
+    ("resourcegroupstaggingapi", "get-resources"): {"tag:GetResources"},
+    # The calls of the collector that the recorder makes (labkit/collector.py); the test
+    # below holds each to the collector's own allowlist
+    ("iam", "get-account-authorization-details"): {"iam:GetAccountAuthorizationDetails"},
+    ("bedrock-agentcore-control", "get-resource-policy"): {"bedrock-agentcore:GetResourcePolicy"},
+    ("bedrock-agentcore-control", "list-harnesses"): {"bedrock-agentcore:ListHarnesses"},
+    ("bedrock-agentcore-control", "get-harness"): {"bedrock-agentcore:GetHarness"},
+    ("bedrock-agentcore-control", "list-gateways"): {"bedrock-agentcore:ListGateways"},
+    ("bedrock-agentcore-control", "get-gateway"): {"bedrock-agentcore:GetGateway"},
+    ("bedrock-agentcore-control", "list-gateway-targets"): {"bedrock-agentcore:ListGatewayTargets"},
+    ("bedrock-agentcore-control", "get-gateway-target"): {"bedrock-agentcore:GetGatewayTarget"},
+    ("bedrock-agentcore-control", "list-browsers"): {"bedrock-agentcore:ListBrowsers"},
+    ("bedrock-agentcore-control", "get-browser"): {"bedrock-agentcore:GetBrowser"},
+    ("bedrock-agentcore-control", "list-policy-engines"): {"bedrock-agentcore:ListPolicyEngines"},
+    ("bedrock-agentcore-control", "get-policy-engine"): {"bedrock-agentcore:GetPolicyEngine"},
+    ("bedrock-agentcore-control", "list-policies"): {"bedrock-agentcore:ListPolicies"},
+    ("bedrock-agentcore-control", "list-oauth2-credential-providers"): {
+        "bedrock-agentcore:ListOauth2CredentialProviders"
+    },
+    ("bedrock-agentcore-control", "list-api-key-credential-providers"): {
+        "bedrock-agentcore:ListApiKeyCredentialProviders"
+    },
+    ("secretsmanager", "get-resource-policy"): {"secretsmanager:GetResourcePolicy"},
+    ("ecr", "get-repository-policy"): {"ecr:GetRepositoryPolicy"},
+    ("s3api", "list-buckets"): {"s3:ListAllMyBuckets"},
+    ("s3api", "get-bucket-policy"): {"s3:GetBucketPolicy"},
+    ("dynamodb", "list-tables"): {"dynamodb:ListTables"},
+    ("dynamodb", "get-resource-policy"): {"dynamodb:GetResourcePolicy"},
+    ("lambda", "get-function-configuration"): {"lambda:GetFunctionConfiguration"},
+}
+
+# Operations the recorder can start and the lab identity is not given, with the reason: no
+# resource of a run leads to them, because the lab identity can create no harness, gateway,
+# browser, policy engine, bucket, table or Lambda function, so they would be grants that are
+# never used (tests/test_lab/test_recorder_collector.py checks that every grant for the
+# collector is used). Two of them would also read an environment map, which can hold secret
+# values. A recording that met one would say AccessDeniedException.
+NOT_GRANTED: dict[tuple[str, str], str] = {
+    ("bedrock-agentcore-control", "get-harness"): "no harness; an environment map",
+    ("lambda", "get-function-configuration"): "no Lambda function; an environment map",
+    ("bedrock-agentcore-control", "get-gateway"): "no gateway",
+    ("bedrock-agentcore-control", "list-gateway-targets"): "no gateway",
+    ("bedrock-agentcore-control", "get-gateway-target"): "no gateway",
+    ("bedrock-agentcore-control", "get-browser"): "no browser",
+    ("bedrock-agentcore-control", "get-policy-engine"): "no policy engine",
+    ("bedrock-agentcore-control", "list-policies"): "no policy engine",
+    ("s3api", "get-bucket-policy"): "no bucket",
+    ("dynamodb", "get-resource-policy"): "no table",
+}
+
+# What CloudFormation and Terraform do with the caller's permissions to create, read,
+# update and delete the lab's resources, and what ``docker push`` needs. This list is
+# written from the AWS service reference and the tools' documented behaviour; it has not
+# been confirmed by a deployment (see iam/README.md).
+INFRASTRUCTURE_ACTIONS = {
+    "cloudformation:DeleteChangeSet",
+    "cloudformation:ValidateTemplate",
+    "cloudformation:TagResource",
+    "cloudformation:UntagResource",
+    "iam:CreateRole",
+    "iam:UpdateRole",
+    "iam:UpdateAssumeRolePolicy",
+    "iam:TagRole",
+    "iam:UntagRole",
+    "iam:PutRolePolicy",
+    "iam:ListInstanceProfilesForRole",
+    "iam:PassRole",
+    # AWS creates the runtime identity service-linked role with the first runtime of an
+    # account, with the permissions of whoever creates that runtime (service-linked-roles.html
+    # of the AgentCore guide, read 2026-11-22)
+    "iam:CreateServiceLinkedRole",
+    "ecr:CreateRepository",
+    "ecr:TagResource",
+    "ecr:UntagResource",
+    "ecr:PutLifecyclePolicy",
+    "ecr:GetLifecyclePolicy",
+    "ecr:DeleteLifecyclePolicy",
+    "ecr:PutImageScanningConfiguration",
+    "ecr:PutImageTagMutability",
+    "ecr:BatchGetImage",
+    "ecr:BatchCheckLayerAvailability",
+    "ecr:InitiateLayerUpload",
+    "ecr:UploadLayerPart",
+    "ecr:CompleteLayerUpload",
+    "ecr:PutImage",
+    "secretsmanager:CreateSecret",
+    "secretsmanager:UpdateSecret",
+    "secretsmanager:TagResource",
+    "secretsmanager:UntagResource",
+    # CloudFormation and Terraform read what they manage: the recorder used to read these
+    # too, and now reads what the collector reads instead
+    "iam:GetRole",
+    "iam:GetRolePolicy",
+    "secretsmanager:DescribeSecret",
+    "bedrock-agentcore:CreateAgentRuntime",
+    "bedrock-agentcore:UpdateAgentRuntime",
+    "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+    "bedrock-agentcore:GetAgentRuntimeEndpoint",
+    "bedrock-agentcore:UpdateAgentRuntimeEndpoint",
+    "bedrock-agentcore:DeleteAgentRuntimeEndpoint",
+    "bedrock-agentcore:CreateMemory",
+    "bedrock-agentcore:UpdateMemory",
+    "bedrock-agentcore:CreateCodeInterpreter",
+    "bedrock-agentcore:TagResource",
+    "bedrock-agentcore:UntagResource",
+    "bedrock-agentcore:CreateWorkloadIdentity",
+    "bedrock-agentcore:GetWorkloadIdentity",
+}
+# Actions the vendored reference lists for an operation that the lab never triggers:
+# it has no capacity provider, no memory strategy and no user id header
+NOT_NEEDED = {
+    "bedrock-agentcore:PassCapacityProvider",
+    "bedrock-agentcore:UpdateMemoryRecordExpirySpecification",
+    "bedrock-agentcore:InvokeAgentRuntimeForUser",
+}
+UNVENDORED_SERVICES = {"cloudformation", "logs", "tag"}
+
+
+def test_the_policy_is_a_policy() -> None:
+    for path in POLICY_PATHS:
+        assert _policy_file(path)["Version"] == "2012-10-17", path.name
+        # A customer managed policy holds at most 6,144 characters without white space
+        assert len(re.sub(r"\s", "", path.read_text(encoding="utf-8"))) <= 6144, path.name
+    policy = _policy()
+    # No statement is in both files, and a Sid names one statement of the two
+    sids = [statement["Sid"] for statement in policy["Statement"]]
+    assert len(sids) == len(set(sids)) == 25
+    for statement in policy["Statement"]:
+        assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
+        assert statement["Effect"] == "Allow"
+        assert re.fullmatch(r"[A-Za-z0-9]+", statement["Sid"])
+
+
+def test_the_two_operator_policies_split_along_the_service() -> None:
+    """A reader finds a statement by its service: AgentCore and its log groups, or the rest."""
+    for statement in _policy_file(AGENTCORE_POLICY_PATH)["Statement"]:
+        for action in _actions(statement):
+            assert action.startswith(AGENTCORE_SERVICES), (statement["Sid"], action)
+    for statement in _policy_file(POLICY_PATH)["Statement"]:
+        for action in _actions(statement):
+            assert not action.startswith(AGENTCORE_SERVICES), (statement["Sid"], action)
+    # The names the administrator gives them, as iam/README.md has them
+    readme = (LAB_DIR / "iam" / "README.md").read_text(encoding="utf-8")
+    for name, path in (
+        ("tc_aclab_operator", POLICY_PATH),
+        ("tc_aclab_operator_agentcore", AGENTCORE_POLICY_PATH),
+    ):
+        assert f"--policy-name {name} --policy-document file://{path.name}" in readme
+
+
+def test_every_operation_the_scripts_can_start_is_covered_by_the_policy() -> None:
+    assert set(OPERATION_ACTIONS) == runner.READ_ONLY | runner.CHANGING
+    granted = _granted()
+    for operation, needed in OPERATION_ACTIONS.items():
+        if operation in NOT_GRANTED:
+            assert not needed & granted, f"{operation}: granted, though {NOT_GRANTED[operation]}"
+            continue
+        assert needed <= granted, f"{operation}: the policy lacks {sorted(needed - granted)}"
+
+
+def test_the_policy_holds_what_the_vendored_reference_lists_for_agentcore_operations() -> None:
+    """AWS says which actions authorize an operation; the policy must hold them."""
+    granted = _granted()
+    asked = 0
+    operations = [
+        "".join(part.capitalize() for part in operation.split("-"))
+        for service, operation in sorted(runner.READ_ONLY | runner.CHANGING)
+        if service.startswith("bedrock-agentcore") and (service, operation) not in NOT_GRANTED
+    ]
+    # What CloudFormation and Terraform call for the lab's resources
+    operations += [
+        "CreateAgentRuntime",
+        "UpdateAgentRuntime",
+        "CreateMemory",
+        "CreateCodeInterpreter",
+    ]
+    for name in operations:
+        operation = snapshots.iam_operation("bedrock-agentcore", name)
+        assert operation is not None, name
+        if not operation.actions_published:
+            continue
+        needed = set(operation.action_names) - NOT_NEEDED
+        assert needed <= granted, f"{name}: the policy lacks {sorted(needed - granted)}"
+        asked += 1
+    assert asked >= 15
+
+
+def test_the_policy_holds_nothing_without_a_reason() -> None:
+    from_scripts = {
+        action
+        for operation, needed in OPERATION_ACTIONS.items()
+        if operation not in NOT_GRANTED
+        for action in needed
+    }
+    assert _granted() == from_scripts | INFRASTRUCTURE_ACTIONS
+    assert not from_scripts & INFRASTRUCTURE_ACTIONS
+
+
+def test_every_action_exists_and_sits_where_it_can_be_scoped() -> None:
+    for statement in _policy()["Statement"]:
+        wildcard = _resources(statement) == ["*"]
+        for action in _actions(statement):
+            assert "*" not in action and "?" not in action, action
+            service = action.split(":", 1)[0]
+            if service in UNVENDORED_SERVICES:
+                continue
+            assert snapshots.is_known_action(action), f"unknown action {action}"
+            scope = snapshots.action_scope(action)
+            if scope.scoping is snapshots.ActionScoping.WILDCARD_ONLY:
+                assert wildcard, f"{action} takes no resource; it belongs in a * statement"
+    in_wildcard_statements = {
+        action
+        for statement in _policy()["Statement"]
+        if _resources(statement) == ["*"]
+        for action in _actions(statement)
+    }
+    scopable = {
+        action
+        for action in in_wildcard_statements
+        if action.split(":", 1)[0] not in UNVENDORED_SERVICES
+        and snapshots.action_scope(action).scoping is snapshots.ActionScoping.RESOURCE_TYPES
+    }
+    # Listing every repository, and listing the workload identities (see the test below),
+    # are the calls on * that could name a resource; and the two listings of credential
+    # providers, which the reference scopes to a token vault: what AWS evaluates them on is
+    # not known, and the collector's own policy grants them on * as well
+    assert scopable == {
+        "ecr:DescribeRepositories",
+        "bedrock-agentcore:ListWorkloadIdentities",
+        "bedrock-agentcore:ListOauth2CredentialProviders",
+        "bedrock-agentcore:ListApiKeyCredentialProviders",
+    }
+
+
+# Options with which a call of the inventory names one resource instead of listing them
+NAMES_ONE_RESOURCE = {"--resource-arn", "--stack-name"}
+DOCUMENTATION_ACCOUNT = "123456789012"
+# The resource AWS evaluates a listing on, where that is known, and where it is known from.
+# A listing not named here must be granted on *: the service reference cannot tell what a
+# listing is evaluated on, and a pattern written from it was wrong once (below).
+LISTING_EVALUATED_ON: dict[tuple[str, str], tuple[str, str]] = {
+    ("bedrock-agentcore-control", "list-workload-identities"): (
+        f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:"
+        "workload-identity-directory/default/workload-identity/*",
+        "the AccessDeniedException of ListWorkloadIdentities in the first preflight of the"
+        " lab identity, 2026-11-24 (iam/README.md); the policy granted it on the directory"
+        " and on workload-identity/tc_aclab_*, which do not cover this ARN",
+    ),
+}
+
+
+def _inventory_calls() -> set[tuple[str, str, tuple[str, ...]]]:
+    """Every AWS CLI call in the inventory: service, operation and its literal options."""
+    tree = ast.parse((LAB_DIR / "labkit" / "inventory.py").read_text(encoding="utf-8"))
+    calls = set()
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"run", "run_or_none", "_listed"}
+        ):
+            continue
+        texts = [arg.value for arg in node.args if isinstance(arg, ast.Constant)]
+        if len(texts) < 2:
+            continue  # the cache in _listed passes its own arguments on
+        assert all(isinstance(text, str) for text in texts), ast.unparse(node)
+        calls.add((texts[0], texts[1], tuple(texts[2:])))
+    return calls
+
+
+def test_every_listing_of_the_inventory_is_granted_on_what_aws_evaluates() -> None:
+    listings = {
+        (service, operation)
+        for service, operation, options in _inventory_calls()
+        if not NAMES_ONE_RESOURCE & set(options)
+    }
+    assert ("bedrock-agentcore-control", "list-workload-identities") in listings
+    assert len(listings) >= 10
+    assert set(LISTING_EVALUATED_ON) <= listings
+    assert all(source for _evaluated, source in LISTING_EVALUATED_ON.values())
+    statements = _policy()["Statement"]
+    for operation in sorted(listings):
+        evaluated = LISTING_EVALUATED_ON.get(operation, ("*", ""))[0]
+        for action in OPERATION_ACTIONS[operation]:
+            on = [
+                _resources(statement)
+                for statement in statements
+                if action in _actions(statement) and "Condition" not in statement
+            ]
+            if evaluated == "*":
+                assert ["*"] in on, f"{operation}: {action} is not granted on *"
+            else:
+                assert any(
+                    match_arn(resource, evaluated) is Tri.YES
+                    for resources in on
+                    for resource in resources
+                ), f"{operation}: {action} is not granted on {evaluated}"
+
+
+# A code interpreter that a lab role created carries the lab's tags under whatever name it
+# was given, so the teardown finds and deletes it by its tags: this one statement names
+# every custom code interpreter, and only what carries the lab's tag is reached by it
+ANY_CODE_INTERPRETER = "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/*"
+BY_TAG_ONLY = {
+    "TaggedInterpreters": (
+        [
+            "bedrock-agentcore:DeleteCodeInterpreter",
+            "bedrock-agentcore:ListCodeInterpreterSessions",
+            "bedrock-agentcore:StopCodeInterpreterSession",
+            "bedrock-agentcore:ListTagsForResource",
+        ],
+        {"StringEquals": {f"aws:ResourceTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE}},
+    ),
+}
+
+
+# The tags of a create are evaluated as bedrock-agentcore:TagResource on the kind's ARN with
+# a literal * for the id, which no pattern with the lab's prefix matches. Source: the
+# AccessDeniedException of a CreateCodeInterpreter with the tags Project and RunId, by the
+# lab identity, in the lab account on 2026-11-24 (iam/README.md); runtimes and memories are
+# created with tags the same way and are held to the same.
+AGENTCORE_KINDS = ("runtime", "memory", "code-interpreter-custom")
+TAGGED_AT_CREATE_ON = tuple(
+    f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:{kind}/*"
+    for kind in AGENTCORE_KINDS
+)
+# A resource of each kind that exists and is not the lab's
+FOREIGN_AGENTCORE_RESOURCES = tuple(
+    f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:{kind}/other_{kind[:3]}-AbC12dEf34"
+    for kind in AGENTCORE_KINDS
+)
+# IAM writes the literal asterisk as ${*}: the statement names the ARN AWS checks and no
+# resource that exists
+CREATE_TIME_ARNS = [f"arn:aws:bedrock-agentcore:*:*:{kind}/${{*}}" for kind in AGENTCORE_KINDS]
+BY_REQUEST_TAG = {
+    "TagLabAgentCoreResourcesAsTheyAreCreated": (
+        ["bedrock-agentcore:TagResource"],
+        CREATE_TIME_ARNS,
+        {"StringEquals": {f"aws:RequestTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE}},
+    ),
+}
+
+
+def test_a_create_with_tags_may_tag_what_it_creates() -> None:
+    by_sid = {statement["Sid"]: statement for statement in _policy()["Statement"]}
+    for sid, (actions, resources, condition) in BY_REQUEST_TAG.items():
+        statement = by_sid[sid]
+        assert _actions(statement) == actions, sid
+        assert _resources(statement) == resources, sid
+        assert statement.get("Condition") == condition, sid
+    documented = snapshots.iam_action("bedrock-agentcore:TagResource")
+    assert documented is not None
+    assert "aws:RequestTag/${TagKey}" in documented.condition_keys
+    # Every create the stack makes with tags passes the tag check on what AWS evaluates,
+    # held to the lab's Project tag that every resource of the stack carries
+    for evaluated in TAGGED_AT_CREATE_ON:
+        granting = [
+            statement
+            for statement in _policy()["Statement"]
+            if "bedrock-agentcore:TagResource" in _actions(statement)
+            and any(iam_resource_matches(resource, evaluated) for resource in _resources(statement))
+        ]
+        assert [statement["Sid"] for statement in granting] == list(BY_REQUEST_TAG), evaluated
+    # The grants on the lab's names stay as they were
+    for sid in ("LabRuntimesAndTheirEndpoints", "LabMemories", "LabInterpreters"):
+        assert "bedrock-agentcore:TagResource" in _actions(by_sid[sid]), sid
+        assert "Condition" not in by_sid[sid], sid
+
+
+def test_no_tagging_statement_names_a_resource_that_is_not_the_labs() -> None:
+    """Tagging at create time is granted on the ARN AWS checks, never on a pattern.
+
+    A pattern such as ``code-interpreter-custom/*`` also matches every code interpreter of
+    the account: with it the lab identity could tag one that is not the lab's and then
+    delete it through ``TaggedInterpreters``, and a lab role could put its run's tags on it.
+    """
+    # The matcher tells the two apart, so a matcher that never matches cannot pass this
+    for kind, evaluated, foreign in zip(
+        AGENTCORE_KINDS, TAGGED_AT_CREATE_ON, FOREIGN_AGENTCORE_RESOURCES
+    ):
+        wide = f"arn:aws:bedrock-agentcore:*:*:{kind}/*"
+        literal = f"arn:aws:bedrock-agentcore:*:*:{kind}/${{*}}"
+        assert iam_resource_matches(wide, foreign) and iam_resource_matches(wide, evaluated)
+        assert iam_resource_matches(literal, evaluated)
+        assert not iam_resource_matches(literal, foreign)
+        assert not iam_resource_matches(f"arn:aws:bedrock-agentcore:*:*:{kind}/tc_aclab_*", foreign)
+    for path in (*POLICY_PATHS, BOUNDARY_PATH):
+        for statement in _policy_file(path)["Statement"]:
+            if "bedrock-agentcore:TagResource" not in _actions(statement):
+                continue
+            for foreign in FOREIGN_AGENTCORE_RESOURCES:
+                assert not any(
+                    iam_resource_matches(resource, foreign) for resource in _resources(statement)
+                ), (path.name, statement["Sid"], foreign)
+
+
+def test_code_interpreters_of_any_name_are_reached_by_their_tags_only() -> None:
+    by_sid = {statement["Sid"]: statement for statement in _policy()["Statement"]}
+    for sid, (actions, condition) in BY_TAG_ONLY.items():
+        statement = by_sid[sid]
+        assert _actions(statement) == actions, sid
+        assert _resources(statement) == [ANY_CODE_INTERPRETER], sid
+        assert statement.get("Condition") == condition, sid
+        for action in actions:
+            documented = snapshots.iam_action(action)
+            assert documented is not None and "code-interpreter-custom" in (
+                documented.resource_types
+            ), action
+            # Nothing that creates, tags or untags
+            assert ":Create" not in action and ":TagResource" not in action, action
+            assert ":UntagResource" not in action, action
+    resource_type = snapshots.iam_resource_type("bedrock-agentcore", "code-interpreter-custom")
+    assert resource_type is not None
+    assert "aws:ResourceTag/${TagKey}" in resource_type.condition_keys
+    # By name, without a tag, the operator may only read and tag a lab code interpreter
+    assert set(_actions(by_sid["LabInterpreters"])) == {
+        "bedrock-agentcore:GetCodeInterpreter",
+        "bedrock-agentcore:TagResource",
+        "bedrock-agentcore:UntagResource",
+    }
+
+
+def test_what_can_be_scoped_is_scoped_to_the_lab() -> None:
+    for statement in _policy()["Statement"]:
+        for resource in _resources(statement):
+            if resource == "*":
+                continue
+            if statement["Sid"] in BY_TAG_ONLY and resource == ANY_CODE_INTERPRETER:
+                continue  # held to its actions and condition just above
+            if (
+                statement["Sid"] in BY_REQUEST_TAG
+                and resource in BY_REQUEST_TAG[statement["Sid"]][1]
+            ):
+                continue  # held to its action and condition just above
+            assert (
+                re.search(r"[:/]tc[_-]aclab[_-]\*", resource)
+                or resource.endswith("workload-identity-directory/default")
+                or resource in (BOUNDARY_ARN, SERVICE_LINKED_ROLE_ARN)
+            ), f"{statement['Sid']}: {resource} is not limited to the lab's names"
+    by_sid = {statement["Sid"]: statement for statement in _policy()["Statement"]}
+    # The one service-linked role AWS creates for a runtime, and for that service only
+    linked = by_sid["RuntimeIdentityServiceLinkedRole"]
+    assert _actions(linked) == ["iam:CreateServiceLinkedRole"]
+    assert _resources(linked) == [SERVICE_LINKED_ROLE_ARN]
+    assert linked["Condition"] == {
+        "StringEquals": {"iam:AWSServiceName": naming.SERVICE_LINKED_ROLE_SERVICE}
+    }
+    # The boundary can be read, to compare it with the one the kit ships, and nothing more
+    assert set(_actions(by_sid["ReadTheBoundaryItself"])) == {
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+    }
+    assert _resources(by_sid["ReadTheBoundaryItself"]) == [BOUNDARY_ARN]
+    assert by_sid["PassLabRolesToAgentCoreOnly"]["Condition"] == {
+        "StringEquals": {"iam:PassedToService": "bedrock-agentcore.amazonaws.com"}
+    }
+    assert by_sid["CreateTaggedLabAgentCoreResources"]["Condition"] == {
+        "StringEquals": {f"aws:RequestTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE}
+    }
+
+
+def test_the_policy_withholds_what_an_administrator_would_have() -> None:
+    granted = _granted()
+    for forbidden in (
+        "secretsmanager:GetSecretValue",
+        "iam:AttachRolePolicy",
+        "iam:CreatePolicy",
+        "iam:CreateUser",
+        "iam:CreateAccessKey",
+        "iam:PutRolePermissionsBoundary",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:CreatePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "sts:AssumeRole",
+        "bedrock:InvokeModel",
+        "bedrock-agentcore:InvokeAgentRuntimeCommand",
+        "bedrock-agentcore:InvokeCodeInterpreter",
+        "bedrock-agentcore:StartCodeInterpreterSession",
+        "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:ListEvents",
+    ):
+        assert forbidden not in granted, forbidden
+    for path in POLICY_PATHS:
+        text = path.read_text(encoding="utf-8")
+        assert "NotAction" not in text and "NotResource" not in text and '"Deny"' not in text
+
+
+def _iam_reference() -> dict[str, dict[str, Any]]:
+    """The vendored IAM service reference of IAM itself: action name to its entry."""
+    path = REPO_DIR / "src" / "threatcode" / "agentcore" / "data" / "snapshots" / "iam" / "iam.json"
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    return {action["Name"]: action for action in loaded["Actions"]}
+
+
+def test_every_role_the_operator_can_create_or_change_needs_the_boundary() -> None:
+    """Without it the operator could make a role with any policy and hand it to AgentCore."""
+    reference = _iam_reference()
+    bounded = {"ArnLike": {"iam:PermissionsBoundary": BOUNDARY_ARN}}
+    checked = set()
+    for statement in _policy()["Statement"]:
+        for action in _actions(statement):
+            service, _, name = action.partition(":")
+            if service != "iam":
+                continue
+            entry = reference[name]
+            write = entry["Annotations"]["Properties"]["IsWrite"] or entry["Annotations"][
+                "Properties"
+            ].get("IsPermissionManagement")
+            takes_the_key = "iam:PermissionsBoundary" in (entry.get("ActionConditionKeys") or [])
+            if write and takes_the_key:
+                # Every action that makes or changes a role, and can be held to a boundary, is
+                assert statement.get("Condition") == bounded, f"{action} is not held to it"
+                assert _resources(statement) == ["arn:aws:iam::*:role/tc_aclab_*"]
+                checked.add(action)
+    assert checked == {
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:UpdateRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+    }
+    # What is left of the write actions on roles cannot change what a role may do
+    unbounded_writes = {
+        action
+        for statement in _policy()["Statement"]
+        if statement.get("Condition") != bounded
+        for action in _actions(statement)
+        if action.startswith("iam:")
+        and reference[action.split(":", 1)[1]]["Annotations"]["Properties"]["IsWrite"]
+    }
+    assert unbounded_writes == {
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:PassRole",
+        "iam:CreateServiceLinkedRole",
+    }
+    # The operator can neither make the boundary nor take it off a role
+    granted = _granted()
+    for action in granted:
+        assert "Policy" not in action or action in (
+            "iam:UpdateAssumeRolePolicy",
+            "iam:PutRolePolicy",
+            "iam:GetRolePolicy",
+            "iam:DeleteRolePolicy",
+            "iam:DetachRolePolicy",
+            "iam:GetPolicy",
+            "iam:GetPolicyVersion",
+            "ecr:PutLifecyclePolicy",
+            "ecr:GetLifecyclePolicy",
+            "ecr:DeleteLifecyclePolicy",
+            "ecr:GetRepositoryPolicy",
+            "secretsmanager:GetResourcePolicy",
+            # The collector reads the resource policies of the lab's runtimes, and lists the
+            # policy engines; it changes none
+            "bedrock-agentcore:GetResourcePolicy",
+            "bedrock-agentcore:ListPolicyEngines",
+        ), action
+
+
+# ---------------------------------------------------------------------------
+# The permissions boundary of the lab roles
+# ---------------------------------------------------------------------------
+
+# What the roles of the templates say and the boundary withholds: the delete actions of the
+# toolkit's statements, and the workload access tokens no proof asks for
+WITHHELD_BY_THE_BOUNDARY = {
+    "bedrock-agentcore:DeleteEvent",
+    "bedrock-agentcore:DeleteMemoryRecord",
+    "bedrock-agentcore:DeleteCodeInterpreter",
+    "bedrock-agentcore:GetWorkloadAccessToken",
+    "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+    "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+}
+BOUNDARY_ON_EVERYTHING = {
+    "logs:DescribeLogGroups",
+    "xray:PutTraceSegments",
+    "xray:PutTelemetryRecords",
+    "xray:GetSamplingRules",
+    "xray:GetSamplingTargets",
+    "cloudwatch:PutMetricData",
+    "ecr:GetAuthorizationToken",
+    "bedrock-agentcore:CreateCodeInterpreter",
+    "bedrock-agentcore:ListCodeInterpreters",
+}
+
+
+BOUNDARY_TAGGED_AT_CREATE = "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/${*}"
+
+
+def _boundary() -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(BOUNDARY_PATH.read_text(encoding="utf-8"))
+    return loaded
+
+
+def _boundary_actions() -> set[str]:
+    return {action for statement in _boundary()["Statement"] for action in _actions(statement)}
+
+
+def test_the_boundary_is_a_policy_that_confines_a_role_to_the_lab() -> None:
+    boundary = _boundary()
+    assert boundary["Version"] == "2012-10-17"
+    sids = [statement["Sid"] for statement in boundary["Statement"]]
+    assert len(sids) == len(set(sids)) == 12
+    assert len(re.sub(r"\s", "", BOUNDARY_PATH.read_text(encoding="utf-8"))) <= 6144
+    everywhere = set()
+    for statement in boundary["Statement"]:
+        assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
+        assert statement["Effect"] == "Allow"
+        for action in _actions(statement):
+            assert "*" not in action, action
+            service = action.split(":", 1)[0]
+            if service not in ("logs", "xray", "cloudwatch"):
+                assert snapshots.is_known_action(action), action
+            # Nothing that deletes, and nothing of IAM but handing a lab role to AgentCore
+            assert ":Delete" not in action, action
+            assert not action.startswith(("iam:", "sts:", "bedrock:")) or action == "iam:PassRole"
+        for resource in _resources(statement):
+            if resource == "*":
+                everywhere |= set(_actions(statement))
+            elif statement["Sid"] == "TagLabCodeInterpretersForTheRun" and "$" in resource:
+                # Held to its action and condition below: AWS evaluates the tags of a create
+                # on code-interpreter-custom/* with a literal *, written ${*}
+                assert resource == BOUNDARY_TAGGED_AT_CREATE, resource
+            else:
+                assert re.search(r"[:/]tc_aclab_\*$", resource), (statement["Sid"], resource)
+    # Only what takes no resource, or what AWS documents on * for any runtime, is on *
+    assert everywhere == BOUNDARY_ON_EVERYTHING
+    for action in everywhere:
+        if action.split(":", 1)[0] == "bedrock-agentcore":
+            scope = snapshots.action_scope(action)
+            assert scope.scoping is snapshots.ActionScoping.WILDCARD_ONLY, action
+    by_sid = {statement["Sid"]: statement for statement in boundary["Statement"]}
+    assert by_sid["PassLabRolesToAgentCoreOnly"]["Condition"] == {
+        "StringEquals": {"iam:PassedToService": "bedrock-agentcore.amazonaws.com"}
+    }
+    assert _resources(by_sid["ReadLabMarkerSecrets"]) == [
+        "arn:aws:secretsmanager:*:*:secret:tc_aclab_*"
+    ]
+    # Nothing that creates a resource is allowed where the name of the resource is free,
+    # unless the request carries the tags of the role's own run: a lab role cannot make
+    # what the inventory and the teardown of its run would not find
+    tagged_for_the_run = {
+        "StringEquals": {
+            f"aws:RequestTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE,
+            f"aws:RequestTag/{naming.RUN_TAG_KEY}": f"${{aws:PrincipalTag/{naming.RUN_TAG_KEY}}}",
+        }
+    }
+    creating = [
+        statement
+        for statement in boundary["Statement"]
+        if any(":Create" in action for action in _actions(statement))
+    ]
+    assert creating
+    for statement in creating:
+        if "*" not in _resources(statement):
+            continue  # the ARN holds the name, and the name is the lab's
+        assert _actions(statement) == ["bedrock-agentcore:CreateCodeInterpreter"], statement
+        assert statement["Condition"] == tagged_for_the_run, statement["Sid"]
+        for action in _actions(statement):
+            documented = snapshots.iam_action(action)
+            assert documented is not None
+            assert "aws:RequestTag/${TagKey}" in documented.condition_keys, action
+    assert "Condition" not in by_sid["ListCodeInterpreters"]
+    # Nor can a lab role change the tags of a lab code interpreter to hide it from its run
+    tagging = [
+        statement
+        for statement in boundary["Statement"]
+        if "bedrock-agentcore:TagResource" in _actions(statement)
+    ]
+    assert [statement["Sid"] for statement in tagging] == ["TagLabCodeInterpretersForTheRun"]
+    assert _actions(tagging[0]) == ["bedrock-agentcore:TagResource"]
+    # The tags of the run and no other key, on a lab code interpreter and on the one ARN AWS
+    # checks when a create carries tags: no code interpreter that exists and is not the
+    # lab's can be tagged, and what is tagged is found by the teardown of the role's run
+    assert tagging[0]["Condition"] == {
+        **tagged_for_the_run,
+        "ForAllValues:StringEquals": {"aws:TagKeys": [naming.PROJECT_TAG_KEY, naming.RUN_TAG_KEY]},
+    }
+    assert _resources(tagging[0]) == [
+        "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/tc_aclab_*",
+        BOUNDARY_TAGGED_AT_CREATE,
+    ]
+    assert iam_resource_matches(BOUNDARY_TAGGED_AT_CREATE, TAGGED_AT_CREATE_ON[2])
+    documented = snapshots.iam_action("bedrock-agentcore:TagResource")
+    assert documented is not None and "aws:TagKeys" in documented.condition_keys
+    # Every lab role carries the tag the condition reads; test_terraform holds the same for
+    # every resource of the Terraform configurations
+    from tests.test_lab.test_templates import _resources as template_resources
+    from tests.test_lab.test_templates import _roles
+
+    for variant in naming.VARIANTS:
+        resources = template_resources(variant)
+        for role in _roles(resources):
+            tags = {
+                tag["Key"]: tag["Value"] for tag in resources[role]["Properties"].get("Tags", [])
+            }
+            assert tags.get(naming.RUN_TAG_KEY) == {"Ref": "RunId"}, (variant, role)
+    text = BOUNDARY_PATH.read_text(encoding="utf-8")
+    assert "NotAction" not in text and "NotResource" not in text and '"Deny"' not in text
+
+
+def test_the_boundary_allows_every_call_a_proof_makes() -> None:
+    """A call the boundary stopped would look like a path that does not exist."""
+    from tests.test_lab import fake_tools
+    from tests.test_lab.test_templates import _resources as template_resources
+    from tests.test_lab.test_templates import _roles, _statements
+
+    allowed = _boundary_actions()
+    agent = fake_tools.load_proof_agent()
+    for call in agent.ALLOWED:
+        assert call == "sts:GetCallerIdentity" or call in allowed, call
+    for step in (step for proof in proofs.PROOFS for step in proof.steps):
+        assert step.call == "sts:GetCallerIdentity" or step.call in allowed, step.call
+    # What the roles inside the code interpreters do, and what creating one from an agent needs
+    for needed in (
+        "secretsmanager:GetSecretValue",
+        "iam:PassRole",
+        "bedrock-agentcore:TagResource",
+    ):
+        assert needed in allowed
+    # Every statement of every lab role, in both stacks, is inside the boundary, but for the
+    # actions the boundary withholds on purpose
+    in_templates = set()
+    for variant in naming.VARIANTS:
+        resources = template_resources(variant)
+        for role in _roles(resources):
+            for statement in _statements(resources, role):
+                in_templates |= set(_actions(statement))
+    assert in_templates - allowed == WITHHELD_BY_THE_BOUNDARY
+    assert allowed - in_templates == set()
+    # No proof step and no call of the agent is one of the withheld actions
+    assert not WITHHELD_BY_THE_BOUNDARY & set(agent.ALLOWED)
+
+
+def test_the_deploy_compares_the_boundary_with_this_very_file() -> None:
+    from labkit import deploy
+
+    from tests.test_lab import fake_tools
+
+    assert deploy.BOUNDARY_FILE == BOUNDARY_PATH
+    assert fake_tools.shipped_boundary() == _boundary()
+    assert fake_tools.BOUNDARY_NAME == naming.BOUNDARY_POLICY_NAME
+    assert fake_tools.SERVICE_LINKED_ROLE == naming.SERVICE_LINKED_ROLE
+
+
+def test_every_listed_operation_is_one_the_scripts_use() -> None:
+    """The allowlists hold no operation that no script starts."""
+    source = ""
+    for path in sorted((LAB_DIR / "labkit").glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if path.name == "runner.py":
+            start = text.index("READ_ONLY: Final")
+            end = text.index("_ERROR_LINE")
+            text = text[:start] + text[end:]
+        source += text
+    for _service, operation in sorted(runner.READ_ONLY | runner.CHANGING):
+        assert f'"{operation}"' in source, f"{operation} is listed and never started"
+    for forbidden in ("get-secret-value", "create-access-key", "attach-role-policy", "assume-role"):
+        assert forbidden not in source
+
+
+# ---------------------------------------------------------------------------
+# Documents
+# ---------------------------------------------------------------------------
+
+
+def _prose_lines(path: Path) -> list[tuple[int, str]]:
+    """The lines of a Markdown file that are prose: no code, no table, no heading."""
+    lines = []
+    in_code = False
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code or not line.strip() or line.lstrip().startswith(("|", "#")):
+            continue
+        lines.append((number, line))
+    return lines
+
+
+@pytest.mark.parametrize("path", DOCUMENTS, ids=lambda path: path.name)
+def test_documents_have_one_sentence_per_line(path: Path) -> None:
+    for number, line in _prose_lines(path):
+        text = re.sub(r"`[^`]*`", "code", line.strip())
+        text = text.replace(
+            "(N. Virginia)", "(Virginia)"
+        )  # the name of a Region, not a sentence end
+        text = re.sub(r"^(?:[-*]|\d+\.)\s+", "", text)
+        # A sentence ends and another begins on the same line
+        assert not re.search(r"[.!?]\s+[A-Z]", text), f"{path.name}:{number}: {line.strip()}"
+
+
+def _kit_files() -> list[Path]:
+    files = [
+        path for path in LAB_DIR.rglob("*") if path.is_file() and "__pycache__" not in path.parts
+    ]
+    files += [path for path in TEST_DIR.rglob("*.py") if "__pycache__" not in path.parts]
+    return sorted(files)
+
+
+def test_no_emoji_and_no_em_dash_anywhere_in_the_kit() -> None:
+    assert len(_kit_files()) > 50
+    for path in _kit_files():
+        text = path.read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), 1):
+            for character in line:
+                code = ord(character)
+                assert code not in (0x2013, 0x2014, 0x2015), (
+                    f"{path}:{number}: a dash that is not a hyphen"
+                )
+                assert not (0x1F000 <= code <= 0x1FAFF or 0x2600 <= code <= 0x27BF), (
+                    f"{path}:{number}"
+                )
+
+
+def test_only_documentation_account_ids_are_written_out() -> None:
+    allowed = {"123456789012", "111122223333", "444455556666"}
+    for path in _kit_files():
+        text = path.read_text(encoding="utf-8")
+        for digits in re.findall(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])", text):
+            assert digits in allowed, f"{path}: {digits} is not a documentation account id"
+        # No home directory of a real person either; "jane" is the made-up one of a sample
+        for user in re.findall(r"/(?:Users|home)/([A-Za-z0-9._-]+)/", text):
+            assert user == "jane", f"{path}: a home directory path"
+
+
+def test_the_runbook_names_real_scripts_options_and_proofs() -> None:
+    text = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    mentioned = set(re.findall(r"\b((?:bin|proofs)/[a-z-]+\.sh)\b", text))
+    on_disk = {
+        f"{path.parent.name}/{path.name}"
+        for folder in ("bin", "proofs")
+        for path in (LAB_DIR / folder).glob("*.sh")
+        if path.name != "_run.sh"
+    }
+    assert mentioned <= on_disk, mentioned - on_disk
+    assert {name for name in on_disk if name.startswith("bin/")} <= mentioned
+    for name in proofs.PROOF_NAMES:
+        assert f"prove-{name}.sh" in text, name
+        assert name in text
+    assert guard.ACK_FLAG in text
+    for option in (
+        "--profile",
+        "--region",
+        "--run-id",
+        "--stack vulnerable",
+        "--stack fixed",
+        "--entry agent_a",
+    ):
+        assert option in text, option
+    for proof in proofs.PROOFS:
+        assert proof.capability in text, proof.capability
+    for heading in (
+        "## Prerequisites",
+        "## The commands, in order",
+        "## What each proof shows",
+        "## How long it takes",
+        "## What it costs",
+        "## How to stop at any point",
+        "## What is recorded, and where",
+        "## What is not yet known",
+        "## Open questions before the first run",
+    ):
+        assert heading in text, heading
+    assert "Exit code 0 means nothing of the run exists" in text
+    assert guard.DEFAULT_OUT_DIR in text
+    assert set(cli.COMMANDS) == {
+        path.name[: -len(".sh")]
+        for folder in ("bin", "proofs")
+        for path in (LAB_DIR / folder).glob("*.sh")
+    } - {"_run"}
+
+
+def test_the_runbook_states_the_residual_risks_and_what_to_do() -> None:
+    """The two risks the review of 2026-11-23 named, each with what the operator does about it."""
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    assert "## Residual risks" in runbook
+    section = runbook.split("## Residual risks", 1)[1].split("\n## ", 1)[0]
+    # A lab role that trusts anyone, capped by the boundary
+    for needed in (
+        "`tc_aclab_*` that trusts anyone",
+        "`UpdateAssumeRolePolicy`",
+        "no more than the boundary allows",
+        "trust policy names `bedrock-agentcore.amazonaws.com` and nothing else",
+        "panic teardown at once",
+    ):
+        assert needed in section, needed
+    # A run record that is not protected, whose Region is trusted
+    for needed in (
+        "The run record has no integrity protection.",
+        "every script trusts that Region",
+        "never edit `run.json` by hand",
+        "in every Region you used",
+    ):
+        assert needed in section, needed
+    assert section.count("What to do:") >= 2
+
+
+def test_the_cost_page_shows_the_numbers_the_scripts_print() -> None:
+    page = (LAB_DIR / "COSTS.md").read_text(encoding="utf-8")
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    assert costs.PRICES_CHECKED in page and costs.PRICES_CHECKED in runbook
+    for price in costs.PRICES:
+        shown = f"${price.usd:.5f}".rstrip("0").rstrip(".")
+        if "." in shown and len(shown.split(".")[1]) == 1:
+            shown += "0"
+        assert shown in page, (price.what, shown)
+        assert price.source in page
+        assert price.what in page
+    hour, day = f"${costs.idle_usd_per_hour():.4f}", f"${costs.idle_usd_per_day():.3f}"
+    typical, ceiling = (
+        f"${costs.proof_run_usd_typical():.2f}",
+        f"${costs.proof_run_usd_ceiling():.2f}",
+    )
+    assert (hour, day, typical, ceiling) == ("$0.0011", "$0.027", "$0.01", "$0.31")
+    for number in (hour, day, typical, ceiling):
+        assert number in page, number
+        assert number in runbook, number
+        assert number in costs.render_cost()
+    assert f"{costs.SESSIONS_PER_PROOF_RUN} sessions" in page
+    assert costs.SESSION_CAP_SECONDS == 300 and "300 second" in page
+    # Thirteen sessions per entry agent: the steps of the seven proofs that start one
+    assert costs.SESSIONS_PER_PROOF_RUN == 26
+
+
+def test_the_agent_image_is_small_arm64_and_not_root() -> None:
+    dockerfile = (LAB_DIR / "agent" / "Dockerfile").read_text(encoding="utf-8")
+    # One FROM, pinned by digest: a tag alone can be moved to another image
+    (base,) = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    image = r"public\.ecr\.aws/docker/library/python:3\.12\.[0-9]+-slim-[a-z]+"
+    assert re.fullmatch(rf"FROM {image}@sha256:[0-9a-f]{{64}}", base), base
+    assert "EXPOSE 8080" in dockerfile
+    assert "USER 10001" in dockerfile
+    copies = [line for line in dockerfile.splitlines() if line.startswith("COPY ")]
+    assert copies == [
+        "COPY requirements.txt /app/requirements.txt",
+        "COPY agent/proof_agent.py agent/lab_whoami.py /app/",
+    ]
+    ignore = (LAB_DIR / ".dockerignore").read_text(encoding="utf-8").split()
+    assert [line for line in ignore if not line.startswith("#")][-4:] == [
+        "*",
+        "!requirements.txt",
+        "!agent/proof_agent.py",
+        "!agent/lab_whoami.py",
+    ]
+    requirements = _requirements()
+    # Exact versions, and the same one for the SDK and for the API models it reads
+    pinned = {name: version for name, (version, _) in requirements.items()}
+    assert pinned["boto3"] == pinned["botocore"]
+    assert re.fullmatch(r"1\.[0-9]+\.[0-9]+", pinned["boto3"])
+    # InvokeAgentRuntimeCommand came on 2026-03-17; a release from before it lacks the call
+    assert tuple(int(part) for part in pinned["boto3"].split(".")) >= (1, 44, 0)
+    assert "/app/lab_whoami.py" in fake_whoami_command()
+
+
+# Everything boto3 and botocore 1.44 depend on, for the image's Python, without extras
+IMAGE_PACKAGES = {
+    "boto3",
+    "botocore",
+    "jmespath",
+    "python-dateutil",
+    "s3transfer",
+    "six",
+    "urllib3",
+}
+_REQUIREMENT = re.compile(
+    r"(?P<name>[a-z0-9-]+)==(?P<version>[0-9][0-9a-z.]*)"
+    r"(?P<hashes>(?: --hash=sha256:[0-9a-f]{64})+)"
+)
+
+
+def _requirements() -> dict[str, tuple[str, list[str]]]:
+    """The requirements of the image: each package, its version and its hashes."""
+    text = (LAB_DIR / "requirements.txt").read_text(encoding="utf-8")
+    joined = re.sub(r"\s*\\\n\s*", " ", text)
+    found: dict[str, tuple[str, list[str]]] = {}
+    for line in joined.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = _REQUIREMENT.fullmatch(line.strip())
+        assert match, f"not pinned to a version and a hash: {line}"
+        assert match.group("name") not in found, line
+        hashes = re.findall(r"sha256:([0-9a-f]{64})", match.group("hashes"))
+        found[match.group("name")] = (match.group("version"), hashes)
+    return found
+
+
+def test_every_package_of_the_image_is_pinned_by_version_and_hash() -> None:
+    """A dependency resolved at build time could be any release; a hash pins the very file."""
+    requirements = _requirements()
+    assert set(requirements) == IMAGE_PACKAGES
+    for name, (version, hashes) in requirements.items():
+        assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:\.post[0-9]+)?", version), (name, version)
+        # One wheel per package: every one of them is pure Python, the same on every platform
+        assert len(hashes) == 1, name
+    dockerfile = (LAB_DIR / "agent" / "Dockerfile").read_text(encoding="utf-8")
+    (install,) = [line for line in dockerfile.splitlines() if "pip install" in line]
+    for option in ("--require-hashes", "--only-binary :all:", "-r /app/requirements.txt"):
+        assert option in install, option
+    assert "--no-deps" not in install
+    assert "pip check" in dockerfile
+    text = (LAB_DIR / "requirements.txt").read_text(encoding="utf-8")
+    assert "To regenerate" in text and "https://pypi.org/pypi/<package>/<version>/json" in text
+
+
+def fake_whoami_command() -> str:
+    from tests.test_lab import fake_tools
+
+    command: str = fake_tools.load_proof_agent().WHOAMI_COMMAND
+    return command
+
+
+def test_the_code_of_the_kit_is_python_3_10_and_uses_the_standard_library_only() -> None:
+    standard = {
+        "__future__", "argparse", "collections", "dataclasses", "datetime", "functools",
+        "hashlib", "hmac", "http", "json", "os", "pathlib", "re", "secrets", "shutil",
+        "subprocess", "sys", "tempfile", "threading", "time", "traceback", "types", "typing",
+        "uuid",
+    }  # fmt: skip
+    files = [*sorted((LAB_DIR / "labkit").glob("*.py")), LAB_DIR / "labctl.py"]
+    files += sorted((LAB_DIR / "agent").glob("*.py"))
+    assert len(files) == 19
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 10))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                modules = [(node.module or "").split(".")[0]]
+            else:
+                continue
+            for module in modules:
+                # boto3 is imported inside a function of the agent only, where it is installed
+                allowed = (
+                    standard
+                    | {"labkit"}
+                    | ({"boto3", "botocore"} if path.parent.name == "agent" else set())
+                )
+                assert module in allowed, f"{path.name} imports {module}"
+    # The entry point must also parse on an older Python, to say that it is too old
+    ast.parse((LAB_DIR / "labctl.py").read_text(encoding="utf-8"), feature_version=(3, 7))
+
+
+@runs_in_the_lab_shell
+def test_every_shell_script_parses(tmp_path: Path) -> None:
+    scripts = sorted([*(LAB_DIR / "bin").glob("*.sh"), *(LAB_DIR / "proofs").glob("*.sh")])
+    assert len(scripts) == 16
+    for script in scripts:
+        done = subprocess.run(
+            ["bash", "-n", str(script)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
+        )
+        assert done.returncode == 0, f"{script.name}: {done.stderr}"
+
+
+def test_the_kit_owns_its_two_directories_and_nothing_else() -> None:
+    assert LAB_DIR == REPO_DIR / "lab" / "agentcore"
+    top = sorted(path.name for path in LAB_DIR.iterdir() if path.name != "__pycache__")
+    assert top == [
+        ".dockerignore",
+        ".gitignore",
+        "COSTS.md",
+        "RUNBOOK.md",
+        "agent",
+        "bin",
+        "cloudformation",
+        "iam",
+        "labctl.py",
+        "labkit",
+        "proofs",
+        "requirements.txt",
+        "terraform",
+    ]

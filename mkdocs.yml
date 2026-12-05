@@ -35,6 +35,7 @@ nav:
   - CI/CD Integration: cicd.md
   - Configuration: configuration.md
   - Support Matrix: support-matrix.md
+  - Amazon Bedrock AgentCore: agentcore.md
   - Architecture: architecture.md
   - Rule Catalog: rules.md
   - Rule Writing Guide: writing-rules.md

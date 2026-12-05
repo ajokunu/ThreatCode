@@ -1,0 +1,105 @@
+# AgentCore fixture harness, YAML twin.
+# A harness with its own execution role, which calls models and reads one secret, and
+# an agent whose role may run commands in the harness, named by reference.
+# A command in the harness runs with the harness's role.
+# The agent's environment names the harness with !Ref, which returns a harness's ARN;
+# template.json uses the Arn attribute for the same value.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture harness: a harness with its own role, and an agent role that may run shell commands in the harness. YAML twin, hand-written."
+
+Resources:
+  ResearchSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: research/search-api-key
+      Description: "Key of the search service, read by the research harness"
+
+  ResearchHarnessRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: research-harness
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeModels
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/*"
+              - Sid: ReadSearchApiKey
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref ResearchSecret
+
+  ResearchHarness:
+    Type: AWS::BedrockAgentCore::Harness
+    Properties:
+      HarnessName: research_harness
+      ExecutionRoleArn: !GetAtt ResearchHarnessRole.Arn
+      Model:
+        BedrockModelConfig:
+          ModelId: anthropic.claude-sonnet-4-20250514
+      SystemPrompt:
+        - Text: "You research questions for the coordinator and name your sources."
+
+  CoordinatorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+
+  CoordinatorRolePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: harness-diagnostics
+      Roles:
+        - !Ref CoordinatorRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: RunCommandsInResearchHarness
+            Effect: Allow
+            Action: bedrock-agentcore:InvokeAgentRuntimeCommand
+            Resource:
+              - !GetAtt ResearchHarness.Arn
+              - !Sub "${ResearchHarness.Arn}/harness-endpoint/*"
+
+  CoordinatorRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    DependsOn: CoordinatorRolePolicy
+    Properties:
+      AgentRuntimeName: coordinator_agent
+      RoleArn: !GetAtt CoordinatorRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/coordinator:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        RESEARCH_HARNESS_ARN: !Ref ResearchHarness

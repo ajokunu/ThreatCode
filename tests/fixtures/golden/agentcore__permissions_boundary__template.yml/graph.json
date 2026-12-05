@@ -1,0 +1,126 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "AgentRole",
+      "target": "AgentBoundary",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AgentRolePolicy",
+      "target": "AgentRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRuntime",
+      "target": "AgentRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRuntime",
+      "target": "AgentRolePolicy",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRuntime",
+      "target": "BillingMemory",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "BillingRuntime",
+      "target": "BillingRepository",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReportsInterpreter",
+      "target": "ReportsInterpreterRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReportsInterpreterRole",
+      "target": "WarehouseSecret",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRuntime",
+      "target": "AgentRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRuntime",
+      "target": "AgentRolePolicy",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRuntime",
+      "target": "SupportMemory",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SupportRuntime",
+      "target": "SupportRepository",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "AgentBoundary": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AgentRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AgentRolePolicy": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "BillingMemory": {
+      "category": "database",
+      "zone": "data"
+    },
+    "BillingRepository": {
+      "category": "container",
+      "zone": "private"
+    },
+    "BillingRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsInterpreter": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsInterpreterRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "SupportMemory": {
+      "category": "database",
+      "zone": "data"
+    },
+    "SupportRepository": {
+      "category": "container",
+      "zone": "private"
+    },
+    "SupportRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "WarehouseSecret": {
+      "category": "secret",
+      "zone": "data"
+    }
+  }
+}

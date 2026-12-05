@@ -13,7 +13,8 @@
    line already reports dropped (``ingest.reconcile_native``), fingerprints and a deterministic
    order;
 7. suppressions, then the baseline (both cover findings and attack paths), then the gate, then the
-   ``--min-severity`` display filter;
+   ``--min-severity`` display filter; each of the three records why it removed a finding
+   (``ThreatReport.left_out``), so a row of the agent blast radius that cites one says so;
 8. the exit code.
 
 The pipeline never prints.
@@ -24,7 +25,8 @@ Exit contract (``compute_exit_code``), in order of precedence:
 
 * 2: a usage or input error occurred: an unreadable path, a file a parser claimed but could not
   parse, an unreadable or unrecognized ingest file, nothing to model (no supported files, or zero
-  resources overall), or ``--strict`` with any coverage gap;
+  resources overall), a resource or a role of an AgentCore input that the input holds and the
+  access analysis could not evaluate (``_agent_coverage``), or ``--strict`` with any coverage gap;
 * 1: a non-LLM finding or attack path whose effective severity (the base severity when there is no
   effective one) is at or above ``--fail-on`` survives suppressions and the baseline;
 * 0: otherwise.
@@ -44,7 +46,7 @@ import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from threatcode._paths import ReportPaths
 from threatcode.config import (
@@ -57,6 +59,7 @@ from threatcode.config import (
 )
 from threatcode.diagnostics import Diagnostic
 from threatcode.discovery import (
+    FILE,
     HCL_MODULE,
     STDIN_PATH,
     Discovery,
@@ -67,15 +70,20 @@ from threatcode.discovery import (
 from threatcode.exceptions import ParseError, ThreatCodeError, UnsupportedFormatError, UsageError
 from threatcode.fingerprint import assign_fingerprints
 from threatcode.formatters._utils import display_path, plural
+from threatcode.iam.supplied import SuppliedPolicies, SuppliedPolicyError
 from threatcode.ir.addressing import split_location
 from threatcode.models.analysis import AnalysisResult
 from threatcode.models.report import (
     Coverage,
+    LeftOut,
+    NotEvaluable,
+    NotEvaluableKind,
     ThreatReport,
     current_timestamp,
     threat_severity,
 )
-from threatcode.models.threat import Severity, Threat, ThreatSource
+from threatcode.models.threat import ReachCertainty, Severity, Threat, ThreatSource
+from threatcode.parsers._text import MAX_INPUT_SIZE_BYTES
 
 if TYPE_CHECKING:
     from threatcode.engine.llm.client import BaseLLMClient
@@ -90,6 +98,7 @@ __all__ = [
     "EXIT_FINDINGS",
     "EXIT_OK",
     "EXIT_USAGE",
+    "AgentSummary",
     "PreparedScan",
     "ScanRequest",
     "ScanResult",
@@ -125,6 +134,68 @@ class ScanRequest:
     stdin_name: str | None = None
     no_timestamp: bool = False
     root: Path | None = None
+    # The documents of customer managed policies the input names by ARN and does not hold
+    # (--managed-policy); read by the AgentCore role assembly only
+    managed_policies: SuppliedPolicies = field(default_factory=SuppliedPolicies)
+
+
+# The coverage error of a --managed-policy key the inputs leave unused
+_UNMATCHED_KEY: Final = "agentcore.managed_policy_unmatched"
+
+
+@dataclass(frozen=True)
+class _KeysCheckedOnTheReport(SuppliedPolicies):
+    """The supplied documents of one scan, whose check at the end of the role pass is kept.
+
+    ``SuppliedPolicies.unmatched`` refuses a key that matched no ARN of the inputs, or
+    one that matched the policy in several accounts. That is only known once every input
+    was read, so it is an input error, as a file that cannot be read is (step 10 of the
+    port): the scan writes its report, lists it under ``coverage.errors`` and exits 2. A
+    malformed key or a file that cannot be read stays a usage error (``prepare_request``).
+    """
+
+    refused: list[str] = field(default_factory=list, compare=False, repr=False)
+
+    def unmatched(self, matched: Mapping[str, frozenset[str]]) -> None:
+        try:
+            super().unmatched(matched)
+        except SuppliedPolicyError as error:
+            self.refused.append(str(error))
+
+
+@dataclass(frozen=True)
+class AgentSummary:
+    """What the AgentCore access analysis found, counted before any filter.
+
+    ``paths`` and ``definite`` count the agent-path findings as the engine returned them;
+    ``shown`` is how many of them the report still holds after suppressions, the baseline
+    and ``--min-severity``. ``roles_not_evaluable`` counts the roles among
+    ``ThreatReport.not_evaluable``, each once.
+    """
+
+    agents: int
+    paths: int
+    definite: int
+    roles_not_evaluable: int
+    shown: int = 0
+
+    def line(self) -> str:
+        """``3 agents, 10 agent paths (6 definite), 1 role not evaluable``, and what a
+        filter left out of the output when it left out any path."""
+        found = plural(self.paths, "agent path")
+        if self.paths:
+            found += f" ({self.definite} definite)"
+        text = (
+            f"{plural(self.agents, 'agent')}, {found}, "
+            f"{plural(self.roles_not_evaluable, 'role')} not evaluable"
+        )
+        left_out = self.paths - self.shown
+        if left_out > 0:
+            text += (
+                f"; {left_out} of the agent paths {'is' if left_out == 1 else 'are'} "
+                "left out of the output by a filter"
+            )
+        return text
 
 
 @dataclass
@@ -154,6 +225,8 @@ class ScanResult:
     gate_paths: int = 0
     # One mapping per ingested file, for the report.
     ingest_sources: list[dict[str, Any]] = field(default_factory=list)
+    # The agents of the AgentCore access analysis; None when the scan found no agent
+    agents: AgentSummary | None = None
 
     @property
     def report(self) -> ThreatReport:
@@ -204,15 +277,19 @@ def prepare_request(
     max_nodes: int | None = None,
     max_edges: int | None = None,
     env: Mapping[str, str] | None = None,
+    managed_policies: Mapping[str, str | os.PathLike[str]] | None = None,
 ) -> PreparedScan:
     """Resolve options, environment and config into a ``ScanRequest``.
 
     Every option is ``None`` (or false) when not given, which lets the environment and the config
     file supply it.
     The CLI and the Python API both come through here, so they cannot disagree.
+    ``managed_policies`` maps a managed policy key (a name or a full ARN) to the file of its
+    document (``threatcode.iam.supplied``); every file is read here.
 
     Raises:
-        UsageError: No path, an invalid option value or contradictory options.
+        UsageError: No path, an invalid option value, contradictory options, or a
+            ``managed_policies`` key or file that cannot be used.
         ConfigError: The config file or an environment variable is invalid.
     """
     named = tuple(os.fspath(p) for p in paths)
@@ -234,6 +311,10 @@ def prepare_request(
         from threatcode.formatters import get_formatter
 
         get_formatter(output_format)
+    try:
+        supplied = SuppliedPolicies.load(managed_policies)
+    except SuppliedPolicyError as e:
+        raise UsageError(f"--managed-policy: {e}") from e
 
     root = scan_root(named)
     loaded = discover_config(
@@ -267,6 +348,7 @@ def prepare_request(
         stdin_name=stdin_name,
         no_timestamp=no_timestamp,
         root=root,
+        managed_policies=supplied,
     )
     return PreparedScan(request=request, config=loaded)
 
@@ -355,7 +437,10 @@ def run_scan(request: ScanRequest) -> ScanResult:
             coverage.note_not_iac(relpath)
 
         label = _input_label(request, stdin_name, root)
-        covered = _parse_units(discovery, coverage, errors, label)
+        # Walked snapshots that the read found over the cap, after the walk found them within it
+        grown: list[str] = []
+        covered = _parse_units(discovery, coverage, errors, label, grown)
+        snapshot_gaps = _oversized_snapshots([*discovery.oversized_snapshots, *grown])
         # A module directory read through the call that uses it is in the graph once, as that
         # call; its files are still scanned for secrets, so its parse output is kept on the unit
         outputs = [
@@ -367,13 +452,19 @@ def run_scan(request: ScanRequest) -> ScanResult:
         if not outputs and not errors:
             errors.append(_nothing_to_model(coverage, label))
 
+        supplied = _KeysCheckedOnTheReport(request.managed_policies.entries)
         graph = InfraGraph.from_units(
             outputs,
             max_nodes=settings.max_nodes,
             max_edges=settings.max_edges,
             strict_edges=settings.strict_edges,
+            managed_policies=supplied,
         )
-        if outputs and graph.node_count == 0 and not errors:
+        errors.extend(
+            {"file": label, "code": _UNMATCHED_KEY, "message": f"--managed-policy: {refused}"}
+            for refused in supplied.refused
+        )
+        if outputs and graph.node_count == 0 and not errors and not _not_collected(outputs):
             errors.append(
                 {
                     "file": label,
@@ -411,7 +502,28 @@ def run_scan(request: ScanRequest) -> ScanResult:
             baseline_fingerprints=baseline_fingerprints,
             stdin_dir=stdin_path.parent if stdin_path else None,
             stdin_name=stdin_name,
+            snapshot_gaps=snapshot_gaps,
         )
+
+
+def _oversized_snapshots(relpaths: Iterable[str]) -> list[dict[str, Any]]:
+    """A warning gap for each AgentCore snapshot a directory walk found over the size cap.
+
+    Such a file is not read (``discovery.Discovery.oversized_snapshots``), or not past the cap
+    when it grew after the walk measured it (``parsers.SnapshotOverLimitError``); the gap names
+    it and says how to scan it, so a walk never reads a snapshot in silence or skips one so.
+    """
+    cap = MAX_INPUT_SIZE_BYTES // 1024 // 1024
+    return [
+        Diagnostic(
+            "warning",
+            "discovery.snapshot_too_large",
+            f"AgentCore snapshot not scanned: over the {cap} MB limit of a file found in a "
+            "directory; name it as a path to scan it (up to 256 MiB)",
+            relpath,
+        ).to_dict()
+        for relpath in relpaths
+    ]
 
 
 def _start_coverage(discovery: Discovery) -> Coverage:
@@ -489,8 +601,11 @@ def _parse_units(
     coverage: Coverage,
     errors: list[dict[str, str]],
     label: str = "",
+    oversized_snapshots: list[str] | None = None,
 ) -> set[str]:
     """Parse every unit, setting ``unit.parsed``. A bad file is recorded and skipped.
+
+    A walked snapshot read over the cap of one file is appended to ``oversized_snapshots``.
 
     A Terraform plan in the same directory as a module replaces the module: the plan is the
     resolved truth and the ``.tf`` files would model the same resources twice.
@@ -500,7 +615,9 @@ def _parse_units(
     units = discovery.units
     for unit in units:
         if unit.kind != HCL_MODULE:
-            unit.parsed = _parse_unit(unit, discovery.paths, coverage, errors, label)
+            unit.parsed = _parse_unit(
+                unit, discovery.paths, coverage, errors, label, oversized_snapshots
+            )
     plans: dict[Path, ScanUnit] = {
         unit.path.parent: unit
         for unit in units
@@ -614,26 +731,44 @@ def _parse_unit(
     coverage: Coverage,
     errors: list[dict[str, str]],
     label: str = "",
+    oversized_snapshots: list[str] | None = None,
 ) -> ParsedOutput | None:
-    from threatcode.parsers import detect_and_parse, looks_like_infrastructure
+    from threatcode.parsers import (
+        SnapshotOverLimitError,
+        detect_and_parse,
+        looks_like_infrastructure,
+    )
 
     try:
-        parsed = detect_and_parse(unit.path)
+        # A walk never reads a snapshot past the cap of one file, also one that grew after the
+        # walk measured it; only a path the user names is read up to the snapshot's own limit.
+        # A walked file, the only unit that can be a snapshot the user did not name, is the only
+        # one given a limit: every other keeps 1.0.0's one-argument call, so that code standing
+        # in for detect_and_parse with 1.0.0's signature keeps working
+        if unit.kind == FILE and not unit.explicit:
+            parsed = detect_and_parse(unit.path, snapshot_limit=MAX_INPUT_SIZE_BYTES)
+        else:
+            parsed = detect_and_parse(unit.path)
+    except SnapshotOverLimitError as exc:
+        # The same gap as for a snapshot the walk found over the cap, never "not
+        # infrastructure"; a caller with no list for the gap gets an input error, not silence
+        if oversized_snapshots is None:
+            errors.append(_parse_error(unit, exc, label))
+        else:
+            oversized_snapshots.append(unit.relpath)
+        return None
     except UnsupportedFormatError as exc:
         # Nothing claimed the file. For a file found by walking that is "not infrastructure",
         # unless its name says it should be (Chart.yaml, an MCP config, plan.json) or the start
         # of it reads like a plan, template or manifest, and it is so broken that no parser could
         # have told: then it is an input error, because a truncated plan must never pass as a
-        # clean scan.
-        if (
-            unit.explicit
-            or unit.kind == HCL_MODULE
-            or (
-                (unit.by_name or looks_like_infrastructure(unit.path))
-                and not _well_formed(unit.path)
-            )
-        ):
+        # clean scan. Where the file is refused for nesting too deep, the error says that.
+        if unit.explicit or unit.kind == HCL_MODULE:
             errors.append(_parse_error(unit, exc, label))
+        elif (unit.by_name or looks_like_infrastructure(unit.path)) and (
+            malformed := _malformed(unit.path)
+        ) is not None:
+            errors.append(_parse_error(unit, ParseError(malformed) if malformed else exc, label))
         else:
             coverage.note_not_iac(unit.relpath)
         return None
@@ -686,37 +821,44 @@ def _readable_text(path: Path) -> bool:
     return True
 
 
-def _well_formed(path: Path) -> bool:
-    """Whether a JSON or YAML file is readable text with valid syntax."""
-    import json
+def _malformed(path: Path) -> str | None:
+    """Why a JSON or YAML file is not readable text with valid syntax; None where it is.
 
+    The message of the refusal, worded as every other reader of JSON words it, for a JSON
+    file refused for nesting too deep, and the empty text for any other cause, where the
+    parser's error stands. The parser decoded the text as written, whose error may be
+    another one: a comment can hide depth from that text, never from the text without
+    comments, which is the one counted here.
+    """
     from threatcode.parsers._text import decode_input
 
     try:
         text = decode_input(path)
     except (ParseError, OSError):
-        return False
+        return ""
     suffix = path.suffix.lower()
     if suffix in (".template", ".cfn"):
         suffix = ".json" if text.lstrip().startswith(("{", "[")) else ".yaml"
     try:
         if suffix == ".json":
-            try:
-                json.loads(text)
-            except json.JSONDecodeError:
-                # MCP configs may carry comments and trailing commas (VS Code JSONC).
-                from threatcode.parsers.mcp_config import strip_jsonc
+            from threatcode.parsers.loading import JSONTooDeepError, loads_json_or_jsonc
+            from threatcode.parsers.mcp_config import strip_jsonc
 
-                json.loads(strip_jsonc(text))
+            # MCP configs may carry comments and trailing commas (VS Code JSONC). Each text
+            # is counted as it is decoded, so nesting too deep is refused on every Python.
+            try:
+                loads_json_or_jsonc(text, strip_jsonc)
+            except JSONTooDeepError as e:
+                return f"Invalid JSON in {path.name}: {e}"
         elif suffix in (".yml", ".yaml"):
             from threatcode.parsers._yaml import load_yaml_documents
 
             load_yaml_documents(text, source=path.name)
         else:
-            return False
+            return ""
     except (ValueError, ParseError, RecursionError):
-        return False
-    return True
+        return ""
+    return None
 
 
 def _parse_error(
@@ -798,6 +940,16 @@ def _localize_parsed(parsed: ParsedOutput, unit: ScanUnit, paths: ReportPaths) -
     parsed.source_path = unit.relpath
     for resource in parsed.resources:
         resource.source_location = _map_location(resource.source_location, unit, paths)
+    if parsed.resolution is not None:
+        # A block left out is judged by the AgentCore rules where the input writes it
+        parsed.resolution.left_out = [
+            dataclasses.replace(
+                record, source_location=_map_location(record.source_location, unit, paths)
+            )
+            if record.source_location
+            else record
+            for record in parsed.resolution.left_out
+        ]
     parsed.diagnostics = [
         dataclasses.replace(d, file=_map_path(d.file, unit, paths)) if d.file else d
         for d in parsed.diagnostics
@@ -842,6 +994,7 @@ def _finish(
     baseline_fingerprints: frozenset[str] | None,
     stdin_dir: Path | None,
     stdin_name: str,
+    snapshot_gaps: Sequence[dict[str, Any]] = (),
 ) -> ScanResult:
     from threatcode import suppressions
 
@@ -858,6 +1011,8 @@ def _finish(
     )
     _reconcile_ingested(report, graph, external, sources)
     assign_fingerprints(report.threats, graph)
+    agents = _agent_summary(report)
+    agent_errors, agent_gaps = _agent_coverage(report, graph)
     report.threats.sort(key=_threat_order)
     report.timestamp = "" if request.no_timestamp else current_timestamp()
 
@@ -871,6 +1026,7 @@ def _finish(
     outcome = suppressions.apply(report.threats, ignore, attack_paths=report.attack_paths)
     report.threats = outcome.kept
     report.attack_paths = outcome.kept_paths
+    _record_left_out(report, outcome.suppressed, LeftOut.SUPPRESSED)
     notices.extend(outcome.notices)
     suppressed_paths = len(outcome.suppressed_paths)
     coverage.suppressed = len(outcome.suppressed) + suppressed_paths
@@ -888,12 +1044,13 @@ def _finish(
         report.attack_paths, baselined_paths = suppressions.apply_baseline_paths(
             report.attack_paths, baseline_fingerprints
         )
+        _record_left_out(report, baselined, LeftOut.BASELINED)
     coverage.baselined = len(baselined) + len(baselined_paths)
     coverage.baselined_paths = len(baselined_paths)
 
-    errors = _unique_errors(errors)
+    errors = _unique_errors([*errors, *agent_errors])
     coverage.errors = [dict(e) for e in errors]
-    coverage.gaps = _coverage_gaps(graph.diagnostics)
+    coverage.gaps = [*_coverage_gaps(graph.diagnostics), *snapshot_gaps, *agent_gaps]
     coverage.rule_errors = len(report.rule_errors)
 
     exit_code = compute_exit_code(
@@ -942,7 +1099,99 @@ def _finish(
         gate_findings=gate_findings,
         gate_paths=gate_paths,
         ingest_sources=sources,
+        agents=dataclasses.replace(agents, shown=_agent_paths(report.threats)) if agents else None,
     )
+
+
+def _not_collected(outputs: Iterable[ParsedOutput]) -> bool:
+    """Whether an input says that a read of a deployed account did not return its answer.
+
+    Such an input (a snapshot whose listings were denied) holds no resource because
+    nothing was read, not because there is nothing: it is not "nothing to scan", and the
+    scan is incomplete through the access analysis's entries for those reads.
+    """
+    return any(
+        gap.not_collected is not None
+        for output in outputs
+        if output.resolution is not None
+        for gap in output.resolution.gaps
+    )
+
+
+def _agent_paths(threats: Iterable[Threat]) -> int:
+    return sum(1 for threat in threats if threat.agent_path is not None)
+
+
+def _agent_summary(report: ThreatReport) -> AgentSummary | None:
+    """The counts of the AgentCore access analysis on the report as the engine returned it."""
+    if not report.agent_blast_radius:
+        return None
+    paths = [threat.agent_path for threat in report.threats if threat.agent_path is not None]
+    roles = {entry.address for entry in report.not_evaluable if entry.kind is NotEvaluableKind.ROLE}
+    return AgentSummary(
+        agents=len(report.agent_blast_radius),
+        paths=len(paths),
+        definite=sum(1 for path in paths if path.certainty is ReachCertainty.DEFINITE),
+        roles_not_evaluable=len(roles),
+    )
+
+
+def _agent_coverage(
+    report: ThreatReport, graph: InfraGraph
+) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    """What the AgentCore access analysis did not evaluate, as input errors and coverage gaps.
+
+    Each entry of ``ThreatReport.not_evaluable`` under the code ``agentcore.<reason>``:
+
+    - a reason of the class ``input_not_analyzed`` (the input holds the resource or the role,
+      and it was not analyzed) is an input error, so the scan exits 2 and says it is
+      incomplete, ahead of any finding and whatever ``--fail-on``, ``--min-severity`` or a
+      baseline say: "no finding" would mean nothing there;
+    - a reason of the class ``outside_the_input`` (the answer lies outside the input) is a
+      warning gap, which makes the scan exit 2 only under ``--strict``.
+
+    The file is the label of the input the entry is about (``InfraGraph.node_units``). An
+    entry that names no node of the graph (every role of an input, a kind of resource, a
+    resource the parser did not model) is filed under each input whose analysis listed it
+    (``AccessScope.not_evaluable``), once per input and with that input's detail, so
+    that a notice about the roles of one input never reads as one about another.
+    """
+    errors: list[dict[str, str]] = []
+    gaps: list[dict[str, Any]] = []
+    fallback = next(iter(graph.unit_resolutions), "")
+    for entry in report.not_evaluable:
+        for file, own in _filed_under(entry, graph, fallback):
+            code = f"agentcore.{own.reason.value}"
+            message = f"{own.kind.value} {own.address} was not evaluated ({own.reason.value})"
+            if own.detail:
+                message += f": {own.detail}"
+            if own.leaves_scan_incomplete:
+                errors.append({"file": file, "code": code, "message": message})
+            else:
+                gaps.append(Diagnostic("warning", code, message, file).to_dict())
+    return errors, gaps
+
+
+def _filed_under(
+    entry: NotEvaluable, graph: InfraGraph, fallback: str
+) -> list[tuple[str, NotEvaluable]]:
+    """Each input an entry of the report is filed under, with the entry as that input has it.
+
+    The input of the node it names; else each input whose analysis listed it, by address,
+    kind and reason (the key ``merge_gaps`` merges by); else, for an entry no input
+    listed, the first input.
+    """
+    file = graph.node_units.get(entry.address)
+    if file is not None:
+        return [(file, entry)]
+    key = (entry.address, entry.kind, entry.reason)
+    found = [
+        (scope.label, own)
+        for scope in graph.access_scopes
+        for own in scope.not_evaluable
+        if (own.address, own.kind, own.reason) == key
+    ]
+    return found or [(fallback, entry)]
 
 
 def _unique_errors(errors: Iterable[Mapping[str, str]]) -> list[dict[str, str]]:
@@ -1156,5 +1405,18 @@ def _apply_display_filter(report: ThreatReport, min_severity: str, coverage: Cov
     coverage.hidden_findings = len(report.threats) - len(shown)
     coverage.hidden_paths = len(report.attack_paths) - len(shown_paths)
     coverage.min_severity = min_severity
+    kept = {id(threat) for threat in shown}
+    _record_left_out(report, (t for t in report.threats if id(t) not in kept), LeftOut.MIN_SEVERITY)
     report.threats = shown
     report.attack_paths = shown_paths
+
+
+def _record_left_out(report: ThreatReport, removed: Iterable[Threat], cause: LeftOut) -> None:
+    """Record ``cause`` for each threat in ``removed``, which the scan has just taken out.
+
+    A threat keeps the first cause recorded for it: the scan removes by suppressions, the
+    baseline and ``--min-severity`` in that order, so that is the step that removed it
+    (``LeftOut``).
+    """
+    for threat in removed:
+        report.left_out.setdefault(threat.id, cause)

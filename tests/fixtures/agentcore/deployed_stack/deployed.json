@@ -1,0 +1,138 @@
+{
+  "about": [
+    "What AWS holds for the stack of main.tf once it is deployed, and what this change does to it.",
+    "tests/test_agentcore/test_normalize_deployed.py derives plan.json from plan.create.json, which Terraform made from main.tf, and this file: it is the plan Terraform would make with these values in its state.",
+    "existing: resources that are deployed, with the attributes AWS computed for them; they stay as they are unless before lists them.",
+    "before: the attributes an existing resource has in the state where this change updates it in place.",
+    "created: resources this change creates, with the attributes that are known when the plan is made because they read existing resources only; every other computed attribute stays known only after apply.",
+    "read: data sources Terraform reads while it plans, because every value they read is known.",
+    "Every name, id and ARN is made up, in account 123456789012 and Region us-east-1; nothing was deployed and no AWS API was called."
+  ],
+  "existing": {
+    "aws_secretsmanager_secret.ledger": {
+      "arn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm",
+      "id": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm",
+      "name_prefix": "",
+      "policy": "",
+      "tags_all": {}
+    },
+    "aws_iam_role.ledger": {
+      "arn": "arn:aws:iam::123456789012:role/ledger-agent-runtime",
+      "create_date": "2026-10-01T09:12:44Z",
+      "id": "ledger-agent-runtime",
+      "inline_policy": [
+        {
+          "name": "read-ledger-credentials",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ReadLedgerCredentials\",\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm\"}]}"
+        }
+      ],
+      "managed_policy_arns": [],
+      "name_prefix": "",
+      "tags_all": {},
+      "unique_id": "AROAEXAMPLELEDGER0001"
+    },
+    "aws_iam_role.ops": {
+      "arn": "arn:aws:iam::123456789012:role/ops-agent-runtime",
+      "create_date": "2026-10-01T09:12:44Z",
+      "id": "ops-agent-runtime",
+      "inline_policy": [],
+      "managed_policy_arns": [],
+      "name_prefix": "",
+      "tags_all": {},
+      "unique_id": "AROAEXAMPLEOPS0000001"
+    },
+    "aws_iam_role_policy.ledger": {
+      "id": "ledger-agent-runtime:read-ledger-credentials",
+      "name_prefix": "",
+      "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"ReadLedgerCredentials\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"secretsmanager:GetSecretValue\",\n      \"Resource\": \"arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm\"\n    }\n  ]\n}",
+      "role": "ledger-agent-runtime"
+    },
+    "aws_bedrockagentcore_agent_runtime.ledger": {
+      "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P",
+      "agent_runtime_id": "ledger_agent-Xq7Rz2Lm9P",
+      "agent_runtime_version": "1",
+      "environment_variables": {
+        "LEDGER_SECRET_ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm"
+      },
+      "lifecycle_configuration": [
+        {
+          "idle_runtime_session_timeout": 900,
+          "max_lifetime": 28800
+        }
+      ],
+      "platform_version": "1.0",
+      "role_arn": "arn:aws:iam::123456789012:role/ledger-agent-runtime",
+      "workload_identity_details": [
+        {
+          "workload_identity_arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/ledger_agent-Xq7Rz2Lm9P"
+        }
+      ]
+    },
+    "aws_bedrockagentcore_resource_policy.ledger_open": {
+      "resource_arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P"
+    }
+  },
+  "before": {
+    "aws_bedrockagentcore_resource_policy.ledger_open": {
+      "policy": "{\"Statement\":[{\"Action\":\"bedrock-agentcore:InvokeAgentRuntime\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::123456789012:role/ops-agent-runtime\"},\"Resource\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*\",\"Sid\":\"OpsInvokes\"}],\"Version\":\"2012-10-17\"}"
+    }
+  },
+  "created": {
+    "aws_iam_role_policy.ops": {
+      "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"RunCommandsInLedgerAgent\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"bedrock-agentcore:InvokeAgentRuntimeCommand\",\n      \"Resource\": [\n        \"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P\",\n        \"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/*\"\n      ]\n    }\n  ]\n}",
+      "role": "ops-agent-runtime"
+    },
+    "aws_bedrockagentcore_agent_runtime.ops": {
+      "role_arn": "arn:aws:iam::123456789012:role/ops-agent-runtime"
+    }
+  },
+  "read": {
+    "data.aws_iam_policy_document.ledger": {
+      "id": "1457283910",
+      "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"ReadLedgerCredentials\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"secretsmanager:GetSecretValue\",\n      \"Resource\": \"arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm\"\n    }\n  ]\n}",
+      "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ReadLedgerCredentials\",\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm\"}]}",
+      "version": "2012-10-17",
+      "statement": [
+        {
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ],
+          "condition": [],
+          "effect": "Allow",
+          "not_actions": [],
+          "not_principals": [],
+          "not_resources": [],
+          "principals": [],
+          "resources": [
+            "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm"
+          ],
+          "sid": "ReadLedgerCredentials"
+        }
+      ]
+    },
+    "data.aws_iam_policy_document.ops": {
+      "id": "2738465019",
+      "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"RunCommandsInLedgerAgent\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"bedrock-agentcore:InvokeAgentRuntimeCommand\",\n      \"Resource\": [\n        \"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P\",\n        \"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/*\"\n      ]\n    }\n  ]\n}",
+      "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"RunCommandsInLedgerAgent\",\"Effect\":\"Allow\",\"Action\":\"bedrock-agentcore:InvokeAgentRuntimeCommand\",\"Resource\":[\"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P\",\"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/*\"]}]}",
+      "version": "2012-10-17",
+      "statement": [
+        {
+          "actions": [
+            "bedrock-agentcore:InvokeAgentRuntimeCommand"
+          ],
+          "condition": [],
+          "effect": "Allow",
+          "not_actions": [],
+          "not_principals": [],
+          "not_resources": [],
+          "principals": [],
+          "resources": [
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P",
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/*"
+          ],
+          "sid": "RunCommandsInLedgerAgent"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,238 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]",
+      "target": "aws_bedrockagentcore_memory.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]",
+      "target": "aws_bedrockagentcore_memory.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]",
+      "target": "aws_iam_role.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]",
+      "target": "aws_iam_role.agent[\"billing\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]",
+      "target": "aws_iam_role.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]",
+      "target": "aws_iam_role.agent[\"support\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"support\"]",
+      "target": "aws_bedrockagentcore_memory.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"support\"]",
+      "target": "aws_bedrockagentcore_memory.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"support\"]",
+      "target": "aws_iam_role.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"support\"]",
+      "target": "aws_iam_role.agent[\"billing\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"support\"]",
+      "target": "aws_iam_role.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.agent[\"support\"]",
+      "target": "aws_iam_role.agent[\"support\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.agent[\"billing\"]",
+      "target": "aws_iam_role_policy.agent[\"billing\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.agent[\"billing\"]",
+      "target": "aws_iam_role_policy.agent[\"support\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.agent[\"support\"]",
+      "target": "aws_iam_role_policy.agent[\"billing\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.agent[\"support\"]",
+      "target": "aws_iam_role_policy.agent[\"support\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"billing\"]",
+      "target": "aws_iam_role.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"billing\"]",
+      "target": "aws_iam_role.agent[\"billing\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"billing\"]",
+      "target": "aws_iam_role.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"billing\"]",
+      "target": "aws_iam_role.agent[\"support\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"billing\"]",
+      "target": "data.aws_iam_policy_document.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"billing\"]",
+      "target": "data.aws_iam_policy_document.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"support\"]",
+      "target": "aws_iam_role.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"support\"]",
+      "target": "aws_iam_role.agent[\"billing\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"support\"]",
+      "target": "aws_iam_role.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"support\"]",
+      "target": "aws_iam_role.agent[\"support\"]",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"support\"]",
+      "target": "data.aws_iam_policy_document.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent[\"support\"]",
+      "target": "data.aws_iam_policy_document.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.agent[\"billing\"]",
+      "target": "aws_bedrockagentcore_memory.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.agent[\"billing\"]",
+      "target": "aws_bedrockagentcore_memory.agent[\"support\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.agent[\"support\"]",
+      "target": "aws_bedrockagentcore_memory.agent[\"billing\"]",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.agent[\"support\"]",
+      "target": "aws_bedrockagentcore_memory.agent[\"support\"]",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_agent_runtime.agent[\"support\"]": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_memory.agent[\"billing\"]": {
+      "category": "database",
+      "zone": "data"
+    },
+    "aws_bedrockagentcore_memory.agent[\"support\"]": {
+      "category": "database",
+      "zone": "data"
+    },
+    "aws_iam_role.agent[\"billing\"]": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.agent[\"support\"]": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.agent[\"billing\"]": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.agent[\"support\"]": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "data.aws_iam_policy_document.agent[\"billing\"]": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "data.aws_iam_policy_document.agent[\"support\"]": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

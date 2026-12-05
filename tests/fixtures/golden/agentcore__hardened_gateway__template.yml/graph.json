@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "AllowOrderLookup",
+      "target": "ToolsGateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AllowOrderLookup",
+      "target": "ToolsPolicyEngine",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "PartnerToolsTarget",
+      "target": "ToolsGateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway",
+      "target": "GatewayKey",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway",
+      "target": "GatewayRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway",
+      "target": "ToolsPolicyEngine",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsPolicyEngine",
+      "target": "GatewayKey",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "AllowOrderLookup": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "GatewayKey": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "GatewayRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "PartnerToolsTarget": {
+      "category": "network",
+      "zone": "internet"
+    },
+    "ToolsGateway": {
+      "category": "network",
+      "zone": "dmz"
+    },
+    "ToolsPolicyEngine": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

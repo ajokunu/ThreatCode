@@ -26,8 +26,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from threatcode.agentcore.reserved import drop_planted_facts
 from threatcode.diagnostics import Diagnostic
 from threatcode.exceptions import ParseError
+from threatcode.ir._build import Unknowns
+from threatcode.ir.attributes import Resolution, StandIn
+from threatcode.ir.iam import ROLE as IAM_ROLE
+from threatcode.ir.resolved import UnknownReason
 from threatcode.parsers import _sam
 from threatcode.parsers._cfn_properties import (
     RAW_KEY,
@@ -41,6 +46,15 @@ from threatcode.parsers._json_lines import json_line_index
 from threatcode.parsers._text import decode_input
 from threatcode.parsers._yaml import load_yaml_documents
 from threatcode.parsers.base import BaseParser, ParsedEdge, ParsedOutput, ParsedResource
+from threatcode.parsers.cloudformation_refs import (
+    FOR_EACH_PREFIX,
+    TRANSFORM_KEY,
+    fill_dependency_certainty,
+    generated_resolution,
+    holds_agentcore,
+    holds_iam_role,
+    resolve_template,
+)
 
 NESTED_STACK_TYPE = "AWS::CloudFormation::Stack"
 
@@ -183,7 +197,20 @@ PRODUCED: Mapping[str, frozenset[str]] = MappingProxyType({"*": frozenset({RAW_K
 
 
 class CloudFormationParser(BaseParser):
-    """Parse CloudFormation YAML or JSON templates, including AWS SAM templates."""
+    """Parse CloudFormation YAML or JSON templates, including AWS SAM templates.
+
+    A template that states an AgentCore resource is also resolved from the template as
+    written (``cloudformation_refs.resolve_template``): each resource carries a
+    ``resolution`` and the output a ``UnitResolution``, for the AgentCore analysis. So is
+    one that states an AgentCore execution role without an AgentCore resource
+    (``access_scope.resolved_for_its_roles``). What the rules read is the same either way.
+    ``resolve`` True resolves every template and False none; ``budget_limit`` replaces the
+    resolution budget sized by the template.
+    """
+
+    def __init__(self, budget_limit: int | None = None, resolve: bool | None = None) -> None:
+        self._budget_limit = budget_limit
+        self._resolve = resolve
 
     def parse(self, data: Any, source_path: str = "", text: str | None = None) -> ParsedOutput:
         """Parse a loaded template; ``text`` is what it was loaded from, for its lines."""
@@ -195,9 +222,12 @@ class CloudFormationParser(BaseParser):
         if text.lstrip("﻿ \t\r\n").startswith(("{", "[")):
             import json
 
+            from threatcode.parsers.loading import JSONTooDeepError, loads_within_depth
+
+            # detect_and_parse loads a template itself; this is the parser's own API
             try:
-                data = json.loads(text)
-            except (json.JSONDecodeError, RecursionError) as exc:
+                data = loads_within_depth(text)
+            except (json.JSONDecodeError, JSONTooDeepError) as exc:
                 raise ParseError(f"Invalid JSON in {name}: {exc}") from exc
         else:
             documents = load_yaml_documents(text, source=name)
@@ -231,7 +261,24 @@ class CloudFormationParser(BaseParser):
         run.adopt(expansion)
         for logical_id, definition in expansion.resources.items():
             run.add_resource(str(logical_id), definition)
-        return run.output()
+        output = run.output()
+        if self._resolve if self._resolve is not None else holds_agentcore(data):
+            _attach_resolution(output, data, self._budget_limit)
+            return output
+        if self._resolve is None and holds_iam_role(data):
+            from threatcode.agentcore import access_scope  # it imports the parsers
+
+            types, roles = _role_resolutions(output, data, self._budget_limit)
+            resolved = access_scope.role_gate(
+                output,
+                types,
+                roles,
+                lambda trial: _attach_resolution(trial, data, self._budget_limit),
+            )
+            if resolved is not None:
+                return resolved
+        drop_planted_facts(output.resources)
+        return output
 
 
 class _Run:
@@ -474,6 +521,142 @@ class _Run:
                 f"The template has {self.skipped} resource entr"
                 f"{'y' if self.skipped == 1 else 'ies'} and none could be modelled",
             )
+
+
+def _attach_resolution(
+    output: ParsedOutput, template: Mapping[str, Any], budget_limit: int | None
+) -> None:
+    """Give every resource of ``output`` its resolution and its facts, and the output the unit's.
+
+    The template is resolved as written, and each resource gets the resolution of the
+    entry with its logical id. A resource that only 1.0.0's expansion of AWS SAM wrote is
+    unknown as a whole, and exists under the condition of the serverless resource it
+    came from. A DependsOn on a resource that exists only under a condition is
+    conditional (``Resolution.dependency_certainty``). Every entry that 1.0.0 skipped
+    gets a stand-in, so that what names it reads as a resource that cannot be read. Then
+    the normalizer derives the facts of every resource from its resolution
+    (``agentcore.normalize.normalize_unit``).
+    """
+    # Imported here: the normalizer is loaded only for an input that is resolved
+    from threatcode.agentcore.normalize import Dialect, normalize_unit
+
+    resolution = resolve_template(template, budget_limit)
+    for resource in output.resources:
+        found = resolution.resources.get(resource.address)
+        if found is None:
+            origin = resource.meta.get("sam_origin")
+            source = resolution.resources.get(origin) if isinstance(origin, str) else None
+            found = generated_resolution(resource.address, source)
+        resource.resolution = found
+    fill_dependency_certainty(
+        {
+            resource.address: resource.resolution
+            for resource in output.resources
+            if resource.resolution is not None
+        }
+    )
+    parsed = {resource.address for resource in output.resources}
+    block = template.get("Resources")
+    entries = list(block.items()) if isinstance(block, Mapping) else []
+    for logical_id, definition in entries:
+        address = str(logical_id)
+        stand_in = _stand_in(address, definition, parsed, resolution.resources.get(address))
+        if stand_in is not None:
+            resolution.unit.stand_ins.append(stand_in)
+    stated = {
+        str(logical_id): definition.get("Type")
+        for logical_id, definition in entries
+        if isinstance(definition, Mapping)
+    }
+    gaps = normalize_unit(Dialect.CLOUDFORMATION, output.resources, stated)
+    resolution.unit.gaps[:0] = gaps
+    resolution.unit.input_types = {
+        address: stated_type
+        for address, stated_type in stated.items()
+        if isinstance(stated_type, str)
+    }
+    output.resolution = resolution.unit
+
+
+def _role_resolutions(
+    output: ParsedOutput, template: Mapping[str, Any], budget_limit: int | None
+) -> tuple[dict[str, str], dict[str, Resolution]]:
+    """The types of the nodes the role pass reads the template in, and the resolution of
+    each node it reads as an IAM role, for the first half of the role-only gate
+    (``access_scope.may_hold_execution_role``).
+
+    The types are those ``_attach_resolution`` gives the analysis: each resource's by the
+    ``Type`` the template states, and the stand-in of each entry 1.0.0 skipped. The roles
+    are the template's own entries of the resources so typed, resolved as
+    ``_attach_resolution`` resolves them, by the same resolver over the same template
+    with the same budget, in the template's order, and nothing else of it. A role only
+    1.0.0's expansion of AWS SAM wrote, and the stand-in of an entry 1.0.0 skipped, are
+    unknown as a whole and name no service, so they are not resolved.
+    """
+    from threatcode.agentcore import access_scope  # it imports the parsers
+
+    block = template.get("Resources")
+    entries = list(block.items()) if isinstance(block, Mapping) else []
+    parsed = {resource.address for resource in output.resources}
+    stand_ins = [
+        found
+        for logical_id, definition in entries
+        if (found := _stand_in(str(logical_id), definition, parsed, None)) is not None
+    ]
+    stated = {
+        str(logical_id): definition.get("Type")
+        for logical_id, definition in entries
+        if isinstance(definition, Mapping)
+    }
+    input_types = {address: kind for address, kind in stated.items() if isinstance(kind, str)}
+    types = access_scope.node_types(
+        output.format_type, output.resources, input_types, stand_ins, ()
+    )
+    # The keys of the roles by address: a repeated address is a node of its own
+    keys: dict[str, list[str]] = {}
+    for key, resource in access_scope.keyed_resources(output.resources):
+        if types[key] == IAM_ROLE:
+            keys.setdefault(resource.address, []).append(key)
+    if not keys:
+        return types, {}
+    resolved = resolve_template(template, budget_limit, lambda address, _: address in keys)
+    return types, {
+        key: found for address, found in resolved.resources.items() for key in keys[address]
+    }
+
+
+def _stand_in(
+    address: str, definition: Any, parsed: set[str], found: Resolution | None
+) -> StandIn | None:
+    """The stand-in of an entry 1.0.0 skipped, whatever its type holds; None for the rest.
+
+    An ``Fn::ForEach`` loop and an ``Fn::Transform`` over the section are no resources a
+    logical id names, and stay the gaps of the unit. The stand-in is unknown as a whole,
+    with the reason "malformed_input": the resolution of the entry where the template's
+    resolution already says so (``Properties`` that are not a mapping), else one with
+    1.0.0's reason for skipping the entry.
+    """
+    if address in parsed or address == TRANSFORM_KEY or address.startswith(FOR_EACH_PREFIX):
+        return None
+    problem = _validate(definition)
+    if problem is None:
+        return None
+    cfn_type = definition.get("Type") if isinstance(definition, Mapping) else None
+    stated = cfn_type if isinstance(cfn_type, str) and cfn_type.strip() else ""
+    unresolved = found.unresolved if found is not None else None
+    if (
+        found is None
+        or unresolved is None
+        or unresolved.reason is not UnknownReason.MALFORMED_INPUT
+    ):
+        resolved = Unknowns(address).whole(UnknownReason.MALFORMED_INPUT, problem)
+        found = Resolution(address=address, resolved=resolved)
+    return StandIn(
+        address=address,
+        input_type=stated,
+        resource_type=resolve_type(stated, {}).resource_type if stated else "",
+        resolution=found,
+    )
 
 
 @lru_cache(maxsize=1)

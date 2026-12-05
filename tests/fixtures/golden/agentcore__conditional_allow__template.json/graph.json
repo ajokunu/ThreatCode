@@ -1,0 +1,116 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "AgentRoleDefaultPolicy1027F5D2",
+      "target": "AgentRoleF4A42D6B",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingAgentRuntimeB8EACD0B",
+      "target": "AgentRoleDefaultPolicy1027F5D2",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingAgentRuntimeB8EACD0B",
+      "target": "AgentRoleF4A42D6B",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingAgentRuntimeB8EACD0B",
+      "target": "BillingAgentMemory6452B1E3",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "BillingAgentRuntimeB8EACD0B",
+      "target": "BillingAgentRepositoryFD0FC6CB",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReportsInterpreterBB854230",
+      "target": "ReportsInterpreterRole1BD71753",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReportsInterpreterRole1BD71753",
+      "target": "WarehouseCredentials2C08DF26",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportAgentRuntime36676EF7",
+      "target": "AgentRoleDefaultPolicy1027F5D2",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportAgentRuntime36676EF7",
+      "target": "AgentRoleF4A42D6B",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportAgentRuntime36676EF7",
+      "target": "SupportAgentMemory5357D50E",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SupportAgentRuntime36676EF7",
+      "target": "SupportAgentRepository8AE66C91",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "AgentRoleDefaultPolicy1027F5D2": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AgentRoleF4A42D6B": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "BillingAgentMemory6452B1E3": {
+      "category": "database",
+      "zone": "data"
+    },
+    "BillingAgentRepositoryFD0FC6CB": {
+      "category": "container",
+      "zone": "private"
+    },
+    "BillingAgentRuntimeB8EACD0B": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsInterpreterBB854230": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsInterpreterRole1BD71753": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "SupportAgentMemory5357D50E": {
+      "category": "database",
+      "zone": "data"
+    },
+    "SupportAgentRepository8AE66C91": {
+      "category": "container",
+      "zone": "private"
+    },
+    "SupportAgentRuntime36676EF7": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "WarehouseCredentials2C08DF26": {
+      "category": "secret",
+      "zone": "data"
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "_provenance": "Hand-written for known-defect 3, in the shape terraform show -json prints for a state file: format_version and values, with no planned_values, resource_changes or configuration. Not produced by Terraform.",
+  "format_version": "1.0",
+  "terraform_version": "1.9.8",
+  "values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_s3_bucket.assets",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "assets",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "acl": "public-read",
+            "arn": "arn:aws:s3:::example-assets",
+            "bucket": "example-assets",
+            "force_destroy": false,
+            "id": "example-assets",
+            "region": "us-east-1",
+            "tags": {}
+          },
+          "sensitive_values": {
+            "tags": {}
+          }
+        },
+        {
+          "address": "aws_db_instance.orders",
+          "mode": "managed",
+          "type": "aws_db_instance",
+          "name": "orders",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 2,
+          "values": {
+            "arn": "arn:aws:rds:us-east-1:123456789012:db:orders",
+            "backup_retention_period": 0,
+            "engine": "postgres",
+            "id": "orders",
+            "instance_class": "db.t3.micro",
+            "publicly_accessible": true,
+            "storage_encrypted": false
+          },
+          "sensitive_values": {}
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,236 @@
+{
+ "Description": "ThreatCode AgentCore fixture aws_documented_role: one agent with the execution role and the trust policy that the AWS documentation gives. JSON twin, in the shape cdk synth writes.",
+ "Resources": {
+  "SupportAgentRepository8AE66C91": {
+   "Type": "AWS::ECR::Repository",
+   "Properties": {
+    "RepositoryName": "agents/support"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SupportAgent/Repository/Resource"
+   }
+  },
+  "PaymentsServiceRepository7A07563C": {
+   "Type": "AWS::ECR::Repository",
+   "Properties": {
+    "RepositoryName": "services/payments"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/PaymentsService/Repository/Resource"
+   }
+  },
+  "SupportAgentRole7C2DC47A": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": "123456789012"
+        },
+        "ArnLike": {
+         "aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "agentcore-runtime-execution",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "ECRImageAccess",
+         "Effect": "Allow",
+         "Action": [
+          "ecr:BatchGetImage",
+          "ecr:GetDownloadUrlForLayer"
+         ],
+         "Resource": [
+          "arn:aws:ecr:us-east-1:123456789012:repository/*"
+         ]
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "logs:DescribeLogStreams",
+          "logs:CreateLogGroup"
+         ],
+         "Resource": [
+          "arn:aws:logs:us-east-1:123456789012:log-group:/aws/bedrock-agentcore/runtimes/*"
+         ]
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "logs:PutResourcePolicy"
+         ],
+         "Resource": [
+          "arn:aws:logs:us-east-1:123456789012:log-group:/aws/bedrock-agentcore/runtimes/support_agent-*"
+         ]
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "logs:DescribeLogGroups"
+         ],
+         "Resource": [
+          "arn:aws:logs:us-east-1:123456789012:log-group:*"
+         ]
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+         ],
+         "Resource": [
+          "arn:aws:logs:us-east-1:123456789012:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*"
+         ]
+        },
+        {
+         "Sid": "ECRTokenAccess",
+         "Effect": "Allow",
+         "Action": [
+          "ecr:GetAuthorizationToken"
+         ],
+         "Resource": "*"
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "xray:PutTraceSegments",
+          "xray:PutTelemetryRecords",
+          "xray:GetSamplingRules",
+          "xray:GetSamplingTargets"
+         ],
+         "Resource": [
+          "*"
+         ]
+        },
+        {
+         "Effect": "Allow",
+         "Resource": "*",
+         "Action": "cloudwatch:PutMetricData",
+         "Condition": {
+          "StringEquals": {
+           "cloudwatch:namespace": "bedrock-agentcore"
+          }
+         }
+        },
+        {
+         "Sid": "GetAgentAccessToken",
+         "Effect": "Allow",
+         "Action": [
+          "bedrock-agentcore:GetWorkloadAccessToken",
+          "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+          "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
+         ],
+         "Resource": [
+          "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
+          "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-*"
+         ]
+        },
+        {
+         "Sid": "BedrockModelInvocation",
+         "Effect": "Allow",
+         "Action": [
+          "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream"
+         ],
+         "Resource": [
+          "arn:aws:bedrock:*::foundation-model/*",
+          "arn:aws:bedrock:us-east-1:123456789012:*"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SupportAgent/Role/Resource"
+   }
+  },
+  "SupportAgentRuntime36676EF7": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "support_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "SupportAgentRole7C2DC47A",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Fn::GetAtt": [
+           "SupportAgentRepository8AE66C91",
+           "RepositoryUri"
+          ]
+         },
+         ":latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SupportAgent/Runtime/Resource"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

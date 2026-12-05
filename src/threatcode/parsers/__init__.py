@@ -12,6 +12,7 @@ import functools
 import inspect
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from threatcode.constants import is_dockerfile_name, is_terraform_json_name, is_
 from threatcode.exceptions import ParseError, ThreatCodeError, UnsupportedFormatError
 from threatcode.parsers._text import MAX_INPUT_SIZE_BYTES, decode_input
 from threatcode.parsers._yaml import load_yaml_documents
+from threatcode.parsers.loading import refuse_lone_surrogates
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,8 @@ __all__ = [
     "ParseFileParser",
     "ParserEntry",
     "ParserPriority",
+    "SnapshotOverLimitError",
+    "begins_as_a_snapshot",
     "detect_and_parse",
     "is_dockerfile_name",
     "looks_like_infrastructure",
@@ -46,6 +50,7 @@ class ParserPriority(IntEnum):
     """Order in which detectors run; a lower number is checked first."""
 
     HELM = 8
+    AGENTCORE_SNAPSHOT = 9
     TERRAFORM_PLAN = 10
     MCP_CONFIG = 15
     CLOUDFORMATION = 20
@@ -129,23 +134,33 @@ _SUPPORTED_INPUTS = (
     "Helm charts (Chart.yaml)",
     "Dockerfile and Containerfile",
     "MCP client configs (.mcp.json, .vscode/mcp.json, claude_desktop_config.json)",
+    "AgentCore snapshots (threatcode agentcore snapshot)",
 )
 
 # Extensions that hold JSON or YAML, told apart by the first character.
 _AMBIGUOUS_SUFFIXES = frozenset({".template", ".cfn"})
 
 
-def detect_and_parse(path: str | Path) -> ParsedOutput:
+def detect_and_parse(path: str | Path, *, snapshot_limit: int | None = None) -> ParsedOutput:
     """Auto-detect the input format and parse it.
 
     A file goes to the first parser whose detector claims it. A directory is read as one
     Terraform module when it holds .tf, .tofu or .tf.json files.
+
+    ``snapshot_limit`` bounds the read of an AgentCore snapshot, in bytes: the scan passes the
+    cap of one file for a file it found by walking a directory, so that a walk never reads
+    more than that cap, also of a file that grew after the walk measured it. The default,
+    None, reads a snapshot up to the collector's own limit (256 MiB), because a caller that
+    hands this function a path has named that file, as a user names a path to the scan.
+    Every other input keeps its own limit (``MAX_INPUT_SIZE_BYTES``) whatever this says.
 
     Raises:
         FileNotFoundError: The path does not exist.
         UnsupportedFormatError: No parser claims the input, or the JSON or YAML is invalid.
         ParseError: The input is empty, not valid text, too large, or a parser that claimed
             it failed.
+        SnapshotOverLimitError: A snapshot is larger than ``snapshot_limit`` (a
+            ``ParseError``).
     """
     path = Path(path)
 
@@ -153,6 +168,8 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
         raise FileNotFoundError(f"Input file not found: {path}")
     if path.is_dir():
         return _parse_directory(path)
+    if path.suffix.lower() == ".json" and begins_as_a_snapshot(path):
+        return _parse_snapshot(path, limit=snapshot_limit)
 
     text = decode_input(path)
     data = _preparse(path, text)
@@ -170,6 +187,10 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
             logger.debug("Detector '%s' failed for %s: %s", entry.name, path.name, exc)
             continue
         if claimed:
+            if suffix in _JSON_SUFFIXES and _SURROGATE_ESCAPE.search(text):
+                # Only a file a parser claims: one that no parser reads is passed over as
+                # 1.0.0 passes it over, whatever its strings hold
+                _refuse_lone_surrogates(path, data)
             return _run_parser(entry, path, text, data)
 
     raise _unsupported(path, data)
@@ -315,17 +336,51 @@ def _preparse(path: Path, text: str) -> Any:
 
 
 def _load_json(path: Path, text: str) -> Any:
+    from threatcode.parsers.loading import (
+        JSONTooDeepError,
+        loads_json_or_jsonc,
+        loads_within_depth,
+    )
+
     try:
-        return json.loads(text)
+        try:
+            return loads_within_depth(text)
+        except (json.JSONDecodeError, JSONTooDeepError):
+            from threatcode.parsers.mcp_config import MCP_CONFIG_FILENAMES, strip_jsonc
+
+            if path.name not in MCP_CONFIG_FILENAMES:
+                raise
+        # An MCP config may carry comments and trailing commas, as VS Code's mcp.json may;
+        # its text is decoded again, as written and then without them
+        return loads_json_or_jsonc(text, strip_jsonc)
     except json.JSONDecodeError as e:
-        data = _parse_jsonc_mcp_config(path, text)
-        if data is None:
-            raise UnsupportedFormatError(
-                f"Invalid JSON in {path.name}, line {e.lineno}: {e.msg}"
-            ) from e
-        return data
-    except RecursionError as e:
-        raise UnsupportedFormatError(f"Invalid JSON in {path.name}: nesting is too deep") from e
+        raise UnsupportedFormatError(
+            f"Invalid JSON in {path.name}, line {e.lineno}: {e.msg}"
+        ) from e
+    except JSONTooDeepError as e:
+        raise UnsupportedFormatError(f"Invalid JSON in {path.name}: {e}") from e
+
+
+# A \u escape of a code point from U+D800 to U+DFFF. Only an escape can put a surrogate into
+# decoded JSON, because the file was read as strict UTF-8, so text without one is not walked.
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+# The suffixes whose text _preparse can load as JSON; YAML refuses surrogates as it loads
+_JSON_SUFFIXES = frozenset({".json", *_AMBIGUOUS_SUFFIXES})
+
+
+def _refuse_lone_surrogates(path: Path, data: Any) -> None:
+    """Raise ParseError when the decoded JSON of a file a parser claims holds a lone surrogate.
+
+    Python carries it in a ``str`` that fails the first time it is encoded, and a resource
+    address is hashed as UTF-8, so a scan would end in a crash without a report. This is a
+    ``ParseError`` and not an ``UnsupportedFormatError``: the file is valid JSON and a
+    parser claimed it, so the scan is incomplete and says so. A file that no parser claims
+    is passed over as it always was, because nothing of it reaches the report.
+    """
+    try:
+        refuse_lone_surrogates(data)
+    except ParseError as e:
+        raise ParseError(f"Invalid JSON in {path.name}: {e}") from e
 
 
 def _load_yaml(path: Path, text: str) -> Any:
@@ -338,21 +393,6 @@ def _load_yaml(path: Path, text: str) -> Any:
     except ParseError as e:
         raise UnsupportedFormatError(str(e)) from e
     return docs[0] if len(docs) == 1 else (docs or None)
-
-
-def _parse_jsonc_mcp_config(path: Path, content: str) -> Any:
-    """Parse an MCP config file that uses JSONC comments, as VS Code's mcp.json may.
-
-    Returns None when the file is not a known MCP config name or still fails to parse.
-    """
-    from threatcode.parsers.mcp_config import MCP_CONFIG_FILENAMES, strip_jsonc
-
-    if path.name not in MCP_CONFIG_FILENAMES:
-        return None
-    try:
-        return json.loads(strip_jsonc(content))
-    except json.JSONDecodeError:
-        return None
 
 
 def _unsupported(path: Path, data: Any) -> UnsupportedFormatError:
@@ -479,6 +519,107 @@ def _factory_terraform_hcl() -> BaseParser:
 
     return TerraformHCLParser()
 
+
+# ── AgentCore snapshots ───────────────────────────────────────────────
+
+# How much of a JSON file is read to tell whether it is a snapshot
+_SNAPSHOT_HEAD_BYTES = 4096
+_SNAPSHOT_HEAD = re.compile(rb'\A(?:\xef\xbb\xbf)?\s*\{\s*"format"\s*:\s*"([^"\\]{1,64})"')
+
+
+def begins_as_a_snapshot(path: Path) -> bool:
+    """Whether a file begins as the collector writes a snapshot: an object whose first key
+    is the snapshot's format (``collector.snapshot.dump_snapshot``).
+
+    Only the first 4 KiB are read, whatever the size of the file, so that the scan reads a
+    snapshot up to the collector's own limit (``collector.snapshot.MAX_SNAPSHOT_BYTES``)
+    and reads nothing more of any other large file. False for a file it cannot read.
+    """
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(_SNAPSHOT_HEAD_BYTES)
+    except OSError:
+        return False
+    found = _SNAPSHOT_HEAD.match(head)
+    if found is None:
+        return False
+    from threatcode.agentcore.collector.snapshot import FORMAT
+
+    return found.group(1) == FORMAT.encode()
+
+
+class SnapshotOverLimitError(ParseError):
+    """A snapshot larger than the limit its caller set (``detect_and_parse(snapshot_limit=)``).
+
+    Raised only for a limit below the collector's own: the scan reports a walked snapshot so
+    refused as the coverage gap ``discovery.snapshot_too_large``, as when the walk itself
+    found it too large, and not as an input error.
+    """
+
+
+def _parse_snapshot(path: Path, *, limit: int | None = None) -> ParsedOutput:
+    """A snapshot, read from the bytes of its file by the snapshot's own loader.
+
+    Up to the collector's limit, 256 MiB, and not the 50 MiB of every other input: the
+    collector writes snapshots up to it, and a scan reads every snapshot it writes. A
+    ``limit`` below that bounds the read itself, so no more than ``limit + 1`` bytes are
+    read. A byte order mark is dropped, as for any other input.
+    """
+    from threatcode.agentcore.collector.snapshot import MAX_SNAPSHOT_BYTES, beyond_the_limit
+
+    bound = MAX_SNAPSHOT_BYTES if limit is None else min(limit, MAX_SNAPSHOT_BYTES)
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(bound + 1)
+            # The message states the size of the file, not the bytes read to find it too
+            # large; a file whose size the system does not say is at least what was read
+            size = max(len(raw), os.fstat(handle.fileno()).st_size)
+    except OSError as exc:
+        raise ParseError(f"Cannot read {path.name}: {exc.strerror or exc}") from exc
+    if len(raw) > bound and bound < MAX_SNAPSHOT_BYTES:
+        raise SnapshotOverLimitError(
+            f"Input file {path.name} is {size} bytes, more than the limit of {bound} bytes "
+            "set for it."
+        )
+    beyond = beyond_the_limit(size) if len(raw) > MAX_SNAPSHOT_BYTES else None
+    if beyond is not None:
+        raise ParseError(f"Input file {path.name} is {beyond}.")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    return _call_parser(
+        "agentcore_snapshot",
+        path,
+        lambda: _factory_agentcore_snapshot().parse(raw, source_path=str(path)),
+    )
+
+
+def _detect_agentcore_snapshot(path: Path, content: str, data: Any) -> bool:
+    """A snapshot whose format key is not its first: read from its text all the same.
+
+    The collector's modules are imported only for an object with a format text, so that
+    detecting any other input does not load them.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("format"), str):
+        return False
+    from threatcode.agentcore.collector.snapshot import FORMAT
+
+    return bool(data["format"] == FORMAT)
+
+
+def _factory_agentcore_snapshot() -> BaseParser:
+    from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser
+
+    return AgentCoreSnapshotParser()
+
+
+# A snapshot names its format in a key no other input has, so it is claimed before a plan
+register_parser(
+    name="agentcore_snapshot",
+    detector=_detect_agentcore_snapshot,
+    factory=_factory_agentcore_snapshot,
+    extensions=frozenset({".json"}),
+    priority=ParserPriority.AGENTCORE_SNAPSHOT,
+)
 
 register_parser(
     name="terraform_plan",

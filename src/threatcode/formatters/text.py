@@ -27,6 +27,12 @@ the legend under the findings says so.
 A scan that left part of a Helm chart out says ``incomplete`` in the verdict, with the count of
 templates it could not analyse (``terminal_verdict``).
 
+An input with an AgentCore agent gets an Agents section after the findings: each agent with its
+roles, the agent paths it has (what it reaches that is not its own, with the finding's id), and a
+count of what else it reaches; a listing a cap cut short, a role not evaluated in full and an agent
+path left out of the report say so, the last with the cause where the scan recorded it
+(``left out: suppressed``, ``left out: in the baseline``, ``left out: below high``).
+
 Colors are used only when ``RenderOptions.color`` is set (the CLI sets it for a terminal) and
 ``NO_COLOR`` is not, so redirected output and CI logs stay plain.
 Every string from the scanned input is made safe for a terminal first: an escape sequence in a
@@ -56,8 +62,8 @@ from threatcode.formatters.terminal_layout import TIE, Run, flow, hanging, wrap
 from threatcode.formatters.terminal_table import findings_lines
 from threatcode.formatters.terminal_verdict import verdict_items
 from threatcode.models.attack_path import AttackPath
-from threatcode.models.report import ThreatReport, threat_severity
-from threatcode.models.threat import Threat
+from threatcode.models.report import Reach, ThreatReport, threat_severity
+from threatcode.models.threat import ReachCertainty, Threat
 
 if TYPE_CHECKING:
     from threatcode.models.analysis import AnalysisResult
@@ -142,6 +148,10 @@ def format_text(analysis: AnalysisResult, options: RenderOptions | None = None) 
     if report.threats:
         lines.append("")
         lines.extend(findings_lines(report, enabling, paint, width, analysis.graph))
+
+    if report.agent_blast_radius:
+        lines.append("")
+        lines.extend(_agent_lines(report, width))
 
     lines.append("")
     lines.extend(_coverage_lines(report, width))
@@ -341,6 +351,83 @@ def _enabler_lines(
             out.append(f"{indent}enabled by:")
         out.extend(paint.runs(row) for row in rows)
     return out
+
+
+# ── agents ────────────────────────────────────────────────────────────
+
+
+def _agent_lines(report: ThreatReport, width: int) -> list[str]:
+    """Each agent: its roles, its agent paths one per line, and a count of the rest it reaches."""
+    agents = report.agent_blast_radius
+    shown = {threat.id for threat in report.threats}
+    why = {
+        threat_id: cause.words(report.coverage.min_severity or "")
+        for threat_id, cause in report.left_out_causes().items()
+    }
+    paths = sum(1 for agent in agents for reach in agent.reach if reach.threat_id)
+    lines = hanging(
+        f"Agents ({len(agents)}), {plural(paths, 'agent path')} (what an agent taken to be "
+        "prompt-injected reaches that is not its own):",
+        width,
+        rest="  ",
+    )
+    for agent in agents:
+        roles = ", ".join(terminal_safe(role) for role in agent.roles) or "none"
+        lines.extend(
+            hanging(
+                f"{terminal_safe(agent.agent)} ({agent.kind.value}), roles: {roles}",
+                width,
+                first="  ",
+                rest="      ",
+            )
+        )
+        found = [reach for reach in agent.reach if reach.threat_id]
+        for reach in found[:_LISTED_LIMIT]:
+            finding = reach.threat_id
+            if reach.threat_id not in shown:
+                cause = why.get(reach.threat_id)
+                finding += f", left out: {cause}" if cause else ", left out"
+            lines.extend(
+                hanging(
+                    f"{terminal_safe(reach.capability)} on {terminal_safe(reach.target)} "
+                    f"({reach.certainty.value}, {plural(reach.hops, 'hop')}; {finding})",
+                    width,
+                    first="    ",
+                    rest="      ",
+                )
+            )
+        if len(found) > _LISTED_LIMIT:
+            lines.append(f"    ... and {len(found) - _LISTED_LIMIT} more (see agent_blast_radius)")
+        lines.extend(_agent_rest(agent.reach, len(found), agent.truncated, width))
+        for entry in agent.not_evaluable:
+            lines.extend(
+                hanging(
+                    f"Not evaluated in full: {terminal_safe(entry.address)} "
+                    f"({entry.reason.value.replace('_', ' ')}), so this is a lower bound",
+                    width,
+                    first="    ",
+                    rest="      ",
+                )
+            )
+    return lines
+
+
+def _agent_rest(reach: Sequence[Reach], found: int, truncated: bool, width: int) -> list[str]:
+    """What else an agent reaches, counted: its own resources, inventory and unknown reach."""
+    own = sum(1 for entry in reach if entry.own)
+    unknown = sum(
+        1 for entry in reach if entry.certainty is ReachCertainty.UNKNOWN and not entry.threat_id
+    )
+    other = len(reach) - found - own - unknown
+    parts = [
+        *([plural(own, "own resource")] if own else []),
+        *([plural(other, "other target") + " with no finding"] if other > 0 else []),
+        *([plural(unknown, "target") + " of unknown reach"] if unknown else []),
+    ]
+    text = f"Also reaches: {', '.join(parts)}" if parts else ""
+    if truncated:
+        text = f"{text}; the listing is cut short by a cap" if text else "Cut short by a cap"
+    return hanging(text, width, first="    ", rest="      ") if text else []
 
 
 # ── coverage ──────────────────────────────────────────────────────────

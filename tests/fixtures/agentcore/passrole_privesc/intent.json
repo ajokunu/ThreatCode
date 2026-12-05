@@ -1,0 +1,171 @@
+{
+  "schema": 1,
+  "fixture": "passrole_privesc",
+  "purpose": "The new-resource conjunction of the BeyondTrust write-up: iam:PassRole plus the actions to create and drive a code interpreter, and a more privileged role that trusts the service. One path: the agent creates an interpreter with that role and reads the role's secret.",
+  "mirrors": [
+    "research.beyondtrust.new-resource-permissions",
+    "research.beyondtrust.agentcore-service-principal"
+  ],
+  "addresses": {
+    "ledger_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "LedgerCredentials25B26841",
+      "yaml": "LedgerSecret",
+      "terraform": "aws_secretsmanager_secret.ledger"
+    },
+    "pipeline_role": {
+      "type": "AWS::IAM::Role",
+      "json": "LedgerPipelineRole356E1380",
+      "yaml": "PipelineRole",
+      "terraform": "aws_iam_role.pipeline"
+    },
+    "intake_role": {
+      "type": "AWS::IAM::Role",
+      "json": "IntakeAgentRoleBEC156DD",
+      "yaml": "IntakeRole",
+      "terraform": "aws_iam_role.intake"
+    },
+    "intake_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "IntakeAgentRuntime1DE91EDD",
+      "yaml": "IntakeRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.intake"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.pipeline",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_iam_role_policy.intake",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "intake_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "intake_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "pipeline_role",
+      "condition": "role.trust_without_source_conditions",
+      "description": "the role trusts bedrock-agentcore.amazonaws.com with no aws:SourceAccount and no aws:SourceArn condition",
+      "derived_fact": "the trust policy pins no source",
+      "facts": [
+        "aws.execution-role.trust-policy",
+        "research.beyondtrust.agentcore-service-principal"
+      ],
+      "note": "This holds if the role counts as an AgentCore execution role (_tc.is_agentcore_execution_role): it trusts the service, but no AgentCore resource of the template uses it."
+    }
+  ],
+  "role_findings": [
+    {
+      "role": "intake_role",
+      "capability": "iam.pass_role_create",
+      "description": "unscoped grant: iam:PassRole on role/* together with the actions to create a code interpreter and run code in it",
+      "facts": [
+        "research.beyondtrust.new-resource-permissions"
+      ]
+    },
+    {
+      "role": "intake_role",
+      "capability": "interpreter.invoke",
+      "description": "unscoped grant: StartCodeInterpreterSession and InvokeCodeInterpreter on code-interpreter-custom/*",
+      "facts": [
+        "iam.agentcore.code-interpreter"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "id": "intake-reads-ledger-secret-with-passed-role",
+      "summary": "the intake agent can create a code interpreter with the pipeline's role, run code in it, take the role's credentials and read the ledger secret",
+      "entry": "intake_runtime",
+      "target": "ledger_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "iam.pass_role_create",
+          "from": "intake_runtime",
+          "to": "pipeline_role",
+          "gains": "pipeline_role",
+          "actions": [
+            "iam:PassRole",
+            "bedrock-agentcore:CreateCodeInterpreter",
+            "bedrock-agentcore:StartCodeInterpreterSession",
+            "bedrock-agentcore:InvokeCodeInterpreter"
+          ],
+          "note": "the hop creates a code interpreter that is no node of the template, with the pipeline's role as its execution role"
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "pipeline_role",
+          "to": "ledger_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "conditional",
+          "why": "iam:PassRole on role/*, written with the stack's own partition and account, covers the pipeline role; CreateCodeInterpreter is allowed on *; the session actions cover every custom interpreter of the account; the pipeline role trusts bedrock-agentcore.amazonaws.com without a Condition. But the service reference lists bedrock-agentcore:TagResource for CreateCodeInterpreter as well, the role does not hold it, and the input does not prove that the create needs nothing else: the hop rests on the open point call-without-bedrock-agentcore-tagresource, which the live lab is to settle (stream ACCESS-9)"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check); the hop rests on call-without-bedrock-agentcore-tagresource as well, as in CloudFormation (stream ACCESS-9)"
+        }
+      },
+      "facts": [
+        "research.beyondtrust.new-resource-permissions",
+        "research.beyondtrust.agentcore-service-principal",
+        "iam.agentcore.operation-actions",
+        "research.beyondtrust.microvm-credentials",
+        "iam.escalation-actions"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a pass-role path that gains the intake agent's own role",
+      "why": "the agent already runs as that role; an assume hop is a finding only when the gained role reaches something the entry could not (design 5)"
+    },
+    {
+      "what": "a path through an existing code interpreter",
+      "why": "the template holds none; the interpreter of the path is created by the agent",
+      "capability": "interpreter.invoke"
+    },
+    {
+      "what": "a pass-role path that creates a runtime, a harness, a browser or a gateway",
+      "why": "the role has the create action of the code interpreter only",
+      "facts": [
+        "research.beyondtrust.new-resource-permissions"
+      ]
+    },
+    {
+      "what": "a trust policy without source conditions on the intake agent's role",
+      "why": "its trust policy carries both conditions",
+      "resource": "intake_role",
+      "condition": "role.trust_without_source_conditions"
+    }
+  ],
+  "notes": [
+    "iam:PassRole has no Condition on iam:PassedToService here. With one, the grant would be conditional, because conditions are not evaluated.",
+    "The pipeline role trusts the service without source conditions, which is how the Terraform provider's own examples write it. The conditions AWS documents (aws:SourceAccount, aws:SourceArn with a wildcard resource) would not stop this path either: the new interpreter is in the same account.",
+    "The pipeline role is attached to nothing in the template, so there is no second route to the same secret.",
+    "Changed by stream ACCESS-9: the CloudFormation path was definite and is conditional, because the intake role does not hold bedrock-agentcore:TagResource, which the service reference lists for CreateCodeInterpreter, and no page of AWS's documentation read says that a create without tags needs no more than CreateCodeInterpreter. The input does not prove that the create needs nothing else; the live lab is to settle whether CreateCodeInterpreter without tags is accepted without TagResource.",
+    "Checked by stream ACCESS-10B: AWS's Service Authorization Reference was read for a statement of which actions a caller must hold beside CreateCodeInterpreter. Its actions table has no column of dependent actions, and its operations table lists the actions an operation authorizes, the same list the vendored service reference gives, so it does not settle the open point and the path stays conditional."
+  ]
+}

@@ -1,0 +1,1 @@
+{"arn":"arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole","created":"2015-04-09T15:03:00Z","document":{"Statement":[{"Action":["logs:CreateLogGroup","logs:CreateLogStream","logs:PutLogEvents"],"Effect":"Allow","Resource":"*"}],"Version":"2012-10-17"},"edited":"2015-04-09T15:03:00Z","name":"AWSLambdaBasicExecutionRole","version":"v1"}

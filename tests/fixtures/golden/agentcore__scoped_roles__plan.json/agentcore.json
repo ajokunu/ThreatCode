@@ -1,0 +1,82 @@
+{
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.billing",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.billing",
+          "target": "aws_ecr_repository.billing",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.billing",
+          "target": "aws_bedrockagentcore_memory.billing",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.billing",
+          "target": "aws_bedrockagentcore_memory.billing",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.billing"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.support",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.support",
+          "target": "aws_ecr_repository.support",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.support",
+          "target": "aws_bedrockagentcore_memory.support",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.support",
+          "target": "aws_bedrockagentcore_memory.support",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.support"
+      ],
+      "truncated": false
+    }
+  ]
+}

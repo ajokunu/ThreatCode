@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "CoordinatorRolePolicy",
+      "target": "CoordinatorRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CoordinatorRolePolicy",
+      "target": "ResearchHarness",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CoordinatorRuntime",
+      "target": "CoordinatorRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CoordinatorRuntime",
+      "target": "CoordinatorRolePolicy",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "CoordinatorRuntime",
+      "target": "ResearchHarness",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ResearchHarness",
+      "target": "ResearchHarnessRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ResearchHarnessRole",
+      "target": "ResearchSecret",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "CoordinatorRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "CoordinatorRolePolicy": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "CoordinatorRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ResearchHarness": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ResearchHarnessRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "ResearchSecret": {
+      "category": "secret",
+      "zone": "data"
+    }
+  }
+}

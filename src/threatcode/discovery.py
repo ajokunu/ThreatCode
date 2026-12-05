@@ -38,6 +38,7 @@ from threatcode._paths import ReportPaths, common_directory, drive_anchors
 from threatcode.constants import is_dockerfile_name, is_terraform_name
 from threatcode.diagnostics import register_code
 from threatcode.exceptions import UsageError
+from threatcode.parsers import begins_as_a_snapshot
 from threatcode.parsers._text import MAX_INPUT_SIZE_BYTES
 
 if TYPE_CHECKING:
@@ -58,6 +59,10 @@ register_code("discovery.unreadable", "A path could not be read during discovery
 register_code("discovery.not_regular", "A named input is not a regular file or a directory")
 register_code("discovery.not_iac", "A candidate file is not infrastructure code a parser knows")
 register_code("discovery.nothing_to_model", "The scan found nothing to model")
+register_code(
+    "discovery.snapshot_too_large",
+    "A walked AgentCore snapshot is over the size cap; name it as a path to scan it",
+)
 
 STDIN_PATH = "-"
 """The path argument that means "read standard input"."""
@@ -170,6 +175,10 @@ class Discovery:
     special_skipped: int = 0
     # Walked JSON and YAML candidates over the size cap; they are almost always data dumps.
     oversized: list[str] = field(default_factory=list)
+    # Walked AgentCore snapshots over the size cap: not read, and a coverage gap names each.
+    # Only a snapshot named as a path is read up to the collector's limit (256 MiB), so
+    # that a directory walk in CI never reads more than the cap of one file.
+    oversized_snapshots: list[str] = field(default_factory=list)
     # Paths that could not be read: {file, code, message}.
     errors: list[dict[str, str]] = field(default_factory=list)
     # On Windows, one directory for each drive other than the root's that holds an input.
@@ -182,7 +191,11 @@ class Discovery:
 
     @property
     def files_discovered(self) -> int:
-        return sum(len(unit.files) for unit in self.units) + len(self.oversized)
+        return (
+            sum(len(unit.files) for unit in self.units)
+            + len(self.oversized)
+            + len(self.oversized_snapshots)
+        )
 
 
 _PLAN_STEMS: frozenset[str] = frozenset({"plan", "tfplan"})
@@ -448,9 +461,17 @@ def _collect_directory(
         candidate, by_name = classify_name(name)
         if not candidate:
             continue
-        if size > max_file_bytes and not by_name:
-            result.oversized.append(relpath)
-            continue
+        if size > max_file_bytes:
+            # A walk never reads more than the cap of one file, whatever the file is called:
+            # a snapshot is read past it only when the user names it as a path, so the sniff
+            # comes before the names of a plan, which would otherwise make it a unit
+            if name.lower().endswith(".json") and begins_as_a_snapshot(path):
+                result.oversized_snapshots.append(relpath)
+                continue
+            if not by_name:
+                result.oversized.append(relpath)
+                continue
+            # A file named as infrastructure stays a unit, and its read refuses it as 1.0.0 does
         kind = HELM_CHART if name == _HELM_CHART_FILE else FILE
         add(ScanUnit(path=path, relpath=relpath, kind=kind, files=(relpath,), by_name=by_name))
     if tf_files:

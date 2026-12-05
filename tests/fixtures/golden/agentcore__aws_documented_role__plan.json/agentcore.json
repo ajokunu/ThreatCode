@@ -1,0 +1,137 @@
+{
+  "agent_paths": [
+    {
+      "capability": "image.pull",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.support",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.support#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "not_own",
+              "subject": "aws_ecr_repository.payments",
+              "text": "The container URI of aws_bedrockagentcore_agent_runtime.support names its repository by a value which is not known (known only after apply; the plan JSON records what the expression refers to, not its text), and aws_ecr_repository.payments states a name that value could be, so whether aws_ecr_repository.payments is the agent's own cannot be told, and it is taken not to be."
+            }
+          ],
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "destination": "aws_ecr_repository.payments",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.support#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::Region",
+                  "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::AccountId",
+                  "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                }
+              ],
+              "policy": "aws_iam_role_policy.support#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "aws_iam_role.support",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.support#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::Region",
+                  "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::AccountId",
+                  "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                }
+              ],
+              "policy": "aws_iam_role_policy.support#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "aws_iam_role.support",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.support#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.support#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.support",
+              "sid": "ECRTokenAccess",
+              "statement_index": 5
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.support"
+        }
+      ],
+      "id": "c5e8cc51dcdf",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "low",
+      "target": "aws_ecr_repository.payments"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.support",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "own_undetermined": "The container URI of aws_bedrockagentcore_agent_runtime.support names its repository by a value which is not known (known only after apply; the plan JSON records what the expression refers to, not its text), and aws_ecr_repository.payments states a name that value could be, so whether aws_ecr_repository.payments is the agent's own cannot be told, and it is taken not to be.",
+          "role": "aws_iam_role.support",
+          "target": "aws_ecr_repository.payments",
+          "threat_id": "c5e8cc51dcdf"
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.support",
+          "target": "aws_ecr_repository.support",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.support"
+      ],
+      "truncated": false
+    }
+  ]
+}

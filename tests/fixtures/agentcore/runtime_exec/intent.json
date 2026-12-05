@@ -1,0 +1,163 @@
+{
+  "schema": 1,
+  "fixture": "runtime_exec",
+  "purpose": "bedrock-agentcore:InvokeAgentRuntimeCommand on another agent's runtime is code execution as that agent. One path: the operations agent runs a command in the ledger agent, takes its role's credentials and reads the ledger secret.",
+  "mirrors": [
+    "research.beyondtrust.existing-resource-permissions",
+    "research.beyondtrust.runtime-command-root",
+    "aws.runtime.command-exec"
+  ],
+  "addresses": {
+    "ledger_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "LedgerCredentials25B26841",
+      "yaml": "LedgerSecret",
+      "terraform": "aws_secretsmanager_secret.ledger"
+    },
+    "ledger_role": {
+      "type": "AWS::IAM::Role",
+      "json": "LedgerAgentRole2038EEEA",
+      "yaml": "LedgerRole",
+      "terraform": "aws_iam_role.ledger"
+    },
+    "ledger_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "LedgerAgentRuntime7D389B8C",
+      "yaml": "LedgerRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.ledger"
+    },
+    "ops_role": {
+      "type": "AWS::IAM::Role",
+      "json": "OpsAgentRole123AD4A9",
+      "yaml": "OpsRole",
+      "terraform": "aws_iam_role.ops"
+    },
+    "ops_policy": {
+      "type": "AWS::IAM::Policy",
+      "json": "OpsAgentRoleDefaultPolicy5478E692",
+      "yaml": "OpsRolePolicy",
+      "terraform": "aws_iam_role_policy.ops"
+    },
+    "ops_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "OpsAgentRuntime344B97ED",
+      "yaml": "OpsRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.ops"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.ledger",
+      "why": "the inline policy of the ledger agent's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "ledger_runtime",
+    "ops_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "ledger_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "ops_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [
+    {
+      "id": "ops-reads-ledger-secret-through-command",
+      "summary": "the operations agent can run a shell command in the ledger agent's runtime, take its role's credentials and read the ledger secret",
+      "entry": "ops_runtime",
+      "target": "ledger_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "runtime.exec",
+          "from": "ops_runtime",
+          "to": "ledger_runtime",
+          "gains": "ledger_role",
+          "actions": [
+            "bedrock-agentcore:InvokeAgentRuntimeCommand"
+          ]
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "ledger_runtime",
+          "to": "ledger_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the action is granted on the ledger runtime and on its endpoints, both by reference; the runtime declares no JWT authorizer, so it uses IAM inbound auth and accepts the call; its role reads the secret by reference"
+        },
+        "terraform": {
+          "value": "absent",
+          "why": "the grant names the runtime and its endpoints by two values that are known only after apply and read the same runtime; the plan records the read and not the text, so the element that spells the endpoints (the runtime's ARN followed by /runtime-endpoint/*) cannot be told from the runtime's ARN itself. A command is authorized on the runtime and on its endpoint, and the endpoint is not shown to be covered: the reach is unknown, listed in the blast radius at unknown certainty, and unknown reach is never a path"
+        }
+      },
+      "facts": [
+        "research.beyondtrust.existing-resource-permissions",
+        "research.beyondtrust.runtime-command-root",
+        "aws.runtime.command-exec",
+        "aws.runtime.endpoint-authorization",
+        "iam.agentcore.runtime-exec",
+        "cfn.runtime.inbound-auth-shape",
+        "iam.escalation-actions"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a path from the ledger agent to the secret its own role reads",
+      "why": "the grant is scoped by reference to exactly that secret and the role belongs to this entry alone; such reach goes to the blast-radius block (design 5)",
+      "entry": "ledger_runtime",
+      "target": "ledger_secret",
+      "capability": "secrets.read"
+    },
+    {
+      "what": "a literal secret in the ledger agent's environment",
+      "why": "LEDGER_SECRET_ARN holds the ARN of the secret, by reference; it names where the secret is and is not the secret",
+      "resource": "ledger_runtime",
+      "condition": "runtime.secret_in_environment",
+      "facts": [
+        "cfn.environment-variables"
+      ]
+    },
+    {
+      "what": "a path from the ledger agent to the operations agent",
+      "why": "the ledger agent's role has no statement for runtimes",
+      "entry": "ledger_runtime",
+      "target": "ops_runtime"
+    },
+    {
+      "what": "an unscoped grant on the operations agent's role",
+      "why": "its one statement names one runtime and that runtime's endpoints, by reference",
+      "capability": "runtime.exec"
+    }
+  ],
+  "notes": [
+    "The grant is scoped by reference to exactly one runtime, and the path is still a finding: an assume hop is reported when the gained role reaches something the entry could not (design 5), here the secret.",
+    "jwt_runtime is this stack with a JWT authorizer on the ledger runtime, and no path."
+  ]
+}

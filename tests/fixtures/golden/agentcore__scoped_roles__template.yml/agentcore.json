@@ -1,0 +1,82 @@
+{
+  "blast_radius": [
+    {
+      "agent": "BillingRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "BillingRole",
+          "target": "BillingRepository",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "BillingRole",
+          "target": "BillingMemory",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "BillingRole",
+          "target": "BillingMemory",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "BillingRole"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "SupportRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "SupportRole",
+          "target": "SupportRepository",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "SupportRole",
+          "target": "SupportMemory",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "SupportRole",
+          "target": "SupportMemory",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "SupportRole"
+      ],
+      "truncated": false
+    }
+  ]
+}

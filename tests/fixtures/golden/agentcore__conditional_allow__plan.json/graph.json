@@ -1,0 +1,190 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "target": "aws_bedrockagentcore_memory.billing",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "target": "aws_ecr_repository.billing",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "target": "aws_iam_role.agent",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "target": "aws_iam_role.agent",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "target": "aws_iam_role_policy.agent",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_bedrockagentcore_memory.support",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_ecr_repository.support",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_iam_role.agent",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_iam_role.agent",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_iam_role_policy.agent",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_code_interpreter.reports",
+      "target": "aws_iam_role.reports_interpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_code_interpreter.reports",
+      "target": "aws_iam_role.reports_interpreter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.agent",
+      "target": "aws_ecr_repository.billing",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.agent",
+      "target": "aws_ecr_repository.support",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.agent",
+      "target": "aws_iam_role_policy.agent",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.reports_interpreter",
+      "target": "aws_iam_role_policy.reports_interpreter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent",
+      "target": "aws_iam_role.agent",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent",
+      "target": "aws_iam_role.agent",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.reports_interpreter",
+      "target": "aws_iam_role.reports_interpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.reports_interpreter",
+      "target": "aws_iam_role.reports_interpreter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.reports_interpreter",
+      "target": "data.aws_iam_policy_document.reports_interpreter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.reports_interpreter",
+      "target": "aws_secretsmanager_secret.warehouse",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.billing": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_agent_runtime.support": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_code_interpreter.reports": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_memory.billing": {
+      "category": "database",
+      "zone": "data"
+    },
+    "aws_bedrockagentcore_memory.support": {
+      "category": "database",
+      "zone": "data"
+    },
+    "aws_ecr_repository.billing": {
+      "category": "container",
+      "zone": "private"
+    },
+    "aws_ecr_repository.support": {
+      "category": "container",
+      "zone": "private"
+    },
+    "aws_iam_role.agent": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.reports_interpreter": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.agent": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.reports_interpreter": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_secretsmanager_secret.warehouse": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "data.aws_iam_policy_document.reports_interpreter": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

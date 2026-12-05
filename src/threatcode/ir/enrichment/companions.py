@@ -70,6 +70,7 @@ from threatcode.ir.enrich import (
     as_list,
     block,
     blocks,
+    deployed,
     merge_produced,
     produced,
     produced_by_companions,
@@ -169,7 +170,11 @@ def stands_for_the_setting(node: InfraNode, ctx: EnrichContext, key: str, value:
     a plan prints unknown), the companion's value stands and the marker must not erase it.
     Without a companion the marker still keeps the fact unknown: the scan cannot tell a bucket
     that is unconfigured from one configured somewhere it cannot see.
+    On a snapshot of a deployed account the marker is a value that was not collected, which
+    always speaks: the fact stays unknown.
     """
+    if deployed(node):
+        return True
     return not (provider_computed(value) and key in ctx.supplied(node))
 
 
@@ -291,8 +296,14 @@ _S3_SPECS = (
         absent={"public_access_block": None},
     ),
     CompanionSpec(_S3, "aws_s3_bucket_acl", ("bucket",), _s3_acl, absent={"acl": None}),
+    # A snapshot states the bucket policy on the bucket (``policy``, null where there is none)
     CompanionSpec(
-        _S3, "aws_s3_bucket_policy", ("bucket",), _s3_policy, absent={"policy_statements": []}
+        _S3,
+        "aws_s3_bucket_policy",
+        ("bucket",),
+        _s3_policy,
+        absent={"policy_statements": []},
+        held_when_deployed=True,
     ),
     CompanionSpec(
         _S3,
@@ -562,6 +573,9 @@ def _attaches_to_roles(companion: InfraNode) -> bool:
     return "roles" in props or not ("users" in props or "groups" in props)
 
 
+# A snapshot states the attached and inline policies of a role on the role itself
+# (``managed_policy_arns`` and ``inline_policy``, unknown where they were not collected), which
+# ``_role_policy_facts`` reads, so no attachment resource is ever missing from one
 _ROLE_SPECS = (
     CompanionSpec(
         _ROLE,
@@ -569,6 +583,7 @@ _ROLE_SPECS = (
         ("role",),
         _attachment,
         absent=_ROLE_ABSENT,
+        held_when_deployed=True,
     ),
     CompanionSpec(
         _ROLE,
@@ -577,6 +592,7 @@ _ROLE_SPECS = (
         _attachment,
         absent=_ROLE_ABSENT,
         applies=_attaches_to_roles,
+        held_when_deployed=True,
     ),
     CompanionSpec(
         _ROLE,
@@ -584,6 +600,7 @@ _ROLE_SPECS = (
         ("role",),
         _inline_role_policy,
         absent=_ROLE_ABSENT,
+        held_when_deployed=True,
     ),
 )
 

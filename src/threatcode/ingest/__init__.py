@@ -151,13 +151,17 @@ def _load_json(path: Path) -> object:
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         raise UsageError(f"cannot ingest {path}: {reason}") from exc
+    from threatcode.parsers.loading import JSONTooDeepError, loads_within_depth
+
     try:
-        return json.loads(raw.decode("utf-8-sig"))
+        return loads_within_depth(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         if isinstance(exc, json.JSONDecodeError):
             detail = f"{exc.msg} at line {exc.lineno}"
         elif isinstance(exc, UnicodeDecodeError):
             detail = "the file is not UTF-8 text"
+        elif isinstance(exc, JSONTooDeepError):
+            detail = str(exc)
         else:
             detail = type(exc).__name__
         raise UsageError(

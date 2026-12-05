@@ -1,0 +1,164 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.coordinator#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "open_question",
+              "subject": "command-on-harness-arn",
+              "text": "A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted."
+            }
+          ],
+          "capability": "runtime.exec",
+          "certainty": "conditional",
+          "destination": "aws_bedrockagentcore_harness.research",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+              "assumptions": [
+                {
+                  "kind": "recovered_document",
+                  "subject": "data.aws_iam_policy_document.coordinator",
+                  "text": "assumed to be the document of data.aws_iam_policy_document.coordinator, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                },
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_bedrockagentcore_harness.research#arn",
+                  "text": "The value is known only after apply and reads aws_bedrockagentcore_harness.research; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.coordinator#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.coordinator#policy",
+              "provenance": "recovered_assumed",
+              "resource": "<node:aws_bedrockagentcore_harness.research#arn>",
+              "role": "aws_iam_role.coordinator",
+              "sid": "RunCommandsInResearchHarness",
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "aws_bedrockagentcore_agent_runtime.coordinator"
+        },
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.research_harness#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "not_own",
+              "subject": "aws_secretsmanager_secret.research",
+              "text": "The environment variable RESEARCH_HARNESS_ARN of aws_bedrockagentcore_agent_runtime.coordinator holds a value which is not known (known only after apply; the plan JSON records what the expression refers to, not its text), and aws_secretsmanager_secret.research states a name that value could be, so whether aws_secretsmanager_secret.research is the agent's own cannot be told, and it is taken not to be."
+            }
+          ],
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "destination": "aws_secretsmanager_secret.research",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [
+                {
+                  "kind": "recovered_document",
+                  "subject": "data.aws_iam_policy_document.research_harness",
+                  "text": "assumed to be the document of data.aws_iam_policy_document.research_harness, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                },
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_secretsmanager_secret.research#arn",
+                  "text": "The value is known only after apply and reads aws_secretsmanager_secret.research; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.research_harness#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.research_harness#policy",
+              "provenance": "recovered_assumed",
+              "resource": "<node:aws_secretsmanager_secret.research#arn>",
+              "role": "aws_iam_role.research_harness",
+              "sid": "ReadSearchApiKey",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_harness.research"
+        }
+      ],
+      "id": "d51dd30be1be",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "medium",
+      "target": "aws_secretsmanager_secret.research"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "runtime.exec",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.coordinator",
+          "target": "aws_bedrockagentcore_harness.research",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "hops": 2,
+          "own": false,
+          "own_undetermined": "The environment variable RESEARCH_HARNESS_ARN of aws_bedrockagentcore_agent_runtime.coordinator holds a value which is not known (known only after apply; the plan JSON records what the expression refers to, not its text), and aws_secretsmanager_secret.research states a name that value could be, so whether aws_secretsmanager_secret.research is the agent's own cannot be told, and it is taken not to be.",
+          "role": "aws_iam_role.research_harness",
+          "target": "aws_secretsmanager_secret.research",
+          "threat_id": "d51dd30be1be"
+        }
+      ],
+      "roles": [
+        "aws_iam_role.coordinator",
+        "aws_iam_role.research_harness"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "aws_bedrockagentcore_harness.research",
+      "aggregated": [],
+      "kind": "harness",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.research_harness",
+          "target": "aws_secretsmanager_secret.research",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.research_harness"
+      ],
+      "truncated": false
+    }
+  ]
+}

@@ -19,17 +19,25 @@ which is what Bitbucket resolves them against, whatever directory the scan was s
 
 ``report.result`` follows the scan gate: ``FAILED`` when a finding or attack path at or above
 ``fail_on`` (its effective severity; model findings are advisory and never count) remains, and
-``PASSED`` otherwise; ``fail_on`` ``none`` always passes.
+``PASSED`` otherwise; ``fail_on`` ``none`` passes, unless the AgentCore analysis left the scan
+incomplete (see below), which exits 2 and fails whatever the gate.
 Without a ``fail_on`` the gate is the default one, ``high``.
-The exit code of ``threatcode scan`` and this result therefore never disagree.
 
 An annotation says what is true of its resource (the title, the address, why the severity is what
 it is and the mitigation); the explanation that is the same for every instance of a rule is in the
 JSON and Markdown reports, not repeated on every line of the diff.
+
+A report of the AgentCore access analysis says more. An agent path's annotation names its hops,
+from the entry to the target. What the analysis did not evaluate (``ThreatReport.not_evaluable``)
+is named in the details of the report and counted in its data, an entry that no finding of the
+report states gets an annotation of its own, and a scan it leaves incomplete never passes,
+whatever the gate.
+A report without any of this is written as before.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Iterable
@@ -38,12 +46,17 @@ from typing import TYPE_CHECKING, Any
 from threatcode.formatters import RepoPaths
 from threatcode.formatters._utils import (
     collapse_whitespace,
+    counted_entries,
+    gap_label,
+    gap_reported,
+    gap_sentence,
+    kind_word,
     plural,
     threat_source,
     truncate,
 )
 from threatcode.formatters.sarif import first_sentence
-from threatcode.models.report import ThreatReport, threat_severity
+from threatcode.models.report import NotEvaluable, ThreatReport, threat_severity
 from threatcode.models.threat import Severity, Threat, ThreatSource
 
 if TYPE_CHECKING:
@@ -63,6 +76,8 @@ DETAIL_LIMIT = 240
 DEFAULT_FAIL_ON = "high"
 REPORT_DETAILS_LIMIT = 2000
 EXTERNAL_ID_LIMIT = 64
+# The line that names the hops of an agent path in its annotation
+AGENT_PATH_LIMIT = 500
 
 _BB_SEVERITIES: dict[Severity, str] = {
     Severity.CRITICAL: "CRITICAL",
@@ -127,7 +142,8 @@ def _build_report(
 ) -> dict[str, Any]:
     """The Code Insights report payload."""
     summary = report.summary
-    failed = _gate_tripped(report, fail_on)
+    # An incomplete AgentCore analysis never passes: no finding says nothing of what it left out
+    failed = _gate_tripped(report, fail_on) or report.incomplete
     details = (
         f"Scanned {report.scanned_resources} resources, "
         f"found {plural(len(report.threats), 'threat')} "
@@ -142,22 +158,30 @@ def _build_report(
             f" {shown} annotations are shown, the most severe first; {omitted} more were left out"
             f" to stay under Bitbucket's limit of {MAX_ANNOTATIONS} per report."
         )
+    data: list[dict[str, Any]] = [
+        {"title": "Total Threats", "type": "NUMBER", "value": len(report.threats)},
+        {"title": "Critical", "type": "NUMBER", "value": summary.get("critical", 0)},
+        {"title": "High", "type": "NUMBER", "value": summary.get("high", 0)},
+        {"title": "Medium", "type": "NUMBER", "value": summary.get("medium", 0)},
+        {"title": "Low", "type": "NUMBER", "value": summary.get("low", 0)},
+        {"title": "Info", "type": "NUMBER", "value": summary.get("info", 0)},
+        {"title": "Attack Paths", "type": "NUMBER", "value": len(report.attack_paths)},
+        {"title": "Resources Scanned", "type": "NUMBER", "value": report.scanned_resources},
+    ]
+    if report.not_evaluable:
+        listing = "; ".join(gap_label(entry) for entry in report.not_evaluable)
+        details += f" {gap_sentence(report)} Not evaluated: {listing}"
+        data += [
+            {"title": "Not Evaluated", "type": "NUMBER", "value": len(counted_entries(report))},
+            {"title": "Scan Complete", "type": "BOOLEAN", "value": not report.incomplete},
+        ]
     return {
         "title": "ThreatCode STRIDE Threat Model",
         "details": truncate(details, REPORT_DETAILS_LIMIT),
         "report_type": "SECURITY",
         "reporter": "ThreatCode",
         "result": "FAILED" if failed else "PASSED",
-        "data": [
-            {"title": "Total Threats", "type": "NUMBER", "value": len(report.threats)},
-            {"title": "Critical", "type": "NUMBER", "value": summary.get("critical", 0)},
-            {"title": "High", "type": "NUMBER", "value": summary.get("high", 0)},
-            {"title": "Medium", "type": "NUMBER", "value": summary.get("medium", 0)},
-            {"title": "Low", "type": "NUMBER", "value": summary.get("low", 0)},
-            {"title": "Info", "type": "NUMBER", "value": summary.get("info", 0)},
-            {"title": "Attack Paths", "type": "NUMBER", "value": len(report.attack_paths)},
-            {"title": "Resources Scanned", "type": "NUMBER", "value": report.scanned_resources},
-        ],
+        "data": data,
     }
 
 
@@ -189,6 +213,15 @@ def _annotations(
                 _threat_annotation(threat, paths.locate(file), line),
             )
         )
+    for entry in report.not_evaluable:
+        if not gap_reported(entry, report.threats):
+            file, line = _address_location(entry.address, graph, fallback)
+            ranked.append(
+                (
+                    (-Severity.INFO.rank, 2, 0.0, entry.address, entry.reason.value),
+                    _gap_annotation(entry, paths.locate(file), line),
+                )
+            )
     ranked.sort(key=lambda item: item[0])
     annotations = [annotation for _key, annotation in ranked]
     seen: dict[str, int] = {}
@@ -206,6 +239,13 @@ def _threat_location(threat: Threat, graph: InfraGraph | None, fallback: str) ->
     if not file:
         return fallback, 1
     return file, max(line or 1, 1)
+
+
+def _address_location(address: str, graph: InfraGraph | None, fallback: str) -> tuple[str, int]:
+    node = graph.get_node(address) if graph is not None else None
+    if node is not None and node.source_file:
+        return node.source_file, max(node.start_line or 1, 1)
+    return fallback, 1
 
 
 def _path_location(path: AttackPath, graph: InfraGraph | None, fallback: str) -> tuple[str, int]:
@@ -231,6 +271,16 @@ def _threat_annotation(threat: Threat, file: str, line: int) -> dict[str, Any]:
         detail = first_sentence(threat.description, DETAIL_LIMIT)
         if detail:
             parts.append(detail if detail.endswith((".", "!", "?")) else f"{detail}.")
+    if threat.agent_path is not None:
+        path = threat.agent_path
+        stops = " -> ".join([path.entry, *(hop.destination for hop in path.hops)])
+        hops = plural(len(path.hops), "hop")
+        parts.append(
+            truncate(
+                collapse_whitespace(f"Agent path ({path.certainty.value}, {hops}): {stops}."),
+                AGENT_PATH_LIMIT,
+            )
+        )
     reason = collapse_whitespace(threat.severity_reason)
     if reason:
         parts.append(f"Severity: {reason}.")
@@ -243,6 +293,34 @@ def _threat_annotation(threat: Threat, file: str, line: int) -> dict[str, Any]:
         "summary": truncate(collapse_whitespace(threat.title), SUMMARY_LIMIT),
         "details": truncate(" ".join(parts), DETAILS_LIMIT),
         "severity": _BB_SEVERITIES.get(threat_severity(threat), "MEDIUM"),
+        "path": file,
+        "line": line,
+    }
+
+
+def _gap_annotation(entry: NotEvaluable, file: str, line: int) -> dict[str, Any]:
+    """The annotation of an entry of ``not_evaluable`` that no finding of the report states.
+
+    Its id is derived from the address, the kind and the reason, so it is stable across runs.
+    """
+    seed = "\x1f".join(("not_evaluated", entry.address, entry.kind.value, entry.reason.value))
+    detail = f" ({collapse_whitespace(entry.detail)})" if entry.detail.strip() else ""
+    scope = (
+        "The scan is incomplete." if entry.leaves_scan_incomplete else "Reported as a lower bound."
+    )
+    details = (
+        f"{entry.address} ({kind_word(entry)}) was not evaluated: "
+        f"{entry.reason.value.replace('_', ' ')}{detail}. The absence of a finding on it says "
+        f"nothing about what it allows. {scope}"
+    )
+    return {
+        "external_id": "not-evaluated-" + hashlib.sha256(seed.encode()).hexdigest()[:12],
+        "annotation_type": "BUG",
+        "summary": truncate(
+            collapse_whitespace(f"Not evaluated: {gap_label(entry)}"), SUMMARY_LIMIT
+        ),
+        "details": truncate(collapse_whitespace(details), DETAILS_LIMIT),
+        "severity": "LOW",
         "path": file,
         "line": line,
     }

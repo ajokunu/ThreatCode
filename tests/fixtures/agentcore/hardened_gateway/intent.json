@@ -1,0 +1,165 @@
+{
+  "schema": 1,
+  "fixture": "hardened_gateway",
+  "purpose": "The hardened twin of anonymous_gateway: a JWT authorizer with audience and client restrictions, a policy engine in ENFORCE and a customer managed key. The target is unchanged. No path, and none of the gateway conditions.",
+  "mirrors": [
+    "cfn.jwt-authorizer.properties",
+    "aws.policy.default-deny",
+    "cfn.encryption-key-properties"
+  ],
+  "addresses": {
+    "gateway_key": {
+      "type": "AWS::KMS::Key",
+      "json": "ToolsGatewayKeyBAC32E33",
+      "yaml": "GatewayKey",
+      "terraform": "aws_kms_key.gateway"
+    },
+    "gateway_role": {
+      "type": "AWS::IAM::Role",
+      "json": "ToolsGatewayRole270CAD48",
+      "yaml": "GatewayRole",
+      "terraform": "aws_iam_role.gateway"
+    },
+    "policy_engine": {
+      "type": "AWS::BedrockAgentCore::PolicyEngine",
+      "json": "ToolsPolicyEngine6ACE8802",
+      "yaml": "ToolsPolicyEngine",
+      "terraform": "aws_bedrockagentcore_policy_engine.tools"
+    },
+    "tools_gateway": {
+      "type": "AWS::BedrockAgentCore::Gateway",
+      "json": "ToolsGateway8B0F5FDE",
+      "yaml": "ToolsGateway",
+      "terraform": "aws_bedrockagentcore_gateway.tools"
+    },
+    "partner_tools_target": {
+      "type": "AWS::BedrockAgentCore::GatewayTarget",
+      "json": "ToolsGatewayPartnerToolsA2B7624E",
+      "yaml": "PartnerToolsTarget",
+      "terraform": "aws_bedrockagentcore_gateway_target.partner_tools"
+    },
+    "lookup_policy": {
+      "type": "AWS::BedrockAgentCore::Policy",
+      "json": "ToolsPolicyEngineAllowOrderLookup41BE346A",
+      "yaml": "AllowOrderLookup",
+      "terraform": "aws_bedrockagentcore_policy.allow_order_lookup"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.gateway",
+      "why": "the inline policy of the gateway's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [],
+  "conditions": [
+    {
+      "resource": "partner_tools_target",
+      "condition": "target.remote_mcp_server",
+      "description": "the target is a remote MCP server that a third party runs",
+      "derived_fact": "the target kind is McpServer, with an endpoint outside AWS and outside the stack",
+      "facts": [
+        "cfn.gateway-target.mcp-kinds",
+        "tf.gateway-target.target-kinds"
+      ]
+    },
+    {
+      "resource": "partner_tools_target",
+      "condition": "target.gateway_role_credentials",
+      "description": "the target is called with the gateway's own role, which every caller of the gateway therefore acts through",
+      "derived_fact": "the credential provider type is GATEWAY_IAM_ROLE",
+      "facts": [
+        "cfn.gateway-target.credential-provider-type",
+        "tf.gateway-target.credential-blocks",
+        "aws.gateway.role-shared-by-targets"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [],
+  "must_not_report": [
+    {
+      "what": "a path that starts at the gateway",
+      "why": "callers are authenticated by a JWT with audience and client restrictions, so the gateway is no anonymous entry",
+      "entry": "tools_gateway",
+      "target": "partner_tools_target",
+      "capability": "gateway.invoke"
+    },
+    {
+      "what": "no inbound auth",
+      "why": "AuthorizerType is CUSTOM_JWT",
+      "resource": "tools_gateway",
+      "condition": "gateway.no_inbound_auth",
+      "facts": [
+        "cfn.gateway.authorizer-type"
+      ]
+    },
+    {
+      "what": "a JWT authorizer without audience or client restriction",
+      "why": "AllowedAudience and AllowedClients are both set",
+      "resource": "tools_gateway",
+      "condition": "gateway.jwt_without_audience_or_client",
+      "facts": [
+        "cfn.jwt-authorizer.properties"
+      ]
+    },
+    {
+      "what": "no policy engine",
+      "why": "PolicyEngineConfiguration names the engine of the template",
+      "resource": "tools_gateway",
+      "condition": "gateway.no_policy_engine"
+    },
+    {
+      "what": "a policy engine in LOG_ONLY",
+      "why": "the mode is ENFORCE",
+      "resource": "tools_gateway",
+      "condition": "gateway.policy_engine_log_only",
+      "facts": [
+        "cfn.gateway.policy-engine-mode",
+        "aws.policy.log-only"
+      ]
+    },
+    {
+      "what": "no customer managed key",
+      "why": "KmsKeyArn names the key of the template",
+      "resource": "tools_gateway",
+      "condition": "gateway.no_customer_managed_key",
+      "facts": [
+        "cfn.encryption-key-properties"
+      ]
+    },
+    {
+      "what": "an unconditional permit-all policy",
+      "why": "the permit names one principal type, one action and one gateway, and has a when clause",
+      "resource": "lookup_policy",
+      "condition": "policy.permit_all",
+      "facts": [
+        "cfn.policy.definition"
+      ]
+    },
+    {
+      "what": "validation findings ignored",
+      "why": "ValidationMode is FAIL_ON_ANY_FINDINGS",
+      "resource": "lookup_policy",
+      "condition": "policy.validation_findings_ignored",
+      "facts": [
+        "cfn.policy.validation-mode"
+      ]
+    },
+    {
+      "what": "a policy in LOG_ONLY enforcement",
+      "why": "EnforcementMode is not set, and its default is ACTIVE",
+      "resource": "lookup_policy",
+      "condition": "policy.log_only_enforcement",
+      "facts": [
+        "cfn.policy.enforcement-mode"
+      ]
+    }
+  ],
+  "notes": [
+    "The pair anonymous_gateway and hardened_gateway differs in the three gateway controls and the resources they need (a key, a policy engine, a policy). The target is the same remote MCP server with the same gateway-role credentials, so the two target conditions are listed here too. Whether a rule should stay silent on them behind a hardened gateway is for the rules to decide.",
+    "An enforcing policy engine denies by default, so the fixture holds one permit; a gateway with an engine and no policy would serve nothing.",
+    "The policy leaves EnforcementMode unset in CloudFormation, because the Terraform resource has no such argument (fact tf.policy.no-enforcement-mode) and the twins should say the same.",
+    "The Cedar statement names the gateway by its ARN, which is a reference in all three files; the action name follows the form TargetName___ToolName of the AWS documentation."
+  ]
+}

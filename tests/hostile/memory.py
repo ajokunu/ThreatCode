@@ -2,11 +2,21 @@
 
 ``resource`` is a Unix module: it does not exist on Windows, where the same number is the peak
 working set that ``GetProcessMemoryInfo`` reports.
+
+On Linux ``ru_maxrss`` of a process started by fork (or vfork) and exec is at least the parent's
+peak: at exec the kernel folds the high-water mark of the memory it leaves into the process's
+``maxrss``. A scan in a child of the test process would then report at least the peak of pytest,
+which holds the whole collected suite. ``VmHWM`` in ``/proc/self/status`` belongs to the memory
+created at exec, so it is the child's own peak; ``ru_maxrss`` stays the fallback where that line
+cannot be read.
 """
 
 from __future__ import annotations
 
 import sys
+from pathlib import Path
+
+_PROC_STATUS = Path("/proc/self/status")
 
 
 def peak_memory_mb() -> float:
@@ -15,9 +25,33 @@ def peak_memory_mb() -> float:
         import resource
     except ImportError:  # Windows
         return _windows_peak_mb()
+    own = _own_peak_mb()
+    if own is not None:
+        return own
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     # Linux reports kilobytes, macOS bytes
     return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
+
+
+def _own_peak_mb() -> float | None:
+    """``VmHWM`` of ``/proc/self/status`` in megabytes; None where the file or line is missing."""
+    try:
+        status = _PROC_STATUS.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    return parse_vm_hwm_mb(status)
+
+
+def parse_vm_hwm_mb(status: str) -> float | None:
+    """The ``VmHWM`` line of a ``/proc/PID/status`` text in megabytes (the kernel writes kB)."""
+    for line in status.splitlines():
+        name, _, value = line.partition(":")
+        if name == "VmHWM":
+            parts = value.split()
+            if len(parts) != 2 or parts[1] != "kB" or not parts[0].isdigit():
+                return None
+            return int(parts[0]) / 1024
+    return None
 
 
 def _windows_peak_mb() -> float:

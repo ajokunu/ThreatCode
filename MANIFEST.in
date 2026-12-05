@@ -14,6 +14,9 @@ recursive-include docs *
 recursive-include examples *
 recursive-include scripts *
 recursive-include changelog.d *
+# The AgentCore proof lab and corpus tooling: tests/test_lab and tests/test_corpus read them
+recursive-include lab *
+recursive-include corpus *
 recursive-include .github *
 global-exclude __pycache__
 global-exclude *.py[cod]

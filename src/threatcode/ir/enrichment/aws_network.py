@@ -67,6 +67,7 @@ from threatcode.ir.enrich import (
     Produced,
     as_list,
     blocks,
+    deployed,
     merge_produced,
     produced,
     produced_by_companions,
@@ -302,12 +303,13 @@ def _policy_of(*attributes: str) -> Any:
     when the configuration does not set it, and gives that Unknown no reference.
     It is not a policy nobody can read, it is no policy, so it contributes nothing; an Unknown
     that carries a reference (``policy = data.x.json``) is a real policy the scan cannot read.
+    On a snapshot of a deployed account every Unknown is a value that was not collected.
     """
 
     def derive(node: InfraNode, ctx: EnrichContext) -> Facts:
         for name in attributes:
             value = node.properties.get(name)
-            if is_unknown(value) and not value.reference:
+            if is_unknown(value) and not value.reference and not deployed(node):
                 continue
             if value is not None:
                 return {"policy_statements": statements_of(value)}
@@ -432,12 +434,15 @@ COMPANIONS: tuple[CompanionSpec, ...] = (
         _companion_policy,
         absent={"policy_statements": []},
     ),
+    # A snapshot reads the policy of every repository it holds and writes the policy resource
+    # wherever AWS answered one (unknown where the read did not return)
     CompanionSpec(
         "aws_ecr_repository",
         "aws_ecr_repository_policy",
         ("repository",),
         _companion_policy,
         absent={"policy_statements": []},
+        held_when_deployed=True,
     ),
 )
 

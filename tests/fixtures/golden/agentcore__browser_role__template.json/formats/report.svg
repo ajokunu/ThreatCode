@@ -1,0 +1,304 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 968 1261" width="968" height="1261" role="img" aria-labelledby="tc84cbd7e1-title tc84cbd7e1-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tc84cbd7e1-title">ThreatCode threat model of template.json</title><desc id="tc84cbd7e1-desc">Data flow diagram of 6 resources in 3 trust zones with 7 threats (1 high, 2 medium, 3 low, 1 info) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tc84cbd7e1-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tc84cbd7e1-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="968" height="1261"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tc84cbd7e1-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tc84cbd7e1-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tc84cbd7e1-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc84cbd7e1-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tc84cbd7e1-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tc84cbd7e1-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc84cbd7e1-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tc84cbd7e1-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tc84cbd7e1-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="968" height="1261" fill="#ffffff"/>
+<rect x="0" y="0" width="968" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="952" y="27" fill="#94a3b8" font-size="11" text-anchor="end">6 resources · 7 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="968" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="968" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#f97316"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">1 High</text>
+<rect x="79" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="89" cy="63" r="3" fill="#eab308"/>
+<text x="96" y="67" fill="#1e293b" font-size="10" font-weight="600">2 Medium</text>
+<rect x="155" y="54" width="48" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="165" cy="63" r="3" fill="#2563eb"/>
+<text x="172" y="67" fill="#1e293b" font-size="10" font-weight="600">3 Low</text>
+<rect x="212" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
+<circle cx="222" cy="63" r="3" fill="#94a3b8"/>
+<text x="228" y="67" fill="#1e293b" font-size="10" font-weight="600">1 Info</text>
+<text x="952" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 7 threats across 2 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="968" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#1d4ed8" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="230" width="968" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="254" fill="#15803d" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="364" width="968" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="388" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M194.0,404.0 L194.0,347.0 Q194.0,342.0 199.0,342.0 L199.0,342.0 Q204.0,342.0 204.0,337.0 L204.0,324.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc84cbd7e1-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>PortalBrowserRole127AED48 → PortalLoginF62010B2
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M184.0,190.0 L184.0,245.0 Q184.0,251.0 190.0,251.0 L304.0,251.0 Q310.0,251.0 310.0,257.0 L310.0,374.0 Q310.0,380.0 304.0,380.0 L220.0,380.0 Q214.0,380.0 214.0,386.0 L214.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc84cbd7e1-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>PortalBrowser1330F04B → PortalBrowserRole127AED48
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M396.0,404.0 L396.0,219.0 Q396.0,213.0 390.0,213.0 L210.0,213.0 Q204.0,213.0 204.0,207.0 L204.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc84cbd7e1-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>AssistantAgentRole4DFCDA71 → PortalBrowser1330F04B
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M416.0,404.0 L416.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc84cbd7e1-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>AssistantAgentRole4DFCDA71 → ResearchBrowser3B5A360B
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M618.0,190.0 L618.0,197.0 Q618.0,203.0 612.0,203.0 L230.0,203.0 Q224.0,203.0 224.0,197.0 L224.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc84cbd7e1-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>AssistantAgentRuntime4242007E → PortalBrowser1330F04B
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M540.0,163.0 L504.0,163.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc84cbd7e1-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>AssistantAgentRuntime4242007E → ResearchBrowser3B5A360B
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M638.0,190.0 L638.0,245.0 Q638.0,251.0 632.0,251.0 L442.0,251.0 Q436.0,251.0 436.0,257.0 L436.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc84cbd7e1-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>AssistantAgentRuntime4242007E → AssistantAgentRole4DFCDA71
+IAM Binding: assumes</title>
+</g>
+<g class="node" id="tc84cbd7e1-node-PortalBrowser1330F04B-0f8f9c" data-id="PortalBrowser1330F04B" filter="url(#tc84cbd7e1-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_browser</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">PortalBrowser1330F04B</text>
+<title>PortalBrowser1330F04B
+Zone: PRIVATE | Category: serverless
+
+2 threats:
+  MEDIUM - Execution role attached to an AgentCore browser (Elevation of Privilege)
+  LOW - AgentCore browser in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="282" cy="132" r="7" fill="#eab308"/><text x="282" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc84cbd7e1-node-ResearchBrowser3B5A360B-1ed8a4" data-id="ResearchBrowser3B5A360B" filter="url(#tc84cbd7e1-shadow)">
+<rect x="328" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_browser</text>
+<text x="416" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ResearchBrowser3B5A360B</text>
+<title>ResearchBrowser3B5A360B
+Zone: PRIVATE | Category: serverless
+
+1 threats:
+  LOW - AgentCore browser in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="494" cy="132" r="7" fill="#2563eb"/><text x="494" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" id="tc84cbd7e1-node-AssistantAgentRuntime4242007E-74a822" data-id="AssistantAgentRuntime4242007E" filter="url(#tc84cbd7e1-shadow)">
+<rect x="540" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="628" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="628" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">AssistantA...ntime4242007E</text>
+<title>AssistantAgentRuntime4242007E
+Zone: PRIVATE | Category: serverless
+
+2 threats:
+  HIGH - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="706" cy="132" r="7" fill="#f97316"/><text x="706" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc84cbd7e1-node-PortalLoginF62010B2-3dbfe8" data-id="PortalLoginF62010B2" filter="url(#tc84cbd7e1-shadow)">
+<rect x="116" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_secretsmanager_secret</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">PortalLoginF62010B2</text>
+<title>PortalLoginF62010B2
+Zone: DATA | Category: secret
+
+2 threats:
+  MEDIUM - Secrets Manager secret without rotation (Info Disclosure)
+  LOW - Secrets Manager secret not encrypted with a customer-managed KMS key (Info Disclosure)</title>
+<circle cx="282" cy="266" r="7" fill="#eab308"/><text x="282" y="270" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc84cbd7e1-node-PortalBrowserRole127AED48-93d002" data-id="PortalBrowserRole127AED48" filter="url(#tc84cbd7e1-shadow)">
+<rect x="116" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="204" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">PortalBrowserRole127AED48</text>
+<title>PortalBrowserRole127AED48
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tc84cbd7e1-node-AssistantAgentRole4DFCDA71-808faf" data-id="AssistantAgentRole4DFCDA71" filter="url(#tc84cbd7e1-shadow)">
+<rect x="328" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="331" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="416" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="416" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">AssistantAgentRole4DFCDA71</text>
+<title>AssistantAgentRole4DFCDA71
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="attack-paths">
+<text x="16" y="516" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="538" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="553" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="agent-paths">
+<text x="16" y="596" fill="#1e293b" font-size="12" font-weight="600">Agent Paths</text>
+<text x="16" y="612.0" fill="#64748b" font-size="9">The first box of each path is an agent taken to be prompt-injected (or a gateway anyone can call); the path is what it reaches that is not its own.</text>
+<g class="agent-path" data-severity="high" data-threat="b9e5c002d951">
+<text x="20" y="637" fill="#c2410c" font-size="10" font-weight="600">Agent Path A1 (High, definite): secrets.read</text>
+<g class="agent-path-stop" data-id="AssistantAgentRuntime4242007E"><title>AssistantAgentRuntime4242007E
+Entry: taken to be prompt-injected</title><rect x="45" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="111" y="664.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">AssistantAgent</tspan><tspan x="111" dy="11">Runtime4242007E</tspan></text><text x="111" y="696" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="667" x2="289" y2="667" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc84cbd7e1-arrow-path-high)"/><text x="233" y="662" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">browser.drive</text>
+<g class="agent-path-stop" data-id="PortalBrowser1330F04B"><title>PortalBrowser1330F04B
+Hop 1: assume with browser.drive (definite)
+Allowed by: bedrock-agentcore:StartBrowserSession, bedrock-agentcore:ConnectBrowserAutomationStream</title><rect x="289" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="355" y="670.0" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">PortalBrowser1330F04B</text><text x="355" y="696" fill="#475569" font-size="9" text-anchor="middle">assume, definite</text></g>
+<line x1="421" y1="667" x2="533" y2="667" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc84cbd7e1-arrow-path-high)"/><text x="477" y="662" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="PortalLoginF62010B2"><title>PortalLoginF62010B2
+Hop 2: access with secrets.read (definite)
+Allowed by: secretsmanager:GetSecretValue</title><rect x="533" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="599" y="670.0" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">PortalLoginF62010B2</text><text x="599" y="696" fill="#475569" font-size="9" text-anchor="middle">access, definite</text></g>
+</g>
+</g>
+<g class="threat-table">
+<text x="16" y="748" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (7)</text>
+<rect x="16" y="758" width="936" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="776" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="776" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="215" y="776" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="356" y="776" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="520" y="776" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="656" y="776" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="780" y="776" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="898" y="776" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="786" width="936" height="42.0" fill="#ffffff"/>
+<circle cx="28" cy="798" r="3" fill="#f97316"/>
+<text x="36" y="800" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="799.5" fill="#475569" font-size="9"><tspan x="90" dy="0">AssistantAgentRuntime</tspan><tspan x="90" dy="11">4242007E</tspan></text>
+<text x="215" y="799.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Agent reaches a resource</tspan><tspan x="215" dy="11">that is not its own</tspan><tspan x="215" dy="11">(secrets.read)</tspan></text>
+<text x="356" y="799.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">AssistantAgentRuntime4242007E is</tspan><tspan x="356" dy="10">an agent and is taken to be</tspan><tspan x="356" dy="10">prompt-injected.</tspan></text>
+<text x="520" y="799.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1555.006: Credentials</tspan><tspan x="520" dy="10">from Password Stores:</tspan><tspan x="520" dy="10">Cloud Secrets Managemen...</tspan></text>
+<text x="656" y="799.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="799.5" fill="#64748b" font-size="9">template.json:199</text>
+<text x="898" y="799.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (secrets.read): AssistantAgentRuntime4242007E is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on PortalLoginF62010B2, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. AssistantAgentRuntime4242007E -&gt; PortalBrowser1330F04B: browser.drive (assume, definite), allowed by bedrock-agentcore:StartBrowserSession on &lt;node:PortalBrowser1330F04B#arn&gt; (statement 0 of AssistantAgentRole4DFCDA71#Policies.0.PolicyDocument); bedrock-agentcore:ConnectBrowserAutomationStream on * (statement 1 of AssistantAgentRole4DFCDA71#Policies.0.PolicyDocument). 2. PortalBrowser1330F04B -&gt; PortalLoginF62010B2: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on &lt;node:PortalLoginF62010B2#arn&gt; (statement 0 of PortalBrowserRole127AED48#Policies.0.PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="828" width="936" height="40.0" fill="#f8fafc"/>
+<circle cx="28" cy="840" r="3" fill="#eab308"/>
+<text x="36" y="842" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="841.5" fill="#475569" font-size="9">PortalBrowser1330F04B</text>
+<text x="215" y="841.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Execution role attached</tspan><tspan x="215" dy="11">to an AgentCore browser</tspan></text>
+<text x="356" y="841.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">An execution role is attached to</tspan><tspan x="356" dy="10">the custom browser.</tspan></text>
+<text x="520" y="841.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1552.005: Unsecured</tspan><tspan x="520" dy="10">Credentials: Cloud</tspan><tspan x="520" dy="10">Instance Metadata API</tspan></text>
+<text x="656" y="841.5" fill="#64748b" font-size="9"><tspan x="656" dy="0">Elevation of</tspan><tspan x="656" dy="11">Privilege</tspan></text>
+<text x="780" y="841.5" fill="#64748b" font-size="9">template.json:82</text>
+<text x="898" y="841.5" fill="#64748b" font-size="9">rule</text>
+<title>Execution role attached to an AgentCore browser: An execution role is attached to the custom browser. Its credentials are served by the metadata service of the browser&#x27;s microVM, in every network mode. Anyone allowed bedrock-agentcore:StartBrowserSession and ConnectBrowserAutomationStream can drive a session and obtain them. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it.
+
+Mitigation: Run the browser without an execution role where you can. Otherwise give the role only what the browser needs, restrict the session actions to the agents that use it, and log CloudTrail data events for AWS::BedrockAgentCore::BrowserCustom.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="868" width="936" height="40.0" fill="#ffffff"/>
+<circle cx="28" cy="880" r="3" fill="#eab308"/>
+<text x="36" y="882" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="881.5" fill="#475569" font-size="9">PortalLoginF62010B2</text>
+<text x="215" y="881.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Secrets Manager secret</tspan><tspan x="215" dy="11">without rotation</tspan></text>
+<text x="356" y="881.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The secret has no automatic</tspan><tspan x="356" dy="10">rotation configured.</tspan></text>
+<text x="520" y="881.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1555.006: Credentials</tspan><tspan x="520" dy="10">from Password Stores:</tspan><tspan x="520" dy="10">Cloud Secrets Managemen...</tspan></text>
+<text x="656" y="881.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="881.5" fill="#64748b" font-size="9">template.json:4</text>
+<text x="898" y="881.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret without rotation: The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful.
+
+Mitigation: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="908" width="936" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="920" r="3" fill="#2563eb"/>
+<text x="36" y="922" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="921.5" fill="#475569" font-size="9">PortalBrowser1330F04B</text>
+<text x="215" y="921.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore browser in</tspan><tspan x="215" dy="11">PUBLIC network mode</tspan></text>
+<text x="356" y="921.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The custom browser runs in</tspan><tspan x="356" dy="10">PUBLIC network mode, which lets</tspan><tspan x="356" dy="10">it access public internet</tspan><tspan x="356" dy="10">resources.</tspan></text>
+<text x="520" y="921.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1567: Exfiltration Over</tspan><tspan x="520" dy="10">Web Service</tspan></text>
+<text x="656" y="921.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="921.5" fill="#64748b" font-size="9">template.json:82</text>
+<text x="898" y="921.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore browser in PUBLIC network mode: The custom browser runs in PUBLIC network mode, which lets it access public internet resources. In VPC mode it would have no internet access by default and could reach only what the VPC lets it reach. A browser reads pages an attacker can write, and the execution role&#x27;s credentials, if a role is attached, are readable in the microVM in every network mode.
+
+Mitigation: Where the browser only needs internal sites, or a fixed set of sites, run it in VPC mode behind egress controls. Attach no execution role unless a feature you use needs one.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="958" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="970" r="3" fill="#2563eb"/>
+<text x="36" y="972" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="971.5" fill="#475569" font-size="9">PortalLoginF62010B2</text>
+<text x="215" y="971.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Secrets Manager secret</tspan><tspan x="215" dy="11">not encrypted with a</tspan><tspan x="215" dy="11">customer-managed KMS key</tspan></text>
+<text x="356" y="971.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The secret uses the default AWS</tspan><tspan x="356" dy="10">managed key (aws/secretsmanager)</tspan><tspan x="356" dy="10">instead of a customer-managed</tspan><tspan x="356" dy="10">KMS key.</tspan></text>
+<text x="520" y="971.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1555.006: Credentials</tspan><tspan x="520" dy="10">from Password Stores:</tspan><tspan x="520" dy="10">Cloud Secrets Managemen...</tspan></text>
+<text x="656" y="971.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="971.5" fill="#64748b" font-size="9">template.json:4</text>
+<text x="898" y="971.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret not encrypted with a customer-managed KMS key: The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read.
+
+Mitigation: Set kms_key_id to a customer-managed KMS key.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1008" width="936" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1020" r="3" fill="#2563eb"/>
+<text x="36" y="1022" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1021.5" fill="#475569" font-size="9"><tspan x="90" dy="0">ResearchBrowser3B5A36</tspan><tspan x="90" dy="11">0B</tspan></text>
+<text x="215" y="1021.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore browser in</tspan><tspan x="215" dy="11">PUBLIC network mode</tspan></text>
+<text x="356" y="1021.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The custom browser runs in</tspan><tspan x="356" dy="10">PUBLIC network mode, which lets</tspan><tspan x="356" dy="10">it access public internet</tspan><tspan x="356" dy="10">resources.</tspan></text>
+<text x="520" y="1021.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1567: Exfiltration Over</tspan><tspan x="520" dy="10">Web Service</tspan></text>
+<text x="656" y="1021.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="1021.5" fill="#64748b" font-size="9">template.json:101</text>
+<text x="898" y="1021.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore browser in PUBLIC network mode: The custom browser runs in PUBLIC network mode, which lets it access public internet resources. In VPC mode it would have no internet access by default and could reach only what the VPC lets it reach. A browser reads pages an attacker can write, and the execution role&#x27;s credentials, if a role is attached, are readable in the microVM in every network mode.
+
+Mitigation: Where the browser only needs internal sites, or a fixed set of sites, run it in VPC mode behind egress controls. Attach no execution role unless a feature you use needs one.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1058" width="936" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1070" r="3" fill="#94a3b8"/>
+<text x="36" y="1072" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="1071.5" fill="#475569" font-size="9"><tspan x="90" dy="0">AssistantAgentRuntime</tspan><tspan x="90" dy="11">4242007E</tspan></text>
+<text x="215" y="1071.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore runtime in</tspan><tspan x="215" dy="11">PUBLIC network mode</tspan></text>
+<text x="356" y="1071.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="520" y="1071.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1567: Exfiltration Over</tspan><tspan x="520" dy="10">Web Service</tspan></text>
+<text x="656" y="1071.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="1071.5" fill="#64748b" font-size="9">template.json:199</text>
+<text x="898" y="1071.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="1101" width="968" height="140" fill="#f8fafc"/>
+<line x1="0" y1="1101" x2="968" y2="1101" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="1121" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="1138" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="1142" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="1159" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="1159" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="1167" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="1160" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="1174" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="1178" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="1192" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="1194" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="1196" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="1210" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="1214" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="1121" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="1144" x2="290" y2="1144" stroke="#94a3b8" stroke-width="1"/><polygon points="290,1141 296,1144 290,1147" fill="#94a3b8"/>
+<text x="302" y="1142" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="1162" x2="290" y2="1162" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,1159 296,1162 290,1165" fill="#3b82f6"/>
+<text x="302" y="1160" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="1180" x2="290" y2="1180" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,1177 296,1180 290,1183" fill="#f97316"/>
+<text x="302" y="1178" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="1198" x2="290" y2="1198" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,1195 296,1198 290,1201" fill="#22c55e"/>
+<text x="302" y="1196" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="1121" fill="#1e293b" font-size="10" font-weight="600">Attack and Agent Paths</text>
+<line x1="496" y1="1144" x2="526" y2="1144" stroke="#dc2626" stroke-width="2.6" filter="url(#tc84cbd7e1-glow)"/><polygon points="526,1140 533,1144 526,1148" fill="#dc2626"/>
+<text x="538" y="1142" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="1156" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="1166" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="1160" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="1174" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="1184" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="1178" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<rect x="496" y="1192" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><rect x="514" y="1192" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+<text x="538" y="1196" fill="#64748b" font-size="9">Agent path box (dashed: not in input)</text>
+<text x="513" y="1216" fill="#b91c1c" font-size="10" font-weight="600" text-anchor="middle">A1</text>
+<text x="538" y="1214" fill="#64748b" font-size="9">Agent path number (listed below)</text>
+<text x="732" y="1121" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="1144" r="6" fill="#dc2626"/>
+<text x="756" y="1147" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="1162" r="6" fill="#f97316"/>
+<text x="756" y="1165" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="1180" r="6" fill="#eab308"/>
+<text x="756" y="1183" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="1198" r="6" fill="#2563eb"/>
+<text x="756" y="1201" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="1219" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="952" y="1233" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

@@ -29,8 +29,8 @@ from threatcode._paths import (
     relative_posix,
 )
 from threatcode.engine.stride import StrideCategory
-from threatcode.models.report import threat_severity
-from threatcode.models.threat import Severity, Threat
+from threatcode.models.report import NotEvaluable, NotEvaluableKind, threat_severity
+from threatcode.models.threat import ROLE_NOT_EVALUABLE_RULE_ID, Severity, Threat
 
 if TYPE_CHECKING:
     from threatcode.ir.graph import InfraGraph
@@ -40,6 +40,13 @@ if TYPE_CHECKING:
 __all__ = [
     "ELLIPSIS",
     "attack_path_phrase",
+    "counted_entries",
+    "gap_label",
+    "gap_reported",
+    "gap_sentence",
+    "is_kind_entry",
+    "kind_word",
+    "listed",
     "display_path",
     "input_summary",
     "join_verdict",
@@ -112,7 +119,9 @@ _EDGE_UNDERSCORE = re.compile(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])")
 # (defused with a zero-width joiner).
 _URL = re.compile(r"(?i)\b(?:https?|ftp)://[^\s<>\"'`|]+")
 _URL_TRAILING = ".,;:!?)]}"
-_MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=[A-Za-z0-9_])")
+# ``@{<account id>}`` is a Bitbucket mention too
+# (https://support.atlassian.com/bitbucket-cloud/kb/how-to-mention-users-in-pull-request-comments-through-the-bitbucket-cloud-rest-api/)
+_MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=[A-Za-z0-9_{])")
 _ISSUE_REF = re.compile(r"#(?=\d)")
 # Where a code span is put back after the escaping: private-use characters nothing else writes.
 _SLOT_MARK = "\ue000{}\ue001"
@@ -403,6 +412,118 @@ def _nothing_left(report: ThreatReport) -> str:
         hidden = set_aside_phrase(cov.hidden_findings, cov.hidden_paths)
         return f"no findings at or above {cov.min_severity} ({hidden} hidden by --min-severity)"
     return "no findings"
+
+
+# ── what the AgentCore access analysis did not evaluate ───────────────
+#
+# ``ThreatReport.not_evaluable`` names the resources, roles and kinds of resource the access
+# analysis did not evaluate, and the scan projects each into coverage (an input error or a warning
+# gap), which every format renders. The formats that render no coverage (the ATT&CK layer, the
+# Mermaid graph, the SVG diagram, Bitbucket's data) say it with these sentences, written once so
+# they agree. A report without such an entry gets none of them.
+
+
+def kind_word(entry: NotEvaluable) -> str:
+    """What an entry names, in the words of the JSON ``kind``: ``resource``, ``role``, and
+    ``resource kind`` for an entry that names a kind of resource (``is_kind_entry``)."""
+    return entry.kind.value.replace("_", " ")
+
+
+def gap_label(entry: NotEvaluable) -> str:
+    """One entry as a short phrase: ``Queue (resource, properties unreadable)``."""
+    return f"{entry.address} ({kind_word(entry)}, {entry.reason.value.replace('_', ' ')})"
+
+
+def is_kind_entry(entry: NotEvaluable) -> bool:
+    """True for an entry that names a kind of resource, not a resource or a role.
+
+    A snapshot does not hold some settings of some kinds of resource, and a scan says so once per
+    kind (the address a kind in words, such as ``Lambda functions``); such an entry is not counted
+    among the resources and roles.
+    """
+    return entry.kind is NotEvaluableKind.RESOURCE_KIND
+
+
+def counted_entries(report: ThreatReport) -> list[NotEvaluable]:
+    """The entries of ``not_evaluable`` that are a resource or a role, not a kind."""
+    return [entry for entry in report.not_evaluable if not is_kind_entry(entry)]
+
+
+def gap_sentence(report: ThreatReport) -> str:
+    """The sentences on what was not evaluated; empty when everything was.
+
+    The first counts the resources and the roles, each once however many reasons it has, and says
+    whether that leaves the scan incomplete; it is left out when only kinds of resource are listed.
+    The second names the kinds of resource whose settings a snapshot does not hold.
+    """
+    entries = counted_entries(report)
+    kinds = _kind_sentence(report)
+    if not entries:
+        return kinds
+    counted = _counted_entries({(entry.kind, entry.address) for entry in entries})
+    if report.incomplete:
+        missing = _counted_entries(
+            {(entry.kind, entry.address) for entry in entries if entry.leaves_scan_incomplete}
+        )
+        text = (
+            f"The scan is incomplete: {missing} in the input could not be analyzed, and the "
+            f"absence of a finding on what was not analyzed says nothing ({counted} not "
+            "evaluated in all)."
+        )
+    else:
+        text = (
+            f"{counted[0].upper()}{counted[1:]} not evaluated in full: the answer lies outside "
+            "the input, so what is reported for them is a lower bound."
+        )
+    return f"{text} {kinds}" if kinds else text
+
+
+def _kinds(report: ThreatReport) -> list[str]:
+    """The kinds of resource whose settings a snapshot does not hold, each once."""
+    return list(
+        dict.fromkeys(entry.address for entry in report.not_evaluable if is_kind_entry(entry))
+    )
+
+
+def _kind_sentence(report: ThreatReport) -> str:
+    kinds = _kinds(report)
+    if not kinds:
+        return ""
+    count = "one kind" if len(kinds) == 1 else f"{len(kinds)} kinds"
+    return (
+        f"Some settings of {count} of resource ({', '.join(kinds)}) are not in a snapshot, so "
+        "the rules on them were not evaluated in full."
+    )
+
+
+def listed(report: ThreatReport) -> str:
+    """How many entries ``not_evaluable`` has, as a short phrase: the resources and roles counted
+    each once and the kinds of resource apart (``1``, ``2 kinds of resource``, ``1 resource and
+    1 role, and 1 kind of resource,``); empty for a report that lists nothing."""
+    counted = {(entry.kind, entry.address) for entry in counted_entries(report)}
+    kinds = len(_kinds(report))
+    if not kinds:
+        return str(len(counted)) if counted else ""
+    of_kinds = f"{kinds} kind{'' if kinds == 1 else 's'} of resource"
+    return f"{_counted_entries(counted)}, and {of_kinds}," if counted else of_kinds
+
+
+def _counted_entries(entries: set[tuple[NotEvaluableKind, str]]) -> str:
+    parts: list[str] = []
+    for kind in NotEvaluableKind:
+        count = sum(1 for other, _address in entries if other is kind)
+        if count:
+            parts.append(plural(count, kind.value))
+    return " and ".join(parts)
+
+
+def gap_reported(entry: NotEvaluable, threats: Iterable[Threat]) -> bool:
+    """True when ``threats`` hold the finding that reports ``entry`` itself (a role that was not
+    evaluated in full); a severity filter or a suppression can drop it."""
+    return any(
+        threat.rule_id == ROLE_NOT_EVALUABLE_RULE_ID and threat.resource_address == entry.address
+        for threat in threats
+    )
 
 
 # ── paths ─────────────────────────────────────────────────────────────

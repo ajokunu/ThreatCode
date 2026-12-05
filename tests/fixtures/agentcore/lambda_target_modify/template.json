@@ -1,0 +1,359 @@
+{
+ "Description": "ThreatCode AgentCore fixture lambda_target_modify: a gateway whose target is a Lambda function, and an agent role that may replace that function's code. JSON twin, in the shape cdk synth writes.",
+ "Resources": {
+  "OrdersDatabaseB5D7E4E2": {
+   "Type": "AWS::SecretsManager::Secret",
+   "Properties": {
+    "Name": "shop/orders-database",
+    "Description": "Login of the orders database, read by the order lookup function"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/OrdersDatabase/Resource"
+   }
+  },
+  "OrderLookupServiceRoleC8B7C448": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "read-orders-database-login",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "ReadOrdersDatabaseLogin",
+         "Effect": "Allow",
+         "Action": "secretsmanager:GetSecretValue",
+         "Resource": {
+          "Ref": "OrdersDatabaseB5D7E4E2"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/OrderLookup/ServiceRole/Resource"
+   }
+  },
+  "OrderLookupEAB8344F": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "FunctionName": "order-lookup",
+    "Description": "Looks up an order for the tools gateway",
+    "Runtime": "python3.13",
+    "Handler": "index.handler",
+    "Role": {
+     "Fn::GetAtt": [
+      "OrderLookupServiceRoleC8B7C448",
+      "Arn"
+     ]
+    },
+    "Code": {
+     "S3Bucket": "example-shop-artifacts",
+     "S3Key": "order-lookup/handler.zip"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/OrderLookup/Resource"
+   }
+  },
+  "ToolsGatewayRole270CAD48": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "invoke-order-lookup",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "InvokeOrderLookup",
+         "Effect": "Allow",
+         "Action": "lambda:InvokeFunction",
+         "Resource": {
+          "Fn::GetAtt": [
+           "OrderLookupEAB8344F",
+           "Arn"
+          ]
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ToolsGateway/Role/Resource"
+   }
+  },
+  "ToolsGateway8B0F5FDE": {
+   "Type": "AWS::BedrockAgentCore::Gateway",
+   "Properties": {
+    "Name": "tools-gateway",
+    "Description": "Tools for the shop's agents",
+    "AuthorizerType": "AWS_IAM",
+    "ProtocolType": "MCP",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "ToolsGatewayRole270CAD48",
+      "Arn"
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ToolsGateway/Resource"
+   }
+  },
+  "ToolsGatewayOrderLookup12C01D58": {
+   "Type": "AWS::BedrockAgentCore::GatewayTarget",
+   "Properties": {
+    "Name": "order-lookup",
+    "Description": "Looks up an order by its id",
+    "GatewayIdentifier": {
+     "Fn::GetAtt": [
+      "ToolsGateway8B0F5FDE",
+      "GatewayIdentifier"
+     ]
+    },
+    "CredentialProviderConfigurations": [
+     {
+      "CredentialProviderType": "GATEWAY_IAM_ROLE"
+     }
+    ],
+    "TargetConfiguration": {
+     "Mcp": {
+      "Lambda": {
+       "LambdaArn": {
+        "Fn::GetAtt": [
+         "OrderLookupEAB8344F",
+         "Arn"
+        ]
+       },
+       "ToolSchema": {
+        "InlinePayload": [
+         {
+          "Name": "lookup_order",
+          "Description": "Look up an order by its id",
+          "InputSchema": {
+           "Type": "object",
+           "Properties": {
+            "order_id": {
+             "Type": "string",
+             "Description": "The id of the order"
+            }
+           },
+           "Required": [
+            "order_id"
+           ]
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ToolsGateway/OrderLookup/Resource"
+   }
+  },
+  "DeployAgentRole10C9930B": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "update-order-lookup",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "UpdateOrderLookupCode",
+         "Effect": "Allow",
+         "Action": "lambda:UpdateFunctionCode",
+         "Resource": {
+          "Fn::GetAtt": [
+           "OrderLookupEAB8344F",
+           "Arn"
+          ]
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/DeployAgent/Role/Resource"
+   }
+  },
+  "DeployAgentRuntime97913C60": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "deploy_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "DeployAgentRole10C9930B",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Ref": "AWS::AccountId"
+         },
+         ".dkr.ecr.",
+         {
+          "Ref": "AWS::Region"
+         },
+         ".amazonaws.com/agents/deploy:latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/DeployAgent/Runtime/Resource"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

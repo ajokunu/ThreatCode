@@ -64,9 +64,11 @@ def load_report(path: str) -> dict[str, Any]:
     file_path = Path(path)
     if not file_path.is_file():
         raise ThreatCodeError(f"Report file not found: {path}")
+    from threatcode.parsers.loading import JSONTooDeepError, loads_within_depth
+
     try:
-        data = json.loads(file_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        data = loads_within_depth(file_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, JSONTooDeepError) as e:
         raise ThreatCodeError(f"{path} is not valid JSON: {e}") from e
     if not isinstance(data, dict):
         raise ThreatCodeError(f"{path} is not a ThreatCode scan report: expected a JSON object")

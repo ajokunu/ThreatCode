@@ -1,0 +1,38 @@
+# A code interpreter in PUBLIC network mode; the fix uses SANDBOX mode.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Scratch:
+          Type: AWS::BedrockAgentCore::CodeInterpreterCustom
+          Properties:
+            Name: scratch_tool
+            NetworkConfiguration:
+              NetworkMode: PUBLIC
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Scratch:
+          Type: AWS::BedrockAgentCore::CodeInterpreterCustom
+          Properties:
+            Name: scratch_tool
+            NetworkConfiguration:
+              NetworkMode: SANDBOX
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_code_interpreter" "scratch" {
+        name = "scratch_tool"
+
+        network_configuration {
+          network_mode = "PUBLIC"
+        }
+      }
+    good: |
+      resource "aws_bedrockagentcore_code_interpreter" "scratch" {
+        name = "scratch_tool"
+
+        network_configuration {
+          network_mode = "SANDBOX"
+        }
+      }

@@ -1,0 +1,46 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportAgentRole7C2DC47A",
+      "target": "PaymentsServiceRepository7A07563C",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportAgentRole7C2DC47A",
+      "target": "SupportAgentRepository8AE66C91",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SupportAgentRuntime36676EF7",
+      "target": "SupportAgentRepository8AE66C91",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportAgentRuntime36676EF7",
+      "target": "SupportAgentRole7C2DC47A",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "PaymentsServiceRepository7A07563C": {
+      "category": "container",
+      "zone": "private"
+    },
+    "SupportAgentRepository8AE66C91": {
+      "category": "container",
+      "zone": "private"
+    },
+    "SupportAgentRole7C2DC47A": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "SupportAgentRuntime36676EF7": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

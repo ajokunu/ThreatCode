@@ -1,0 +1,115 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "conditional",
+      "entry": "CoordinatorRuntime",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "open_question",
+              "subject": "command-on-harness-arn",
+              "text": "A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted."
+            }
+          ],
+          "capability": "runtime.exec",
+          "certainty": "conditional",
+          "destination": "ResearchHarness",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+              "assumptions": [],
+              "policy": "CoordinatorRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:ResearchHarness#arn>",
+              "role": "CoordinatorRole",
+              "sid": "RunCommandsInResearchHarness",
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "CoordinatorRuntime"
+        },
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "destination": "ResearchSecret",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [],
+              "policy": "ResearchHarnessRole#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:ResearchSecret#arn>",
+              "role": "ResearchHarnessRole",
+              "sid": "ReadSearchApiKey",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "ResearchHarness"
+        }
+      ],
+      "id": "c0511c7b6445",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "medium",
+      "target": "ResearchSecret"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "CoordinatorRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "runtime.exec",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "CoordinatorRole",
+          "target": "ResearchHarness",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "hops": 2,
+          "own": false,
+          "role": "ResearchHarnessRole",
+          "target": "ResearchSecret",
+          "threat_id": "c0511c7b6445"
+        }
+      ],
+      "roles": [
+        "CoordinatorRole",
+        "ResearchHarnessRole"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "ResearchHarness",
+      "aggregated": [],
+      "kind": "harness",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "ResearchHarnessRole",
+          "target": "ResearchSecret",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "ResearchHarnessRole"
+      ],
+      "truncated": false
+    }
+  ]
+}

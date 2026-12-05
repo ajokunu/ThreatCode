@@ -177,7 +177,16 @@ def types_matching(patterns: Iterable[str], resource_type: str) -> bool:
 
 # The modules outside the enrichment package that write properties rules read.
 # Every module of threatcode.ir.enrichment is added by producer_modules().
+# Two of them are no parsers: the normalizer and the role pass write the facts under _tc,
+# which are no derived.* facts, and the tests read this tuple as the modules whose keys
+# are not derived.* (test_only_enrichment_registries_declare_derived_facts); a tuple of
+# their own would change that 1.0.0 test file (amendment A29 C6).
 PARSER_MODULES = (
+    # The normalizer the CloudFormation and Terraform parsers call: the facts under _tc
+    "threatcode.agentcore.normalize",
+    # The role pass of InfraGraph.from_units: the facts under _tc of an IAM role
+    "threatcode.iam.assembly",
+    "threatcode.parsers.agentcore_snapshot",
     "threatcode.parsers.cloudformation",
     "threatcode.parsers.dockerfile",
     "threatcode.parsers.helm",

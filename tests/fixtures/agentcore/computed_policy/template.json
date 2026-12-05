@@ -1,0 +1,168 @@
+{
+ "Description": "ThreatCode AgentCore fixture computed_policy: an agent whose role policy is not known until the stack is deployed. JSON twin, in the shape cdk synth writes.",
+ "Resources": {
+  "NotesAgentMemory2B904639": {
+   "Type": "AWS::BedrockAgentCore::Memory",
+   "Properties": {
+    "Name": "notes_memory",
+    "EventExpiryDuration": 30
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/NotesAgent/Memory/Resource"
+   }
+  },
+  "NotesAgentRole04338D8D": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/NotesAgent/Role/Resource"
+   }
+  },
+  "NotesAgentRoleSuppliedPolicy6C90A5F1": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyName": "notes-agent-access",
+    "Roles": [
+     {
+      "Ref": "NotesAgentRole04338D8D"
+     }
+    ],
+    "PolicyDocument": {
+     "Ref": "AgentPolicyDocument"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/NotesAgent/Role/SuppliedPolicy/Resource"
+   }
+  },
+  "NotesAgentRuntimeFE4CBE50": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "notes_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "NotesAgentRole04338D8D",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Ref": "AWS::AccountId"
+         },
+         ".dkr.ecr.",
+         {
+          "Ref": "AWS::Region"
+         },
+         ".amazonaws.com/agents/notes:latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    },
+    "EnvironmentVariables": {
+     "MEMORY_ID": {
+      "Fn::GetAtt": [
+       "NotesAgentMemory2B904639",
+       "MemoryId"
+      ]
+     }
+    }
+   },
+   "DependsOn": [
+    "NotesAgentRoleSuppliedPolicy6C90A5F1"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/NotesAgent/Runtime/Resource"
+   }
+  }
+ },
+ "Parameters": {
+  "AgentPolicyDocument": {
+   "Type": "String",
+   "Description": "The IAM policy document of the notes agent as JSON, supplied by the platform pipeline when the stack is deployed"
+  },
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

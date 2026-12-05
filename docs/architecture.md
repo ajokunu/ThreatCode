@@ -8,7 +8,7 @@ This page follows one scan from the command line to the report.
 ```text
 paths ──> discovery ──> parsers ──> graph ──> enrichment ──> exposure ──> reachability
                                                                               │
-reports <── formatters <── suppressions <── [ rules ─ context ─ boundaries ─ severity ─ paths ─ LLM ]
+reports <── formatters <── suppressions <── [ rules ─ context ─ boundaries ─ severity ─ paths ─ agent paths ─ LLM ]
 ```
 
 `threatcode.pipeline.run_scan` runs the whole sequence, and the command line, `threatcode.scan` and `threatcode.analyze` all call it, so they cannot disagree.
@@ -21,7 +21,7 @@ reports <── formatters <── suppressions <── [ rules ─ context ─ 
 4. **Enrichment** (`threatcode.ir.enrich`) folds companion resources into their parents, so a bucket's versioning, encryption and public access block become facts under `derived.*` that a rule can read.
 5. **Exposure** decides, for every node, whether the configuration puts it within reach of the internet, keeps it off the internet, or says nothing.
 6. **Reachability** (`threatcode.ir.reachability`) adds the directed edges an attacker follows, starting from a synthetic `internet` node.
-7. **The engine** (`threatcode.engine.hybrid.HybridEngine`) runs its phases in order: rules, secret and scanner findings, boundary crossings, contextual severity, attack paths and the optional LLM review.
+7. **The engine** (`threatcode.engine.hybrid.HybridEngine`) runs its phases in order: rules, secret and scanner findings, boundary crossings, contextual severity, attack paths, the agent paths of Amazon Bedrock AgentCore and the optional LLM review.
 8. **Suppressions and the baseline** remove accepted findings before the gate is computed.
 9. **Formatters** render the result.
 
@@ -35,6 +35,7 @@ A file that a parser claims but cannot parse is an input error and exit 2, never
 | Parser | Priority | File extensions |
 | --- | --- | --- |
 | `helm` | 8 | `.yaml`, `.yml` |
+| `agentcore_snapshot` | 9 | `.json` |
 | `terraform_plan` | 10 | `.json` |
 | `mcp_config` | 15 | `.json` |
 | `cloudformation` | 20 | `.cfn`, `.json`, `.template`, `.yaml`, `.yml` |
@@ -42,6 +43,9 @@ A file that a parser claims but cannot parse is an input error and exit 2, never
 | `dockerfile` | 25 | by content |
 | `terraform_hcl` | 30 | `.json`, `.tf`, `.tofu` |
 <!-- /gen:parsers -->
+
+`agentcore_snapshot` reads the file that `threatcode agentcore snapshot` writes.
+It claims a `.json` file only when the file begins as the collector writes one, with the key `format` first, and it marks every resource as deployed evidence, so a value the snapshot does not hold is unknown, never absent, and enrichment applies no provider default to it.
 
 Every parser produces `ParsedResource` objects with the same fields, so the graph does not care where a resource came from:
 
@@ -106,7 +110,7 @@ They get rule findings, severities and ATT&CK mappings, but no exposure, no reac
 
 ## The engine
 
-`HybridEngine.analyze` runs six phases, each in its own module:
+`HybridEngine.analyze` runs seven phases, each in its own module:
 
 | Phase | Module | What it does |
 |-------|--------|--------------|
@@ -115,6 +119,7 @@ They get rule findings, severities and ATT&CK mappings, but no exposure, no reac
 | Boundaries | `engine.boundaries` | One finding per pair of resources whose traffic crosses a trust zone, from the flow edges only. |
 | Severity | `engine.severity` | Adds `effective_severity` and `severity_reason` when context changes a finding. The base severity is never touched. |
 | Paths | `engine.paths` | Searches for attack paths and tags the enabling findings with the path id. |
+| Agent paths | `agentcore.access_phase` | For each input that holds an AgentCore resource, or an IAM role whose trust policy names the AgentCore service, takes every agent as prompt-injected and reports what its roles let it reach: agent paths, the blast radius of each agent, and what could not be evaluated. |
 | LLM | `engine.llm.phase` | The optional review. Its findings are advisory. |
 
 ### Rules
@@ -142,6 +147,15 @@ A path is kept only when some finding enables a hop or the target.
 Its severity is the worst effective severity of the enabling findings, one level higher when the target is a tagged data store, and never above `high` unless every edge on it is definite.
 Routes that differ only by the instance of a counted resource are one path with `alternatives` counting the others.
 At most 5 routes per target and 100 paths are kept, and the search is bounded and says so when it stops early.
+
+### Agent paths
+
+The agent path phase runs after the attack paths, so that the severity phase never rescales an agent path and no agent path is tagged as enabling an attack path.
+It reads each input by itself, from what the input states: a CloudFormation template as written, a Terraform plan with its configuration and the values it leaves unknown until apply, Terraform source in a strict reading that takes no variable, local, module output or data source as known, and a snapshot of a deployed account.
+Values that ThreatCode's own parsers fill in for the rules, such as the default of a parameter or of a variable, are never taken as proof there.
+The IAM policy evaluator (`threatcode.iam`) answers each question from the policy documents of the input and the vendored AWS data, without a call to AWS.
+What it finds is a finding with `"source": "agent_path"`, and what it could not evaluate becomes a coverage error or gap of the report.
+[Amazon Bedrock AgentCore](agentcore.md) describes the analysis and its limits.
 
 ### Limits
 

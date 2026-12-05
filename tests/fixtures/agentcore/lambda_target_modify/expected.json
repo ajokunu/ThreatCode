@@ -1,0 +1,72 @@
+{
+  "fixture": "lambda_target_modify",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "DeployAgentRuntime97913C60",
+        "target": "OrdersDatabaseB5D7E4E2",
+        "hops": [
+          [
+            "DeployAgentRuntime97913C60",
+            "OrderLookupEAB8344F",
+            "assume",
+            "lambda.modify"
+          ],
+          [
+            "OrderLookupEAB8344F",
+            "OrdersDatabaseB5D7E4E2",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "DeployRuntime",
+        "target": "OrdersSecret",
+        "hops": [
+          [
+            "DeployRuntime",
+            "OrderLookupFunction",
+            "assume",
+            "lambda.modify"
+          ],
+          [
+            "OrderLookupFunction",
+            "OrdersSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.deploy",
+        "target": "aws_secretsmanager_secret.orders",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.deploy",
+            "aws_lambda_function.order_lookup",
+            "assume",
+            "lambda.modify"
+          ],
+          [
+            "aws_lambda_function.order_lookup",
+            "aws_secretsmanager_secret.orders",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ]
+  }
+}

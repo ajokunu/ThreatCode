@@ -1,0 +1,40 @@
+{
+  "generated_by": "tests/test_agentcore/test_normalize_deployed.py",
+  "source": "tests/fixtures/agentcore/deployed_stack",
+  "made_by_terraform": {
+    "file": "tests/fixtures/agentcore/deployed_stack/plan.create.json",
+    "provenance": "tests/fixtures/agentcore/deployed_stack/plan.create.provenance.json",
+    "by": "scripts/regen_terraform_fixtures.sh",
+    "date": "2026-11-22",
+    "terraform_version": "1.17.2",
+    "provider": {
+      "source": "registry.terraform.io/hashicorp/aws",
+      "version": "6.73.0"
+    },
+    "commands": [
+      "terraform init -input=false",
+      "terraform validate",
+      "terraform plan -refresh=false -input=false -lock=false -out=tfplan",
+      "terraform show -json tfplan",
+      "python3 -m json.tool --indent 2 --no-ensure-ascii"
+    ]
+  },
+  "derived_from": [
+    "tests/fixtures/agentcore/deployed_stack/plan.create.json",
+    "tests/fixtures/agentcore/deployed_stack/deployed.json"
+  ],
+  "derived_by": "derive_deployed_plan in tests/test_agentcore/test_normalize_deployed.py",
+  "rewritten": [
+    "resource_changes",
+    "planned_values.root_module.resources",
+    "prior_state.values.root_module.resources"
+  ],
+  "copied_unchanged_from_plan_create": {
+    "timestamp": "2026-11-22T18:09:33Z: the time Terraform made plan.create.json; no plan over the deployed stack was made at that time or at any other",
+    "terraform_version": "the version that made plan.create.json",
+    "relevant_attributes": "the entries and the order of plan.create.json",
+    "everything_else": "every other key at every level, unchanged; at the top level format_version, configuration, applyable, complete and errored"
+  },
+  "varies_between_runs": {},
+  "note": "Not printed by Terraform: no Terraform command made this plan. scripts/regen_terraform_fixtures.sh plans offline from the .tf sources alone, without a state, so every plan it makes creates every resource; it made plan.create.json with the commands under made_by_terraform. This plan over the deployed stack is derived from that plan and from deployed.json, the values the deployed resources hold, written by hand and made up: deployed resources are no-op or updated in place with those values in prior_state, the data sources whose inputs are all known are read while planning, and a resource the change creates knows what reads deployed resources only. The derivation is deterministic: plan.json changes only when plan.create.json, deployed.json or derive_deployed_plan does. tests/test_agentcore/test_normalize_deployed.py holds this file and plan.json to that derivation and writes both with THREATCODE_UPDATE_GOLDEN=1. Nothing was deployed and no AWS API was called."
+}

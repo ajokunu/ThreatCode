@@ -1,0 +1,40 @@
+# Known-defect 2 fixture: the CloudFormation spelling of the two IAM findings.
+# WildcardPolicy allows every action on every resource and OpenTrustRole can be assumed by
+# any principal. IAM_WILDCARD_ACTION and IAM_OVERPERMISSIVE_ROLE must each fire once.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: IAM resources the wildcard rules must flag
+
+Resources:
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+
+  WildcardPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: allow-everything
+      Roles:
+        - Ref: AppRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: "*"
+            Resource: "*"
+
+  OpenTrustRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: sts:AssumeRole

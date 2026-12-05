@@ -1,0 +1,165 @@
+{
+  "schema": 1,
+  "fixture": "interpreter_role",
+  "purpose": "A code interpreter with an execution role exposes that role to whoever can start a session and run code. One path through the interpreter with a role; nothing through its twin without one.",
+  "mirrors": [
+    "research.beyondtrust.existing-resource-permissions",
+    "research.beyondtrust.role-optional",
+    "research.beyondtrust.microvm-credentials"
+  ],
+  "addresses": {
+    "warehouse_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "WarehouseCredentials2C08DF26",
+      "yaml": "WarehouseSecret",
+      "terraform": "aws_secretsmanager_secret.warehouse"
+    },
+    "warehouse_role": {
+      "type": "AWS::IAM::Role",
+      "json": "WarehouseInterpreterRole6CB89783",
+      "yaml": "WarehouseInterpreterRole",
+      "terraform": "aws_iam_role.warehouse_interpreter"
+    },
+    "warehouse_interpreter": {
+      "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+      "json": "WarehouseInterpreter1BCF0702",
+      "yaml": "WarehouseInterpreter",
+      "terraform": "aws_bedrockagentcore_code_interpreter.warehouse"
+    },
+    "scratch_interpreter": {
+      "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+      "json": "ScratchInterpreter12966D98",
+      "yaml": "ScratchInterpreter",
+      "terraform": "aws_bedrockagentcore_code_interpreter.scratch"
+    },
+    "analyst_role": {
+      "type": "AWS::IAM::Role",
+      "json": "AnalystAgentRole85A8FD92",
+      "yaml": "AnalystRole",
+      "terraform": "aws_iam_role.analyst"
+    },
+    "analyst_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "AnalystAgentRuntime39057D25",
+      "yaml": "AnalystRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.analyst"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.warehouse_interpreter",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_iam_role_policy.analyst",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "analyst_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "analyst_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "warehouse_interpreter",
+      "condition": "code_interpreter.execution_role_attached",
+      "description": "the code interpreter has an execution role, whose credentials any code run in a session can read",
+      "derived_fact": "the interpreter's execution role is set",
+      "facts": [
+        "cfn.code-interpreter.network-mode",
+        "research.beyondtrust.microvm-credentials",
+        "research.beyondtrust.role-optional"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [
+    {
+      "id": "analyst-reads-warehouse-secret-through-interpreter",
+      "summary": "the analyst agent can run code in the warehouse interpreter, take its role's credentials and read the warehouse secret",
+      "entry": "analyst_runtime",
+      "target": "warehouse_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "interpreter.invoke",
+          "from": "analyst_runtime",
+          "to": "warehouse_interpreter",
+          "gains": "warehouse_role",
+          "actions": [
+            "bedrock-agentcore:StartCodeInterpreterSession",
+            "bedrock-agentcore:InvokeCodeInterpreter"
+          ]
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "warehouse_interpreter",
+          "to": "warehouse_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "both session actions are granted on the interpreter by reference; its ExecutionRoleArn is the warehouse role by reference, and that role reads the secret by reference"
+        },
+        "terraform": {
+          "value": "absent",
+          "why": "the grant is a list of two values that are known only after apply; the plan records what the list reads (both code interpreters) and not which element is which, so neither element can be taken to be one interpreter: the reach is unknown, listed in the blast radius at unknown certainty, and unknown reach is never a path. The CloudFormation twins state each element by reference"
+        }
+      },
+      "facts": [
+        "research.beyondtrust.existing-resource-permissions",
+        "research.beyondtrust.microvm-credentials",
+        "iam.agentcore.code-interpreter",
+        "iam.escalation-actions"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a path through the scratch interpreter",
+      "why": "it has no execution role, so a session on it has no credentials to expose",
+      "facts": [
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "what": "an execution role on the scratch interpreter",
+      "why": "ExecutionRoleArn is not set",
+      "resource": "scratch_interpreter",
+      "condition": "code_interpreter.execution_role_attached",
+      "facts": [
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "what": "public network mode on an interpreter",
+      "why": "both interpreters are in SANDBOX mode",
+      "resource": "warehouse_interpreter",
+      "condition": "code_interpreter.public_network"
+    },
+    {
+      "what": "an unscoped grant on the analyst agent's role",
+      "why": "the session actions name the two interpreters by reference",
+      "capability": "interpreter.invoke"
+    }
+  ],
+  "notes": [
+    "Both interpreters are the agent's own tools: its environment names them and its grant is scoped to them by reference, so the reach to them goes to the blast-radius block. The path is reported because the role gained through the warehouse interpreter reads a secret that the agent's own role cannot (design 5).",
+    "The network mode is SANDBOX on purpose: the exposure of the role does not depend on the network mode (fact aws.mmds.credentials)."
+  ]
+}

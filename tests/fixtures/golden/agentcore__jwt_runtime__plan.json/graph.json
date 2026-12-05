@@ -1,0 +1,144 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.ledger",
+      "target": "aws_iam_role.ledger",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.ledger",
+      "target": "aws_iam_role.ledger",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.ledger",
+      "target": "aws_iam_role_policy.ledger",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.ledger",
+      "target": "aws_secretsmanager_secret.ledger",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.ops",
+      "target": "aws_iam_role.ops",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.ops",
+      "target": "aws_iam_role.ops",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.ops",
+      "target": "aws_iam_role_policy.ops",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.ledger",
+      "target": "aws_iam_role_policy.ledger",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.ops",
+      "target": "aws_iam_role_policy.ops",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.ledger",
+      "target": "aws_iam_role.ledger",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.ledger",
+      "target": "aws_iam_role.ledger",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.ledger",
+      "target": "data.aws_iam_policy_document.ledger",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.ops",
+      "target": "aws_iam_role.ops",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.ops",
+      "target": "aws_iam_role.ops",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.ops",
+      "target": "data.aws_iam_policy_document.ops",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.ledger",
+      "target": "aws_secretsmanager_secret.ledger",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.ops",
+      "target": "aws_bedrockagentcore_agent_runtime.ledger",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.ledger": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_agent_runtime.ops": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_iam_role.ledger": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.ops": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.ledger": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.ops": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_secretsmanager_secret.ledger": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "data.aws_iam_policy_document.ledger": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "data.aws_iam_policy_document.ops": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

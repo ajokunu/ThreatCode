@@ -1,0 +1,11 @@
+[
+  {
+    "resource_address": "CourierAgentRuntime9A5F0B37",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

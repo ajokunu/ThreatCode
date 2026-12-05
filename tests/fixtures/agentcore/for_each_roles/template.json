@@ -1,0 +1,268 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "AgentCore for_each_roles fixture, JSON twin in the shape cdk synth writes. Hand-written; template.yml is its twin with short-form tags and both must resolve to the same segments.",
+  "Resources": {
+    "BillingMemory": {
+      "Type": "AWS::BedrockAgentCore::Memory",
+      "Properties": {
+        "Name": "billing_memory",
+        "EventExpiryDuration": 30
+      },
+      "Metadata": {
+        "aws:cdk:path": "AgentsStack/BillingMemory/Resource"
+      }
+    },
+    "SupportMemory": {
+      "Type": "AWS::BedrockAgentCore::Memory",
+      "Properties": {
+        "Name": "support_memory",
+        "EventExpiryDuration": 30
+      },
+      "Metadata": {
+        "aws:cdk:path": "AgentsStack/SupportMemory/Resource"
+      }
+    },
+    "BillingRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "agent-billing",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "bedrock-agentcore.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Join": [
+                      "",
+                      [
+                        "arn:",
+                        {
+                          "Ref": "AWS::Partition"
+                        },
+                        ":bedrock-agentcore:",
+                        {
+                          "Ref": "AWS::Region"
+                        },
+                        ":",
+                        {
+                          "Ref": "AWS::AccountId"
+                        },
+                        ":*"
+                      ]
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "own-memory",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "OwnMemory",
+                  "Effect": "Allow",
+                  "Action": [
+                    "bedrock-agentcore:CreateEvent",
+                    "bedrock-agentcore:GetMemory",
+                    "bedrock-agentcore:ListEvents",
+                    "bedrock-agentcore:RetrieveMemoryRecords"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "BillingMemory",
+                      "MemoryArn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "Metadata": {
+        "aws:cdk:path": "AgentsStack/BillingRole/Resource"
+      }
+    },
+    "SupportRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "agent-support",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "bedrock-agentcore.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Join": [
+                      "",
+                      [
+                        "arn:",
+                        {
+                          "Ref": "AWS::Partition"
+                        },
+                        ":bedrock-agentcore:",
+                        {
+                          "Ref": "AWS::Region"
+                        },
+                        ":",
+                        {
+                          "Ref": "AWS::AccountId"
+                        },
+                        ":*"
+                      ]
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "own-memory",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "OwnMemory",
+                  "Effect": "Allow",
+                  "Action": [
+                    "bedrock-agentcore:CreateEvent",
+                    "bedrock-agentcore:GetMemory",
+                    "bedrock-agentcore:ListEvents",
+                    "bedrock-agentcore:RetrieveMemoryRecords"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "SupportMemory",
+                      "MemoryArn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "Metadata": {
+        "aws:cdk:path": "AgentsStack/SupportRole/Resource"
+      }
+    },
+    "BillingRuntime": {
+      "Type": "AWS::BedrockAgentCore::Runtime",
+      "Properties": {
+        "AgentRuntimeName": "billing_agent",
+        "RoleArn": {
+          "Fn::GetAtt": [
+            "BillingRole",
+            "Arn"
+          ]
+        },
+        "AgentRuntimeArtifact": {
+          "ContainerConfiguration": {
+            "ContainerUri": {
+              "Fn::Join": [
+                "",
+                [
+                  {
+                    "Ref": "AWS::AccountId"
+                  },
+                  ".dkr.ecr.",
+                  {
+                    "Ref": "AWS::Region"
+                  },
+                  ".amazonaws.com/agents:billing"
+                ]
+              ]
+            }
+          }
+        },
+        "NetworkConfiguration": {
+          "NetworkMode": "PUBLIC"
+        },
+        "EnvironmentVariables": {
+          "MEMORY_ID": {
+            "Fn::GetAtt": [
+              "BillingMemory",
+              "MemoryId"
+            ]
+          }
+        }
+      },
+      "Metadata": {
+        "aws:cdk:path": "AgentsStack/BillingRuntime/Resource"
+      }
+    },
+    "SupportRuntime": {
+      "Type": "AWS::BedrockAgentCore::Runtime",
+      "Properties": {
+        "AgentRuntimeName": "support_agent",
+        "RoleArn": {
+          "Fn::GetAtt": [
+            "SupportRole",
+            "Arn"
+          ]
+        },
+        "AgentRuntimeArtifact": {
+          "ContainerConfiguration": {
+            "ContainerUri": {
+              "Fn::Join": [
+                "",
+                [
+                  {
+                    "Ref": "AWS::AccountId"
+                  },
+                  ".dkr.ecr.",
+                  {
+                    "Ref": "AWS::Region"
+                  },
+                  ".amazonaws.com/agents:support"
+                ]
+              ]
+            }
+          }
+        },
+        "NetworkConfiguration": {
+          "NetworkMode": "PUBLIC"
+        },
+        "EnvironmentVariables": {
+          "MEMORY_ID": {
+            "Fn::GetAtt": [
+              "SupportMemory",
+              "MemoryId"
+            ]
+          }
+        }
+      },
+      "Metadata": {
+        "aws:cdk:path": "AgentsStack/SupportRuntime/Resource"
+      }
+    }
+  }
+}

@@ -631,6 +631,17 @@ class _FormatChoice(click.Choice):  # type: ignore[type-arg]
     default=None,
     help=f"Graph edge limit (default {DEFAULT_MAX_EDGES:,}).",
 )
+@click.option(
+    "--managed-policy",
+    "managed_policies",
+    multiple=True,
+    metavar="KEY=FILE",
+    help="The document of a customer managed policy that an AgentCore input names by ARN "
+    "and does not define, as a permissions boundary or an attached policy of a role. KEY "
+    "is the policy name, or its full ARN when the input names it in several accounts; "
+    "FILE is the policy JSON. A key that matches nothing in the input, or "
+    "names a policy the input defines or an AWS managed policy, ends the scan with exit 2.",
+)
 @_global_options
 @click.pass_context
 def scan(
@@ -660,6 +671,7 @@ def scan(
     diagram_detail: str | None,
     max_nodes: int | None,
     max_edges: int | None,
+    managed_policies: tuple[str, ...],
 ) -> None:
     """Scan files, directories and standard input and build one STRIDE threat model.
 
@@ -668,10 +680,15 @@ def scan(
     any of these. Use - to read standard input. Everything found is modeled in one graph, so
     attack paths can cross files.
     """
+    from threatcode.iam.supplied import SuppliedPolicyError, documents_of_pairs
     from threatcode.pipeline import prepare_request, run_scan
 
     state = _state(ctx)
     output_path = _output_target(output_path)
+    try:
+        documents = documents_of_pairs(managed_policies)
+    except SuppliedPolicyError as e:
+        raise UsageError(f"--managed-policy: {e}") from e
     prepared = prepare_request(
         paths,
         config_path=config_path,
@@ -692,6 +709,7 @@ def scan(
         no_timestamp=no_timestamp,
         max_nodes=max_nodes,
         max_edges=max_edges,
+        managed_policies=documents,
     )
     settings = prepared.request.settings
     chosen = settings.output_format or _default_format(output_path)
@@ -955,6 +973,10 @@ def _report_to_stderr(
             hang=2,
         )
 
+    if result.agents is not None:
+        # The agents of the AgentCore access analysis, right before the line on the exit code
+        state.info(result.agents.line(), hang=2)
+
     # The last line says why the exit code is not 0
     if result.exit_code == 2:
         if coverage.errors:
@@ -1109,3 +1131,125 @@ def _removed_command(name: str, replacement: str) -> click.Command:
 
 for _name, _replacement in _REMOVED_COMMANDS.items():
     cli.add_command(_removed_command(_name, _replacement))
+
+
+# ── agentcore ─────────────────────────────────────────────────────────
+
+# Printed at the end of the help of `agentcore snapshot`: 1.0.0's codes, with standard
+# output telling a written snapshot from none
+_SNAPSHOT_EXIT_CODES_HELP = """\b
+Exit codes:
+  0  the snapshot was written, and every call was answered;
+     its path is on standard output
+  2  the snapshot was written and is incomplete, exactly when a
+     scan of it lists something as not collected: a call was denied,
+     throttled, failed or cut short at a cap; a call was not made
+     because what it would carry could not be sent safely (a bucket
+     of an unknown Region or of another partition, a value the call
+     may not carry, an ARN of another account, Region or partition,
+     a redirect or a request botocore would send after it), or not
+     known (no endpoint names the runtime's version, a value of an
+     earlier answer was withheld or missing); AWS answered a value
+     the analysis needs in a form the collector withholds; or the
+     account holds more resources than one scan takes. Its path is
+     on standard output and every gap on standard error, and a scan
+     of the file reports each as not evaluated
+  2  nothing was written and nothing is on standard output: the run
+     was refused before any AWS call (a missing or default profile,
+     credentials from the environment, a container or the instance,
+     a path inside git, an existing file, a missing aws extra) or
+     for the root user, or it failed (a failed caller identity, a
+     directory that cannot be opened, a snapshot larger than the
+     limit of a snapshot, 256 MiB, which no scan reads)
+"""
+
+
+@cli.group(short_help="Read a deployed AgentCore account into a snapshot to scan.")
+@_global_options
+def agentcore() -> None:
+    """Amazon Bedrock AgentCore: read a deployed account into a snapshot to scan."""
+
+
+@agentcore.command("policy")
+@_global_options
+def agentcore_policy() -> None:
+    """Print the IAM policy that lets `agentcore snapshot` make its calls and no other."""
+    from threatcode.agentcore.collector.allowlist import shipped_policy_text
+
+    click.echo(shipped_policy_text(), nl=False)
+
+
+@agentcore.command("snapshot", epilog=_SNAPSHOT_EXIT_CODES_HELP)
+@click.option(
+    "--profile",
+    required=True,
+    help="The named profile to read the account with; 'default' is refused, and credentials "
+    "in the environment, of a container or of the instance are never used.",
+)
+@click.option("--region", required=True, help="The one Region to read, for example us-west-2.")
+# No -o: unlike the report a scan writes to -o, a snapshot is a new private file that is never
+# overwritten
+@click.option(
+    "--output",
+    "output_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="The file to write; it must not exist. Default: "
+    "~/threatcode-snapshots/agentcore-REGION-UTC.json, in a directory of mode 0700.",
+)
+@click.option(
+    "--allow-inside-git",
+    is_flag=True,
+    default=False,
+    help="Write the snapshot even if the path lies inside a git work tree.",
+)
+@click.option(
+    "--keep-account-ids",
+    is_flag=True,
+    default=False,
+    help="Keep account and organization ids as they are; by default each is replaced one to "
+    "one by 000000000000 and the ids that follow, which leaves the analysis unchanged.",
+)
+@_global_options
+@click.pass_context
+def agentcore_snapshot(
+    ctx: click.Context,
+    profile: str,
+    region: str,
+    output_path: Path | None,
+    allow_inside_git: bool,
+    keep_account_ids: bool,
+) -> None:
+    """Read the AgentCore configuration of one account and Region into a snapshot file.
+
+    Makes only the read calls that `threatcode agentcore policy` allows, keeps only the fields
+    that the analysis needs and that hold no secret, and writes one file (mode 0600) that
+    `threatcode scan` reads. Needs the aws extra, installed from the repository:
+    pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git".
+    """
+    from threatcode.agentcore.collector.aws import CollectorError, take_snapshot
+
+    state = _state(ctx)
+    try:
+        result = take_snapshot(
+            profile=profile,
+            region=region,
+            output=output_path,
+            allow_inside_git=allow_inside_git,
+            keep_account_ids=keep_account_ids,
+            say=lambda line: state.info(line),
+        )
+    except CollectorError as e:
+        echo_err(f"Error: {e}")
+        ctx.exit(e.exit_code)
+    ids = "kept" if result.account_ids == "kept" else "replaced"
+    state.info(f"Wrote {result.path} ({plural(result.calls, 'call')}, account ids {ids}).")
+    if not result.complete:
+        state.warn(
+            f"The snapshot is incomplete, as a scan of it will be "
+            f"({plural(len(result.gaps), 'gap')}), exiting {result.exit_code}:"
+        )
+        for line in result.gaps:
+            state.warn(f"  {line}", hang=4)
+    click.echo(str(result.path))
+    ctx.exit(result.exit_code)

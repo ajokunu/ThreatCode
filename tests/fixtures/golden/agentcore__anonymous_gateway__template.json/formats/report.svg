@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 968 1071" width="968" height="1071" role="img" aria-labelledby="tce053d811-title tce053d811-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tce053d811-title">ThreatCode threat model of template.json</title><desc id="tce053d811-desc">Data flow diagram of 3 resources in 2 trust zones with 6 threats (1 high, 1 medium, 4 low) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tce053d811-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tce053d811-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="968" height="1071"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tce053d811-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tce053d811-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tce053d811-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tce053d811-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tce053d811-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tce053d811-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tce053d811-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tce053d811-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tce053d811-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="968" height="1071" fill="#ffffff"/>
+<rect x="0" y="0" width="968" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="952" y="27" fill="#94a3b8" font-size="11" text-anchor="end">3 resources · 6 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="968" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="968" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#f97316"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">1 High</text>
+<rect x="79" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="89" cy="63" r="3" fill="#eab308"/>
+<text x="96" y="67" fill="#1e293b" font-size="10" font-weight="600">1 Medium</text>
+<rect x="155" y="54" width="48" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="165" cy="63" r="3" fill="#2563eb"/>
+<text x="172" y="67" fill="#1e293b" font-size="10" font-weight="600">4 Low</text>
+<text x="952" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 6 threats across 4 STRIDE categories</text>
+</g>
+<g class="zone-internet"><rect x="0" y="96" width="968" height="134" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/><text x="12" y="120" fill="#b91c1c" font-size="10" font-weight="600" letter-spacing="0.5">INTERNET</text></g>
+<g class="zone-management"><rect x="0" y="230" width="968" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="254" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M204.0,190.0 L204.0,270.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tce053d811-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>ToolsGateway8B0F5FDE → ToolsGatewayRole270CAD48
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M328.0,163.0 L292.0,163.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tce053d811-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>ToolsGatewayPartnerToolsA2B7624E → ToolsGateway8B0F5FDE
+Dependency: references</title>
+</g>
+<g class="node" id="tce053d811-node-ToolsGateway8B0F5FDE-f5a54c" data-id="ToolsGateway8B0F5FDE" filter="url(#tce053d811-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_gateway</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ToolsGateway8B0F5FDE</text>
+<title>ToolsGateway8B0F5FDE
+Zone: INTERNET | Category: network
+
+4 threats:
+  HIGH - AgentCore gateway with no inbound authentication (Spoofing)
+  MEDIUM - Agent reaches a resource that is not its own (gateway.invoke) (Tampering)
+  LOW - AgentCore gateway not encrypted with a customer managed key (Info Disclosure)
+  LOW - AgentCore gateway without a policy engine (Elevation of Privilege)</title>
+<circle cx="282" cy="132" r="7" fill="#f97316"/><text x="282" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">4</text>
+</g>
+<g class="node" id="tce053d811-node-ToolsGatewayPartnerToolsA2B7624E-8825c9" data-id="ToolsGatewayPartnerToolsA2B7624E" filter="url(#tce053d811-shadow)">
+<rect x="328" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text x="416" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...e_gateway_target</text>
+<text x="416" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ToolsGatew...ToolsA2B7624E</text>
+<title>ToolsGatewayPartnerToolsA2B7624E
+Zone: INTERNET | Category: network
+
+2 threats:
+  LOW - AgentCore gateway target uses the gateway&#x27;s execution role (Elevation of Privilege)
+  LOW - AgentCore gateway target is a remote MCP server (Tampering)</title>
+<circle cx="494" cy="132" r="7" fill="#2563eb"/><text x="494" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tce053d811-node-ToolsGatewayRole270CAD48-8f2a6c" data-id="ToolsGatewayRole270CAD48" filter="url(#tce053d811-shadow)">
+<rect x="116" y="270" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="273" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ToolsGatewayRole270CAD48</text>
+<title>ToolsGatewayRole270CAD48
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="attack-paths">
+<text x="16" y="382" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="404" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="419" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="agent-paths">
+<text x="16" y="462" fill="#1e293b" font-size="12" font-weight="600">Agent Paths</text>
+<text x="16" y="478.0" fill="#64748b" font-size="9">The first box of each path is an agent taken to be prompt-injected (or a gateway anyone can call); the path is what it reaches that is not its own.</text>
+<g class="agent-path" data-severity="medium" data-threat="6784b3ab7daa">
+<text x="20" y="503" fill="#a16207" font-size="10" font-weight="600">Agent Path A1 (Medium, definite): gateway.invoke</text>
+<g class="agent-path-stop" data-id="ToolsGateway8B0F5FDE"><title>ToolsGateway8B0F5FDE
+Entry: taken to be prompt-injected</title><rect x="45" y="517" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="111" y="536.0" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">ToolsGateway8B0F5FDE</text><text x="111" y="562" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="533" x2="289" y2="533" stroke="#eab308" stroke-width="1.5" marker-end="url(#tce053d811-arrow-path-medium)"/><text x="233" y="528" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">gateway.invoke</text>
+<g class="agent-path-stop" data-id="ToolsGatewayPartnerToolsA2B7624E"><title>ToolsGatewayPartnerToolsA2B7624E
+Hop 1: influence with gateway.invoke (definite)
+No grant is needed: the source takes requests from anyone</title><rect x="289" y="517" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="355" y="530.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">ToolsGatewayPartner</tspan><tspan x="355" dy="11">ToolsA2B7624E</tspan></text><text x="355" y="562" fill="#475569" font-size="9" text-anchor="middle">influence, definite</text></g>
+</g>
+</g>
+<g class="threat-table">
+<text x="16" y="614" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (6)</text>
+<rect x="16" y="624" width="936" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="642" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="642" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="215" y="642" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="356" y="642" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="520" y="642" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="656" y="642" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="780" y="642" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="898" y="642" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="652" width="936" height="42.0" fill="#ffffff"/>
+<circle cx="28" cy="664" r="3" fill="#f97316"/>
+<text x="36" y="666" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="665.5" fill="#475569" font-size="9">ToolsGateway8B0F5FDE</text>
+<text x="215" y="665.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore gateway with</tspan><tspan x="215" dy="11">no inbound</tspan><tspan x="215" dy="11">authentication</tspan></text>
+<text x="356" y="665.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The gateway&#x27;s authorizer type is</tspan><tspan x="356" dy="10">NONE.</tspan></text>
+<text x="520" y="665.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1190: Exploit</tspan><tspan x="520" dy="10">Public-Facing Application</tspan></text>
+<text x="656" y="665.5" fill="#64748b" font-size="9">Spoofing</text>
+<text x="780" y="665.5" fill="#64748b" font-size="9">template.json:70</text>
+<text x="898" y="665.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore gateway with no inbound authentication: The gateway&#x27;s authorizer type is NONE. It performs no inbound authentication or authorization: requests can be unauthenticated and any caller is forwarded to the targets. Unless a policy engine, an interceptor Lambda function or the target itself enforces authorization, anyone who can reach the gateway URL can use its tools with the credentials the gateway holds for them.
+
+Mitigation: Use CUSTOM_JWT or AWS_IAM inbound authorization. Where NONE is intended, for example in front of a runtime that validates the token itself, make sure every target enforces authorization, and deny creating NONE gateways elsewhere with the bedrock-agentcore:GatewayAuthorizerType condition key.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="694" width="936" height="42.0" fill="#f8fafc"/>
+<circle cx="28" cy="706" r="3" fill="#eab308"/>
+<text x="36" y="708" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="707.5" fill="#475569" font-size="9">ToolsGateway8B0F5FDE</text>
+<text x="215" y="707.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Agent reaches a resource</tspan><tspan x="215" dy="11">that is not its own</tspan><tspan x="215" dy="11">(gateway.invoke)</tspan></text>
+<text x="356" y="707.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">ToolsGateway8B0F5FDE accepts</tspan><tspan x="356" dy="10">requests from anyone.</tspan></text>
+<text x="520" y="707.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1078.004: Valid Accounts:</tspan><tspan x="520" dy="10">Cloud Accounts</tspan></text>
+<text x="656" y="707.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="780" y="707.5" fill="#64748b" font-size="9">template.json:70</text>
+<text x="898" y="707.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (gateway.invoke): ToolsGateway8B0F5FDE accepts requests from anyone. Whoever controls it can use gateway.invoke on ToolsGatewayPartnerToolsA2B7624E. Call the tools of a gateway, with the credentials the gateway holds for them. Hops: 1. ToolsGateway8B0F5FDE -&gt; ToolsGatewayPartnerToolsA2B7624E: gateway.invoke (influence, definite), no grant is needed: ToolsGateway8B0F5FDE has no inbound auth: it forwards the request of anyone to its targets, and no credentials are needed.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="736" width="936" height="42.0" fill="#ffffff"/>
+<circle cx="28" cy="748" r="3" fill="#2563eb"/>
+<text x="36" y="750" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="749.5" fill="#475569" font-size="9">ToolsGateway8B0F5FDE</text>
+<text x="215" y="749.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore gateway not</tspan><tspan x="215" dy="11">encrypted with a</tspan><tspan x="215" dy="11">customer managed key</tspan></text>
+<text x="356" y="749.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The gateway names no KMS key, so</tspan><tspan x="356" dy="10">its data at rest is encrypted</tspan><tspan x="356" dy="10">with a key the service manages.</tspan></text>
+<text x="520" y="749.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1530: Data from Cloud</tspan><tspan x="520" dy="10">Storage</tspan></text>
+<text x="656" y="749.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="749.5" fill="#64748b" font-size="9">template.json:70</text>
+<text x="898" y="749.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore gateway not encrypted with a customer managed key: The gateway names no KMS key, so its data at rest is encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot control who may use the key, rotate it on its own schedule, disable it, or audit its use.
+
+Mitigation: Set the gateway&#x27;s KMS key ARN to a customer managed key whose key policy allows the gateway service role.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="778" width="936" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="790" r="3" fill="#2563eb"/>
+<text x="36" y="792" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="791.5" fill="#475569" font-size="9">ToolsGateway8B0F5FDE</text>
+<text x="215" y="791.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore gateway</tspan><tspan x="215" dy="11">without a policy engine</tspan></text>
+<text x="356" y="791.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">No policy engine is attached to</tspan><tspan x="356" dy="10">the gateway.</tspan></text>
+<text x="520" y="791.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1548: Abuse Elevation</tspan><tspan x="520" dy="10">Control Mechanism</tspan></text>
+<text x="656" y="791.5" fill="#64748b" font-size="9"><tspan x="656" dy="0">Elevation of</tspan><tspan x="656" dy="11">Privilege</tspan></text>
+<text x="780" y="791.5" fill="#64748b" font-size="9">template.json:70</text>
+<text x="898" y="791.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore gateway without a policy engine: No policy engine is attached to the gateway. A policy engine is where the gateway itself decides per tool call who may call which tool with which input. Without one, every caller the gateway lets in can call every tool of every target unless an interceptor Lambda function or the target decides otherwise; this rule does not look at interceptors. On a gateway that offloads authorization (NONE or AUTHENTICATE_ONLY) a policy engine is one of the three places AWS names for enforcing it.
+
+Mitigation: Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="809" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="820" r="3" fill="#2563eb"/>
+<text x="36" y="822" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="822.5" fill="#475569" font-size="9"><tspan x="90" dy="0">ToolsGatewayPartnerTo</tspan><tspan x="90" dy="11">olsA2B7624E</tspan></text>
+<text x="215" y="822.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore gateway target</tspan><tspan x="215" dy="11">uses the gateway&#x27;s</tspan><tspan x="215" dy="11">execution role</tspan></text>
+<text x="356" y="822.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The target is called with the</tspan><tspan x="356" dy="10">gateway&#x27;s execution role</tspan><tspan x="356" dy="10">(GATEWAY_IAM_ROLE), although a</tspan><tspan x="356" dy="10">target of its type can be cal...</tspan></text>
+<text x="520" y="822.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1078.004: Valid Accounts:</tspan><tspan x="520" dy="10">Cloud Accounts</tspan></text>
+<text x="656" y="822.5" fill="#64748b" font-size="9"><tspan x="656" dy="0">Elevation of</tspan><tspan x="656" dy="11">Privilege</tspan></text>
+<text x="780" y="822.5" fill="#64748b" font-size="9">template.json:88</text>
+<text x="898" y="822.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore gateway target uses the gateway&#x27;s execution role: The target is called with the gateway&#x27;s execution role (GATEWAY_IAM_ROLE), although a target of its type can be called with the caller&#x27;s own identity. That one role is shared by every target configured this way, and its permissions are the upper bound of what any caller the gateway lets in can do through it, whoever the caller is. The rule fires on an AgentCore runtime, an MCP server and an OpenAPI target. It does not fire on a Lambda function, which takes no other credential, nor on a target type for which AWS lists no mode that carries the caller.
+
+Mitigation: Forward the caller&#x27;s identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="859" width="936" height="40.0" fill="#f8fafc"/>
+<circle cx="28" cy="870" r="3" fill="#2563eb"/>
+<text x="36" y="872" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="872.5" fill="#475569" font-size="9"><tspan x="90" dy="0">ToolsGatewayPartnerTo</tspan><tspan x="90" dy="11">olsA2B7624E</tspan></text>
+<text x="215" y="872.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore gateway target</tspan><tspan x="215" dy="11">is a remote MCP server</tspan></text>
+<text x="356" y="872.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The target is an MCP server</tspan><tspan x="356" dy="10">reached at an endpoint URL.</tspan></text>
+<text x="520" y="872.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1199: Trusted</tspan><tspan x="520" dy="10">Relationship, T1195.002:</tspan><tspan x="520" dy="10">Supply Chain Compromise...</tspan></text>
+<text x="656" y="872.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="780" y="872.5" fill="#64748b" font-size="9">template.json:88</text>
+<text x="898" y="872.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore gateway target is a remote MCP server: The target is an MCP server reached at an endpoint URL. The gateway fetches the tools from that server with tools/list, when the target is created, updated or synchronized, or at invocation in DYNAMIC listing mode, and every tool result comes from it. So whoever operates or compromises the server decides what the agent reads as tool descriptions and tool output. A static tool schema on the target pins the descriptions; the results still come from the server.
+
+Mitigation: Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="911" width="968" height="140" fill="#f8fafc"/>
+<line x1="0" y1="911" x2="968" y2="911" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="931" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="948" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="952" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="969" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="969" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="977" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="970" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="984" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="988" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="1002" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="1004" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="1006" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="1020" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="1024" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="931" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="954" x2="290" y2="954" stroke="#94a3b8" stroke-width="1"/><polygon points="290,951 296,954 290,957" fill="#94a3b8"/>
+<text x="302" y="952" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="972" x2="290" y2="972" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,969 296,972 290,975" fill="#3b82f6"/>
+<text x="302" y="970" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="990" x2="290" y2="990" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,987 296,990 290,993" fill="#f97316"/>
+<text x="302" y="988" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="1008" x2="290" y2="1008" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,1005 296,1008 290,1011" fill="#22c55e"/>
+<text x="302" y="1006" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="931" fill="#1e293b" font-size="10" font-weight="600">Attack and Agent Paths</text>
+<line x1="496" y1="954" x2="526" y2="954" stroke="#dc2626" stroke-width="2.6" filter="url(#tce053d811-glow)"/><polygon points="526,950 533,954 526,958" fill="#dc2626"/>
+<text x="538" y="952" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="966" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="976" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="970" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="984" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="994" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="988" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<rect x="496" y="1002" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><rect x="514" y="1002" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+<text x="538" y="1006" fill="#64748b" font-size="9">Agent path box (dashed: not in input)</text>
+<text x="513" y="1026" fill="#b91c1c" font-size="10" font-weight="600" text-anchor="middle">A1</text>
+<text x="538" y="1024" fill="#64748b" font-size="9">Agent path number (listed below)</text>
+<text x="732" y="931" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="954" r="6" fill="#dc2626"/>
+<text x="756" y="957" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="972" r="6" fill="#f97316"/>
+<text x="756" y="975" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="990" r="6" fill="#eab308"/>
+<text x="756" y="993" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="1008" r="6" fill="#2563eb"/>
+<text x="756" y="1011" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="1029" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="952" y="1043" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

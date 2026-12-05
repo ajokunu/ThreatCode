@@ -1,0 +1,724 @@
+{
+  "schema": 1,
+  "fixture": "explicit_deny",
+  "purpose": "A certainty control on shared_wildcard_role: an explicit Deny, scoped by reference to the support runtime, removes exactly one of the ten paths in CloudFormation. In Terraform the Deny's resource is computed, so the path cannot be removed and is reported as conditional.",
+  "mirrors": [
+    "research.toolkit.original-statements",
+    "aws.runtime.endpoint-authorization"
+  ],
+  "addresses": {
+    "billing_repo": {
+      "type": "AWS::ECR::Repository",
+      "json": "BillingAgentRepositoryFD0FC6CB",
+      "yaml": "BillingRepository",
+      "terraform": "aws_ecr_repository.billing"
+    },
+    "support_repo": {
+      "type": "AWS::ECR::Repository",
+      "json": "SupportAgentRepository8AE66C91",
+      "yaml": "SupportRepository",
+      "terraform": "aws_ecr_repository.support"
+    },
+    "billing_memory": {
+      "type": "AWS::BedrockAgentCore::Memory",
+      "json": "BillingAgentMemory6452B1E3",
+      "yaml": "BillingMemory",
+      "terraform": "aws_bedrockagentcore_memory.billing"
+    },
+    "support_memory": {
+      "type": "AWS::BedrockAgentCore::Memory",
+      "json": "SupportAgentMemory5357D50E",
+      "yaml": "SupportMemory",
+      "terraform": "aws_bedrockagentcore_memory.support"
+    },
+    "agent_role": {
+      "type": "AWS::IAM::Role",
+      "json": "AgentRoleF4A42D6B",
+      "yaml": "AgentRole",
+      "terraform": "aws_iam_role.agent"
+    },
+    "agent_policy": {
+      "type": "AWS::IAM::Policy",
+      "json": "AgentRoleDefaultPolicy1027F5D2",
+      "yaml": "AgentRolePolicy",
+      "terraform": "aws_iam_role_policy.agent"
+    },
+    "warehouse_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "WarehouseCredentials2C08DF26",
+      "yaml": "WarehouseSecret",
+      "terraform": "aws_secretsmanager_secret.warehouse"
+    },
+    "interpreter_role": {
+      "type": "AWS::IAM::Role",
+      "json": "ReportsInterpreterRole1BD71753",
+      "yaml": "ReportsInterpreterRole",
+      "terraform": "aws_iam_role.reports_interpreter"
+    },
+    "reports_interpreter": {
+      "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+      "json": "ReportsInterpreterBB854230",
+      "yaml": "ReportsInterpreter",
+      "terraform": "aws_bedrockagentcore_code_interpreter.reports"
+    },
+    "billing_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "BillingAgentRuntimeB8EACD0B",
+      "yaml": "BillingRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.billing"
+    },
+    "support_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "SupportAgentRuntime36676EF7",
+      "yaml": "SupportRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.support"
+    },
+    "support_invoke_guard": {
+      "type": "AWS::IAM::Policy",
+      "json": "AgentRoleSupportInvokeGuardF5A178BA",
+      "yaml": "SupportInvokeGuard",
+      "terraform": "aws_iam_role_policy.support_invoke_guard"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.reports_interpreter",
+      "why": "the inline policy of the interpreter's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "billing_runtime",
+    "support_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "billing_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "support_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "billing_memory",
+      "condition": "memory.no_customer_managed_key",
+      "description": "the memory sets no customer managed key",
+      "derived_fact": "_tc.uses_customer_managed_key is false",
+      "facts": [
+        "cfn.encryption-key-properties",
+        "tf.memory-and-engine.encryption"
+      ]
+    },
+    {
+      "resource": "support_memory",
+      "condition": "memory.no_customer_managed_key",
+      "description": "the memory sets no customer managed key",
+      "derived_fact": "_tc.uses_customer_managed_key is false",
+      "facts": [
+        "cfn.encryption-key-properties",
+        "tf.memory-and-engine.encryption"
+      ]
+    },
+    {
+      "resource": "reports_interpreter",
+      "condition": "code_interpreter.execution_role_attached",
+      "description": "the code interpreter has an execution role, whose credentials any code run in a session can read",
+      "derived_fact": "the interpreter's execution role is set",
+      "facts": [
+        "cfn.code-interpreter.network-mode",
+        "research.beyondtrust.microvm-credentials",
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "resource": "agent_role",
+      "condition": "role.shared_by_agents",
+      "description": "one execution role is the role of both runtimes",
+      "derived_fact": "the role is bound to two agents",
+      "facts": [
+        "cfn.execution-role-properties",
+        "research.unit42.wildcard-role"
+      ]
+    }
+  ],
+  "role_findings": [
+    {
+      "role": "agent_role",
+      "capability": "image.pull",
+      "description": "unscoped grant: ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on repository/*",
+      "facts": [
+        "research.toolkit.original-statements"
+      ]
+    },
+    {
+      "role": "agent_role",
+      "capability": "runtime.invoke",
+      "description": "unscoped grant: InvokeAgentRuntime and InvokeAgentRuntimeForUser on runtime/*",
+      "facts": [
+        "research.toolkit.original-statements"
+      ]
+    },
+    {
+      "role": "agent_role",
+      "capability": "memory.read",
+      "description": "unscoped grant: the read actions of the memory statement on memory/*",
+      "facts": [
+        "research.toolkit.original-statements"
+      ]
+    },
+    {
+      "role": "agent_role",
+      "capability": "memory.write",
+      "description": "unscoped grant: CreateEvent, DeleteEvent and DeleteMemoryRecord on memory/*",
+      "facts": [
+        "research.toolkit.original-statements"
+      ]
+    },
+    {
+      "role": "agent_role",
+      "capability": "interpreter.invoke",
+      "description": "unscoped grant: StartCodeInterpreterSession and InvokeCodeInterpreter on code-interpreter/* and code-interpreter-custom/*",
+      "facts": [
+        "research.toolkit.original-statements"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "id": "billing-invokes-support",
+      "summary": "the billing agent can invoke the support agent",
+      "entry": "billing_runtime",
+      "target": "support_runtime",
+      "capability": "runtime.invoke",
+      "hops": [
+        {
+          "kind": "influence",
+          "capability": "runtime.invoke",
+          "from": "billing_runtime",
+          "to": "support_runtime",
+          "actions": [
+            "bedrock-agentcore:InvokeAgentRuntime",
+            "bedrock-agentcore:InvokeAgentRuntimeForUser"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "absent",
+          "why": "an explicit Deny without a Condition names the support runtime and its endpoints by reference, so it provably covers the request; invoking needs the action on the runtime and on the endpoint, and both are denied"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the Deny's resources are the support runtime's ARN, which is unknown at plan time; the statement is recovered from configuration, and a computed value cannot be proven equal to the attribute it reads, so the Deny cannot be shown to cover the request: the path stays, at conditional, and must not be definite"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "research.mitigant.four-statements",
+        "iam.agentcore.runtime-invoke",
+        "aws.runtime.endpoint-authorization",
+        "iam.arn.star-matches-slash"
+      ]
+    },
+    {
+      "id": "billing-reads-support-memory",
+      "summary": "the billing agent can read the memory of the support agent",
+      "entry": "billing_runtime",
+      "target": "support_memory",
+      "capability": "memory.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "memory.read",
+          "from": "billing_runtime",
+          "to": "support_memory",
+          "actions": [
+            "bedrock-agentcore:GetEvent",
+            "bedrock-agentcore:GetMemoryRecord",
+            "bedrock-agentcore:ListActors",
+            "bedrock-agentcore:ListEvents",
+            "bedrock-agentcore:ListMemoryRecords",
+            "bedrock-agentcore:ListSessions",
+            "bedrock-agentcore:RetrieveMemoryRecords"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "research.mitigant.four-statements",
+        "iam.agentcore.memory-actions"
+      ]
+    },
+    {
+      "id": "billing-writes-support-memory",
+      "summary": "the billing agent can write and delete in the memory the support agent reads",
+      "entry": "billing_runtime",
+      "target": "support_memory",
+      "capability": "memory.write",
+      "hops": [
+        {
+          "kind": "influence",
+          "capability": "memory.write",
+          "from": "billing_runtime",
+          "to": "support_memory",
+          "actions": [
+            "bedrock-agentcore:CreateEvent",
+            "bedrock-agentcore:DeleteEvent",
+            "bedrock-agentcore:DeleteMemoryRecord"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "research.mitigant.four-statements",
+        "iam.agentcore.memory-actions"
+      ]
+    },
+    {
+      "id": "billing-pulls-support-image",
+      "summary": "the billing agent can pull the container image of the support agent",
+      "entry": "billing_runtime",
+      "target": "support_repo",
+      "capability": "image.pull",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "image.pull",
+          "from": "billing_runtime",
+          "to": "support_repo",
+          "actions": [
+            "ecr:GetAuthorizationToken",
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "research.mitigant.four-statements",
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "id": "billing-reads-warehouse-secret-through-interpreter",
+      "summary": "the billing agent can run code in the reports interpreter, take its role's credentials and read the warehouse secret",
+      "entry": "billing_runtime",
+      "target": "warehouse_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "interpreter.invoke",
+          "from": "billing_runtime",
+          "to": "reports_interpreter",
+          "gains": "interpreter_role",
+          "actions": [
+            "bedrock-agentcore:StartCodeInterpreterSession",
+            "bedrock-agentcore:InvokeCodeInterpreter"
+          ]
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "reports_interpreter",
+          "to": "warehouse_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "iam.agentcore.code-interpreter",
+        "research.beyondtrust.existing-resource-permissions",
+        "research.beyondtrust.microvm-credentials",
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "id": "support-invokes-billing",
+      "summary": "the support agent can invoke the billing agent",
+      "entry": "support_runtime",
+      "target": "billing_runtime",
+      "capability": "runtime.invoke",
+      "hops": [
+        {
+          "kind": "influence",
+          "capability": "runtime.invoke",
+          "from": "support_runtime",
+          "to": "billing_runtime",
+          "actions": [
+            "bedrock-agentcore:InvokeAgentRuntime",
+            "bedrock-agentcore:InvokeAgentRuntimeForUser"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "research.mitigant.four-statements",
+        "iam.agentcore.runtime-invoke",
+        "aws.runtime.endpoint-authorization",
+        "iam.arn.star-matches-slash"
+      ]
+    },
+    {
+      "id": "support-reads-billing-memory",
+      "summary": "the support agent can read the memory of the billing agent",
+      "entry": "support_runtime",
+      "target": "billing_memory",
+      "capability": "memory.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "memory.read",
+          "from": "support_runtime",
+          "to": "billing_memory",
+          "actions": [
+            "bedrock-agentcore:GetEvent",
+            "bedrock-agentcore:GetMemoryRecord",
+            "bedrock-agentcore:ListActors",
+            "bedrock-agentcore:ListEvents",
+            "bedrock-agentcore:ListMemoryRecords",
+            "bedrock-agentcore:ListSessions",
+            "bedrock-agentcore:RetrieveMemoryRecords"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "research.mitigant.four-statements",
+        "iam.agentcore.memory-actions"
+      ]
+    },
+    {
+      "id": "support-writes-billing-memory",
+      "summary": "the support agent can write and delete in the memory the billing agent reads",
+      "entry": "support_runtime",
+      "target": "billing_memory",
+      "capability": "memory.write",
+      "hops": [
+        {
+          "kind": "influence",
+          "capability": "memory.write",
+          "from": "support_runtime",
+          "to": "billing_memory",
+          "actions": [
+            "bedrock-agentcore:CreateEvent",
+            "bedrock-agentcore:DeleteEvent",
+            "bedrock-agentcore:DeleteMemoryRecord"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "research.mitigant.four-statements",
+        "iam.agentcore.memory-actions"
+      ]
+    },
+    {
+      "id": "support-pulls-billing-image",
+      "summary": "the support agent can pull the container image of the billing agent",
+      "entry": "support_runtime",
+      "target": "billing_repo",
+      "capability": "image.pull",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "image.pull",
+          "from": "support_runtime",
+          "to": "billing_repo",
+          "actions": [
+            "ecr:GetAuthorizationToken",
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "research.mitigant.four-statements",
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "id": "support-reads-warehouse-secret-through-interpreter",
+      "summary": "the support agent can run code in the reports interpreter, take its role's credentials and read the warehouse secret",
+      "entry": "support_runtime",
+      "target": "warehouse_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "interpreter.invoke",
+          "from": "support_runtime",
+          "to": "reports_interpreter",
+          "gains": "interpreter_role",
+          "actions": [
+            "bedrock-agentcore:StartCodeInterpreterSession",
+            "bedrock-agentcore:InvokeCodeInterpreter"
+          ]
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "reports_interpreter",
+          "to": "warehouse_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the grant is a wildcard ARN written with the stack's own partition, Region and account (pseudo parameters), so it provably covers the node; no Deny covers the request, the statement has no Condition and the role has no permissions boundary"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "research.toolkit.original-statements",
+        "research.unit42.wildcard-role",
+        "iam.agentcore.code-interpreter",
+        "research.beyondtrust.existing-resource-permissions",
+        "research.beyondtrust.microvm-credentials",
+        "iam.escalation-actions"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "the billing agent invoking the support agent as a definite path, in either dialect",
+      "why": "CloudFormation proves the Deny and drops the path; Terraform cannot prove it and reports the path as conditional",
+      "facts": [
+        "aws.runtime.endpoint-authorization"
+      ]
+    },
+    {
+      "what": "any of the other nine paths weakened or dropped because of the Deny in CloudFormation",
+      "why": "the Deny names one runtime by reference; the billing runtime, the memories, the repositories and the interpreter are other resources, so the Deny cannot cover a request on them"
+    },
+    {
+      "what": "a path from the billing agent to its own memory",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "billing_runtime",
+      "target": "billing_memory",
+      "capability": "memory.read"
+    },
+    {
+      "what": "a path from the billing agent to its own memory",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "billing_runtime",
+      "target": "billing_memory",
+      "capability": "memory.write"
+    },
+    {
+      "what": "a path from the billing agent to its own repo",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "billing_runtime",
+      "target": "billing_repo",
+      "capability": "image.pull"
+    },
+    {
+      "what": "a path from the billing agent to its own runtime",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "billing_runtime",
+      "target": "billing_runtime",
+      "capability": "runtime.invoke"
+    },
+    {
+      "what": "a path from the support agent to its own memory",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_memory",
+      "capability": "memory.read"
+    },
+    {
+      "what": "a path from the support agent to its own memory",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_memory",
+      "capability": "memory.write"
+    },
+    {
+      "what": "a path from the support agent to its own repo",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_repo",
+      "capability": "image.pull"
+    },
+    {
+      "what": "a path from the support agent to its own runtime",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_runtime",
+      "capability": "runtime.invoke"
+    },
+    {
+      "what": "a path through the AWS-owned code interpreter",
+      "why": "the pattern with the account field aws names the AWS-owned interpreter, which has no execution role, so a session on it gains no credentials",
+      "facts": [
+        "iam.agentcore.code-interpreter",
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "what": "a finding for ecr:GetAuthorizationToken on *",
+      "why": "the action takes no resource type, so * is the only way to grant it, and by itself it reaches no image",
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "what": "an iam.pass_role_create path from bedrock-agentcore:CreateCodeInterpreter",
+      "why": "the role has no iam:PassRole, and CreateCodeInterpreter takes no resource type, so a statement whose Resource is a list of ARN patterns does not allow it",
+      "capability": "iam.pass_role_create",
+      "facts": [
+        "research.beyondtrust.new-resource-permissions"
+      ]
+    },
+    {
+      "what": "a one-hop path from an agent to the warehouse secret",
+      "why": "the shared role has no Secrets Manager statement; the secret is reached only with the interpreter's role, and the hop list must show the interpreter"
+    },
+    {
+      "what": "a path that starts at the code interpreter or at a role",
+      "why": "entries are runtimes, harnesses and anonymous gateways (design 5)"
+    },
+    {
+      "what": "a trust policy without source conditions on the shared role",
+      "why": "the trust policy carries the aws:SourceAccount and aws:SourceArn conditions AWS documents",
+      "resource": "agent_role",
+      "condition": "role.trust_without_source_conditions",
+      "facts": [
+        "aws.execution-role.trust-policy"
+      ]
+    },
+    {
+      "what": "bedrock-agentcore:* on * on the shared role",
+      "why": "the toolkit's statements list actions and ARN patterns; none is the service wildcard on every resource",
+      "resource": "agent_role",
+      "condition": "role.agentcore_wildcard",
+      "facts": [
+        "research.toolkit.original-statements"
+      ]
+    },
+    {
+      "what": "public network mode on the reports interpreter",
+      "why": "its network mode is SANDBOX",
+      "resource": "reports_interpreter",
+      "condition": "code_interpreter.public_network",
+      "facts": [
+        "cfn.code-interpreter.network-mode"
+      ]
+    }
+  ],
+  "notes": [
+    "The Deny is a second policy resource on the shared role, not a statement of the first: the runtimes depend on the first policy, and a statement there that names a runtime would be a circular dependency.",
+    "The support agent never invokes itself, so the Deny breaks nothing the stack needs.",
+    "The nine remaining paths are definite in CloudFormation only if the evaluator knows that two different resources have different ARNs. One that treats a Deny on an unresolved reference as possibly covering any request would report the support agent invoking the billing agent as conditional; that is a loss of precision, not an error."
+  ]
+}

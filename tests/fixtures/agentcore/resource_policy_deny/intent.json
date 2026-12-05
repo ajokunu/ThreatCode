@@ -1,0 +1,527 @@
+{
+  "schema": 1,
+  "fixture": "resource_policy_deny",
+  "purpose": "A certainty control for resource policies outside AgentCore: what an agent's role may read is taken away by an explicit Deny in the policy of the secret, the bucket or the table, for everyone or for one role, and made conditional by a Deny under a condition. A policy that only allows, and a bucket without one, change nothing. The resource policy of an AgentCore resource is covered by deployed_stack.",
+  "mirrors": [],
+  "addresses": {
+    "analyst_role": {
+      "type": "AWS::IAM::Role",
+      "json": "AnalystAgentRole4C2E9A17",
+      "yaml": "AnalystRole",
+      "terraform": "aws_iam_role.analyst"
+    },
+    "reporter_role": {
+      "type": "AWS::IAM::Role",
+      "json": "ReporterAgentRole8B1D3F60",
+      "yaml": "ReporterRole",
+      "terraform": "aws_iam_role.reporter"
+    },
+    "analyst_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "AnalystAgentRuntime2A7C5E91",
+      "yaml": "AnalystRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.analyst"
+    },
+    "reporter_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "ReporterAgentRuntime6E3B0D48",
+      "yaml": "ReporterRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.reporter"
+    },
+    "sealed_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "SealedCredentials9D4A2B71",
+      "yaml": "SealedSecret",
+      "terraform": "aws_secretsmanager_secret.sealed"
+    },
+    "sealed_secret_policy": {
+      "type": "AWS::SecretsManager::ResourcePolicy",
+      "json": "SealedCredentialsPolicy3F8E6C05",
+      "yaml": "SealedSecretPolicy",
+      "terraform": "aws_secretsmanager_secret_policy.sealed"
+    },
+    "payroll_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "PayrollCredentials7B2F4D19",
+      "yaml": "PayrollSecret",
+      "terraform": "aws_secretsmanager_secret.payroll"
+    },
+    "payroll_secret_policy": {
+      "type": "AWS::SecretsManager::ResourcePolicy",
+      "json": "PayrollCredentialsPolicy1E6A8C33",
+      "yaml": "PayrollSecretPolicy",
+      "terraform": "aws_secretsmanager_secret_policy.payroll"
+    },
+    "archive_bucket": {
+      "type": "AWS::S3::Bucket",
+      "json": "ArchiveBucket5C9D1E27",
+      "yaml": "ArchiveBucket",
+      "terraform": "aws_s3_bucket.archive"
+    },
+    "archive_bucket_policy": {
+      "type": "AWS::S3::BucketPolicy",
+      "json": "ArchiveBucketPolicy0A4F7B62",
+      "yaml": "ArchiveBucketPolicy",
+      "terraform": "aws_s3_bucket_policy.archive"
+    },
+    "reports_bucket": {
+      "type": "AWS::S3::Bucket",
+      "json": "ReportsBucketE2B8C4D6",
+      "yaml": "ReportsBucket",
+      "terraform": "aws_s3_bucket.reports"
+    },
+    "images_repo": {
+      "type": "AWS::ECR::Repository",
+      "json": "SharedImagesRepository4D7E1A93",
+      "yaml": "ImagesRepository",
+      "terraform": "aws_ecr_repository.images"
+    },
+    "orders_table": {
+      "type": "AWS::DynamoDB::Table",
+      "json": "OrdersTable8C3B5F20",
+      "yaml": "OrdersTable",
+      "terraform": "aws_dynamodb_table.orders"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.analyst",
+      "why": "the inline policy of the analyst agent's role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_iam_role_policy.reporter",
+      "why": "the inline policy of the reporter agent's role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_ecr_repository_policy.images",
+      "why": "the repository's policy, which the CloudFormation twins write inside the repository (RepositoryPolicyText)"
+    },
+    {
+      "address": "aws_dynamodb_resource_policy.orders",
+      "why": "the table's resource policy, which the CloudFormation twins write inside the table (ResourcePolicy)"
+    }
+  ],
+  "entries": [
+    "analyst_runtime",
+    "reporter_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "analyst_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "reporter_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    }
+  ],
+  "role_findings": [
+    {
+      "role": "analyst_role",
+      "capability": "secrets.read",
+      "description": "unscoped grant: secretsmanager:GetSecretValue on *",
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "role": "analyst_role",
+      "capability": "data.read",
+      "description": "unscoped grant: s3:GetObject and dynamodb:GetItem on *",
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "role": "analyst_role",
+      "capability": "image.pull",
+      "description": "unscoped grant: the three actions of a pull on *",
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "role": "reporter_role",
+      "capability": "secrets.read",
+      "description": "unscoped grant: secretsmanager:GetSecretValue on *",
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "role": "reporter_role",
+      "capability": "data.read",
+      "description": "unscoped grant: s3:GetObject and dynamodb:GetItem on *",
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "role": "reporter_role",
+      "capability": "image.pull",
+      "description": "unscoped grant: the three actions of a pull on *",
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "id": "reporter-reads-payroll-secret",
+      "summary": "the reporter agent can read the payroll secret, which its role may read and the secret's policy does not deny it",
+      "entry": "reporter_runtime",
+      "target": "payroll_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "reporter_runtime",
+          "to": "payroll_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the role reads any secret, and the one Deny of the secret's policy names the analyst agent's role by reference; the two roles are named analyst-agent and reporter-agent, so the Deny is about another principal for certain"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "id": "analyst-reads-payroll-secret",
+      "summary": "the analyst agent's role may read any secret, and the payroll secret's policy denies exactly that role",
+      "entry": "analyst_runtime",
+      "target": "payroll_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "analyst_runtime",
+          "to": "payroll_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "absent",
+          "why": "the secret's policy denies GetSecretValue to the analyst agent's role, named by reference, with no condition: an explicit Deny overrides the Allow of the role's own policy"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the Deny names the role as text, arn:aws:iam::123456789012:role/analyst-agent, and the plan does not show that the stack is deployed in that account: the Deny may apply, and the hop names its statement; the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "id": "analyst-reads-archive-bucket",
+      "summary": "the analyst agent can read the objects of the archive bucket when the request comes through its VPC endpoint",
+      "entry": "analyst_runtime",
+      "target": "archive_bucket",
+      "capability": "data.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "data.read",
+          "from": "analyst_runtime",
+          "to": "archive_bucket",
+          "actions": [
+            "s3:GetObject"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "conditional",
+          "why": "the bucket policy denies every request that does not come through one VPC endpoint; a Condition is not evaluated, so the Deny may apply, and the hop names its statement"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "as in CloudFormation, and the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "id": "analyst-reads-reports-bucket",
+      "summary": "the analyst agent can read the objects of the reports bucket, which has no bucket policy",
+      "entry": "analyst_runtime",
+      "target": "reports_bucket",
+      "capability": "data.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "data.read",
+          "from": "analyst_runtime",
+          "to": "reports_bucket",
+          "actions": [
+            "s3:GetObject"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the role reads any object and the input attaches no policy to the bucket"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "id": "analyst-pulls-shared-images",
+      "summary": "the analyst agent can pull the shared images; the repository policy only allows",
+      "entry": "analyst_runtime",
+      "target": "images_repo",
+      "capability": "image.pull",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "image.pull",
+          "from": "analyst_runtime",
+          "to": "images_repo",
+          "actions": [
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer",
+            "ecr:GetAuthorizationToken"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the role pulls from any repository; the repository's policy holds one Allow and no Deny, so it takes nothing away, and what it allows on its own is not asked"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "id": "analyst-reads-orders-table",
+      "summary": "the analyst agent's role may read any table, and the orders table denies everyone",
+      "entry": "analyst_runtime",
+      "target": "orders_table",
+      "capability": "data.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "data.read",
+          "from": "analyst_runtime",
+          "to": "orders_table",
+          "actions": [
+            "dynamodb:GetItem"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "absent",
+          "why": "the table's resource policy denies every DynamoDB action to everyone, on the ARN of the table as the template writes it, with no condition"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the policy is written with jsonencode over the table's ARN, which is known only after apply, so the document cannot be read from the plan: it may deny the request, and the hop names it; the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "id": "reporter-reads-archive-bucket",
+      "summary": "the reporter agent can read the objects of the archive bucket when the request comes through its VPC endpoint",
+      "entry": "reporter_runtime",
+      "target": "archive_bucket",
+      "capability": "data.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "data.read",
+          "from": "reporter_runtime",
+          "to": "archive_bucket",
+          "actions": [
+            "s3:GetObject"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "conditional",
+          "why": "the bucket policy denies every request that does not come through one VPC endpoint; a Condition is not evaluated, so the Deny may apply, and the hop names its statement"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "as in CloudFormation, and the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "id": "reporter-reads-reports-bucket",
+      "summary": "the reporter agent can read the objects of the reports bucket, which has no bucket policy",
+      "entry": "reporter_runtime",
+      "target": "reports_bucket",
+      "capability": "data.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "data.read",
+          "from": "reporter_runtime",
+          "to": "reports_bucket",
+          "actions": [
+            "s3:GetObject"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the role reads any object and the input attaches no policy to the bucket"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "id": "reporter-pulls-shared-images",
+      "summary": "the reporter agent can pull the shared images; the repository policy only allows",
+      "entry": "reporter_runtime",
+      "target": "images_repo",
+      "capability": "image.pull",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "image.pull",
+          "from": "reporter_runtime",
+          "to": "images_repo",
+          "actions": [
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer",
+            "ecr:GetAuthorizationToken"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the role pulls from any repository; the repository's policy holds one Allow and no Deny, so it takes nothing away, and what it allows on its own is not asked"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "id": "reporter-reads-orders-table",
+      "summary": "the reporter agent's role may read any table, and the orders table denies everyone",
+      "entry": "reporter_runtime",
+      "target": "orders_table",
+      "capability": "data.read",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "data.read",
+          "from": "reporter_runtime",
+          "to": "orders_table",
+          "actions": [
+            "dynamodb:GetItem"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "absent",
+          "why": "the table's resource policy denies every DynamoDB action to everyone, on the ARN of the table as the template writes it, with no condition"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the policy is written with jsonencode over the table's ARN, which is known only after apply, so the document cannot be read from the plan: it may deny the request, and the hop names it; the plan creates the stack, so the ARNs the grant and the policies name are known only after apply and nothing it shows holds for certain"
+        }
+      },
+      "facts": [
+        "iam.escalation-actions"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a path from either agent to the sealed secret",
+      "why": "the secret's policy denies every Secrets Manager action to everyone with no condition, in both dialects: in the plan the policy is known text and the property that names the secret reads the secret's ARN",
+      "target": "sealed_secret",
+      "capability": "secrets.read"
+    },
+    {
+      "what": "a definite path from the analyst agent to the payroll secret",
+      "why": "the secret's policy denies that role; in the plan the Deny names it as text in an account the plan does not show, so the path is conditional there"
+    },
+    {
+      "what": "a definite path to the archive bucket",
+      "why": "its policy holds a Deny under a Condition on aws:SourceVpce, which may apply to the request",
+      "target": "archive_bucket",
+      "capability": "data.read"
+    },
+    {
+      "what": "a path to anything that only a resource policy allows",
+      "why": "what a resource policy allows on its own is not asked: the repository's Allow adds nothing to what the role's own policy grants"
+    },
+    {
+      "what": "a path to the reports bucket that is weaker than the others because another bucket has a policy",
+      "why": "each policy is attached to the bucket its Bucket property names, by reference"
+    }
+  ],
+  "notes": [
+    "The two roles state their names, so that a Deny that names one role by reference can be told not to be about the other; without names the two ARNs cannot be told apart, and the reporter's path would be conditional.",
+    "The repository's policy only allows, which takes nothing away; test_access_unread.py makes it unreadable in all three forms and holds the paths to it conditional and both roles listed as not evaluated.",
+    "In Terraform the payroll secret's policy names the analyst role as text with a literal account, and the table's policy names the table through jsonencode over its ARN, which the plan does not know: the first is read and may apply, the second cannot be read."
+  ]
+}

@@ -1,0 +1,29 @@
+[
+  {
+    "resource_address": "aws_bedrockagentcore_gateway.tools",
+    "rule_id": "AGENTCORE_GATEWAY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_gateway.tools",
+    "rule_id": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+    "severity": "low",
+    "stride": "elevation_of_privilege",
+    "techniques": [
+      "T1548"
+    ]
+  },
+  {
+    "resource_address": "aws_bedrockagentcore_agent_runtime.deploy",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

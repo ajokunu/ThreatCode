@@ -1,0 +1,46 @@
+{
+  "blast_radius": [
+    {
+      "agent": "module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "module.agent[\"billing\"].module.role.aws_iam_role.this",
+          "target": "module.agent[\"billing\"].aws_bedrockagentcore_memory.this",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "module.agent[\"billing\"].module.role.aws_iam_role.this"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "module.agent[\"support\"].module.role.aws_iam_role.this",
+          "target": "module.agent[\"support\"].aws_bedrockagentcore_memory.this",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "module.agent[\"support\"].module.role.aws_iam_role.this"
+      ],
+      "truncated": false
+    }
+  ]
+}

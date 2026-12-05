@@ -1,0 +1,106 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.intake",
+      "target": "aws_iam_role.intake",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.intake",
+      "target": "aws_iam_role.intake",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.intake",
+      "target": "aws_iam_role_policy.intake",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.intake",
+      "target": "aws_iam_role.pipeline",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.intake",
+      "target": "aws_iam_role_policy.intake",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.pipeline",
+      "target": "aws_iam_role_policy.pipeline",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.intake",
+      "target": "aws_iam_role.intake",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.intake",
+      "target": "aws_iam_role.intake",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.pipeline",
+      "target": "aws_iam_role.pipeline",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.pipeline",
+      "target": "aws_iam_role.pipeline",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.pipeline",
+      "target": "data.aws_iam_policy_document.pipeline",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.pipeline",
+      "target": "aws_secretsmanager_secret.ledger",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.intake": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_iam_role.intake": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.pipeline": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.intake": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.pipeline": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_secretsmanager_secret.ledger": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "data.aws_iam_policy_document.pipeline": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

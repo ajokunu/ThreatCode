@@ -6,6 +6,14 @@ of their edges, numbered in the order the Markdown, terminal and SARIF reports n
 Containment (a VPC around its subnets, a subnet around its instances, a Dockerfile stage around
 its instructions) is drawn as labelled nested frames, not as arrows from every child to its
 parent.
+
+The AgentCore access analysis adds two sections, each only to a diagram whose report has what it
+shows, so any other diagram is drawn as before.
+Under the attack path panel an agent path panel draws the most severe agent paths (findings with
+``Threat.agent_path``) hop by hop: the entry an attacker is taken to control, the capability each
+hop uses and the resource it reaches, with a dashed box for a target the input does not hold.
+Above the legend a section lists what the analysis did not evaluate (``ThreatReport.not_evaluable``)
+and whether that leaves the scan incomplete, and a pill in the summary bar says so too.
 """
 
 from __future__ import annotations
@@ -21,7 +29,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from threatcode.engine.mitre import TECHNIQUE_DB
-from threatcode.formatters._utils import rule_label, threat_source
+from threatcode.formatters._utils import gap_sentence, kind_word, listed, rule_label, threat_source
 from threatcode.formatters.diagram_labels import (
     GENERIC_EDGE_LABELS,
     Enabler,
@@ -52,7 +60,7 @@ from threatcode.formatters.diagram_routing import (
 from threatcode.ir.edges import FLOW_EDGE_TYPES, EdgeType
 from threatcode.ir.nodes import NodeCategory, TrustZone
 from threatcode.models.report import threat_severity
-from threatcode.models.threat import Severity
+from threatcode.models.threat import AgentPath, Severity
 
 if TYPE_CHECKING:
     from threatcode.ir.edges import InfraEdge
@@ -140,6 +148,9 @@ OVERLAY_CLEARANCE = 5
 ARROW = "\u2192"
 CROSSING_WIDTH = "1.6"
 TRANSITION_TOOLTIP_EDGES = 10
+# The tooltip of a node that stands for many resources lists at most this many of them and of
+# their threats, the most severe threats first, and says how many more there are
+GROUP_TOOLTIP_ROWS = 12
 # Zone transition labels: amber, so they stay apart from the severity colors of attack paths
 BOUNDARY_STROKE = "#fcd34d"
 BOUNDARY_INK = "#92400e"
@@ -266,6 +277,22 @@ ATTACK_PATH_NOTE_H = 36
 # Smallest font the attack path blocks use: captions and edge labels stay readable
 ATTACK_PATH_FONT = 9
 ATTACK_PATH_LINE_H = 11
+
+# Agent paths of the AgentCore access analysis: the most drawn, the width of the arrow between two
+# boxes (it carries a capability id, longer than an edge label) and the most hops drawn one by
+# one; of a longer path the middle is summarized (the analysis stops at five hops, so this only
+# bounds a report built by hand)
+AGENT_PATH_MAX_PATHS = 5
+AGENT_PATH_ARROW_W = 112
+AGENT_PATH_MAX_HOPS = 6
+AGENT_PATH_INTRO = (
+    "The first box of each path is an agent taken to be prompt-injected (or a gateway anyone can "
+    "call); the path is what it reaches that is not its own."
+)
+# What the analysis did not evaluate: the height of a row and the most rows listed before a last
+# one says how many more there are
+NOT_EVALUATED_ROW_H = 20
+NOT_EVALUATED_MAX_ROWS = 25
 
 NO_ATTACK_PATHS_NOTE = "No attack paths found"
 NO_ATTACK_PATHS_DETAIL = (
@@ -535,6 +562,45 @@ class _Strip:
 
 
 @dataclass
+class _AgentStop:
+    """A box of an agent path strip: the entry or the resource a hop reaches."""
+
+    address: str
+    lines: list[str]
+    note: str
+    tooltip: str
+    # False for a target the input does not hold, which has no node of its own
+    in_diagram: bool
+
+
+@dataclass
+class _AgentStrip:
+    """One agent path as the panel draws it."""
+
+    threat: Threat
+    path: AgentPath
+    header: str
+    stops: list[_AgentStop]
+    # The label above each arrow: the capability of the hop it leads into
+    labels: list[str]
+    box_h: float
+
+    @property
+    def height(self) -> float:
+        return ATTACK_PATH_HEADER_H + 8 + self.box_h + 6 + ATTACK_PATH_LINE_H + ATTACK_PATH_ROW_GAP
+
+    @property
+    def width(self) -> float:
+        boxes = len(self.stops)
+        return (
+            ATTACK_PATH_X0
+            + ATTACK_PATH_PAD
+            + boxes * ATTACK_PATH_NODE_W
+            + (boxes - 1) * AGENT_PATH_ARROW_W
+        )
+
+
+@dataclass
 class _TableRow:
     threats: list[Threat]
     cells: list[list[str]]
@@ -602,6 +668,14 @@ class DiagramRenderer:
         self._attack_paths_y = 0.0
         self._attack_paths_h = 0.0
         self._strips: dict[int, _Strip] = {}
+        # Agent path panel and the section of what was not evaluated; empty without them
+        self._agent_strips: list[_AgentStrip] = []
+        self._agent_paths_total = 0
+        self._agent_paths_y = 0.0
+        self._agent_paths_h = 0.0
+        self._not_evaluated_y = 0.0
+        self._not_evaluated_h = 0.0
+        self._not_evaluated_text: list[str] = []
         # Findings table state
         self._table_rows: list[_TableRow] = []
         self._table_overflow = 0
@@ -647,7 +721,9 @@ class DiagramRenderer:
         # Labels and markers sit above nodes so no box can cover them
         parts.append(self._svg_edge_overlays())
         parts.append(self._svg_attack_paths())
+        parts.append(self._svg_agent_paths())
         parts.append(self._svg_threat_table())
+        parts.append(self._svg_not_evaluated())
         parts.append(self._svg_legend())
         parts.append("</svg>")
         return "\n".join(part for part in parts if part)
@@ -945,7 +1021,7 @@ class DiagramRenderer:
                 self._repr[nid] = gid
                 threats.extend(self._threats_by_address.get(nid, ()))
             first = nodes[ids[0]]
-            shown = ids[:12]
+            shown = ids[:GROUP_TOOLTIP_ROWS]
             lines = [
                 f"{len(ids)} x {rtype}",
                 f"Zone: {ZONE_LABELS.get(zone, zone.value.upper())}"
@@ -956,7 +1032,7 @@ class DiagramRenderer:
             if len(ids) > len(shown):
                 lines.append(f"... and {len(ids) - len(shown)} more")
             if threats:
-                lines.extend(self._threat_lines(threats))
+                lines.extend(self._threat_lines(threats, limit=GROUP_TOOLTIP_ROWS))
             self._dnodes[gid] = _DNode(
                 id=gid,
                 resource_type=rtype,
@@ -1059,6 +1135,91 @@ class DiagramRenderer:
         caption_lines = max((sum(len(c) for c in h.captions) for h in hops), default=0)
         return _Strip(rationale, hops, box_h, caption_lines)
 
+    def _layout_agent_paths(self) -> None:
+        """Pick the agent paths of the panel and wrap what each strip says.
+
+        The most severe first; among equals the surest, and among those the one with the most
+        hops, since a path that gains a role on the way shows a chain the findings of single
+        hops do not (each single hop is in the threat table too); then the rest of
+        ``AgentPath.order_key`` and the threat id, so the choice does not depend on the order
+        of the report.
+        """
+        found = [
+            (threat, threat.agent_path)
+            for threat in self.report.threats
+            if threat.agent_path is not None
+        ]
+        found.sort(
+            key=lambda pair: (
+                -threat_severity(pair[0]).rank,
+                -pair[1].certainty.rank,
+                -len(pair[1].hops),
+                pair[1].order_key(),
+                pair[0].id,
+            )
+        )
+        self._agent_paths_total = len(found)
+        self._agent_strips = [
+            self._layout_agent_strip(number, threat, path)
+            for number, (threat, path) in enumerate(found[:AGENT_PATH_MAX_PATHS], start=1)
+        ]
+        if self._agent_strips:
+            intro = _wrap(AGENT_PATH_INTRO, self._canvas_w - 32, ATTACK_PATH_FONT, 2)
+            self._agent_paths_h = (
+                ATTACK_PATH_SECTION_TITLE_H
+                + len(intro) * ATTACK_PATH_LINE_H
+                + 8
+                + sum(strip.height for strip in self._agent_strips)
+                + ATTACK_PATH_PAD
+                + (ATTACK_PATH_NOTE_H / 2 if self._agent_paths_total > AGENT_PATH_MAX_PATHS else 0)
+            )
+
+    def _layout_agent_strip(self, number: int, threat: Threat, path: AgentPath) -> _AgentStrip:
+        font = ATTACK_PATH_FONT
+        severity = threat_severity(threat).value
+        header = (
+            f"Agent Path A{number} ({severity.capitalize()}, {path.certainty.value}): "
+            f"{path.capability}"
+        )
+
+        def stop(address: str, note: str, tooltip: str) -> _AgentStop:
+            in_diagram = address in self._repr or self.graph.get_node(address) is not None
+            lines = _box_lines(address, ATTACK_PATH_NODE_W, font)
+            return _AgentStop(address, lines, note, tooltip, in_diagram)
+
+        stops = [
+            stop(path.entry, "entry point", f"{path.entry}\nEntry: taken to be prompt-injected")
+        ]
+        labels: list[str] = []
+        for label, destination, note, tooltip in _agent_path_steps(path):
+            labels.append(label)
+            stops.append(stop(destination, note, tooltip))
+        name_lines = max(len(item.lines) for item in stops)
+        box_h = max(float(ATTACK_PATH_NODE_H), 10 + name_lines * ATTACK_PATH_LINE_H)
+        return _AgentStrip(threat, path, header, stops, labels, box_h)
+
+    def _size_not_evaluated(self) -> None:
+        """The height of the section of what was not evaluated: a title, a sentence, the rows."""
+        rows = self._not_evaluated_rows()
+        if not rows:
+            return
+        self._not_evaluated_text = _wrap(gap_sentence(self.report), self._canvas_w - 32, 9, 3)
+        self._not_evaluated_h = (
+            28 + len(self._not_evaluated_text) * 14 + 6 + len(rows) * NOT_EVALUATED_ROW_H + 16
+        )
+
+    def _not_evaluated_rows(self) -> list[tuple[str, str, str, str]]:
+        """The rows of the section: address, kind, reason and detail, up to a cap."""
+        entries = self.report.not_evaluable
+        rows = [
+            (entry.address, kind_word(entry), entry.reason.value.replace("_", " "), entry.detail)
+            for entry in entries[:NOT_EVALUATED_MAX_ROWS]
+        ]
+        if len(entries) > NOT_EVALUATED_MAX_ROWS:
+            more = len(entries) - NOT_EVALUATED_MAX_ROWS
+            rows.append((f"and {more} more", "", "", "see the JSON or Markdown report"))
+        return rows
+
     def _hop_tooltip(self, hop: AttackHop, found: list[Enabler]) -> str:
         """The whole of a hop: address, zone, what it does next, every finding, the techniques."""
         lines = [hop.node_id]
@@ -1156,8 +1317,14 @@ class DiagramRenderer:
 
         # Ensure canvas is wide enough for legend, attack paths, and expanded table
         self._canvas_w = max(max_lane_w + CANVAS_PAD * 2, 400, target_w)
+        # The agent paths widen the canvas when they need it, and never move the lanes
+        self._layout_agent_paths()
+        if self._agent_strips:
+            widest = max(strip.width for strip in self._agent_strips)
+            self._canvas_w = max(self._canvas_w, widest + CANVAS_PAD * 2)
 
         self._size_attack_paths()
+        self._size_not_evaluated()
         self._prepare_table()
         threat_table_h = 0.0
         if self.report.threats:
@@ -1170,8 +1337,12 @@ class DiagramRenderer:
 
         self._attack_paths_y = y_cursor
         y_cursor += self._attack_paths_h
+        self._agent_paths_y = y_cursor
+        y_cursor += self._agent_paths_h
         self._threat_table_y = y_cursor
         y_cursor += threat_table_h
+        self._not_evaluated_y = y_cursor
+        y_cursor += self._not_evaluated_h
         self._legend_y = y_cursor
         self._canvas_h = y_cursor + LEGEND_H + CANVAS_PAD
 
@@ -1767,6 +1938,11 @@ class DiagramRenderer:
             )
             cx += pill_w + 8
 
+        if self.report.not_evaluable:
+            parts.append(
+                self._svg_not_evaluated_pill(cx, cy, w - 32 - _summary_total_w(self.report))
+            )
+
         # Total summary
         total = len(self.report.threats)
         n_stride = len(stride_cats)
@@ -1988,13 +2164,17 @@ class DiagramRenderer:
         parts.append("</g>")
         return "\n".join(parts)
 
-    def _threat_lines(self, threats: list[Threat]) -> list[str]:
+    def _threat_lines(self, threats: list[Threat], *, limit: int | None = None) -> list[str]:
+        """The threats of a tooltip, the most severe first; ``limit`` lists at most that many
+        and says how many more there are."""
         sorted_threats = sorted(threats, key=lambda t: -threat_severity(t).rank)
         lines = ["", f"{len(threats)} threats:"]
-        for t in sorted_threats:
+        for t in sorted_threats[:limit]:
             sev = threat_severity(t).value.upper()
             stride = STRIDE_DISPLAY.get(t.stride_category, t.stride_category)
             lines.append(f"  {sev} - {t.title} ({stride})")
+        if limit is not None and len(threats) > limit:
+            lines.append(f"  ... and {len(threats) - limit} more")
         return lines
 
     def _node_tooltip(self, node: InfraNode, threats: list[Threat], extra: list[str]) -> str:
@@ -2313,6 +2493,163 @@ class DiagramRenderer:
         parts.append("</g>")
         return "\n".join(parts)
 
+    # -- Agent paths and what was not evaluated --------------------------------
+
+    def _svg_agent_paths(self) -> str:
+        """The agent path panel: a title, a sentence and one strip per path shown."""
+        if not self._agent_strips:
+            return ""
+        y = self._agent_paths_y
+        total = self._agent_paths_total
+        title = "Agent Paths"
+        if total > len(self._agent_strips):
+            title += f" ({len(self._agent_strips)} of {total} shown)"
+        intro = _wrap(AGENT_PATH_INTRO, self._canvas_w - 32, ATTACK_PATH_FONT, 2)
+        parts: list[str] = [
+            '<g class="agent-paths">',
+            f'<text x="16" y="{y + 18:.0f}" fill="{INK}" '
+            f'font-size="12" font-weight="600">{_esc(title)}</text>',
+            _text_block(
+                16,
+                y + ATTACK_PATH_SECTION_TITLE_H + 6,
+                intro,
+                ATTACK_PATH_LINE_H,
+                f'fill="{INK_SOFT}" font-size="{ATTACK_PATH_FONT}"',
+            ),
+        ]
+        y += ATTACK_PATH_SECTION_TITLE_H + len(intro) * ATTACK_PATH_LINE_H + 8
+        for strip in self._agent_strips:
+            parts.append(self._svg_agent_path(strip, y))
+            y += strip.height
+        if total > len(self._agent_strips):
+            parts.append(
+                f'<text x="{ATTACK_PATH_PAD + 4:.0f}" y="{y + 10:.0f}" fill="{INK_SOFT}" '
+                f'font-size="10">{total - len(self._agent_strips)} more agent paths not shown; '
+                "see the JSON, Markdown or SARIF report</text>"
+            )
+        parts.append("</g>")
+        return "\n".join(parts)
+
+    def _svg_agent_path(self, strip: _AgentStrip, top: float) -> str:
+        """One strip: the header, then the entry and one box per hop, joined by capabilities."""
+        severity = threat_severity(strip.threat).value
+        color = SEVERITY_COLORS.get(severity, "#94a3b8")
+        font = ATTACK_PATH_FONT
+        node_w = ATTACK_PATH_NODE_W
+        room = self._canvas_w - 2 * ATTACK_PATH_PAD - 8
+        header = _wrap(strip.header, room, 10, 1)[0]
+        parts: list[str] = [
+            f'<g class="agent-path" data-severity="{severity}" '
+            f"data-threat={_quote(strip.threat.id)}>",
+            f'<text x="{ATTACK_PATH_PAD + 4:.0f}" y="{top + 12:.0f}" '
+            f'fill="{SEVERITY_TEXT_COLORS.get(severity, INK_MUTED)}" '
+            f'font-size="10" font-weight="600">{_esc(header)}</text>',
+        ]
+        box_y = top + ATTACK_PATH_HEADER_H + 8
+        node_cy = box_y + strip.box_h / 2
+        cx = float(ATTACK_PATH_X0)
+        for index, item in enumerate(strip.stops):
+            if index:
+                label = shorten_middle(
+                    strip.labels[index - 1], _chars_per_line(AGENT_PATH_ARROW_W + 6, font)
+                )
+                parts.append(
+                    f'<line x1="{cx:.0f}" y1="{node_cy:.0f}" '
+                    f'x2="{cx + AGENT_PATH_ARROW_W:.0f}" y2="{node_cy:.0f}" '
+                    f'stroke="{color}" stroke-width="1.5" '
+                    f'marker-end="{self._url(f"arrow-path-{severity}")}"/>'
+                    f'<text x="{cx + AGENT_PATH_ARROW_W / 2:.0f}" y="{node_cy - 5:.0f}" '
+                    f'fill="{INK_SOFT}" font-size="{font}" text-anchor="middle" '
+                    f'class="agent-path-hop">{_esc(label)}</text>'
+                )
+                cx += AGENT_PATH_ARROW_W
+            dash = "" if item.in_diagram else ' stroke-dasharray="3,2"'
+            name_y = node_cy + 3 - (len(item.lines) - 1) * ATTACK_PATH_LINE_H / 2
+            parts.append(
+                f'<g class="agent-path-stop" data-id={_quote(item.address)}>'
+                f"<title>{_esc(item.tooltip)}</title>"
+                f'<rect x="{cx:.0f}" y="{box_y:.0f}" width="{node_w}" '
+                f'height="{strip.box_h:g}" rx="4" fill="#ffffff" stroke="{color}" '
+                f'stroke-width="1.5"{dash}/>'
+                + _text_block(
+                    cx + node_w / 2,
+                    name_y,
+                    item.lines,
+                    ATTACK_PATH_LINE_H,
+                    f'fill="{INK}" font-size="{font}" font-weight="600" text-anchor="middle"',
+                )
+                + f'<text x="{cx + node_w / 2:.0f}" y="{box_y + strip.box_h + 13:.0f}" '
+                f'fill="{INK_MUTED}" font-size="{font}" text-anchor="middle">'
+                f"{_esc(_wrap(item.note, node_w + AGENT_PATH_ARROW_W - 12, font, 1)[0])}</text>"
+                "</g>"
+            )
+            cx += node_w
+        parts.append("</g>")
+        return "\n".join(parts)
+
+    def _svg_not_evaluated_pill(self, x: float, cy: float, room: float) -> str:
+        """The pill of the summary bar that says the scan left something out."""
+        incomplete = self.report.incomplete
+        color = SEVERITY_TEXT_COLORS["critical"] if incomplete else INK_MUTED
+        short = "Scan incomplete" if incomplete else "Not evaluated in full"
+        label = f"{short}: {listed(self.report)} listed below"
+        if len(label) * 6.5 + 16 > room - x:
+            label = short
+        pill_w = len(label) * 6.5 + 16
+        return (
+            f'<g class="not-evaluated-flag"><rect x="{x:.0f}" y="{cy - 10:.0f}" '
+            f'width="{pill_w:.0f}" height="18" rx="9" fill="{color}" opacity="0.12"/>'
+            f'<text x="{x + 8:.0f}" y="{cy + 3:.0f}" fill="{color}" font-size="10" '
+            f'font-weight="600">{_esc(label)}</text></g>'
+        )
+
+    def _svg_not_evaluated(self) -> str:
+        """List what the access analysis did not evaluate, whatever filter the threats met."""
+        rows = self._not_evaluated_rows()
+        if not rows:
+            return ""
+        y = self._not_evaluated_y
+        w = self._canvas_w
+        incomplete = self.report.incomplete
+        title = "Not evaluated: the scan is incomplete" if incomplete else "Not evaluated in full"
+        ink = SEVERITY_TEXT_COLORS["critical"] if incomplete else INK
+        parts: list[str] = [
+            f'<g class="not-evaluated" data-incomplete="{"true" if incomplete else "false"}">',
+            f'<text x="16" y="{y + 18:.0f}" fill="{ink}" font-size="12" '
+            f'font-weight="600">{_esc(title)}</text>',
+        ]
+        for number, line in enumerate(self._not_evaluated_text):
+            parts.append(
+                f'<text x="16" y="{y + 38 + number * 14:.0f}" fill="{INK_MUTED}" font-size="9">'
+                f"{_esc(line)}</text>"
+            )
+        y += 28 + len(self._not_evaluated_text) * 14 + 6
+        inner = w - 40
+        widths = [inner * 0.26, max(72.0, inner * 0.1), inner * 0.2]
+        widths.append(max(inner - sum(widths), 80.0))
+        inks = (INK, INK_SOFT, INK_MUTED, INK_SOFT)
+        for index, row in enumerate(rows):
+            fill = "#ffffff" if index % 2 == 0 else "#f8fafc"
+            text_y = y + NOT_EVALUATED_ROW_H / 2 + 3.5
+            parts.append(
+                f'<g class="not-evaluated-row"><rect x="16" y="{y:.0f}" width="{w - 32:.0f}" '
+                f'height="{NOT_EVALUATED_ROW_H}" fill="{fill}"/>'
+            )
+            x = 24.0
+            for text, width, color in zip(row, widths, inks, strict=True):
+                shown = _wrap(text, width, 9, 1)[0] if text else ""
+                parts.append(
+                    f'<text x="{x:.0f}" y="{text_y:.1f}" fill="{color}" font-size="9">'
+                    f"{_esc(shown)}</text>"
+                )
+                x += width
+            address, kind, reason, detail = row
+            tooltip = f"{address} ({kind}): {reason}" + (f", {detail}" if detail else "")
+            parts.append(f"<title>{_esc(tooltip)}</title></g>")
+            y += NOT_EVALUATED_ROW_H
+        parts.append("</g>")
+        return "\n".join(parts)
+
     # -- Findings table -------------------------------------------------------
 
     def _svg_threat_table(self) -> str:
@@ -2433,6 +2770,9 @@ class DiagramRenderer:
     def _svg_legend(self) -> str:
         """Render a four column legend: node shapes, edge types, attack paths and badges.
 
+        A diagram with the agent path panel also names its boxes and numbers (A1, A2) under the
+        attack path entries; any other legend is drawn as before.
+
         Every sample is drawn the way the diagram draws it, so the legend can be read against
         the picture.
         """
@@ -2524,7 +2864,7 @@ class DiagramRenderer:
 
         # -- Attack paths --
         x = columns[2]
-        title(x, "Attack Paths")
+        title(x, "Attack and Agent Paths" if self._agent_strips else "Attack Paths")
         cy = row_y(0) + 5
         red = SEVERITY_COLORS["critical"]
         parts.append(
@@ -2550,6 +2890,23 @@ class DiagramRenderer:
             f'font-size="8" font-weight="600" text-anchor="middle">A {ARROW} B</text>'
         )
         label(x, 2, "Trust boundary crossing (flow)")
+        if self._agent_strips:
+            # Only a diagram with the agent path panel names its boxes and numbers
+            cy = row_y(3)
+            parts.append(
+                f'<rect x="{x:.0f}" y="{cy - 1:.0f}" width="14" height="12" rx="3" '
+                f'fill="#ffffff" stroke="{red}" stroke-width="1.5"/>'
+                f'<rect x="{x + 18:.0f}" y="{cy - 1:.0f}" width="14" height="12" rx="3" '
+                f'fill="#ffffff" stroke="{red}" stroke-width="1.5" stroke-dasharray="3,2"/>'
+            )
+            label(x, 3, "Agent path box (dashed: not in input)")
+            cy = row_y(4)
+            ink = SEVERITY_TEXT_COLORS["critical"]
+            parts.append(
+                f'<text x="{x + 17:.0f}" y="{cy + 5:.0f}" fill="{ink}" '
+                f'font-size="10" font-weight="600" text-anchor="middle">A1</text>'
+            )
+            label(x, 4, "Agent path number (listed below)")
 
         # -- Severity badges --
         x = columns[3]
@@ -2596,6 +2953,78 @@ def _edge_zones(edge: InfraEdge) -> tuple[str, str]:
     src = edge.source_zone.value if edge.source_zone else str(edge.metadata.get("source_zone", ""))
     tgt = edge.target_zone.value if edge.target_zone else str(edge.metadata.get("target_zone", ""))
     return src, tgt
+
+
+# Where a resource name without a separator reads best when it is cut in two: between a lower case
+# letter and an upper case one (``BillingAgent|Runtime``) or between a letter and a digit
+_NAME_BREAK = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])|(?<=[._/:-])")
+
+
+def _box_lines(address: str, width_px: float, font_size: float) -> list[str]:
+    """An address in the box of an agent path: whole when it fits, else in two lines cut where it
+    reads best near the middle, else wrapped with its end kept."""
+    limit = _chars_per_line(width_px, font_size)
+    if len(address) <= limit:
+        return [address]
+    if len(address) <= 2 * limit and " " not in address:
+        cuts = [
+            match.start()
+            for match in _NAME_BREAK.finditer(address)
+            if len(address) - limit <= match.start() <= limit
+        ]
+        middle = len(address) / 2
+        cut = min(cuts, key=lambda at: abs(at - middle)) if cuts else math.ceil(middle)
+        return [address[:cut], address[cut:]]
+    return _wrap_keep_end(address, width_px, font_size, ATTACK_PATH_NAME_LINES)
+
+
+def _summary_total_w(report: ThreatReport) -> float:
+    """About how wide the total at the right end of the summary bar is drawn."""
+    if not report.threats:
+        return 0.0
+    n_stride = len({threat.stride_category for threat in report.threats})
+    text = f"Total: {len(report.threats)} threats across {n_stride} STRIDE categories"
+    return len(text) * 9 * _AVG_CHAR_WIDTH_EM
+
+
+def _agent_path_steps(path: AgentPath) -> list[tuple[str, str, str, str]]:
+    """The steps of an agent path as its strip draws them, after the entry.
+
+    One step per hop: the label above its arrow (the capability), the address it reaches, the note
+    under its box (what the hop is, and how sure) and the tooltip of the box. Of a path with more
+    than ``AGENT_PATH_MAX_HOPS`` hops the first three and the last two are kept and the ones
+    between become one step.
+    """
+
+    def step(index: int) -> tuple[str, str, str, str]:
+        hop = path.hops[index]
+        if hop.open_access is not None:
+            rests_on = "No grant is needed: the source takes requests from anyone"
+        else:
+            actions = ", ".join(dict.fromkeys(grant.action for grant in hop.evidence))
+            rests_on = f"Allowed by: {actions}"
+        tooltip = (
+            f"{hop.destination}\n"
+            f"Hop {index + 1}: {hop.kind.value} with {hop.capability} ({hop.certainty.value})\n"
+            f"{rests_on}"
+        )
+        return hop.capability, hop.destination, f"{hop.kind.value}, {hop.certainty.value}", tooltip
+
+    count = len(path.hops)
+    if count <= AGENT_PATH_MAX_HOPS:
+        return [step(index) for index in range(count)]
+    skipped = count - 5
+    last_skipped = path.hops[2 + skipped]
+    return [
+        *(step(index) for index in range(3)),
+        (
+            f"{skipped} more hops",
+            last_skipped.destination,
+            "",
+            f"{last_skipped.destination}\nReached after {skipped} hops that are not drawn",
+        ),
+        *(step(index) for index in range(count - 2, count)),
+    ]
 
 
 def _path_color(path: AttackPath) -> str:
@@ -2663,14 +3092,26 @@ def _badge_rect(x: float, y: float) -> Rect:
     return Rect(x + NODE_W - 17, y - 11, 14, 14)
 
 
+# What XML 1.0 allows nowhere in a document, not even as a character reference: the C0 controls
+# other than tab, line feed and carriage return, the surrogates, U+FFFE and U+FFFF. A name from a
+# scanned file can hold one (a form feed in a YAML string), and it would make the whole diagram
+# unreadable to an XML parser.
+_XML_FORBIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
 def _esc(text: str) -> str:
-    """XML-escape text for safe SVG embedding."""
-    return escape(str(text))
+    """XML-escape text for safe SVG embedding; a character XML forbids becomes U+FFFD."""
+    return _XML_FORBIDDEN.sub("\ufffd", escape(str(text)))
 
 
 def _quote(text: str) -> str:
-    """Quote an attribute value."""
-    return f'"{_esc(text)}"'
+    """Quote an attribute value.
+
+    A tab and a line break are written as character references: a parser turns a literal one
+    inside an attribute into a space, and the value would no longer be the address it stands for.
+    """
+    value = _esc(text).replace("\t", "&#9;").replace("\n", "&#10;").replace("\r", "&#13;")
+    return f'"{value}"'
 
 
 def format_diagram(

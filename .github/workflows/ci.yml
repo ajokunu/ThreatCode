@@ -82,10 +82,30 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: mypy src/threatcode/
 
+  # Every pytest step below runs the suite twice (tests/serial_timing.py says why): first in
+  # parallel on every core, one worker per test file so a module-scoped fixture runs once, without
+  # the tests marked wall_clock; then those tests alone, in one process, so a busy neighbour cannot
+  # fail a duration they assert. -n and --dist are on these command lines and not in addopts,
+  # because the suite runs pytest inside itself (pytester, tests/test_meta.py). The second pass
+  # runs also when the first failed (not when the run was cancelled), so one run shows the
+  # failures of both; the job still fails when either does.
+  #
+  # The time limits of the pytest jobs are about twice the slowest time each job took in two
+  # runs on 2026-12-05 (47517761447 and 47523653262), checkout and install included:
+  #   test: 11 to 19 minutes on Python 3.12 and later, where coverage uses sys.monitoring; 20 to
+  #     43 on 3.10 and 3.11, where the tracer measures lines. Limit 80.
+  #   test-platforms: macOS 15 to 18 minutes (3 workers), Windows 12 to 14. Limit 35.
+  #   hcl2: 11 to 19 minutes. Limit 40.
+  #   pyyaml-bounds: 13 to 17 minutes on 3.13, 20 to 21 on 3.10. Limit 45.
+  #   aws-extra: 14 to 20 minutes. Limit 40.
+  # Runners vary: the same job took 24 minutes in one run and 43 in the other, so a limit much
+  # closer than twice the slowest would cancel healthy runs. The suite takes 21 minutes in one
+  # process on a 2026 Apple silicon laptop, and 1.0.0's 14,000 tests took 5 to 8 minutes in
+  # these jobs.
   test:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
@@ -97,7 +117,17 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: pytest --cov=threatcode --cov-report=term-missing --cov-report=xml -q
+      # coverage reads lines through sys.monitoring on Python 3.12 and later, which costs a
+      # fraction of what the tracer does. The project measures lines, not branches, which the
+      # monitoring core supports on these versions.
+      - name: Measure coverage with sys.monitoring
+        if: matrix.python-version != '3.10' && matrix.python-version != '3.11'
+        run: echo "COVERAGE_CORE=sysmon" >> "$GITHUB_ENV"
+      # The parallel pass writes the coverage data and no report; the serial pass adds its own
+      # and writes the report.
+      - run: pytest -n auto --dist loadfile -m "not wall_clock" --cov=threatcode --cov-report= -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock --cov=threatcode --cov-append --cov-report=term-missing --cov-report=xml -q
       - name: Upload coverage
         if: matrix.python-version == '3.12'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -110,13 +140,12 @@ jobs:
 
   # The suite on the other two platforms. The scanner walks directories, refuses symlinks and
   # reads paths, which is where operating systems differ.
-  # The suite runs in about four minutes on Windows, so one process and 20 minutes are plenty.
-  # A run once used all 20 because failing tests printed a 600,000 character test id in every line
-  # of their tracebacks, not because the tests were slow.
+  # A run once used its whole limit because failing tests printed a 600,000 character test id in
+  # every line of their tracebacks, not because the tests were slow.
   test-platforms:
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +159,9 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - run: pytest -n auto --dist loadfile -m "not wall_clock" -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock -q
 
   # The HCL parser sits behind an adapter that normalizes python-hcl2 output across majors. The
   # lowest version the metadata allows and the newest major both have to pass, so a release of the
@@ -138,7 +169,7 @@ jobs:
   hcl2:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -151,9 +182,72 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]" "${{ matrix.hcl2 }}"
       - run: python -c "import importlib.metadata as m; print('python-hcl2', m.version('python-hcl2'))"
-      # The whole suite, not a selection: it takes about a minute and the HCL values reach rules,
-      # graph edges, goldens and every output format.
-      - run: pytest -q
+      # The whole suite, not a selection: the HCL values reach rules, graph edges, goldens and
+      # every output format.
+      - run: pytest -n auto --dist loadfile -m "not wall_clock" -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock -q
+
+  # What a YAML file means must not depend on the PyYAML release that is installed: 6.0.4 changed
+  # how merge keys are resolved, and up to 6.0.3 they are expanded without a limit. The loader
+  # resolves them itself, so the suite also runs on the lowest PyYAML that pyproject.toml allows
+  # and on the newest one. tests/test_parsers/test_loading.py keeps the lower bound here equal to
+  # the one in pyproject.toml.
+  pyyaml-bounds:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - bound: lowest
+            python-version: "3.10"
+            pyyaml: "pyyaml==6.0.1"
+          - bound: newest
+            python-version: "3.13"
+            pyyaml: "pyyaml<7"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -e ".[dev]" "${{ matrix.pyyaml }}"
+      - run: python -c "import yaml; print('PyYAML', yaml.__version__)"
+      - run: pytest -n auto --dist loadfile -m "not wall_clock" -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock -q
+
+  # The AgentCore collector (`threatcode agentcore snapshot`) needs the aws extra, which the
+  # other jobs do not install, so its tests skip there. Here the extra is installed and
+  # THREATCODE_REQUIRE_AWS_EXTRA turns any such skip into a failure.
+  # botocore is pinned, as python-hcl2 and PyYAML are above: its models change with every
+  # release, and the drift tests compare them with the collector's allowlist and the lab
+  # recorder's maps, so an unpinned install turns a pull request red the day AWS adds a
+  # member. agentcore-data-drift.yml runs the same tests against the newest release each
+  # month. tests/test_collector/test_botocore_pin.py holds this pin.
+  aws-extra:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    env:
+      THREATCODE_REQUIRE_AWS_EXTRA: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -e ".[dev,aws]" "boto3==1.44.18" "botocore==1.44.18"
+      - run: python -c "import botocore; print('botocore', botocore.__version__)"
+      - run: pytest -n auto --dist loadfile -m "not wall_clock" -q
+      - if: ${{ !cancelled() }}
+        run: pytest -m wall_clock -q
 
   # Runs the composite action from this checkout, so a bad pin or a broken script fails a pull
   # request rather than a user's build. upload is false: the job needs no Code Scanning permission.
@@ -380,5 +474,8 @@ jobs:
           for path in tests/conftest.py tests/fixtures/terraform/simple.tf docs/index.md examples/aws-webapp/tfplan.json CHANGELOG.md scripts/gen_docs_counts.py; do
             grep -q "/${path}\$" <<<"${contents}" || { echo "missing from the sdist: ${path}" >&2; exit 1; }
           done
-      - name: Install the wheel in a clean venv and scan a fixture
-        run: scripts/smoke_test_wheel.sh dist/*.whl
+      # Without an argument the script builds the sdist from a copy of the checkout and the wheel
+      # from that sdist, checks that the sdist carries the lab and corpus kits and the AgentCore
+      # data, then installs the wheel in a clean venv and scans fixtures with it.
+      - name: Check the sdist, install the wheel built from it in a clean venv and scan fixtures
+        run: scripts/smoke_test_wheel.sh

@@ -689,6 +689,9 @@ SDIST_MUST_CONTAIN = (
     "examples/aws-webapp/tfplan.json",
     "scripts/gen_docs_counts.py",
     ".github/actions/threatcode/action.yml",
+    # The AgentCore proof lab and corpus tooling, which tests/test_lab and tests/test_corpus read
+    "lab/agentcore/RUNBOOK.md",
+    "corpus/agentcore/manifest.json",
 )
 
 
@@ -917,6 +920,26 @@ UNREFERENCED_ALLOWED: dict[str, str] = {
     "extract_refs": "dead: no caller anywhere, in src or in tests",
     "evaluate_expression": "test only",
     "load_config": "public helper kept for callers that want the model without the resolver",
+    # The AgentCore port. Checks of the shipped AgentCore data and catalogs, which the tests
+    # (and, where named, a script) run against the data the package ships
+    "check_fact_table": "test only: checks the shipped fact table against itself",
+    "check_rule_file": "test only: checks a rule file against the fact registry",
+    "verify_snapshot": "checks the vendored AWS data; tests and scripts/smoke_test_wheel.sh",
+    "classify_enum_value": "the vendored enum data; tests and scripts/smoke_test_wheel.sh",
+    "Manifest.total_bytes": "scripts/refresh_agentcore_data.py writes it into the manifest",
+    "known_ids": "test only: the capability ids a fixture or a test may name",
+    "all_actions": "test only: every action of the capability catalog",
+    "capabilities_naming": "test only: the capabilities of an action, for catalog checks",
+    "iam_operations": "test only: the vendored IAM operations the catalog is checked against",
+    "iam_condition_keys": "test only: the vendored condition keys rules are checked against",
+    "managed_policy_names": "test only: the vendored managed policy names, for the lab checks",
+    "collector_policy_text": "test only: the shipped policy file is compared with it",
+    # Builders of values the tests construct their inputs from
+    "text_scalar": "test only: builds a known text value for the resolution tests",
+    "node_attributes": "test only: the attributes a value reads, for the resolution tests",
+    "role_facts_from": "test only: reads a role's stored facts back into their model",
+    "page_from_answer": "test only: builds a snapshot page from an answer",
+    "OpenNames.every_owned_name": "test only: the index-off baseline of the owned-name lookup",
 }
 
 # Families that are looked up by name at run time (``getattr(self, "_do_" + name)``).

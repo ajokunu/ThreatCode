@@ -1,0 +1,5054 @@
+{
+  "schema_version": 1,
+  "checked": "2026-11-22",
+  "search": {
+    "method": "Stage A, candidates: unauthenticated GitHub repository search, one query per organization, all result pages. Stage B, content test: for every candidate, the tree at the head of the default branch is listed and the files that can hold infrastructure as code are read through git and matched against the patterns below; a repository qualifies when one file matches. Stage C, selection: see selection.rule. Stage D, units: in every selected repository the units are identified by the rules in README.md; a selected repository with no unit is listed under excluded. corpus_discover.py repeats stages A and B.",
+    "api": "https://api.github.com/search/repositories",
+    "query": "agentcore in:name,description,topics,readme org:{organization} fork:false archived:false",
+    "organizations": [
+      "aws",
+      "awslabs",
+      "aws-samples",
+      "aws-solutions-library-samples",
+      "aws-solutions",
+      "aws-ia",
+      "awsdocs",
+      "aws-cloudformation",
+      "aws-observability",
+      "cdklabs",
+      "aws-powertools",
+      "strands-agents",
+      "aws-quickstart",
+      "aws-amplify",
+      "amazon-science",
+      "aws-actions",
+      "amzn",
+      "aws-controllers-k8s",
+      "aws-neuron",
+      "aws-games",
+      "aws-deepracer",
+      "aws-greengrass"
+    ],
+    "candidates": 726,
+    "content_test": {
+      "description": "A CloudFormation or SAM template is a .yaml, .yml, .json, .template, .cfn or .cform file with a Resources key that names an AWS::BedrockAgentCore:: type. Terraform is a .tf file that names an AgentCore resource of the aws or awscc provider. CDK is a source file, in a repository with a cdk.json, that names an AgentCore construct library. Files under node_modules, cdk.out, .terraform, dist and site-packages are not read.",
+      "patterns": {
+        "cloudformation": "AWS::BedrockAgentCore::[A-Za-z]+",
+        "terraform": "\\b(?:aws|awscc)_bedrockagentcore_[a-z0-9_]+",
+        "cdk": "aws-cdk-lib/aws-bedrockagentcore|\\baws_bedrockagentcore\\b|aws-bedrock-agentcore-alpha|aws_bedrock_agentcore_alpha|awscdk\\.services\\.bedrockagentcore|Amazon\\.CDK\\.AWS\\.BedrockAgentCore|awsbedrockagentcore|@aws/agentcore-cdk|AWS::BedrockAgentCore::"
+      }
+    },
+    "qualifying": 377,
+    "selection": {
+      "rule": "Every qualifying repository outside the aws-samples organization, and from aws-samples the first `drawn` repositories when the qualifying ones are ordered by the SHA-256 of `<seed>:<owner>/<name>`. The draw keeps the corpus inside the disk and time budget; raising `drawn` adds repositories without changing the ones already drawn.",
+      "seed": "20261122",
+      "drawn": 25,
+      "drawn_from": 335
+    },
+    "population_file": "population.json"
+  },
+  "repositories": [
+    {
+      "id": "aws-ia/terraform-aws-agentcore",
+      "url": "https://github.com/aws-ia/terraform-aws-agentcore",
+      "commit": "dbb87aecdcfcd4d57679b49b5043d5b46b2a6c03",
+      "commit_date": "2026-02-24T00:45:32-05:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "terraform-root-module--examples__basic-code-runtime--4c48131f",
+          "path": "examples/basic-code-runtime",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_gateway_target",
+            "awscc_bedrockagentcore_browser_custom",
+            "awscc_bedrockagentcore_code_interpreter_custom",
+            "awscc_bedrockagentcore_gateway",
+            "awscc_bedrockagentcore_memory",
+            "awscc_bedrockagentcore_runtime",
+            "awscc_bedrockagentcore_runtime_endpoint",
+            "module aws-ia/agentcore/aws"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--examples__basic-container-runtime--b66d85fc",
+          "path": "examples/basic-container-runtime",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_gateway_target",
+            "awscc_bedrockagentcore_browser_custom",
+            "awscc_bedrockagentcore_code_interpreter_custom",
+            "awscc_bedrockagentcore_gateway",
+            "awscc_bedrockagentcore_memory",
+            "awscc_bedrockagentcore_runtime",
+            "awscc_bedrockagentcore_runtime_endpoint",
+            "module aws-ia/agentcore/aws"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--examples__complete--a1f799d5",
+          "path": "examples/complete",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_gateway_target",
+            "awscc_bedrockagentcore_browser_custom",
+            "awscc_bedrockagentcore_code_interpreter_custom",
+            "awscc_bedrockagentcore_gateway",
+            "awscc_bedrockagentcore_memory",
+            "awscc_bedrockagentcore_runtime",
+            "awscc_bedrockagentcore_runtime_endpoint",
+            "module aws-ia/agentcore/aws"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/generative-ai-cdk-constructs-samples",
+      "url": "https://github.com/aws-samples/generative-ai-cdk-constructs-samples",
+      "commit": "10d0620182d004ffd46b02812a079e14259f6022",
+      "commit_date": "2026-02-13T16:27:38-06:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--samples__contract-compliance-analysis__backend--aa35a023",
+          "path": "samples/contract-compliance-analysis/backend",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "samples/contract-compliance-analysis/backend"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/CheckLegislationStack.template.json",
+              "synth/cdk.out/MainBackendStack.template.json",
+              "synth/cdk.out/MainBackendStackContractAnalysisWorkflow58557342.nested.template.json",
+              "synth/cdk.out/MainBackendStackContractImportWorkflow2A7A92C2.nested.template.json"
+            ],
+            "notes": [
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--samples__rfp-answer-generation__backend--76a839f4",
+          "path": "samples/rfp-answer-generation/backend",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "samples/rfp-answer-generation/backend"
+          ],
+          "agentcore": [
+            "aws_bedrock_agentcore_alpha"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/RFPAnswers-InferenceStack.template.json",
+              "synth/cdk.out/RFPAnswers-IngestionStack.template.json"
+            ],
+            "notes": [
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-ac-e2e-observability",
+      "url": "https://github.com/aws-samples/sample-ac-e2e-observability",
+      "commit": "1ac550a86d29879755ded28698dd80cf1bb305e5",
+      "commit_date": "2026-08-18T19:37:02-04:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--cdk--3ffbeb03",
+          "path": "cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws_bedrock_agentcore_alpha",
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/ac-oauth-demo.template.json"
+            ],
+            "notes": [
+              "Python dependencies were installed from requirements-cdk.txt and pyproject.toml"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-agent-assisted-sdlc",
+      "url": "https://github.com/aws-samples/sample-agent-assisted-sdlc",
+      "commit": "362f2033a64b4ccd8ec1d3e333d34e01a7671e77",
+      "commit_date": "2026-06-09T16:25:25-07:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--root--1dbe6c0c",
+          "path": ".",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: Error: ENOENT: no such file or directory, open './sdlc-config.yaml'",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-agent-interoperability",
+      "url": "https://github.com/aws-samples/sample-agent-interoperability",
+      "commit": "20717f0fd5a874337b8cdc5dafc1a6dd05f8a94f",
+      "commit_date": "2026-05-29T16:21:24+02:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infra--91e19070",
+          "path": "infra",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AwsGcpAgentsGateway.template.json",
+              "synth/cdk.out/AwsGcpAgentsGeminiProxy.template.json",
+              "synth/cdk.out/AwsGcpAgentsMcpServers.template.json",
+              "synth/cdk.out/AwsGcpAgentsRuntime.template.json"
+            ],
+            "notes": [
+              "installed ts-node and typescript: the app is started with `npx ts-node` and the sample does not list it as a dependency",
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-agentcore-runtime-interactive-shell-demo",
+      "url": "https://github.com/aws-samples/sample-agentcore-runtime-interactive-shell-demo",
+      "commit": "337048793c73138122c85ead04fc2955b42f2e4b",
+      "commit_date": "2026-06-11T01:45:45+08:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--AcShellDemo__agentcore__cdk--555466cb",
+          "path": "AcShellDemo/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-AcShellDemo-default.template.json"
+            ],
+            "notes": [
+              "the wheels of the Python agent code the app packages were downloaded ahead: AcShellDemo/app/AcShellDemo (3.14)",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-agentic-ai-cms",
+      "url": "https://github.com/aws-samples/sample-agentic-ai-cms",
+      "commit": "92567718695dd7644143106f8eaa96d2e816cfcb",
+      "commit_date": "2025-11-19T09:10:17+09:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--packages__cdk--6546fe86",
+          "path": "packages/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AICMSStack.template.json"
+            ],
+            "notes": [
+              "dependencies were installed with pnpm in .",
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-agentic-ai-factory",
+      "url": "https://github.com/aws-samples/sample-agentic-ai-factory",
+      "commit": "8b93012e09f4066aa391f833de7cadd2cc38b824",
+      "commit_date": "2026-11-20T10:45:10+11:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--backend--1f0e668d",
+          "path": "backend",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: \"CannotFindAsset\" Cannot find asset at /work/src/backend/dist/lambda",
+            "notes": [
+              "ran the sample's `npm run build` first: the app is started from dist/bin/app.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-agentic-delegation",
+      "url": "https://github.com/aws-samples/sample-agentic-delegation",
+      "commit": "7d1c3e46fa841ffdb6f082fc0f11ea14f6761314",
+      "commit_date": "2026-06-06T21:11:10+08:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infra--91e19070",
+          "path": "infra",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/DelegationMeshStack.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-ai-for-operations",
+      "url": "https://github.com/aws-samples/sample-ai-for-operations",
+      "commit": "39fdb35f2600b82d43fc365be2caec551c5882cc",
+      "commit_date": "2026-11-13T18:34:04Z",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--security__network-flow-insight__infra--471fe967",
+          "path": "security/network-flow-insight/infra",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/NetworkFlowInsight.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "sam-template--health__aws-health-notification-agent__aha_eventbridge_lambda__template.yaml--c9fa17e3",
+          "path": "health/aws-health-notification-agent/aha_eventbridge_lambda/template.yaml",
+          "kind": "sam-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "health/aws-health-notification-agent/aha_eventbridge_lambda/template.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "health/aws-health-notification-agent/aha_eventbridge_lambda/template.yaml"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-ai-platform-gateway",
+      "url": "https://github.com/aws-samples/sample-ai-platform-gateway",
+      "commit": "f7d5a254609637c1a6d3f2d00290d5056f666f79",
+      "commit_date": "2026-11-16T00:01:07-03:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "terraform-root-module--domains__core__envs__poc--d1bfae89",
+          "path": "domains/core/envs/poc",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_gateway",
+            "aws_bedrockagentcore_gateway_target"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "terraform plan failed: Error: Invalid value for variable",
+            "notes": [
+              "placeholder values were supplied for required variables: region"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-build-autonomous-ai-agents-with-amazon-bedrock-and-spring-ai",
+      "url": "https://github.com/aws-samples/sample-build-autonomous-ai-agents-with-amazon-bedrock-and-spring-ai",
+      "commit": "bbabeed0101f5c82ea904668e03bf12da040270b",
+      "commit_date": "2026-10-20T08:07:16-05:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "terraform-root-module--code__autonomous-agent__terraform--69bb490b",
+          "path": "code/autonomous-agent/terraform",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: data sources data.aws_ecr_image.agent[0]",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--code__autonomous-agent__terraform__examples__complete--5a6bfa35",
+          "path": "code/autonomous-agent/terraform/examples/complete",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--code__idp-agent__terraform--dee39618",
+          "path": "code/idp-agent/terraform",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: data sources data.aws_ecr_image.agent[0]",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--code__idp-agent__terraform__examples__complete--8a19fdac",
+          "path": "code/idp-agent/terraform/examples/complete",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-conversational-ai-ivr",
+      "url": "https://github.com/aws-samples/sample-conversational-ai-ivr",
+      "commit": "c090c2d3754c6429d36597ee6710089fbcf70070",
+      "commit_date": "2026-08-04T13:56:19-05:00",
+      "license": {
+        "spdx": "NOASSERTION",
+        "file": "",
+        "note": "no licence file at the root of the repository at the pin"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cloudformation-template--cfn__nested__agentcore-gateway.yaml--a66dc700",
+          "path": "cfn/nested/agentcore-gateway.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "cfn/nested/agentcore-gateway.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Gateway"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "cfn/nested/agentcore-gateway.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--cfn__nested__agentcore-target.yaml--f7d7790c",
+          "path": "cfn/nested/agentcore-target.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "cfn/nested/agentcore-target.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::GatewayTarget"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "cfn/nested/agentcore-target.yaml"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-deep-research-bedrock-agentcore",
+      "url": "https://github.com/aws-samples/sample-deep-research-bedrock-agentcore",
+      "commit": "3eacc831a37914561d81a773a7199cbd42980211",
+      "commit_date": "2026-04-06T23:10:12-06:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "terraform-root-module--terraform__backend--889c2b23",
+          "path": "terraform/backend",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_code_interpreter",
+            "aws_bedrockagentcore_memory",
+            "aws_bedrockagentcore_memory_strategy",
+            "awscc_bedrockagentcore_runtime"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--terraform__tools__terraform--8277024d",
+          "path": "terraform/tools/terraform",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_gateway",
+            "aws_bedrockagentcore_gateway_target"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: data sources data.aws_ecr_repository.finance_lambda",
+            "notes": [
+              "placeholder values were supplied for required variables: agentcore_memory_id, dynamodb_status_table, s3_outputs_bucket, tavily_api_key",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-for-bedrock-agentcore-strands-agents",
+      "url": "https://github.com/aws-samples/sample-for-bedrock-agentcore-strands-agents",
+      "commit": "6a39f14245b3052048b69aabc2a25e1056333025",
+      "commit_date": "2026-02-25T15:46:42+08:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infra--91e19070",
+          "path": "infra",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/ZmeadAgentCoreStack.template.json",
+              "synth/cdk.out/ZmeadStack.template.json"
+            ],
+            "notes": [
+              "npm ci failed, so npm install was used and the lock file was not honoured",
+              "npm install could not resolve peer dependencies: --legacy-peer-deps was used"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-governed-finops-agent-bedrock-agentcore",
+      "url": "https://github.com/aws-samples/sample-governed-finops-agent-bedrock-agentcore",
+      "commit": "0ab4cb5c40c4b2eddc05d9e5f9e0fc19625b5ec5",
+      "commit_date": "2026-07-13T11:06:43-04:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--cdk--3ffbeb03",
+          "path": "cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/CostOptAgentRuntimeStack.template.json",
+              "synth/cdk.out/CostOptApprovalStack.template.json",
+              "synth/cdk.out/CostOptAuthStack.template.json",
+              "synth/cdk.out/CostOptGatewayStack.template.json",
+              "synth/cdk.out/CostOptImageStack.template.json",
+              "synth/cdk.out/CostOptMCPRuntimeStack.template.json",
+              "synth/cdk.out/CostOptRemediatorGatewayStack.template.json",
+              "synth/cdk.out/CostOptRemediatorStack.template.json",
+              "synth/cdk.out/CostOptRiskInterceptorStack.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-intelligent-tender-response-generator",
+      "url": "https://github.com/aws-samples/sample-intelligent-tender-response-generator",
+      "commit": "bc48d7deba2422354fe12ec7d115adb50bcb237d",
+      "commit_date": "2026-09-22T16:13:13+02:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infra--91e19070",
+          "path": "infra",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCoreStack.template.json",
+              "synth/cdk.out/CoreStack.template.json",
+              "synth/cdk.out/FrontEndStack.template.json",
+              "synth/cdk.out/InfraStack.template.json"
+            ],
+            "notes": [
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-interview-assistant-serverless",
+      "url": "https://github.com/aws-samples/sample-interview-assistant-serverless",
+      "commit": "eca57f15784ffc4762c783f64cf816b4fb9b2239",
+      "commit_date": "2026-09-02T15:23:14-04:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--root--1dbe6c0c",
+          "path": ".",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            ".repolinterignore",
+            "CODE_OF_CONDUCT.md",
+            "CONTRIBUTING.md",
+            "LICENSE",
+            "README.md",
+            "assets",
+            "bin",
+            "cdk.json",
+            "eslint.config.mjs",
+            "jest.config.js",
+            "lib",
+            "package-lock.json",
+            "package.json",
+            "playwright.config.ts",
+            "tools",
+            "tsconfig.json"
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha",
+            "aws-cdk-lib/aws-bedrockagentcore",
+            "aws_bedrockagentcore"
+          ],
+          "note": "The checkout was narrowed by hand: the app is at the repository root, which also holds 253 MB of test data and the tests, and the app uses neither.",
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/assembly-dev/devsonicintbackendD5925F9E.template.json",
+              "synth/cdk.out/assembly-dev/devsonicintbackendagentcoreruntime065884BD.template.json",
+              "synth/cdk.out/assembly-dev/devsonicintbackendauth77DB89C4.template.json",
+              "synth/cdk.out/assembly-dev/devsonicintbackendlambdarestapiBE74EFA4.template.json",
+              "synth/cdk.out/assembly-dev/devsonicintbackendmemory6B149828.template.json",
+              "synth/cdk.out/assembly-dev/devsonicintbackendstorageBD9651E6.template.json",
+              "synth/cdk.out/assembly-dev/devsonicintbackendvectorstore394C7E5E.template.json",
+              "synth/cdk.out/assembly-dev/devsonicintfrontendDeployment3461B725.template.json"
+            ],
+            "notes": [
+              "npm ci failed, so npm install was used and the lock file was not honoured"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-media-video-agent-amazon-bedrock-agentcore",
+      "url": "https://github.com/aws-samples/sample-media-video-agent-amazon-bedrock-agentcore",
+      "commit": "444516aceab1cdaa6fdfd0c852e0ae4925207e0e",
+      "commit_date": "2026-10-13T10:52:48+02:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--agentcore__cdk--e6b84027",
+          "path": "agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-MediaVideoAgent-default.template.json"
+            ],
+            "notes": [
+              "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: app/VideoAgent (3.12)",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-multi-agent-financial-health-with-bedrock-agentcore",
+      "url": "https://github.com/aws-samples/sample-multi-agent-financial-health-with-bedrock-agentcore",
+      "commit": "7647ae50d8374fcf791019fd328caf78b82c3512",
+      "commit_date": "2026-09-11T16:06:04-05:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infrastructure--87913bae",
+          "path": "infrastructure",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/FinancialHealthStack.template.json"
+            ],
+            "notes": [
+              "CDK_DEFAULT_ACCOUNT was set to the documentation account 123456789012: without an account the app did not synthesize (.venv/bin/python3 app.py: Subprocess exited with error 1)",
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-open-webui-on-aws-with-bedrock",
+      "url": "https://github.com/aws-samples/sample-open-webui-on-aws-with-bedrock",
+      "commit": "984040421235f4e0501323185398db32e1886cf4",
+      "commit_date": "2026-09-16T16:27:26Z",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infra--91e19070",
+          "path": "infra",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs context lookups: Context lookups have been disabled. Make sure all necessary context is already in 'cdk.context.json' by running 'cdk synth' on a machine with sufficient AWS credentials and committing the result. Missing context keys: 'availability-zones:account=123456789012:region=us-east-1, cc-api-provider:a [...]",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--integrations__agentcore-external-search--d9df95ae",
+          "path": "integrations/agentcore-external-search",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: Error: Search requires an explicit 12-digit account: -c account=...",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-open-weight-inference",
+      "url": "https://github.com/aws-samples/sample-open-weight-inference",
+      "commit": "ce5478d5532b9ece781771924b360efff0606041",
+      "commit_date": "2026-10-15T01:27:10-05:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cloudformation-template--infra__cloudformation__application__eddie-app.yaml--55f9b7dc",
+          "path": "infra/cloudformation/application/eddie-app.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "infra/cloudformation/application/eddie-app.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "infra/cloudformation/application/eddie-app.yaml"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-strands-visual-builder",
+      "url": "https://github.com/aws-samples/sample-strands-visual-builder",
+      "commit": "d9172674d0c4e98c5b0b90de618eff12a2cd0f5f",
+      "commit_date": "2026-03-19T16:13:43-07:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--cdk--3ffbeb03",
+          "path": "cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/StrandsAuthStack.template.json",
+              "synth/cdk.out/StrandsBackendStack.template.json",
+              "synth/cdk.out/StrandsFoundationStack.template.json",
+              "synth/cdk.out/StrandsFrontendStack.template.json",
+              "synth/cdk.out/StrandsStorageStack.template.json"
+            ],
+            "notes": [
+              "installed ts-node and typescript: the app is started with `npx ts-node` and the sample does not list it as a dependency"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-ukg-for-mfg",
+      "url": "https://github.com/aws-samples/sample-ukg-for-mfg",
+      "commit": "47e8bd3eb05b20f5913a3ac3668064047aba4161",
+      "commit_date": "2026-11-16T02:16:38Z",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--cdk--3ffbeb03",
+          "path": "cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/mfg-ukg-Agent.template.json",
+              "synth/cdk.out/mfg-ukg-Bedrock.template.json",
+              "synth/cdk.out/mfg-ukg-ChatApp.template.json",
+              "synth/cdk.out/mfg-ukg-Foundation.template.json",
+              "synth/cdk.out/mfg-ukg-Gateway.template.json",
+              "synth/cdk.out/mfg-ukg-WorkflowScheduler.template.json"
+            ],
+            "notes": [
+              "CDK_DEFAULT_ACCOUNT was set to the documentation account 123456789012: without an account the app did not synthesize (throw new Error( | Error: AWS account ID is required. Set CDK_DEFAULT_ACCOUNT or AWS_ACCOUNT_ID environment variable.)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-samples/sample-xrpl-agentic-payments",
+      "url": "https://github.com/aws-samples/sample-xrpl-agentic-payments",
+      "commit": "4e7a42501cba8ffe1f7bcbf0bb7821f2ba0a0667",
+      "commit_date": "2026-09-24T08:19:22-07:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "random-draw",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infra--91e19070",
+          "path": "infra",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/XrplAgentCorePoc.template.json"
+            ],
+            "notes": [
+              "installed ts-node and typescript: the app is started with `npx ts-node` and the sample does not list it as a dependency"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/gudiance-for-farm-management-ai-agent-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/gudiance-for-farm-management-ai-agent-on-aws",
+      "commit": "27a148c0c605141252c8c976d10fc62f92fc72c9",
+      "commit_date": "2026-02-02T10:58:10-06:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cloudformation-template--plant-advisor-backend.yaml--5b833d8f",
+          "path": "plant-advisor-backend.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "plant-advisor-backend.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Memory"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "plant-advisor-backend.yaml"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-advertising-agents-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-advertising-agents-on-aws",
+      "commit": "919ba060c2f9cc66f7ba172b852805ab0990f6d0",
+      "commit_date": "2026-11-20T23:53:09-05:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE.txt"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--external-agents__adcp__agents__governance__reference-governance__agentcore__cdk--4fca3827",
+          "path": "external-agents/adcp/agents/governance/reference-governance/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "external-agents/adcp/agents/governance/reference-governance"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: AgentCore CDK synthesis failed: AgentCore Project Config config file not found at: /work/src/external-agents/adcp/agents/governance/reference-governance/agentcore/a [...]",
+            "notes": [
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--external-agents__adcp__agents__seller__reference-seller__agentcore__cdk--c3d9ba0e",
+          "path": "external-agents/adcp/agents/seller/reference-seller/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "external-agents/adcp/agents/seller/reference-seller"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: AgentCore CDK synthesis failed: AgentCore Project Config config file not found at: /work/src/external-agents/adcp/agents/seller/reference-seller/agentcore/agentcore.json",
+            "notes": [
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-agentic-ai-operational-foundations-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-agentic-ai-operational-foundations-on-aws",
+      "commit": "0166bf1840eaead1d2af18b37f93d1d1934ae66a",
+      "commit_date": "2025-11-20T16:34:32-05:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "terraform-root-module--infra--4a984f2d",
+          "path": "infra",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime",
+            "aws_bedrockagentcore_memory"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (3 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-agentic-ai-research-platform-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-agentic-ai-research-platform-on-aws",
+      "commit": "fa7c7918f3e201fbdc5e4f2c3e3548f384b16083",
+      "commit_date": "2026-02-07T12:32:50+11:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--root--1dbe6c0c",
+          "path": ".",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: Error: Missing required environment variables. Set:",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-agentic-complaint-management-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-agentic-complaint-management-on-aws",
+      "commit": "47ebf493107a7e35fc44898839e7e4800e0075c7",
+      "commit_date": "2026-06-22T10:51:24+02:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--deployment--e3a8daaf",
+          "path": "deployment",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: ImportError: cannot import name 'NagSuppressions' from 'cdk_nag' (/work/venv/lib/python3.11/site-packages/cdk_nag/__init__.py)",
+            "notes": [
+              "Python dependencies were installed from source/requirements.txt"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-agentic-data-analyst-using-amazon-bedrock-agentcore-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-agentic-data-analyst-using-amazon-bedrock-agentcore-on-aws",
+      "commit": "f77600e9cade1b22657012c76dcd7a8f87f31bb6",
+      "commit_date": "2026-11-12T12:29:48Z",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infrastructure--87913bae",
+          "path": "infrastructure",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCoreStack.template.json",
+              "synth/cdk.out/DataStack.template.json",
+              "synth/cdk.out/WafStack.template.json",
+              "synth/cdk.out/WebAppStack.template.json"
+            ],
+            "notes": [
+              "Python dependencies were installed from requirements.txt"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-agentic-live-ops-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-agentic-live-ops-on-aws",
+      "commit": "5186cb592ff4cc5ab2752a3eeddd0cfe8cd1af49",
+      "commit_date": "2026-07-27T18:42:31-05:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--root--1dbe6c0c",
+          "path": ".",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/assembly-dev/devliveopsbackendC267ECE0.template.json",
+              "synth/cdk.out/assembly-dev/devliveopsfrontend20086AAC.template.json",
+              "synth/cdk.out/assembly-dev/devliveopsfrontendDeployment94A87ED6.template.json"
+            ],
+            "notes": [
+              "npm ci failed, so npm install was used and the lock file was not honoured",
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-agentic-vehicle-experience-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-agentic-vehicle-experience-on-aws",
+      "commit": "489417a05645ec9b29d4ff104d5e5bd9eb56aa7c",
+      "commit_date": "2026-11-11T13:06:24Z",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infrastructure--87913bae",
+          "path": "infrastructure",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: Error: memoryKmsKeyArn is required for stage \"prod\" and was not supplied.",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-ai-powered-skincare-analysis-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-ai-powered-skincare-analysis-on-aws",
+      "commit": "aaac01a502580245e44a516c188d9058839f5b7e",
+      "commit_date": "2026-11-07T14:03:54+01:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "terraform-root-module--terraform--07004b8f",
+          "path": "terraform",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime",
+            "aws_bedrockagentcore_resource_policy"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "terraform plan failed: Error: Error in function call | Call to function \"filebase64sha256\" failed: open",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-cost-analysis-and-optimization-with-amazon-bedrock-agentcore",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-cost-analysis-and-optimization-with-amazon-bedrock-agentcore",
+      "commit": "6a9934188ee736d425b3e0fac931086d509f7756",
+      "commit_date": "2026-10-06T17:23:19-05:00",
+      "license": {
+        "spdx": "NOASSERTION",
+        "file": "",
+        "note": "no licence file at the root of the repository at the pin"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--cdk--3ffbeb03",
+          "path": "cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: ERROR: ADMIN_EMAIL environment variable is required. | Error: ADMIN_E [...]",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-enterprise-agentic-ai-platform-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-enterprise-agentic-ai-platform-on-aws",
+      "commit": "cbccf913648f15f825def98eaf199dd3e235cd36",
+      "commit_date": "2026-08-13T13:03:01-04:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--agentcore__infra-cdk--c48a7d27",
+          "path": "agentcore/infra-cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws-bedrock-agentcore-alpha",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: Error: Missing required CDK context 'cognito_user_pool_id'. Pass it via --context cognito_user_pool_id=<value>.",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-ev-digital-twin-ai-powered-operational-monitoring",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-ev-digital-twin-ai-powered-operational-monitoring",
+      "commit": "c634031799873e4d548c0467317952e8a5f4582c",
+      "commit_date": "2026-07-10T14:23:54-04:00",
+      "license": {
+        "spdx": "MIT",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cloudformation-template--infrastructure__browser-tool-stack.yaml--affef7b8",
+          "path": "infrastructure/browser-tool-stack.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "infrastructure/browser-tool-stack.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::BrowserCustom"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "infrastructure/browser-tool-stack.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--infrastructure__gateway-stack.yaml--17943d3f",
+          "path": "infrastructure/gateway-stack.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "infrastructure/gateway-stack.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Gateway",
+            "AWS::BedrockAgentCore::GatewayTarget"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "infrastructure/gateway-stack.yaml"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-generating-a-bill-of-material-from-blueprints-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-generating-a-bill-of-material-from-blueprints-on-aws",
+      "commit": "0199354e17d1cf05a0427dc6fa595c22a217d63d",
+      "commit_date": "2026-08-17T06:28:33-07:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--source__infra-cdk--53553c3c",
+          "path": "source/infra-cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws-bedrock-agentcore-alpha",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/BlueprintAnalyzer.template.json",
+              "synth/cdk.out/BlueprintAnalyzerBlueprintAnalyzeramplify19C000D0.nested.template.json",
+              "synth/cdk.out/BlueprintAnalyzerBlueprintAnalyzerbackend1BA83765.nested.template.json",
+              "synth/cdk.out/BlueprintAnalyzerBlueprintAnalyzercognito867DC3CC.nested.template.json"
+            ],
+            "notes": [
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-multi-agent-orchestration-using-bedrock-agentcore-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-multi-agent-orchestration-using-bedrock-agentcore-on-aws",
+      "commit": "eb84b71e2fc22a50fa3b173f1220712da75c26ee",
+      "commit_date": "2026-02-13T11:37:00-05:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infrastructure--87913bae",
+          "path": "infrastructure",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/CustomerSupportAssistantStack.template.json",
+              "synth/cdk.out/FrontendStack-us-east-1.template.json",
+              "synth/cdk.out/KnowledgeBaseStack.template.json",
+              "synth/cdk.out/OrderManagementAgentStack.template.json",
+              "synth/cdk.out/PersonalizationAgentStack.template.json",
+              "synth/cdk.out/ProductRecommendationAgentStack.template.json",
+              "synth/cdk.out/TroubleshootingAgentStack.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-piping-and-instrumentation-diagrams-digitization-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-piping-and-instrumentation-diagrams-digitization-on-aws",
+      "commit": "ca7cde6196427d82885527f09ebabb60136485d7",
+      "commit_date": "2026-11-19T16:22:12-08:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--cdk--3ffbeb03",
+          "path": "cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs context lookups: Context lookups have been disabled. Make sure all necessary context is already in 'cdk.context.json' by running 'cdk synth' on a machine with sufficient AWS credentials and committing the result. Missing context keys: 'availability-zones:account=123456789012:region=us-east-1'",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-retail-hyper-personalization-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-retail-hyper-personalization-on-aws",
+      "commit": "4accd7e847ba09fad53b6f33c9b851f32dc9674f",
+      "commit_date": "2026-08-06T22:32:12+01:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--source__deploy--6dd1aa24",
+          "path": "source/deploy",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "source/agent",
+            "source/data-generation/output/knowledge-base",
+            "source/data-generation/output/personalize",
+            "source/deploy",
+            "source/js-lambdas",
+            "source/web-app"
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: npm error code ENOTCACHED | npm error request to https://registry.npmjs.org/xml-naming/-/xml-naming-0.1.0.tgz failed: cache mode is 'only-if-cached' but no cached r [...] || with asset bundling off: \"CannotFindAsset\" Cannot find asset at /work/src/source/js-layers/jwt-layer/build/jwt-layer.zip",
+            "notes": [
+              "npm ci failed, so npm install was used and the lock file was not honoured"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-vibe-coding-with-aws-mcp-servers",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-vibe-coding-with-aws-mcp-servers",
+      "commit": "e15e180cbe5ffe2aa2fccd5c00608e6e67e52311",
+      "commit_date": "2025-12-18T10:43:51-08:00",
+      "license": {
+        "spdx": "MIT",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--packages__cdk-infra-python--713c66b6",
+          "path": "packages/cdk-infra-python",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrock_agentcore_alpha"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/VibeCodingWorkshopBookingAgent.template.json",
+              "synth/cdk.out/VibeCodingWorkshopMcpServer.template.json",
+              "synth/cdk.out/VibeCodingWorkshopMockApis.template.json"
+            ],
+            "notes": [
+              "dependencies were installed with pnpm in .",
+              "Python dependencies were installed from packages/cdk-infra-python/requirements.txt and pyproject.toml",
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-video-content-optimization-assistant-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-video-content-optimization-assistant-on-aws",
+      "commit": "aca3d429cdd5383c1a0b01d2921f7a5a3afd6179",
+      "commit_date": "2025-11-19T07:07:36-06:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cloudformation-template--deployment__core-stack.yaml--6aa3664d",
+          "path": "deployment/core-stack.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "deployment/core-stack.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "deployment/core-stack.yaml"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-voice-agents-on-aws",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-voice-agents-on-aws",
+      "commit": "8b7980a6a021df638d0857a49ddeb70a4e44d048",
+      "commit_date": "2026-11-13T15:55:01+01:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--examples__outbound-ivr-automation__infrastructure--c67da76a",
+          "path": "examples/outbound-ivr-automation/infrastructure",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: RuntimeError: No AWS account configured: set OUTBOUND_IVR_ACCOUNT_ID, or run cdk through a CLI environment (AWS profile/credentials) that popu [...] || with the documentation account: ValueError: Missing required context value 'agentEmail' (the front desk agent user's login identity -- the password is generated into Secrets Ma [...]",
+            "notes": [
+              "Python dependencies were installed from the dependencies that examples/outbound-ivr-automation/pyproject.toml declares"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/guidance-for-voice-ai-in-app-ordering-using-amazon-bedrock-agentcore",
+      "url": "https://github.com/aws-solutions-library-samples/guidance-for-voice-ai-in-app-ordering-using-amazon-bedrock-agentcore",
+      "commit": "4d69b47d39168907cb833dde8e981e5aaf8e0e2c",
+      "commit_date": "2026-07-10T14:13:51-05:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--backend__agentcore-runtime__cdk--ad57ed73",
+          "path": "backend/agentcore-runtime/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCoreInfraStack.template.json",
+              "synth/cdk.out/AgentCoreRuntimeStack.template.json"
+            ],
+            "notes": [
+              "installed ts-node and typescript: the app is started with `npx ts-node` and the sample does not list it as a dependency"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions-library-samples/sample-ai-assisted-call-center-agent-training",
+      "url": "https://github.com/aws-solutions-library-samples/sample-ai-assisted-call-center-agent-training",
+      "commit": "25de43a2ccf7a26d74525bcfbf4b79c911477dfa",
+      "commit_date": "2026-10-22T10:04:12-07:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--deployment--e3a8daaf",
+          "path": "deployment",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/CallCenterTraining-AgentRuntime.template.json",
+              "synth/cdk.out/CallCenterTraining-Core.template.json"
+            ],
+            "notes": [
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws-solutions/distributed-load-testing-on-aws",
+      "url": "https://github.com/aws-solutions/distributed-load-testing-on-aws",
+      "commit": "873fc42504642d47e28a9846ff398c63988f64d2",
+      "commit_date": "2026-11-13T14:17:18-06:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE.txt"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--source__infrastructure--f3941ba2",
+          "path": "source/infrastructure",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: TSError: ⨯ Unable to compile TypeScript: | ../metrics-utils/lib/solutions-metrics.ts(5,44): erro [...]",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws/agentcore-cli",
+      "url": "https://github.com/aws/agentcore-cli",
+      "commit": "c2c7af18cd0d20ae7f8cc98c37a16c782b4e71a1",
+      "commit_date": "2026-11-20T17:09:36-05:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--src__assets__cdk--3f3d68a6",
+          "path": "src/assets/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: AgentCore CDK synthesis failed: No AgentCore project found: no agentcore/agentcore.json in /work/src/src/assets/cdk or any parent directory.",
+            "notes": [
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aws/modern-data-architecture-accelerator",
+      "url": "https://github.com/aws/modern-data-architecture-accelerator",
+      "commit": "9c43ef5dc9e970147d6b0a9141e3a4e3d518d2dd",
+      "commit_date": "2026-11-19T13:12:37Z",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE.txt"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--packages__apps__ai__bedrock-builder-app--cb1e00bf",
+          "path": "packages/apps/ai/bedrock-builder-app",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "packages/apps/ai",
+            "packages/apps/jest.config",
+            "scripts/generate_docs/test_package_docs.sh"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: AssertionError [ERR_ASSERTION]: Organization must be specified in context as 'org'",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/agentcore-rl-toolkit",
+      "url": "https://github.com/awslabs/agentcore-rl-toolkit",
+      "commit": "aed8ba9c43f0fdcc633b123926d3c4ebc20f9cfa",
+      "commit_date": "2026-11-18T20:25:46-08:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--examples__strands_swegrep_agent__cdk--3bfe762a",
+          "path": "examples/strands_swegrep_agent/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs context lookups: Context lookups have been disabled. Make sure all necessary context is already in 'cdk.context.json' by running 'cdk synth' on a machine with sufficient AWS credentials and committing the result. Missing context keys: 'vpc-provider:account=123456789012:filter.isDefault=true:region=us-east-1:re [...]",
+            "notes": [
+              "Python dependencies were installed from the dependencies that examples/strands_swegrep_agent/cdk/pyproject.toml declares"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/agentcore-samples",
+      "url": "https://github.com/awslabs/agentcore-samples",
+      "commit": "5cca7e89f8109115766b9f7df3f0b7e98ca9eab1",
+      "commit_date": "2026-11-20T14:31:29-05:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--01-features__02-host-your-agent__01-runtime__04-coding-agents__05-autonomous-cod--a9d41c56",
+          "path": "01-features/02-host-your-agent/01-runtime/04-coding-agents/05-autonomous-coding-agent-durable/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "01-features/02-host-your-agent/01-runtime/04-coding-agents/05-autonomous-coding-agent-durable"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::"
+          ],
+          "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs context lookups: Context lookups have been disabled. Make sure all necessary context is already in 'cdk.context.json' by running 'cdk synth' on a machine with sufficient AWS credentials and committing the result. Missing context keys: 'availability-zones:account=123456789012:region=us-east-1'",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--01-features__05-authenticate-and-authorize__01-inbound-auth__04-inbound-auth-pin--75ef9909",
+          "path": "01-features/05-authenticate-and-authorize/01-inbound-auth/04-inbound-auth-pingfederate/agent/private-idp-ping-agent/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "01-features/05-authenticate-and-authorize/01-inbound-auth/04-inbound-auth-pingfederate/agent/private-idp-ping-agent"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "npm run build failed: bin/cdk.ts(2,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations. | test/cdk.test.ts(3,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
+            "notes": [
+              "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 01-features/05-authenticate-and-authorize/01-inbound-auth/04-inbound-auth-pingfederate/agent/private-idp-ping-agent/app/private-idp-ping-agent (3.12)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--01-features__05-authenticate-and-authorize__01-inbound-auth__05-inbound-auth-key--3811b8f0",
+          "path": "01-features/05-authenticate-and-authorize/01-inbound-auth/05-inbound-auth-keycloak/agent/private-idp-keycloak-agent/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "01-features/05-authenticate-and-authorize/01-inbound-auth/05-inbound-auth-keycloak/agent/private-idp-keycloak-agent"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-PrivateIdpKeycloakAgent-default.template.json"
+            ],
+            "notes": [
+              "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 01-features/05-authenticate-and-authorize/01-inbound-auth/05-inbound-auth-keycloak/agent/private-idp-keycloak-agent/app/private-idp-keycloak-agent (3.12)",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--01-features__06-observe-evaluate-optimize-your-agent__02-evaluate__cicd-gated-ev--a7854d91",
+          "path": "01-features/06-observe-evaluate-optimize-your-agent/02-evaluate/cicd-gated-evaluation",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "01-features/06-observe-evaluate-optimize-your-agent/02-evaluate"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCoreCICDStack-dev.template.json"
+            ],
+            "notes": [
+              "Python dependencies were installed from the dependencies that 01-features/06-observe-evaluate-optimize-your-agent/02-evaluate/cicd-gated-evaluation/pyproject.toml declares"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--01-features__07-centralize-and-govern-your-ai-infrastructure__01-gateway__03-pri--fe13e2cd",
+          "path": "01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/03-private-connectivity/connect-gateway-to-private-resources/vpcegress/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/03-private-connectivity/connect-gateway-to-private-resources/vpcegress"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "npm run build failed: bin/cdk.ts(2,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations. | test/cdk.test.ts(3,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--01-features__07-centralize-and-govern-your-ai-infrastructure__01-gateway__gatewa--14cafd0d",
+          "path": "01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/gatewaylabproject/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/gatewaylabproject"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "npm run build failed: bin/cdk.ts(2,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations. | test/cdk.test.ts(3,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
+            "notes": [
+              "the wheels of the Python agent code the app packages were downloaded ahead: 01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/gatewaylabproject/app/aws_docs_agent (3.12), 01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/gatewaylabproject/app/labelicitation"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--01-features__07-centralize-and-govern-your-ai-infrastructure__02-policy__03-temp--e6e7de68",
+          "path": "01-features/07-centralize-and-govern-your-ai-infrastructure/02-policy/03-temporal-policies/bankingassistant/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "01-features/07-centralize-and-govern-your-ai-infrastructure/02-policy/03-temporal-policies/bankingassistant"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-bankingassistant-default.template.json"
+            ],
+            "notes": [
+              "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 01-features/07-centralize-and-govern-your-ai-infrastructure/02-policy/03-temporal-policies/bankingassistant/app/banking_assistant_tools (3.12)",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--01-features__08-agents-that-transact__02-use-cases__pay-for-api-agent__agent__cd--d8286978",
+          "path": "01-features/08-agents-that-transact/02-use-cases/pay-for-api-agent/agent/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "01-features/08-agents-that-transact/02-use-cases/pay-for-api-agent"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCorePaymentsBuyerAgentStack.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--01-features__08-agents-that-transact__02-use-cases__pay-for-x402-secure-data__ag--479d12e4",
+          "path": "01-features/08-agents-that-transact/02-use-cases/pay-for-x402-secure-data/agent/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "01-features/08-agents-that-transact/02-use-cases/pay-for-x402-secure-data"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCorePaymentsX402SecureDataAgentStack.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--02-use-cases__01-conversational-agents__data-analyst-conversational-assistant__c--74e20c92",
+          "path": "02-use-cases/01-conversational-agents/data-analyst-conversational-assistant/cdk-data-analyst-assistant-agentcore-strands",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/data-analyst-conversational-assistant",
+            "02-use-cases/01-conversational-agents/lambdas/db_tools"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/CdkDataAnalystAssistantAgentcoreStrandsStack.template.json"
+            ],
+            "notes": [
+              "dependencies were installed with pnpm in 02-use-cases/01-conversational-agents/data-analyst-conversational-assistant/cdk-data-analyst-assistant-agentcore-strands"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--02-use-cases__01-conversational-agents__episodic-memory-claims-agent__agent__age--00529e2c",
+          "path": "02-use-cases/01-conversational-agents/episodic-memory-claims-agent/agent/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/episodic-memory-claims-agent/agent"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "npm run build failed: bin/cdk.ts(2,52): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
+            "notes": [
+              "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--02-use-cases__01-conversational-agents__multi-agent-devops-triage-typescript__in--fe21c18a",
+          "path": "02-use-cases/01-conversational-agents/multi-agent-devops-triage-typescript/infra",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/multi-agent-devops-triage-typescript"
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/SampleClaudeAgentcoreGateway.template.json"
+            ],
+            "notes": [
+              "installed tsx: the app is started with `npx tsx` and the sample does not list it as a dependency"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--02-use-cases__02-workflow-automation-agents__event-driven-claims-agent__agentcor--2141fa51",
+          "path": "02-use-cases/02-workflow-automation-agents/event-driven-claims-agent/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "02-use-cases/02-workflow-automation-agents/event-driven-claims-agent"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-ClaimsAgent-default.template.json"
+            ],
+            "notes": [
+              "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 02-use-cases/02-workflow-automation-agents/event-driven-claims-agent/app/claimsagent (3.12)",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--02-use-cases__02-workflow-automation-agents__it-incident-response-agent__agentco--967f3928",
+          "path": "02-use-cases/02-workflow-automation-agents/it-incident-response-agent/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "02-use-cases/02-workflow-automation-agents/it-incident-response-agent"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "AWS::BedrockAgentCore::"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-ITIncidentAgent-default.template.json"
+            ],
+            "notes": [
+              "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 02-use-cases/02-workflow-automation-agents/it-incident-response-agent/app/ITIncidentAgent (3.12)",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--02-use-cases__02-workflow-automation-agents__receipts-intelligent-document-proce--da62117c",
+          "path": "02-use-cases/02-workflow-automation-agents/receipts-intelligent-document-processing-agent/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "02-use-cases/02-workflow-automation-agents/receipts-intelligent-document-processing-agent"
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "npm run build failed: bin/cdk.ts(2,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
+            "notes": [
+              "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 02-use-cases/02-workflow-automation-agents/receipts-intelligent-document-processing-agent/app/receiptsagent (3.12)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--04-infrastructure-as-code__cdk__python__basic-runtime--9dca8d71",
+          "path": "04-infrastructure-as-code/cdk/python/basic-runtime",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cdk/python/basic-runtime"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/BasicAgentDemo.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--04-infrastructure-as-code__cdk__python__end-to-end-weather-agent--c97a6c00",
+          "path": "04-infrastructure-as-code/cdk/python/end-to-end-weather-agent",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cdk/python/end-to-end-weather-agent"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/WeatherAgentDemo.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--04-infrastructure-as-code__cdk__python__mcp-server-agentcore-runtime--563e0d85",
+          "path": "04-infrastructure-as-code/cdk/python/mcp-server-agentcore-runtime",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cdk/python/mcp-server-agentcore-runtime"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/MCPServerDemo.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--04-infrastructure-as-code__cdk__python__multi-agent-runtime--1f5ee30e",
+          "path": "04-infrastructure-as-code/cdk/python/multi-agent-runtime",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cdk/python/multi-agent-runtime"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/MultiAgentDemo.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--04-infrastructure-as-code__cdk__typescript__knowledge-base-rag-agent__infrastruc--1d105f32",
+          "path": "04-infrastructure-as-code/cdk/typescript/knowledge-base-rag-agent/infrastructure",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cdk/typescript/agent",
+            "04-infrastructure-as-code/cdk/typescript/knowledge-base-rag-agent",
+            "04-infrastructure-as-code/cdk/typescript/src/functions/chat/index.ts",
+            "04-infrastructure-as-code/cdk/typescript/src/functions/create-initial-user",
+            "04-infrastructure-as-code/cdk/typescript/src/functions/layers/common",
+            "04-infrastructure-as-code/cdk/typescript/src/functions/vector-index"
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "npm install failed: npm error code EBADENGINE | npm error engine Unsupported engine | npm error engine Not compatible with your version of node/npm: knowledge-base-rag-agent@1.0.0 | npm error notsup Not compatible with your version of node/npm: knowledge-base-rag-agent@1.0.0 | npm error notsup Required: {\"node\":\">=24.8.0\",\"npm\":\">=10.0.0\"} | npm error notsup Actual: {\"npm\":\"10.9.9\",\"node\":\"v22.23.5\"}",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--05-blueprints__customer-support-agent-with-agentcore__cdk--c28e70ec",
+          "path": "05-blueprints/customer-support-agent-with-agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "05-blueprints/customer-support-agent-with-agentcore",
+            "mcp/lambda"
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/supportAgentDemo-AgentCoreStack.template.json",
+              "synth/cdk.out/supportAgentDemo-DockerImageStack.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--05-blueprints__shopping-concierge-agent__infrastructure__agent-stack--7b881ad9",
+          "path": "05-blueprints/shopping-concierge-agent/infrastructure/agent-stack",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "05-blueprints/shopping-concierge-agent"
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentStack-shopping.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--05-blueprints__shopping-concierge-agent__infrastructure__mcp-servers--ecdc9b8d",
+          "path": "05-blueprints/shopping-concierge-agent/infrastructure/mcp-servers",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "05-blueprints/shopping-concierge-agent"
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/CartStack-shopping.template.json",
+              "synth/cdk.out/ShoppingStack-shopping.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--05-blueprints__travel-concierge-agent__infrastructure__agent-stack--4266ecdc",
+          "path": "05-blueprints/travel-concierge-agent/infrastructure/agent-stack",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "05-blueprints/travel-concierge-agent"
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentStack-travel.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--05-blueprints__travel-concierge-agent__infrastructure__mcp-servers--a7892d23",
+          "path": "05-blueprints/travel-concierge-agent/infrastructure/mcp-servers",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "05-blueprints/travel-concierge-agent"
+          ],
+          "agentcore": [
+            "aws-bedrock-agentcore-alpha"
+          ],
+          "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/CartStack-travel.template.json",
+              "synth/cdk.out/ItineraryStack-travel.template.json",
+              "synth/cdk.out/TravelStack-travel.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cloudformation-template--01-features__01-harness__01-advanced-examples__06-async-step-function__cloudform--4dc3fc0a",
+          "path": "01-features/01-harness/01-advanced-examples/06-async-step-function/cloudformation.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "01-features/01-harness/01-advanced-examples/06-async-step-function/cloudformation.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Harness"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "01-features/01-harness/01-advanced-examples/06-async-step-function/cloudformation.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--01-features__03-connect-your-agent-to-anything__02-browser__05-domain-filtering_--7de28c1c",
+          "path": "01-features/03-connect-your-agent-to-anything/02-browser/05-domain-filtering/agentcore-browser-firewall.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "01-features/03-connect-your-agent-to-anything/02-browser/05-domain-filtering/agentcore-browser-firewall.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::BrowserCustom"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "01-features/03-connect-your-agent-to-anything/02-browser/05-domain-filtering/agentcore-browser-firewall.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--01-features__03-connect-your-agent-to-anything__02-browser__07-public-browser-pr--aa7d0647",
+          "path": "01-features/03-connect-your-agent-to-anything/02-browser/07-public-browser-private-vpc/cfn-browser.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "01-features/03-connect-your-agent-to-anything/02-browser/07-public-browser-private-vpc/cfn-browser.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::BrowserCustom",
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "01-features/03-connect-your-agent-to-anything/02-browser/07-public-browser-private-vpc/cfn-browser.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--01-features__03-connect-your-agent-to-anything__02-browser__08-vpc-browser-from---c21e9e03",
+          "path": "01-features/03-connect-your-agent-to-anything/02-browser/08-vpc-browser-from-vpc/cfn-vpc-browser.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "01-features/03-connect-your-agent-to-anything/02-browser/08-vpc-browser-from-vpc/cfn-vpc-browser.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::BrowserCustom",
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "01-features/03-connect-your-agent-to-anything/02-browser/08-vpc-browser-from-vpc/cfn-vpc-browser.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--01-features__03-connect-your-agent-to-anything__02-browser__10-proxy__agentcore---c6f19ea3",
+          "path": "01-features/03-connect-your-agent-to-anything/02-browser/10-proxy/agentcore-browser-proxy.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "01-features/03-connect-your-agent-to-anything/02-browser/10-proxy/agentcore-browser-proxy.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::BrowserCustom"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "01-features/03-connect-your-agent-to-anything/02-browser/10-proxy/agentcore-browser-proxy.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--02-use-cases__01-conversational-agents__A2A-multi-agent-incident-response__cloud--ad297c2e",
+          "path": "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/host_agent.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/host_agent.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/host_agent.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--02-use-cases__01-conversational-agents__A2A-multi-agent-incident-response__cloud--dd50f28e",
+          "path": "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/monitoring_agent.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/monitoring_agent.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Gateway",
+            "AWS::BedrockAgentCore::GatewayTarget",
+            "AWS::BedrockAgentCore::Memory",
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/monitoring_agent.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--02-use-cases__01-conversational-agents__A2A-multi-agent-incident-response__cloud--c3f50ada",
+          "path": "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/web_search_agent.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/web_search_agent.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Memory",
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/web_search_agent.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--02-use-cases__01-conversational-agents__customer-support-assistant-vpc__cloudfor--698e3bc1",
+          "path": "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/agent-server-stack.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/agent-server-stack.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/agent-server-stack.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--02-use-cases__01-conversational-agents__customer-support-assistant-vpc__cloudfor--3c70a081",
+          "path": "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/gateway-stack.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/gateway-stack.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Gateway",
+            "AWS::BedrockAgentCore::GatewayTarget"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/gateway-stack.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--02-use-cases__01-conversational-agents__customer-support-assistant-vpc__cloudfor--593327bb",
+          "path": "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/mcp-server-stack.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/mcp-server-stack.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/mcp-server-stack.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--03-integrations__agentic-frameworks__java_adk__cloudformation__github-source.yam--45c679c2",
+          "path": "03-integrations/agentic-frameworks/java_adk/cloudformation/github-source.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "03-integrations/agentic-frameworks/java_adk/cloudformation/github-source.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "03-integrations/agentic-frameworks/java_adk/cloudformation/github-source.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--03-integrations__agentic-frameworks__typescript_mastra__cloudformation__github-s--49a352e6",
+          "path": "03-integrations/agentic-frameworks/typescript_mastra/cloudformation/github-source.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "03-integrations/agentic-frameworks/typescript_mastra/cloudformation/github-source.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "03-integrations/agentic-frameworks/typescript_mastra/cloudformation/github-source.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--03-integrations__agents-hosted-outside-runtime__agents-on-ecs__agentic-sales-ana--6135c685",
+          "path": "03-integrations/agents-hosted-outside-runtime/agents-on-ecs/agentic-sales-analyst/deployment/ecs/service.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "03-integrations/agents-hosted-outside-runtime/agents-on-ecs/agentic-sales-analyst/deployment/ecs/service.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Memory"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "03-integrations/agents-hosted-outside-runtime/agents-on-ecs/agentic-sales-analyst/deployment/ecs/service.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--04-infrastructure-as-code__cloudformation__basic-runtime__template.yaml--72612b71",
+          "path": "04-infrastructure-as-code/cloudformation/basic-runtime/template.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cloudformation/basic-runtime/template.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "04-infrastructure-as-code/cloudformation/basic-runtime/template.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--04-infrastructure-as-code__cloudformation__end-to-end-weather-agent__end-to-end---845eef2b",
+          "path": "04-infrastructure-as-code/cloudformation/end-to-end-weather-agent/end-to-end-weather-agent.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cloudformation/end-to-end-weather-agent/end-to-end-weather-agent.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::BrowserCustom",
+            "AWS::BedrockAgentCore::CodeInterpreterCustom",
+            "AWS::BedrockAgentCore::Memory",
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "04-infrastructure-as-code/cloudformation/end-to-end-weather-agent/end-to-end-weather-agent.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--04-infrastructure-as-code__cloudformation__mcp-server-agentcore-runtime__mcp-ser--a39b5381",
+          "path": "04-infrastructure-as-code/cloudformation/mcp-server-agentcore-runtime/mcp-server-template.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cloudformation/mcp-server-agentcore-runtime/mcp-server-template.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "04-infrastructure-as-code/cloudformation/mcp-server-agentcore-runtime/mcp-server-template.yaml"
+            ]
+          }
+        },
+        {
+          "id": "cloudformation-template--04-infrastructure-as-code__cloudformation__multi-agent-runtime__template.yaml--b05cd391",
+          "path": "04-infrastructure-as-code/cloudformation/multi-agent-runtime/template.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/cloudformation/multi-agent-runtime/template.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::Runtime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "04-infrastructure-as-code/cloudformation/multi-agent-runtime/template.yaml"
+            ]
+          }
+        },
+        {
+          "id": "terraform-root-module--02-use-cases__01-conversational-agents__customer-ticket-operations__infra__iac__--8dfdb9c9",
+          "path": "02-use-cases/01-conversational-agents/customer-ticket-operations/infra/iac/roots/agent",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/customer-ticket-operations/infra/iac/modules/build_artifacts",
+            "02-use-cases/01-conversational-agents/customer-ticket-operations/infra/iac/roots/agent"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime",
+            "aws_bedrockagentcore_gateway",
+            "aws_bedrockagentcore_gateway_target",
+            "aws_bedrockagentcore_policy",
+            "aws_bedrockagentcore_policy_engine"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: provider aws checks allowed_account_ids against the account of a real caller",
+            "notes": [
+              "placeholder values were supplied for required variables: account_id, environment, project, region"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--02-use-cases__01-conversational-agents__customer-ticket-operations__infra__iac__--833b5857",
+          "path": "02-use-cases/01-conversational-agents/customer-ticket-operations/infra/iac/roots/evals",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "02-use-cases/01-conversational-agents/customer-ticket-operations/infra/iac/modules/build_artifacts",
+            "02-use-cases/01-conversational-agents/customer-ticket-operations/infra/iac/roots/evals"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_evaluator",
+            "aws_bedrockagentcore_online_evaluation_config"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: provider aws checks allowed_account_ids against the account of a real caller",
+            "notes": [
+              "placeholder values were supplied for required variables: account_id, environment, project, region"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--04-infrastructure-as-code__terraform__basic-runtime--fa408173",
+          "path": "04-infrastructure-as-code/terraform/basic-runtime",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/terraform/basic-runtime"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--04-infrastructure-as-code__terraform__end-to-end-weather-agent--37c61eec",
+          "path": "04-infrastructure-as-code/terraform/end-to-end-weather-agent",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/terraform/end-to-end-weather-agent"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime",
+            "aws_bedrockagentcore_browser",
+            "aws_bedrockagentcore_code_interpreter",
+            "aws_bedrockagentcore_memory"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--04-infrastructure-as-code__terraform__mcp-server-agentcore-runtime--f7c9cf18",
+          "path": "04-infrastructure-as-code/terraform/mcp-server-agentcore-runtime",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/terraform/mcp-server-agentcore-runtime"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--04-infrastructure-as-code__terraform__multi-agent-runtime--6c101a43",
+          "path": "04-infrastructure-as-code/terraform/multi-agent-runtime",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/terraform/multi-agent-runtime"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--04-infrastructure-as-code__terraform__web-search-gateway--eeab793c",
+          "path": "04-infrastructure-as-code/terraform/web-search-gateway",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "04-infrastructure-as-code/terraform/web-search-gateway"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_gateway",
+            "aws_bedrockagentcore_gateway_target"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--05-blueprints__end-to-end-customer-service-agent__infra--3b5470cd",
+          "path": "05-blueprints/end-to-end-customer-service-agent/infra",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "05-blueprints/end-to-end-customer-service-agent/infra",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/agentcore-iam-role",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/bedrock-guardrails",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/cognito",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/container-image",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/kb-stack",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/knowledge-base",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/opensearch-serverless",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/parameters",
+            "05-blueprints/end-to-end-customer-service-agent/infra/modules/secrets"
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime",
+            "aws_bedrockagentcore_gateway",
+            "aws_bedrockagentcore_memory"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (3 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/agentic-data-automation-manager",
+      "url": "https://github.com/awslabs/agentic-data-automation-manager",
+      "commit": "4a620b30b038ae26371724b4a13d6420ccce4862",
+      "commit_date": "2026-11-20T09:03:08-08:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--backend--1f0e668d",
+          "path": "backend",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: ValueError: No stage given: deploy with install_cdk.sh, or pass -c stage [...]",
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/ai-eval-studio",
+      "url": "https://github.com/awslabs/ai-eval-studio",
+      "commit": "1329ef06638faf2f22996e06da9462467e7b4af7",
+      "commit_date": "2026-11-04T20:47:21-08:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infra__cdk--3e7ad7db",
+          "path": "infra/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::",
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: ValueError: COGNITO_DOMAIN_PREFIX is not set. Run `eval \"$(./infra/scripts/dev-prep.sh)\"` in this shell first: it reuses the prefix of an existi [...]",
+            "notes": [
+              "Python dependencies were installed from infra/requirements.txt"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/bedrock-agentcore-samples-typescript",
+      "url": "https://github.com/awslabs/bedrock-agentcore-samples-typescript",
+      "commit": "ba5e17afb99d732ffef1b85816ac0c49018b677e",
+      "commit_date": "2026-11-18T08:59:56Z",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--primitives__identity__inbound-auth__cognito__agentcore__cdk--4acd86d7",
+          "path": "primitives/identity/inbound-auth/cognito/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-InboundAuthCognito.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/identity/inbound-auth/cognito/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__identity__outbound-auth__google-cal__agentcore__cdk--26e0236c",
+          "path": "primitives/identity/outbound-auth/google-cal/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-OutboundAuthGoogleCal.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/identity/outbound-auth/google-cal/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__runtime__async-agent__agentcore__cdk--b1655258",
+          "path": "primitives/runtime/async-agent/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-AsyncAgent.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/runtime/async-agent/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__runtime__bidirectional-streaming__echo__agentcore__cdk--c215bc7d",
+          "path": "primitives/runtime/bidirectional-streaming/echo/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-BidirectionalEcho.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/runtime/bidirectional-streaming/echo/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__runtime__hosting-agent__strands__agentcore__cdk--528c80b0",
+          "path": "primitives/runtime/hosting-agent/strands/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-HostingAgentStrands.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/runtime/hosting-agent/strands/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__runtime__hosting-agent__vercel-ai__agentcore__cdk--77ead07a",
+          "path": "primitives/runtime/hosting-agent/vercel-ai/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-HostingAgentVercelAi.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/runtime/hosting-agent/vercel-ai/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__tools__browser__strands__agentcore__cdk--fb96b9b5",
+          "path": "primitives/tools/browser/strands/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-BrowserStrands.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/tools/browser/strands/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__tools__browser__vercel-ai__agentcore__cdk--15bc98a1",
+          "path": "primitives/tools/browser/vercel-ai/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-BrowserVercelAi.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/tools/browser/vercel-ai/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__tools__code-interpreter__strands__agentcore__cdk--455975b8",
+          "path": "primitives/tools/code-interpreter/strands/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-CodeInterpreterStrands.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/tools/code-interpreter/strands/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--primitives__tools__code-interpreter__vercel-ai__agentcore__cdk--586c8b41",
+          "path": "primitives/tools/code-interpreter/vercel-ai/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-CodeInterpreterVercelAi.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: primitives/tools/code-interpreter/vercel-ai/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--use-cases__customer-support-agent__agentcore__cdk--af058973",
+          "path": "use-cases/customer-support-agent/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-CustomerSupportAgent.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: use-cases/customer-support-agent/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cdk-app--use-cases__data-analyzer__agentcore__cdk--f6bd2b15",
+          "path": "use-cases/data-analyzer/agentcore/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "javascript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "@aws/agentcore-cdk",
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/AgentCore-DataAnalyzer.template.json"
+            ],
+            "notes": [
+              "also installed the dependencies of the agent code the app packages: use-cases/data-analyzer/app/agent",
+              "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/fullstack-solution-template-for-agentcore",
+      "url": "https://github.com/awslabs/fullstack-solution-template-for-agentcore",
+      "commit": "625a320463fe84c066e7a0466561fccadf4d0587",
+      "commit_date": "2026-11-06T13:30:55Z",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--infra-cdk--9b84a4e1",
+          "path": "infra-cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "typescript"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws-cdk-lib/aws-bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/FAST-stack.template.json"
+            ],
+            "notes": [
+              "asset bundling was off: with it on, cdk synth failed"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "terraform-root-module--infra-terraform--eb6b6146",
+          "path": "infra-terraform",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime",
+            "aws_bedrockagentcore_gateway",
+            "aws_bedrockagentcore_gateway_target",
+            "aws_bedrockagentcore_memory"
+          ],
+          "outcome": {
+            "state": "skipped",
+            "date": "2026-11-23",
+            "inputs": [],
+            "reason": "needs live account: module.backend.aws_dynamodb_table.feedback calls DynamoDB DescribeTable while planning",
+            "notes": [
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (2 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/social-messaging-agent-runtime-toolkit",
+      "url": "https://github.com/awslabs/social-messaging-agent-runtime-toolkit",
+      "commit": "bafe2dd87aa90bad8f28a373b9b5074e670fc8f2",
+      "commit_date": "2026-11-20T13:48:37-06:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "terraform-root-module--infra-terraform--eb6b6146",
+          "path": "infra-terraform",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime",
+            "aws_bedrockagentcore_memory"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "terraform plan failed: Error: Invalid function argument",
+            "notes": [
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (6 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/support-solutions-aws",
+      "url": "https://github.com/awslabs/support-solutions-aws",
+      "commit": "dde193dc752b63c7f264613db4a682d4fa23b7e8",
+      "commit_date": "2026-11-10T13:09:50-06:00",
+      "license": {
+        "spdx": "MIT-0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--AI-ML__well-architected-review-mcp-server-for-sagemaker__cdk--650455bb",
+          "path": "AI-ML/well-architected-review-mcp-server-for-sagemaker/cdk",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/cdk.out/SageMakerWaMcpAgentCoreStack.template.json"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        },
+        {
+          "id": "cloudformation-template--AI-ML__bedrock-production-readiness-advisor__deploy__template.yaml--108d8a8d",
+          "path": "AI-ML/bedrock-production-readiness-advisor/deploy/template.yaml",
+          "kind": "cloudformation-template",
+          "input": {
+            "method": "as-is"
+          },
+          "checkout": [
+            "AI-ML/bedrock-production-readiness-advisor/deploy/template.yaml"
+          ],
+          "agentcore": [
+            "AWS::BedrockAgentCore::AgentRuntime"
+          ],
+          "outcome": {
+            "state": "as_is",
+            "date": "2026-11-23",
+            "inputs": [
+              "AI-ML/bedrock-production-readiness-advisor/deploy/template.yaml"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "awslabs/threat-designer",
+      "url": "https://github.com/awslabs/threat-designer",
+      "commit": "bc067d70594ce975cbccbf54c545a216be02d88c",
+      "commit_date": "2026-11-06T11:00:13+01:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "terraform-root-module--infra--4a984f2d",
+          "path": "infra",
+          "kind": "terraform-root-module",
+          "input": {
+            "method": "terraform-plan"
+          },
+          "checkout": [
+            "."
+          ],
+          "agentcore": [
+            "aws_bedrockagentcore_agent_runtime",
+            "aws_bedrockagentcore_gateway",
+            "aws_bedrockagentcore_gateway_target"
+          ],
+          "outcome": {
+            "state": "synthesized",
+            "date": "2026-11-23",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "placeholder values were supplied for required variables: email, family_name, given_name, username",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "strands-agents/samples",
+      "url": "https://github.com/strands-agents/samples",
+      "commit": "0c1a4c460c5e3aa589bef0d544728314d9d94891",
+      "commit_date": "2026-11-17T21:05:50-05:00",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "LICENSE"
+      },
+      "checked": "2026-11-22",
+      "selected_by": "organization",
+      "submodules": [],
+      "units": [
+        {
+          "id": "cdk-app--python__07-ux-demos__human-in-the-loop-approval-agent__infrastructure--5ad509ff",
+          "path": "python/07-ux-demos/human-in-the-loop-approval-agent/infrastructure",
+          "kind": "cdk-app",
+          "input": {
+            "method": "cdk-synth",
+            "language": "python"
+          },
+          "checkout": [
+            "python/07-ux-demos/human-in-the-loop-approval-agent/infrastructure"
+          ],
+          "agentcore": [
+            "aws_bedrock_agentcore_alpha"
+          ],
+          "outcome": {
+            "state": "failed",
+            "date": "2026-11-23",
+            "inputs": [],
+            "error": "cdk synth failed: ImportError: cannot import name 'NagSuppressions' from 'cdk_nag' (/work/venv/lib/python3.11/site-packages/cdk_nag/__init__.py)",
+            "notes": [
+              "Python dependencies were installed from the dependencies that python/07-ux-demos/human-in-the-loop-approval-agent/infrastructure/pyproject.toml declares"
+            ],
+            "tools": {
+              "terraform": "Terraform v1.17.2",
+              "aws-cdk": "2.1149.0 (build c3b0413)",
+              "node": "v22.23.5",
+              "python": "Python 3.11.2",
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "excluded": [
+    {
+      "id": "aws-samples/sample-agentcore-lowcode-nocode",
+      "url": "https://github.com/aws-samples/sample-agentcore-lowcode-nocode",
+      "commit": "4963239a6c7cbaab1f00306ab052205624878093",
+      "reason": "CloudFormation is generated at run time by application code; the repository's CDK app does not declare AgentCore."
+    },
+    {
+      "id": "aws-solutions/automated-security-response-on-aws",
+      "url": "https://github.com/aws-solutions/automated-security-response-on-aws",
+      "commit": "60f5fe7b7e9366047fe03cd5179510571d5c9082",
+      "reason": "AgentCore is declared in a library construct (source/lib/mcp) outside every CDK app directory; the content test attributes a unit only to an app whose own directory names AgentCore."
+    },
+    {
+      "id": "aws/aws-dotnet-ai",
+      "url": "https://github.com/aws/aws-dotnet-ai",
+      "commit": "9edb6217e54d664fdfd50efbf36c9a5db7b5435d",
+      "reason": "The only templates that declare AgentCore resources are integration-test infrastructure under test/; test infrastructure is not a sample."
+    },
+    {
+      "id": "aws/aws-sdk-ruby",
+      "url": "https://github.com/aws/aws-sdk-ruby",
+      "commit": "e507705a72023fb285fe364268347d5ccffa34a8",
+      "reason": "Matched on AWS API model files that name the resource types; the repository holds no AgentCore infrastructure as code."
+    },
+    {
+      "id": "aws/integrations-on-dotnet-aspire-for-aws",
+      "url": "https://github.com/aws/integrations-on-dotnet-aspire-for-aws",
+      "commit": "0b95c3dc429509c012112bd4b9e931cea999c1ab",
+      "reason": "A .NET library that generates CDK constructs at publish time; no CDK app directory names AgentCore."
+    },
+    {
+      "id": "awslabs/nx-plugin-for-aws",
+      "url": "https://github.com/awslabs/nx-plugin-for-aws",
+      "commit": "1db6b923750a6bf1637e735eadedc6bf0fec48fa",
+      "reason": "A code generator; AgentCore appears in generator templates, tests and scripts, not in a deployable unit."
+    },
+    {
+      "id": "awslabs/virtual-engineering-workbench",
+      "url": "https://github.com/awslabs/virtual-engineering-workbench",
+      "commit": "882326eb28242a651826bd82fa503197df2737ab",
+      "reason": "The construct that declares AgentCore is outside every CDK app directory (the backend app has no cdk.json)."
+    },
+    {
+      "id": "cdklabs/cdk-appmod-catalog-blueprints",
+      "url": "https://github.com/cdklabs/cdk-appmod-catalog-blueprints",
+      "commit": "5c12efd85bbb33a2786fcc843146b341cb177112",
+      "reason": "AgentCore is declared in a library construct; the example apps consume it as a package and do not name AgentCore themselves."
+    }
+  ]
+}

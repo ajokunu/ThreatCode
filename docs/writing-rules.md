@@ -4,7 +4,7 @@ ThreatCode uses declarative YAML rules to detect security issues.
 Rules are evaluated against every node in the infrastructure graph using a safe condition evaluator, and no `eval()` is ever used.
 A rule file is checked completely when it is loaded, so a typo is a loud error that names the file, the rule and the key path instead of a rule that quietly never fires.
 
-The 256<!-- count:rules --> built-in rules are listed in the [rule catalog](rules.md).
+The 282<!-- count:rules --> built-in rules are listed in the [rule catalog](rules.md).
 Your own rules go in a file you pass with `--rules`, next to them.
 Every example on this page that is a complete rule file is loaded by the test suite, so it works as written.
 
@@ -746,6 +746,50 @@ Each server gets its capability tags from one reviewed table of known packages a
 Provider defaults work the other way round.
 A Terraform file or CloudFormation template leaves out values that a plan prints, so a module may declare `DEFAULTS` that fill an absent attribute in place, for HCL and CloudFormation input only, never for a plan or a design.
 The filled paths are listed in `derived.defaults_applied`.
+A snapshot of a deployed account, which the AgentCore collector writes, gets no defaults either: there enrichment concludes only from the values the snapshot holds, and a setting it does not hold is `Unknown` (see [Limits of the collector](agentcore.md#limits-of-the-collector)).
+
+---
+
+## Rules on Derived Facts
+
+For Amazon Bedrock AgentCore resources and their IAM execution roles, ThreatCode works out facts before any rule runs, and the AgentCore rules match on those facts and not on the raw properties.
+The facts are the same for a CloudFormation template, a Terraform plan, Terraform source and a snapshot, so one rule covers them all.
+They live under one reserved key, `_tc`, in the properties of the node, and a condition reaches them with an ordinary dotted path.
+This rule fires on a runtime or a harness whose network mode is public:
+
+<!-- rules-file -->
+
+```yaml
+rules:
+  - id: EXAMPLE_AGENT_ON_THE_INTERNET
+    title: AgentCore agent with public network access
+    description: >
+      The runtime or harness runs in PUBLIC network mode, so the code it runs
+      can reach any address on the internet.
+    stride_category: information_disclosure
+    severity: low
+    resource_types: [aws_bedrockagentcore_agent_runtime, aws_bedrockagentcore_harness]
+    condition:
+      _tc.network_mode:
+        equals: "public"
+    mitigation: Run the agent in VPC mode with egress only where it needs it.
+```
+
+A fact is true, false, or one value of a fixed list, such as `public`, `sandbox` or `vpc` for `network_mode`.
+Where the input does not settle a fact, because the property is a parameter, a value known only after apply, or a value the vendored AWS schema does not list, the fact is an `Unknown`, and the matcher reads it as described in [Unknown values and design evidence](#unknown-values-and-design-evidence): `equals` and `matches_any` on it are unknown, so the rule stays silent.
+The names, types and meanings of all facts are in `src/threatcode/agentcore/tc_facts.py`.
+
+- Name the exact resource types, as for any other rule.
+  A CloudFormation `AWS::BedrockAgentCore::*` resource carries the Terraform type of its kind, so `aws_bedrockagentcore_agent_runtime` matches a runtime in both.
+- A rule about the execution role of an agent tests `_tc.is_agentcore_execution_role`, so that a role unrelated to AgentCore never gains a finding from it.
+- `_tc` is computed and never read from the input.
+  A property named `_tc`, or one whose name starts with `_tc.`, in a template, a plan or Terraform source is dropped before the facts are written.
+  A snapshot in which a field of an answer has such a name fails to load, because the field is on no keep-list of the collector, so the scan lists the snapshot as an input error and ends with exit code 2.
+  An environment variable may be called `_tc` in a snapshot, and it stays a name inside its map, where no rule reads a fact.
+  Either way an input cannot state its own facts to raise or to silence a rule.
+
+Custom rule files use the same facts through `--rules`, and the rules in `src/threatcode/engine/rules/builtin/aws/bedrock_agentcore.yml` are the examples to start from.
+The agent path analysis is not a rule: it runs after the rules, and is described in [Amazon Bedrock AgentCore](agentcore.md).
 
 ---
 

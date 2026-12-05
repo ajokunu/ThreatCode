@@ -1,0 +1,46 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "NotesRolePolicy",
+      "target": "NotesRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "NotesRuntime",
+      "target": "NotesMemory",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "NotesRuntime",
+      "target": "NotesRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "NotesRuntime",
+      "target": "NotesRolePolicy",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "NotesMemory": {
+      "category": "database",
+      "zone": "data"
+    },
+    "NotesRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "NotesRolePolicy": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "NotesRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

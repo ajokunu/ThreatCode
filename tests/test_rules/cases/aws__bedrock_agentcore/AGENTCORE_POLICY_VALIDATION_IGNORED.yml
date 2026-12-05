@@ -1,0 +1,54 @@
+# A policy that ignores the analyzer's findings; the fix uses FAIL_ON_ANY_FINDINGS.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Orders:
+          Type: AWS::BedrockAgentCore::Policy
+          Properties:
+            Name: orders_lookup
+            PolicyEngineId: tools_engine-AbCdEf1234
+            EnforcementMode: ACTIVE
+            ValidationMode: IGNORE_ALL_FINDINGS
+            Definition:
+              Cedar:
+                Statement: 'permit(principal, action == AgentCore::Action::"orders___lookup_order", resource);'
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Orders:
+          Type: AWS::BedrockAgentCore::Policy
+          Properties:
+            Name: orders_lookup
+            PolicyEngineId: tools_engine-AbCdEf1234
+            EnforcementMode: ACTIVE
+            ValidationMode: FAIL_ON_ANY_FINDINGS
+            Definition:
+              Cedar:
+                Statement: 'permit(principal, action == AgentCore::Action::"orders___lookup_order", resource);'
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_policy" "orders" {
+        name             = "orders_lookup"
+        policy_engine_id = "tools_engine-AbCdEf1234"
+        validation_mode  = "IGNORE_ALL_FINDINGS"
+
+        definition {
+          cedar {
+            statement = "permit(principal, action == AgentCore::Action::\"orders___lookup_order\", resource);"
+          }
+        }
+      }
+    good: |
+      resource "aws_bedrockagentcore_policy" "orders" {
+        name             = "orders_lookup"
+        policy_engine_id = "tools_engine-AbCdEf1234"
+        validation_mode  = "FAIL_ON_ANY_FINDINGS"
+
+        definition {
+          cedar {
+            statement = "permit(principal, action == AgentCore::Action::\"orders___lookup_order\", resource);"
+          }
+        }
+      }

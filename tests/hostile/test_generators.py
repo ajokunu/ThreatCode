@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,6 +16,7 @@ from tests.hostile import generators as gen
 from tests.hostile import memory
 from tests.hostile.support import (
     DEFAULT_BUDGET_SECONDS,
+    REPO_ROOT,
     Outcome,
     cli_scan,
     run_python,
@@ -199,6 +202,65 @@ class TestBudgetMachinery:
     @pytest.mark.skipif(sys.platform != "win32", reason="the probe calls psapi")
     def test_the_working_set_probe_reads_the_peak_on_windows(self) -> None:
         assert 10 < memory._windows_peak_mb() < 100_000
+
+    def test_the_own_peak_is_the_vm_hwm_line_of_a_status_text(self) -> None:
+        status = (
+            "Name:\tpython3\n"
+            "VmPeak:\t  900000 kB\n"
+            "VmSize:\t  800000 kB\n"
+            "VmHWM:\t   76800 kB\n"
+            "VmRSS:\t   51200 kB\n"
+        )
+        assert memory.parse_vm_hwm_mb(status) == 75.0
+        assert memory.parse_vm_hwm_mb(status.replace("VmHWM", "VmHwm")) is None
+        assert memory.parse_vm_hwm_mb(status.replace("76800 kB", "76800 MB")) is None
+        assert memory.parse_vm_hwm_mb("") is None
+
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="Windows has no resource module; the working set counts"
+    )
+    def test_the_own_peak_is_read_first_and_ru_maxrss_is_the_fallback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import resource
+
+        status = tmp_path / "status"
+        status.write_text("VmPeak:\t 2048000 kB\nVmHWM:\t   10240 kB\n", encoding="ascii")
+        monkeypatch.setattr(memory, "_PROC_STATUS", status)
+        assert memory.peak_memory_mb() == 10.0
+        monkeypatch.setattr(memory, "_PROC_STATUS", tmp_path / "absent")
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        assert memory.peak_memory_mb() == peak / (1024 * 1024 if sys.platform == "darwin" else 1024)
+
+    @pytest.mark.skipif(
+        not sys.platform.startswith("linux"),
+        reason="only Linux carries a parent's peak into the ru_maxrss of a child it execs",
+    )
+    def test_a_child_of_a_large_parent_reports_its_own_peak(self) -> None:
+        """The parent writes 400 MB before it starts the child; the child's own peak is far
+        less. Raw ``ru_maxrss`` of the child shows the parent's, which proves the setup."""
+        parent = (
+            "import subprocess, sys\n"
+            "held = b'\\x01' * (400 << 20)\n"
+            "child = 'import json, resource, sys; sys.path.insert(0, sys.argv[1]); "
+            "from tests.hostile.memory import peak_memory_mb; "
+            "print(json.dumps([peak_memory_mb(), "
+            "resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024]))'\n"
+            "done = subprocess.run([sys.executable, '-c', child, sys.argv[1]], "
+            "capture_output=True, text=True, check=True)\n"
+            "print(done.stdout, end='')\n"
+            "print(len(held), file=sys.stderr)\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", parent, str(REPO_ROOT)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        own, raw = json.loads(done.stdout)
+        assert raw > 300, "the child no longer inherits the parent's peak: the test proves nothing"
+        assert 0 < own < 300
 
     def test_a_missing_file_is_a_clean_error_not_a_crash(self, tmp_path: Path) -> None:
         outcome = scan_in_child(tmp_path / "absent.tf")
