@@ -523,7 +523,8 @@ class TestSupportedPyYamlReleases:
         commands = [step["run"] for step in job["steps"] if "run" in step]
         assert any("pip install" in command and "matrix.pyyaml" in command for command in commands)
         # The whole suite, which holds this file: no path that would leave the loader out
-        assert "pytest -q" in commands
+        assert 'pytest -n auto --dist loadfile -m "not wall_clock" -q' in commands
+        assert "pytest -m wall_clock -q" in commands
         assert any("yaml.__version__" in command for command in commands)
 
     def test_installed_pyyaml_is_one_that_pyproject_allows(self) -> None:

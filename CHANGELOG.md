@@ -773,9 +773,9 @@ Four Docker rules that could never fire were revived on the properties the new p
 - **A scan of paths on different Windows drives works.**
   `threatcode scan C:\app D:\infra` used to stop with "the paths are on different drives".
   The scan root is now the current directory and paths under it are relative to it.
-- **A scan no longer stops when no home directory can be determined** (on Windows, neither `USERPROFILE` nor `HOMEDRIVE` and `HOMEPATH` set); the search for a configuration file leaves the home directory out instead.
   A path on another drive is named by the drive and its place under the inputs on that drive (`D/net/main.tf`), never by an absolute path, so two files of one name stay apart in SARIF and the fingerprints do not change with the checkout.
   SARIF and Bitbucket still say such a file is outside the repository root (`AnalysisResult.other_drives`).
+- **A scan no longer stops when no home directory can be determined** (on Windows, neither `USERPROFILE` nor `HOMEDRIVE` and `HOMEPATH` set); the search for a configuration file leaves the home directory out instead.
 - **On Windows, SARIF and Bitbucket locations keep their directory.**
   A path with a drive letter was taken for one made on another machine and cut to its file name, so every location read `main.tf`; it is now made relative to the repository like any other path.
 - **Source paths use forward slashes on Windows** in resources, parser outputs and diagnostics, so the library and the golden recordings no longer carry `D:\a\repo\main.tf`.
@@ -806,6 +806,7 @@ Four Docker rules that could never fire were revived on the properties the new p
   The second runs those alone in one process: they assert a duration, a CPU-time ratio or a peak memory, which a busy neighbour can fail.
   `tests/serial_timing.py` names them and `tests/test_serial_timing.py` fails a test module that measures time or memory and is not named.
   Hypothesis no longer fails an example for taking over 200 ms.
+  `make test` runs both passes with coverage.
 - **`scripts/check_golden_scope.py` called a deleted recording out of scope** when its globs were given unquoted, because the shell expanded them; its help and `CONTRIBUTING.md` say to quote them.
 - **Fixture paths in tests no longer depend on the working directory** (the Dockerfile parser and rule tests, and the Kubernetes parser tests).
 - **The test suite passes on Windows.**

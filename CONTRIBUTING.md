@@ -24,7 +24,7 @@ After a change to the version or the dependencies, run the install again, becaus
 |---------|--------------|
 | `make lint` | `ruff check .` and `ruff format --check .` over the whole repository, scripts included |
 | `make typecheck` | `mypy --strict` over `src/threatcode` |
-| `make test` | the full test suite with coverage |
+| `make test` | the full test suite with coverage, in its two passes |
 | `make docs-check` | `mkdocs build --strict` |
 | `make smoke` | builds the wheel and scans an example with it in a clean environment |
 | `make ci` | all of the above and the dependency audit |
@@ -38,6 +38,8 @@ A failure that the change did not cause is still a failure: fix it, or say in th
 - Open fixtures from `Path(__file__).parent`, never from a path relative to the working directory, so the suite passes from any directory.
 - A rule needs a bad and a good example under `tests/test_rules/cases/<group>/`, or an entry in `tests/test_rules/uncovered/<group>.txt` that says it has none yet (`tests/test_rules/README.md` has the layout).
 - Run a part of the suite while you work, for example `pytest tests/test_parsers -q`, and the whole suite before you push.
+  The whole suite runs in two passes, as CI runs it: the tests that do not measure time or memory run in parallel, and the ones that do (`tests/serial_timing.py` lists them) run alone afterwards.
+  `make test` runs both passes with coverage; a plain `pytest` still runs everything, serially.
 
 The suite expects to run inside a git checkout, because the SARIF and Bitbucket paths are relative to the repository root.
 To run it from an unpacked source distribution, run `git init` in the unpacked directory first.

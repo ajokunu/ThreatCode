@@ -2509,6 +2509,7 @@ def test_the_modules_import_in_any_order(first: str) -> None:
         [sys.executable, "-c", code],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=Path(__file__).resolve().parents[2],
         check=False,
     )

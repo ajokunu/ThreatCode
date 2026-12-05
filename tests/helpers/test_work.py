@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.helpers import work
+from tests.helpers.deadline import deadline
 from tests.helpers.work import cpu_growth, cpu_seconds, lines_executed
 
 THIS_FILE = Path(__file__)
@@ -143,8 +144,12 @@ class TestCpuGrowth:
         monkeypatch.setattr(work, "clock_step", lambda: 0.001)
         calls: list[int] = []
         monkeypatch.setattr(work, "MOST_RUNS", 50)
-        with pytest.raises(AssertionError, match="too little CPU time to be measured"):
-            cpu_seconds(lambda: calls.append(1))
+        # With the caps taken out the sample never ends, so each part runs under a ceiling: the
+        # test then fails in seconds instead of hanging. The clocks are fake and the parts take
+        # milliseconds.
+        with deadline(10.0):
+            with pytest.raises(AssertionError, match="too little CPU time to be measured"):
+                cpu_seconds(lambda: calls.append(1))
         assert len(calls) == 50
 
         ticks = iter(range(10_000))
@@ -152,8 +157,9 @@ class TestCpuGrowth:
         monkeypatch.setattr(work, "monotonic", lambda: float(next(ticks)))
         monkeypatch.setattr(work, "MOST_WALL_SECONDS", 7.0)
         calls.clear()
-        with pytest.raises(AssertionError, match="too little CPU time to be measured"):
-            cpu_seconds(lambda: calls.append(1))
+        with deadline(10.0):
+            with pytest.raises(AssertionError, match="too little CPU time to be measured"):
+                cpu_seconds(lambda: calls.append(1))
         assert len(calls) == 7
 
     def test_the_collector_is_left_as_it_was(self) -> None:

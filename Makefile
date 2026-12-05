@@ -6,8 +6,12 @@ install:
 dev:
 	pip install -e ".[dev]"
 
+# The two passes of the CI test job (tests/serial_timing.py says why there are two): the tests that
+# do not measure time or memory, spread over every core, then the ones that do, alone, appended to
+# the same coverage data.
 test:
-	pytest --cov=threatcode --cov-report=term-missing -q
+	pytest -n auto --dist loadfile -m "not wall_clock" --cov=threatcode --cov-report= -q
+	pytest -m wall_clock --cov=threatcode --cov-append --cov-report=term-missing -q
 
 # The whole repository, scripts included, so a script cannot fall behind the rules src follows.
 lint:
