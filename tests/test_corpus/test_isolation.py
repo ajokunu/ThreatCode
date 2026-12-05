@@ -472,6 +472,20 @@ class TestExtraction:
         assert listed == ["old"]
         assert len(files_under(destination / "fresh")) == 200
 
+    @pytest.mark.parametrize("member", ["x.", "x ", "x. .", "x"])
+    def test_where_the_system_drops_trailing_dots_and_spaces_a_link_is_still_found(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, member: str
+    ) -> None:
+        """Windows resolves ``x.`` and ``x `` to ``x``, so a link ``x`` in the listing is
+        what a member of either name would open through."""
+        monkeypatch.setattr(synthesize, "_NOFOLLOW", 0)
+        monkeypatch.setattr(synthesize, "_TRAILING_STRIPPED", True)
+        directory = tmp_path / "d"
+        directory.mkdir()
+        os.symlink(tmp_path / "nowhere", directory / "x")
+        assert synthesize._Directory(directory, made=False).holds(member)
+        assert not synthesize._Directory(directory, made=False).holds("y.")
+
     @pytest.mark.parametrize("nofollow", [True, False], ids=["o_nofollow", "no_o_nofollow"])
     def test_a_deep_tree_costs_one_check_per_directory(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nofollow: bool

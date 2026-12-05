@@ -343,13 +343,32 @@ class _Directory:
 
     def holds(self, name: str) -> bool:
         """Whether ``name`` was in the directory before the extraction, as a link or
-        anything else; a dangling link counts. Names compare as the system compares them
-        (``normcase``: folded on Windows, where a file system ignores the case)."""
+        anything else; a dangling link counts.
+
+        The listing is a snapshot, taken once per directory: a link that a concurrent
+        writer plants in the destination after it is not seen, as the directory cache
+        already trusts a directory for the whole run. This check is only for a system
+        without ``O_NOFOLLOW``; the tool is meant to run inside its Linux container,
+        where that flag exists and the kernel refuses a link at the open itself.
+
+        Names compare as the system compares them (``_fold``)."""
         if self.made:
             return False
         if self._names is None:
-            self._names = frozenset(os.path.normcase(entry) for entry in os.listdir(self.path))
-        return os.path.normcase(name) in self._names
+            self._names = frozenset(_fold(entry) for entry in os.listdir(self.path))
+        return _fold(name) in self._names
+
+
+_TRAILING_STRIPPED: bool = os.name == "nt"
+"""Whether the system resolves a name with trailing dots or spaces to the name without
+them (Windows, tested here as ``os.name == "nt"``: the module has no finer test)."""
+
+
+def _fold(name: str) -> str:
+    """``name`` as the file system compares it: case folded by ``normcase`` on Windows,
+    and there without trailing dots and spaces, which it resolves away (``x.`` is ``x``)."""
+    folded = os.path.normcase(name)
+    return folded.rstrip(". ") if _TRAILING_STRIPPED else folded
 
 
 class _Directories:
