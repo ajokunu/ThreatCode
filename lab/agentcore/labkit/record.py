@@ -27,9 +27,9 @@ What the record holds:
   time is on the tag ``ExpiresUtc`` of the lab's resources;
 - whether the run has memory: ``false`` for a run deployed with
   ``--without-memory``, which creates no AgentCore Memory and so cannot run the
-  two memory proofs (see ``proofs``). Every later command of the run takes it
-  from here, and a deploy that contradicts it is refused. A record without the
-  field is a run with memory;
+  two memory proofs (see ``proofs``). The proofs read it from here, and a deploy
+  that contradicts it is refused; the inventory, the teardown and the recording
+  do not read it. A record without the field is a run with memory;
 - the state: ``deploying`` from the confirmation on, ``deployed`` when a deploy
   finished, ``torn-down`` when a teardown or an inventory found nothing left.
 
@@ -316,17 +316,31 @@ def require(settings: guard.Settings, caller: guard.Caller) -> RunRecord:
 WITHOUT_MEMORY_FLAG: Final = "--without-memory"
 
 
-def require_same_memory(existing: RunRecord | None, memory: bool, settings: guard.Settings) -> None:
+def require_same_memory(
+    existing: RunRecord | None,
+    memory: bool,
+    settings: guard.Settings,
+    dialect: str = "cloudformation",
+) -> None:
     """Refuse a deploy whose memory choice is not the one this run was deployed with.
 
     Reads the record only, so it runs before any call to AWS. A run is deployed
     with memory or without it; changing that in place would leave the stack, the
     roles and the run record saying different things, and a proof of a path that
     needs a memory would then run, or be counted as not run, on a wrong premise.
-    A run that was torn down is free to choose again.
+    A run that was torn down is free to choose again. The Terraform deploy has no
+    flag to repeat, so for a run deployed without memory it gets its own message.
     """
     if existing is None or not existing.active or existing.memory == memory:
         return
+    if dialect == "terraform" and not existing.memory:
+        raise guard.Refusal(
+            f"run {settings.run_id} was deployed without memory, as its run record says, and "
+            "the Terraform deploy cannot do that: it always creates the memories, and it has "
+            f"no {WITHOUT_MEMORY_FLAG}. Tear the run down first, or deploy this run with "
+            "deploy-cloudformation.sh and its --without-memory, or use another run id. "
+            "Nothing was changed."
+        )
     if existing.memory:
         said = (
             f"{WITHOUT_MEMORY_FLAG} was given, but run {settings.run_id} was deployed with its "

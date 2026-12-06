@@ -27,8 +27,10 @@ Exit codes: 0 when every step ended as the stack is expected to show; 4 when a
 call was allowed where a denial was expected or denied where it was expected to
 succeed (on the vulnerable stack that is a reported path that could not be
 performed, a false positive worth a regression fixture; on the fixed stack it
-is a path that is still open); 1 when the proof could not run or a call ended
-in an error that is neither, which shows nothing about the path.
+is a path that is still open); 2 when the proof was not run, a refusal before
+any call (a memory proof on a run deployed without memory is recorded as
+``not-run`` and exits 2); 1 when the proof could not run or a call ended in an
+error that is neither, which shows nothing about the path.
 """
 
 from __future__ import annotations

@@ -30,6 +30,7 @@ past the time they were to be torn down by.
 
 from __future__ import annotations
 
+import argparse
 import sys
 import traceback
 from collections.abc import Sequence
@@ -199,16 +200,16 @@ def _inventory_of_every_run(aws: Aws, settings: guard.Settings, caller: guard.Ca
 
 
 def _overdue(argv: Sequence[str]) -> int:
-    built = guard.local_parser("overdue", _DESCRIPTIONS["overdue"])
-    arguments = built.parse_args(list(argv))
+    arguments = build_parser("overdue").parse_args(list(argv))
     out_dir = guard.check_out_dir(arguments.out_dir)
     guard.show_as_is((guard.shown_path(out_dir), *record.run_ids(out_dir)))
     return record.overdue(out_dir, guard.say)
 
 
-def _run(command: str, argv: Sequence[str]) -> int:
+def build_parser(command: str) -> argparse.ArgumentParser:
+    """The argument parser of one command: what the scripts accept, and nothing is run."""
     if command in _LOCAL:
-        return _overdue(argv)
+        return guard.local_parser(command, _DESCRIPTIONS[command])
     mutating = command in MUTATING_COMMANDS
     if command.startswith(_PROVE_PREFIX):
         proof = proofs.proof_named(command[len(_PROVE_PREFIX) :])
@@ -239,9 +240,10 @@ def _run(command: str, argv: Sequence[str]) -> int:
             dest="without_memory",
             action="store_true",
             help="deploy no AgentCore Memory, for an account whose Memory quotas are still "
-            "zero. The run keeps this choice in its record; later commands take it from there, "
-            "and a deploy that contradicts it is refused. The two memory proofs are then not "
-            "run. CloudFormation only.",
+            "zero. The run keeps this choice in its record: a deploy that contradicts it is "
+            "refused, so the fixed stack of such a run takes the flag again, and the proofs "
+            "read it from there, so the two memory proofs are then not run. CloudFormation "
+            "only.",
         )
         built.add_argument(
             deploy.NOT_EMPTY_FLAG,
@@ -272,7 +274,13 @@ def _run(command: str, argv: Sequence[str]) -> int:
             action="store_true",
             help="list the lab resources of every run id in this Region, not only of --run-id",
         )
-    arguments, settings = guard.parse(built, argv)
+    return built
+
+
+def _run(command: str, argv: Sequence[str]) -> int:
+    if command in _LOCAL:
+        return _overdue(argv)
+    arguments, settings = guard.parse(build_parser(command), argv)
     # The ids of the runs this machine has records of are the lab's own names
     guard.show_as_is((*settings.known_texts(), *record.run_ids(settings.out_dir)))
     record.remind(settings.out_dir, guard.complain)

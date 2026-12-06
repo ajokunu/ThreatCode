@@ -87,6 +87,8 @@ def test_a_deploy_without_memory_says_so_passes_it_on_and_records_it(tools: Tool
     text = (out_dir() / RUN_ID / "run.json").read_text(encoding="utf-8")
     assert json.loads(text)["memory"] is False
     assert "without memory" in record.describe(stored)
+    # The lines that list a run as overdue or as not covered carry the sentence, less its stop
+    assert naming.proof_coverage(False)[:-1] in record.describe(stored)
     assert tools.world["memories"] == []
 
 
@@ -177,6 +179,27 @@ def test_terraform_refuses_the_flag_before_any_call(tools: Tools) -> None:
     assert done.returncode == 2, done.stdout + done.stderr
     assert "CloudFormation deploy only" in done.stderr
     assert tools.calls() == []
+
+
+def test_terraform_on_a_run_without_memory_is_told_what_it_can_do(tools: Tools) -> None:
+    """The Terraform deploy has no flag to repeat, so the refusal must not tell it to."""
+    _deploy("vulnerable", memory=False)
+    tools.forget()
+    with pytest.raises(guard.Refusal) as refused:
+        deploy.deploy_terraform(
+            _settings(), "fixed", "v1", say=Session().say, confirm=Session().confirm
+        )
+    message = str(refused.value)
+    assert "Terraform deploy cannot do that" in message
+    assert "Tear the run down first" in message and "deploy-cloudformation.sh" in message
+    assert "repeat the deploy" not in message and "Nothing was changed" in message
+    assert tools.calls() == []
+    # The CloudFormation deploy of the same contradiction still tells it to repeat the deploy
+    with pytest.raises(guard.Refusal) as other:
+        deploy.deploy_cloudformation(
+            _settings(), "fixed", "v1", say=Session().say, confirm=Session().confirm
+        )
+    assert "repeat the deploy" in str(other.value)
 
 
 # ---------------------------------------------------------------------------

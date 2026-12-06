@@ -239,8 +239,8 @@ def say_memory_choice(planned: record.RunRecord, say: Say) -> None:
         return
     say(
         "Memory: this run is deployed WITHOUT memory (--without-memory). No AgentCore Memory is "
-        "created, and the run record says so; every later command of this run takes it from "
-        "there."
+        "created, and the run record says so: the proofs read it from there, and a deploy of "
+        "this run that contradicts it is refused."
     )
     say(f"  {proofs.coverage(False)}")
     say("  The memory proofs are recorded as not run, never as allowed, denied or failed.")
@@ -468,7 +468,7 @@ def _prepare(
 ) -> tuple[Aws, guard.Caller, inventory.Inventory, record.RunRecord]:
     """Everything a deploy does before it shows its plan. Reads only."""
     # The record of this machine decides about memory before AWS is asked anything
-    record.require_same_memory(record.load(settings), memory, settings)
+    record.require_same_memory(record.load(settings), memory, settings, dialect)
     aws, caller = preflight(settings, tools, say)
     existing_record = record.pin(settings, caller)
     require_boundary(aws, caller, say)

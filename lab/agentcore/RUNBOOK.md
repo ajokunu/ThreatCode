@@ -70,7 +70,7 @@ These are your decisions; no script makes them for you.
 Both stacks create the same resources under the same names, except for the agent roles.
 
 - Two ECR repositories, `tc_aclab_<run id>_agent_a` and `_agent_b`, each holding the proof agent image.
-- Two AgentCore memories, `_memory_a` and `_memory_b`, short-term only, with 7 day event retention.
+- Two AgentCore memories, `_memory_a` and `_memory_b`, short-term only, with 7 day event retention; none in a run deployed with `--without-memory`.
 - Two AgentCore runtimes, `_agent_a` and `_agent_b`, public network mode, IAM inbound auth, 60 second idle timeout, 300 second session cap.
 - One AgentCore code interpreter, `_interpreter`, public network mode, with the role `_interpreter_role` attached.
 - Two Secrets Manager secrets, `_interpreter_secret` and `_passrole_secret`, each holding a marker text that is not a secret.
@@ -78,7 +78,7 @@ Both stacks create the same resources under the same names, except for the agent
 - Vulnerable stack only: one role `_shared_role` for both agents.
   It carries the four cross-agent statements the starter toolkit originally shipped (image pulls on `repository/*`, eleven memory actions on `memory/*`, nine interpreter actions on three ARN patterns, invoke on `runtime/*`), what AWS documents for any runtime's role, and two lab additions: `InvokeAgentRuntimeCommand` on the two lab runtimes, and `CreateCodeInterpreter` with `iam:PassRole` on the pass-role target role.
   The toolkit's statements include `DeleteEvent`, `DeleteMemoryRecord` and `DeleteCodeInterpreter`; they are kept as the toolkit wrote them, because the role is what the scanner reads, and the permissions boundary withholds them.
-- Fixed stack only: one role per agent, `_agent_a_role` and `_agent_b_role`, each scoped by reference to its own repository, memory and log groups.
+- Fixed stack only: one role per agent, `_agent_a_role` and `_agent_b_role`, each scoped by reference to its own repository, memory and log groups; in a run without memory the role has no memory statement.
 
 Every role carries the permissions boundary `tc_aclab_permissions_boundary`.
 Every resource carries the tags `Project=threatcode-agentcore-lab`, `RunId=<run id>` and `ExpiresUtc=<the time the run is to be torn down by>`.
@@ -123,6 +123,8 @@ A deploy writes `run.json` into the run directory when you have typed the run id
 It holds the run id, the Region, the dialect and the stack, whether the run has memory (`"memory": false` for a run deployed with `--without-memory`), when the run was deployed, when it is to be torn down by, and the account as a salted, slow digest; the account id itself is not written.
 Every later script for that run id asks AWS who the caller is and refuses unless the account is the recorded one and `--region` is the recorded Region.
 IAM roles are global and the rest of the lab lives in one Region, so without that check a teardown started with another Region would delete the roles, find nothing else, and call the run gone.
+A teardown does not remove the run directory and a new deploy of the same run id does not clear it, so the transcripts of an earlier deploy stay: a `not-run` transcript of a run deployed without memory stays beside the transcripts of a later deploy of the same run id with memory.
+Tell them apart by the time in the file name and by the verdict inside.
 
 A script for a run id that has no record can only speak for the Region it was given.
 The inventory then ends with exit code 5 instead of 0 when it finds nothing, and a teardown refuses unless you pass `--no-run-record`, and then also ends with 5 at best.
@@ -228,6 +230,7 @@ done
 Each proof runs in both directions, agent A against agent B and the reverse; `--entry agent_a` limits it to one.
 A proof exits 0 when every step ended as expected for the stack.
 It exits 4 when a call was denied that should have succeeded, or succeeded where a denial was expected.
+It exits 2 when it was not run: a refusal before any call, such as a memory proof on a run deployed without memory, or an option the script does not take.
 It exits 1 when it could not run, or when a call ended in an error that is neither, such as throttling; that shows nothing about the path, so run the proof again.
 A denial that names the permissions boundary as its reason also counts as such an error: it says nothing about the role's own policy, and the transcript says so.
 On the vulnerable stack an exit code of 4 means a reported path could not be performed: keep the transcript, it is a false positive and becomes a regression fixture.
@@ -375,7 +378,10 @@ So the CloudFormation deploy takes `--without-memory`, which creates no memory a
 
 - The flag belongs to the run, not to one command.
   The deploy prints the choice in its plan and at its end, and writes `"memory": false` into the run record.
-  Every later command of the run takes it from the record: the second step of the deploy, the fixed stack, the proofs, the recording, the inventory and the teardown.
+  The two steps of one deploy use the flag of that command.
+  The deploy of the fixed stack does not take the choice from the record: it takes `--without-memory` again, and is refused if it contradicts the record.
+  The proofs read the choice from the record.
+  The inventory, the teardown and the recording do not read it: the inventory looks for the memories by name and finds none, the teardown deletes what it finds, and the recording keeps what the account answers.
 - A deploy that contradicts the record is refused before any call to AWS, in either direction.
   Applying the fixed stack to a run deployed without memory takes `--without-memory` again.
   To change the choice, tear the run down first, or use another run id.
@@ -391,7 +397,8 @@ What it does not prove: `memory-read` and `memory-write`.
 A memory proof on such a run refuses before any call, says why, exits 2, and writes a transcript with the verdict `not-run`.
 A proof that was not run is never counted as allowed, denied, as expected or failed, for either stack.
 The word in `proofs/expected.json` is `not_run`, and it is not `skipped`: skipped means an earlier step of the path was denied.
-Every summary says `5 of 7 proofs can run in this run; memory-read and memory-write are not run: this run has no memory.`
+The sentence `5 of 7 proofs can run in this run; memory-read and memory-write are not run: this run has no memory.` is printed by the deploy, in its plan and at its end, by every proof of such a run, and by the lines that list a run as overdue or as not covered by a listing, without its final full stop.
+The inventory, the teardown and the recording do not print it.
 
 The scan of the templates does not change.
 The templates keep the memories under the condition `WithMemory`, which the scanner reads, as it reads `WithRuntimes`, as true in one branch and false in the other.
@@ -514,6 +521,7 @@ Everything is under `~/threatcode-lab-runs/agentcore/<run id>/`, readable by you
   It holds no identifier in clear, is written as it is, and is not meant to be published.
 - `transcripts/<stack>-<dialect>/<proof>-<time>.json`: one file per proof run, holding each prompt, each agent answer, what was expected and the verdict.
   A memory proof on a run without memory leaves a file with the verdict `not-run`, no step and the reason.
+  The file name holds the time, so a later proof never writes over an earlier one; see the section on the run record for the transcripts of an earlier deploy of the same run id.
 - `collector/account.json`: the calls of `threatcode agentcore snapshot` about the run's resources, each with its answer or the error code AWS gave, scrubbed, in the format of the collector's test fixture; `collector/index.json` says when, in which Region, with which version of the AWS CLI, and what went wrong.
   A list answer is cut down to this run's entries before it is written, no secret is read, and an answer that names a resource of another run stops the recording before anything is written.
 - `collector/snapshot.json`: the snapshot `threatcode agentcore snapshot` wrote in step 4; it is redacted by the collector, not by the scrubber, and holds the names of the account's resources.

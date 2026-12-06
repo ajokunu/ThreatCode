@@ -23,10 +23,17 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from labkit import cli as lab_cli
+from labkit import deploy, guard, naming, proofs, record
 
 from tests.test_collector.test_aws import home  # noqa: F401 - a fixture, used by name
 from tests.test_docs import check_command, command_tokens, extract_blocks, logical_lines
-from tests.test_lab.conftest import LAB_DIR, runs_in_the_lab_shell
+from tests.test_lab.conftest import (
+    ACK_FLAG,
+    BASE_ARGUMENTS,
+    LAB_DIR,
+    runs_in_the_lab_shell,
+)
 
 RUNBOOK = LAB_DIR / "RUNBOOK.md"
 REPOSITORY = LAB_DIR.parents[1]
@@ -353,3 +360,112 @@ def test_step_4_says_which_exit_codes_of_the_snapshot_scan_pass_and_which_stop()
     assert "its last line starts with `1 passed`" in step and "`1 skipped`" in step
     # -k leaves the other tests of the file out, so a run that passes counts them as deselected
     assert "`deselected` count after it" in step
+
+
+# ---------------------------------------------------------------------------
+# The arguments of every lab script line, held to the lab's own parser
+# ---------------------------------------------------------------------------
+
+LAB_SCRIPT = re.compile(r"(?:lab/agentcore/)?(?:bin|proofs)/([\w$-]+)\.sh$")
+LOOP = re.compile(r"for proof in ([\w -]+); do$")
+
+
+def lab_script_lines(text: str | None = None) -> list[tuple[str, str, list[str]]]:
+    """Every line of the runbook that starts a lab script, with the loop variable expanded:
+    where it is, the command the script starts, and the arguments after the script's name,
+    as the shell passes them (``"${LAB[@]}"`` and ``$ACK`` filled in, the rest as written)."""
+    found: list[tuple[str, str, list[str]]] = []
+    names: list[str] = []
+    for where, _directory, shown in runbook_lines(text):
+        line = shown.strip()
+        loop = LOOP.fullmatch(line)
+        if loop:
+            names = loop.group(1).split()
+            continue
+        if line == "done":
+            names = []
+            continue
+        if not re.match(r"(?:lab/agentcore/)?(?:bin|proofs)/", line):
+            continue
+        tokens = shlex.split(line.split(";", 1)[0])
+        script = LAB_SCRIPT.fullmatch(tokens[0])
+        assert script is not None, (where, line)
+        arguments: list[str] = []
+        for token in tokens[1:]:
+            if token == "${LAB[@]}":
+                arguments.extend(BASE_ARGUMENTS)
+            elif token == "$ACK":
+                arguments.append(ACK_FLAG)
+            else:
+                arguments.append(token)
+        for name in names if "$proof" in script.group(1) else [None]:
+            command = script.group(1).replace("$proof", name or "")
+            assert "$" not in command + " ".join(arguments), (where, line)
+            found.append((where, command, arguments))
+    return found
+
+
+def check_lab_command(command: str, arguments: list[str]) -> None:
+    """Parse one script line with the parser the script itself uses, and check the values the
+    script checks after parsing. Nothing runs: the parser only reads the words."""
+    assert command in lab_cli.COMMANDS, command
+    parsed = lab_cli.build_parser(command).parse_args(arguments)
+    if command == "overdue":
+        return
+    assert (parsed.profile, parsed.region, parsed.run_id) == (
+        BASE_ARGUMENTS[1],
+        BASE_ARGUMENTS[3],
+        BASE_ARGUMENTS[5],
+    )
+    assert parsed.mutating == (command in lab_cli.MUTATING_COMMANDS)
+    assert getattr(parsed, guard.ACK_DEST, False) == parsed.mutating
+    if hasattr(parsed, "stack"):
+        deploy.check_variant(parsed.stack)
+    if hasattr(parsed, "expires_in_hours"):
+        record.expiry_hours(parsed.expires_in_hours)
+    if hasattr(parsed, "entry"):
+        assert parsed.entry in (*naming.AGENTS, "both")
+
+
+def test_every_lab_script_line_of_the_runbook_parses_with_the_labs_own_parser() -> None:
+    lines = lab_script_lines()
+    for where, command, arguments in lines:
+        try:
+            check_lab_command(command, arguments)
+        except (guard.Refusal, AssertionError) as exc:
+            raise AssertionError(f"{where}: {command} {arguments}: {exc}") from exc
+    # The seven proofs of each loop are parsed, not the loop line once
+    seen = [command for _where, command, _arguments in lines]
+    assert seen.count("prove-memory-read") == 2 and seen.count("prove-pass-role-create") == 3
+    assert set(seen) >= {f"prove-{name}" for name in proofs.PROOF_NAMES}
+    # The flag of the run without memory is in the two deploys of its section, and nowhere else
+    flagged = [c for _w, c, a in lines if record.WITHOUT_MEMORY_FLAG in a]
+    assert flagged == ["deploy-cloudformation"] * 2
+    # Fourteen lines of scripts, and the loops: seven proofs twice and the five of a run without
+    assert len(lines) == 14 + 7 + 7 + 5, len(lines)
+
+
+def _mutated(old: str, new: str, *, count: int = 1) -> str:
+    text = RUNBOOK.read_text(encoding="utf-8")
+    assert text.count(old) >= count, old
+    return text.replace(old, new)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("--stack vulnerable --without-memory", "--stack vulnerable --withoutmemory"),
+        ("--stack fixed --without-memory", "--stack fixed --without-memry"),
+        ("--stack fixed $ACK", "--stack fixd $ACK"),
+        ("--stack vulnerable --expires-in-hours 8", "--stack vulnerable --expires-in-hours eight"),
+        ("--stack vulnerable $ACK\ndone", "--stack $ACK\ndone"),
+        ("--stack fixed $ACK\ndone", "--stack-fixed $ACK\ndone"),
+        ('bin/panic-teardown.sh "${LAB[@]}" $ACK', 'bin/panic-teardown.sh "${LAB[@]}"'),
+        ("--without-memory --expires-in-hours 8", "--without-memory --expires-in-hours 80"),
+    ],
+)
+def test_a_changed_argument_of_a_lab_script_line_fails_the_parse(old: str, new: str) -> None:
+    changed = lab_script_lines(_mutated(old, new))
+    with pytest.raises((guard.Refusal, AssertionError)):
+        for where, command, arguments in changed:
+            check_lab_command(command, arguments)

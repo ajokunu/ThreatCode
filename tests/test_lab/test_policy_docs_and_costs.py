@@ -1213,3 +1213,78 @@ def test_the_kit_owns_its_two_directories_and_nothing_else() -> None:
         "requirements.txt",
         "terraform",
     ]
+
+
+# ---------------------------------------------------------------------------
+# A run deployed without memory: the sentence and the figures the docs state
+# ---------------------------------------------------------------------------
+
+
+def _check_the_words_of_a_run_without_memory(runbook: str, page: str) -> None:
+    """The runbook's sentence of ``naming.proof_coverage`` and the cost lines of a run without
+    memory, held to the code that prints them. Takes the texts so that a test can change one."""
+    section = runbook.split("## Running without memory", 1)[1].split("\n## ", 1)[0]
+    # The coverage sentence, as every summary prints it
+    assert f"`{naming.proof_coverage(False)}`" in section
+    five = naming.PROOF_COUNT - len(naming.MEMORY_PROOFS)
+    assert naming.proof_coverage(False).startswith(f"{five} of {naming.PROOF_COUNT} proofs")
+    assert naming.proof_coverage(True) == f"All {naming.PROOF_COUNT} proofs can run in this run."
+    # The cost lines of the runbook and of the cost page, from the code that prices them
+    typical, ceiling = (
+        f"${costs.proof_run_usd_typical(memory=False):.3f}",
+        f"${costs.proof_run_usd_ceiling(memory=False):.2f}",
+    )
+    assert (typical, ceiling) == ("$0.004", "$0.22")
+    words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
+    assert (
+        f"A run deployed without memory runs the {words[five]} proofs that need none: "
+        f"about {typical}, and at most about {ceiling}." in runbook
+    )
+    sessions = costs.proof_sessions(memory=False)
+    assert sessions == 18 and costs.MEMORY_PROOF_SESSIONS == 8
+    assert f"does not start the {costs.MEMORY_PROOF_SESSIONS} sessions of the two memory" in page
+    assert (
+        f"Its {sessions} sessions cost about {typical} in the typical case and {ceiling} at "
+        "the ceiling." in page
+    )
+    # What the deploy prints says the same
+    printed = costs.render_cost(memory=False)
+    assert f"about {typical}, and at most about {ceiling}" in printed
+
+
+def test_the_docs_of_a_run_without_memory_state_what_the_code_prints() -> None:
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    page = (LAB_DIR / "COSTS.md").read_text(encoding="utf-8")
+    _check_the_words_of_a_run_without_memory(runbook, page)
+
+
+@pytest.mark.parametrize(
+    ("which", "old", "new"),
+    [
+        ("runbook", "5 of 7 proofs can run in this run", "6 of 7 proofs can run in this run"),
+        ("runbook", "are not run: this run has no memory.", "are not run."),
+        (
+            "runbook",
+            "about $0.004, and at most about $0.22",
+            "about $0.004, and at most about $0.2",
+        ),
+        ("runbook", "about $0.004, and at most", "about $0.04, and at most"),
+        ("page", "Its 18 sessions cost about $0.004", "Its 18 sessions cost about $0.005"),
+        ("page", "$0.22 at the ceiling", "$0.31 at the ceiling"),
+        ("page", "Its 18 sessions", "Its 26 sessions"),
+        ("page", "does not start the 8 sessions", "does not start the 6 sessions"),
+    ],
+)
+def test_the_docs_check_of_a_run_without_memory_fails_when_a_sentence_or_figure_changes(
+    which: str, old: str, new: str
+) -> None:
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    page = (LAB_DIR / "COSTS.md").read_text(encoding="utf-8")
+    target = runbook if which == "runbook" else page
+    assert target.count(old) == 1, old
+    changed = target.replace(old, new)
+    with pytest.raises(AssertionError):
+        if which == "runbook":
+            _check_the_words_of_a_run_without_memory(changed, page)
+        else:
+            _check_the_words_of_a_run_without_memory(runbook, changed)

@@ -178,12 +178,10 @@ def render_plan(variant: str, prefix: str, memory: bool = True) -> str:
 
 def render_cost(memory: bool = True) -> str:
     proofs = "all seven proofs" if memory else "the five proofs that need no memory"
-    # Without the memory proofs the typical figure is under a cent: show it to the tenth of one
-    typical = (
-        f"{proof_run_usd_typical(memory):.2f}"
-        if memory
-        else (f"{proof_run_usd_typical(memory):.3f}")
-    )
+    # Without the memory proofs the typical figure is under one cent, so it is shown to a tenth
+    # of a cent (three decimals); COSTS.md and the runbook write it so
+    places = 2 if memory else 3
+    typical = f"{proof_run_usd_typical(memory):.{places}f}"
     return "\n".join(
         [
             f"Estimated cost (list prices, US East, checked {PRICES_CHECKED}; see COSTS.md):",
