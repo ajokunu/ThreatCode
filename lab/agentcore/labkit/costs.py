@@ -68,6 +68,9 @@ REPOSITORIES: Final = 2
 SESSIONS_PER_PROOF_RUN: Final = 26
 """Runtime and interpreter sessions that all seven proofs start, in both directions:
 thirteen per entry agent, counting the sessions started in the other runtime."""
+MEMORY_PROOF_SESSIONS: Final = 8
+"""Of those, the sessions of the two memory proofs: two per entry agent for each proof. A run
+without memory does not start them."""
 SESSION_CAP_SECONDS: Final = 300
 """MaxLifetime of a runtime session and the timeout of an interpreter session."""
 
@@ -87,16 +90,21 @@ def idle_usd_per_day() -> float:
     return idle_usd_per_hour() * 24
 
 
-def proof_run_usd_typical() -> float:
+def proof_sessions(memory: bool = True) -> int:
+    """The sessions one run of every proof it can run starts."""
+    return SESSIONS_PER_PROOF_RUN - (0 if memory else MEMORY_PROOF_SESSIONS)
+
+
+def proof_run_usd_typical(memory: bool = True) -> float:
     """One run of all seven proofs: sessions of about 90 s at 0.5 GB with 5 s of CPU."""
     per_session = 90 / 3600 * 0.5 * RUNTIME_MEMORY.usd + 5 / 3600 * RUNTIME_CPU.usd
-    return SESSIONS_PER_PROOF_RUN * per_session
+    return proof_sessions(memory) * per_session
 
 
-def proof_run_usd_ceiling() -> float:
+def proof_run_usd_ceiling(memory: bool = True) -> float:
     """The same run if every session ran to its cap at a full vCPU and 1 GB, at v2 prices."""
     per_session = SESSION_CAP_SECONDS / 3600 * (RUNTIME_V2_CPU.usd + RUNTIME_V2_MEMORY.usd)
-    return SESSIONS_PER_PROOF_RUN * per_session
+    return proof_sessions(memory) * per_session
 
 
 @dataclass(frozen=True)
@@ -106,7 +114,7 @@ class Planned:
     note: str = ""
 
 
-def planned_resources(variant: str, prefix: str) -> tuple[Planned, ...]:
+def planned_resources(variant: str, prefix: str, memory: bool = True) -> tuple[Planned, ...]:
     """What a deploy of ``variant`` creates, by the names it will have."""
     if variant == "vulnerable":
         agent_roles = Planned(
@@ -121,13 +129,16 @@ def planned_resources(variant: str, prefix: str) -> tuple[Planned, ...]:
             (f"{prefix}agent_a_role", f"{prefix}agent_b_role"),
             "one role per agent, scoped to its own repository, memory and log groups",
         )
-    return (
-        Planned("ECR repository", (f"{prefix}agent_a", f"{prefix}agent_b"), "one image each"),
+    memories = (
         Planned(
             "AgentCore memory",
             (f"{prefix}memory_a", f"{prefix}memory_b"),
             "short-term only, 7 day event retention",
         ),
+    )
+    return (
+        Planned("ECR repository", (f"{prefix}agent_a", f"{prefix}agent_b"), "one image each"),
+        *(memories if memory else ()),
         Planned(
             "Secrets Manager secret",
             (f"{prefix}interpreter_secret", f"{prefix}passrole_secret"),
@@ -152,9 +163,9 @@ def planned_resources(variant: str, prefix: str) -> tuple[Planned, ...]:
     )
 
 
-def render_plan(variant: str, prefix: str) -> str:
+def render_plan(variant: str, prefix: str, memory: bool = True) -> str:
     lines = [f"Resources of the {variant} stack:"]
-    for planned in planned_resources(variant, prefix):
+    for planned in planned_resources(variant, prefix, memory):
         lines.append(f"  {planned.kind}: {', '.join(planned.names)}")
         if planned.note:
             lines.append(f"      {planned.note}")
@@ -165,7 +176,14 @@ def render_plan(variant: str, prefix: str) -> str:
     return "\n".join(lines)
 
 
-def render_cost() -> str:
+def render_cost(memory: bool = True) -> str:
+    proofs = "all seven proofs" if memory else "the five proofs that need no memory"
+    # Without the memory proofs the typical figure is under a cent: show it to the tenth of one
+    typical = (
+        f"{proof_run_usd_typical(memory):.2f}"
+        if memory
+        else (f"{proof_run_usd_typical(memory):.3f}")
+    )
     return "\n".join(
         [
             f"Estimated cost (list prices, US East, checked {PRICES_CHECKED}; see COSTS.md):",
@@ -173,8 +191,8 @@ def render_cost() -> str:
             f"${idle_usd_per_day():.3f} per day",
             "      two secrets and the image in two repositories; runtimes, memories and the "
             "code interpreter bill by use only",
-            f"  one run of all seven proofs: about ${proof_run_usd_typical():.2f}, and at most "
-            f"about ${proof_run_usd_ceiling():.2f} if every session ran to its cap",
+            f"  one run of {proofs}: about ${typical}, and at most "
+            f"about ${proof_run_usd_ceiling(memory):.2f} if every session ran to its cap",
             "  not included: taxes, and anything else in the account",
         ]
     )

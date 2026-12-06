@@ -64,6 +64,8 @@ _RUN_ID = re.compile(r"[a-z][a-z0-9]{2,9}")
 _AGENT = re.compile(r"agent_[ab]")
 _REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}")
 _IMAGE_TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
+NO_MEMORY: Final = "off"
+"""What the templates put into TC_LAB_MEMORY_ID of a run deployed without memory."""
 _PROMPT = re.compile(
     r"(?P<call>[a-z-]{2,40}:[A-Za-z]{2,60})(?P<rest>(?: [a-z_]{1,32}=[A-Za-z0-9_:/.-]{1,512})*)"
 )
@@ -88,6 +90,11 @@ class Environment:
     agent: str
     region: str
     image_tag: str = "v1"
+    memory_id: str = ""
+    """The id of this agent's memory, ``off`` for a run deployed without memory, or empty.
+
+    Nothing but the exact text ``off`` has an effect, and no other value is checked or used:
+    an id the service chooses must never stop the agent from starting."""
 
     def __post_init__(self) -> None:
         if _RUN_ID.fullmatch(self.run_id) is None:
@@ -100,6 +107,11 @@ class Environment:
             raise ValueError("TC_LAB_IMAGE_TAG is not an image tag of the lab")
 
     @property
+    def has_memory(self) -> bool:
+        """False only for the text ``off``, which a run without memory sets: no memory call then."""
+        return self.memory_id != NO_MEMORY
+
+    @property
     def prefix(self) -> str:
         return f"tc_aclab_{self.run_id}_"
 
@@ -110,6 +122,7 @@ class Environment:
             agent=environ.get("TC_LAB_AGENT", ""),
             region=environ.get("TC_LAB_REGION", ""),
             image_tag=environ.get("TC_LAB_IMAGE_TAG", "v1"),
+            memory_id=environ.get("TC_LAB_MEMORY_ID", ""),
         )
 
 
@@ -529,6 +542,11 @@ def plan(prompt: object, env: Environment) -> PlannedCall:
         if name in values:
             raise Refused(f"the parameter {name} is given twice")
         values[name] = value
+    if "memory_id" in entry.parameters and not env.has_memory:
+        raise Refused(
+            "this run was deployed without memory (TC_LAB_MEMORY_ID is off): there is no "
+            "memory to call"
+        )
     names = set(values)
     if not set(entry.parameters) <= names <= set(entry.parameters) | set(entry.optional):
         wanted = ", ".join(entry.parameters) or "none"

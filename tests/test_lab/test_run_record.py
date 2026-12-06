@@ -274,7 +274,9 @@ def test_a_deploy_writes_the_record_and_it_holds_no_account_id(dialect: str, too
         "expires_utc",
         "state",
         "torn_down_utc",
+        "memory",
     }
+    assert loaded["memory"] is True
     assert set(loaded["account"]) == {"algorithm", "rounds", "salt", "digest"}
     assert loaded["account"]["algorithm"] == "pbkdf2-hmac-sha256"
     assert loaded["account"]["rounds"] >= 600_000

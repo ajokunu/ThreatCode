@@ -197,10 +197,14 @@ def add_lab(
     runtimes: bool,
     only_repositories: bool = False,
     tags: dict[str, str] | None = None,
+    memory: bool = True,
 ) -> None:
     """Put the resources of one lab stack into the world, replacing those of the same names.
 
     Every resource gets ``tags``: the two tags of the run unless others are given.
+    With ``memory`` false the stack has no memory, as with ``DeployMemory=false``: those of
+    the run that exist are deleted, as CloudFormation deletes a resource whose condition no
+    longer holds, and the runtimes of the world read ``off`` in TC_LAB_MEMORY_ID.
     """
     prefix = f"tc_aclab_{run_id}_"
     carried = lab_tags(run_id) if tags is None else dict(tags)
@@ -222,7 +226,14 @@ def add_lab(
         )
     if only_repositories:
         return
-    for letter in "ab":
+    world["no_memory"] = not memory
+    if not memory:
+        world["memories"] = [
+            old
+            for old in world["memories"]
+            if not old["id"].startswith((f"{prefix}memory_a-", f"{prefix}memory_b-"))
+        ]
+    for letter in "ab" if memory else "":
         memory_id = f"{prefix}memory_{letter}-Mem{letter.upper()}000000"
         put(
             "memories",
@@ -338,6 +349,11 @@ def remove_managed(world: dict[str, Any], run_id: str) -> None:
     ]
 
 
+def _memory_setting(world: dict[str, Any]) -> str:
+    """What TC_LAB_MEMORY_ID holds in this world's runtimes: ``off`` for a run without memory."""
+    return "off" if world.get("no_memory") else ""
+
+
 def variant_of(world: dict[str, Any], run_id: str) -> str:
     names = {role["RoleName"] for role in world["roles"]}
     return "vulnerable" if f"tc_aclab_{run_id}_shared_role" in names else "fixed"
@@ -431,7 +447,9 @@ class FakeApi:
         self._authorize("runtime.invoke", "bedrock-agentcore:InvokeAgentRuntime")
         target = self._target_of(request["agentRuntimeArn"])
         nested = FakeApi(self.world, self.run_id, target, self.proof_agent)
-        env = self.proof_agent.Environment(self.run_id, target, REGION)
+        env = self.proof_agent.Environment(
+            self.run_id, target, REGION, memory_id=_memory_setting(self.world)
+        )
         reply = self.proof_agent.answer_body(request["payload"], env, nested.client)
         return {"statusCode": 200, "response": io.BytesIO(json.dumps(reply).encode("utf-8"))}
 
@@ -722,6 +740,7 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                 variant,
                 runtimes="DeployRuntimes=true" in parameters,
                 tags=stack_tags,
+                memory="DeployMemory=false" not in parameters,
             )
             if "DeployRuntimes=false" in parameters:
                 world["runtimes"] = [
@@ -865,7 +884,9 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
             run_id, agent = name[len("tc_aclab_") :].split("_", 1)
             proof_agent = load_proof_agent()
             api = FakeApi(world, run_id, agent, proof_agent)
-            env = proof_agent.Environment(run_id, agent, _one(options, "--region"))
+            env = proof_agent.Environment(
+                run_id, agent, _one(options, "--region"), memory_id=_memory_setting(world)
+            )
             reply = proof_agent.answer_body(
                 _one(options, "--payload").encode("utf-8"), env, api.client
             )

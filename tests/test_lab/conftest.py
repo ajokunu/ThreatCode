@@ -108,13 +108,15 @@ class Tools:
         world.update(updates)
         self.world = world
 
-    def deploy(self, variant: str, run_id: str = RUN_ID, *, recorded: bool = True) -> None:
+    def deploy(
+        self, variant: str, run_id: str = RUN_ID, *, recorded: bool = True, memory: bool = True
+    ) -> None:
         """Put a complete lab stack into the world, as a deploy would, with its run record."""
         world = self.world
-        fake_tools.add_lab(world, run_id, variant, runtimes=True)
+        fake_tools.add_lab(world, run_id, variant, runtimes=True, memory=memory)
         self.world = world
         if recorded:
-            write_record(run_id=run_id, variant=variant)
+            write_record(run_id=run_id, variant=variant, memory=memory)
 
     def calls(self) -> list[dict[str, Any]]:
         log = self.state / "calls.jsonl"
@@ -194,6 +196,7 @@ def write_record(
     dialect: str = "terraform",
     state: str = "deployed",
     hours_until_expiry: int = 12,
+    memory: bool = True,
 ) -> Any:
     """Write the run record a deploy would have written, and return it.
 
@@ -207,7 +210,9 @@ def write_record(
     settings = settings_for(run_id, region)
     caller = guard.Caller(account=account, arn=f"arn:aws:iam::{account}:user/x", user_id="x")
     start = record.now_utc() - datetime.timedelta(hours=max(0, -hours_until_expiry) + 1)
-    planned = record.planned(settings, caller, None, dialect, variant, 1, clock=lambda: start)
+    planned = record.planned(
+        settings, caller, None, dialect, variant, 1, clock=lambda: start, memory=memory
+    )
     expires = record.stamp(record.now_utc() + datetime.timedelta(hours=hours_until_expiry))
     written = replace(planned, state=state, expires_utc=expires)
     if state == record.TORN_DOWN:

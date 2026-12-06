@@ -39,6 +39,22 @@ SERVICE_LINKED_ROLE_SERVICE: Final = "runtime-identity.bedrock-agentcore.amazona
 RUN_ID_PATTERN: Final = "[a-z][a-z0-9]{2,9}"
 _RUN_ID = re.compile(RUN_ID_PATTERN)
 
+PROOF_COUNT: Final = 7
+MEMORY_PROOFS: Final = ("memory-read", "memory-write")
+"""The proofs that go through an AgentCore Memory. ``proofs`` derives the same two from the
+capabilities of its table, and ``tests/test_lab`` holds the two together."""
+
+
+def proof_coverage(memory: bool) -> str:
+    """How many of the proofs a run can run, in the words every summary uses."""
+    if memory:
+        return f"All {PROOF_COUNT} proofs can run in this run."
+    return (
+        f"{PROOF_COUNT - len(MEMORY_PROOFS)} of {PROOF_COUNT} proofs can run in this run; "
+        f"{' and '.join(MEMORY_PROOFS)} are not run: this run has no memory."
+    )
+
+
 VARIANTS: Final = ("vulnerable", "fixed")
 DIALECTS: Final = ("cloudformation", "terraform")
 AGENTS: Final = ("agent_a", "agent_b")

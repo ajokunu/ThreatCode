@@ -8,6 +8,7 @@ templates are never deployed by a test.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -147,7 +148,13 @@ def test_the_walk_notices_a_wrong_property_and_a_wrong_enum_value() -> None:
 
 def _resolve(value: Any, resources: dict[str, Any], run_id: str = RUN) -> str | None:
     """The text of a value whose only references are parameters and pseudo parameters."""
-    parameters = {"RunId": run_id, "ImageTag": "v1", "DeployRuntimes": "true", **PSEUDO}
+    parameters = {
+        "RunId": run_id,
+        "ImageTag": "v1",
+        "DeployRuntimes": "true",
+        "DeployMemory": "true",
+        **PSEUDO,
+    }
     if isinstance(value, str):
         return value
     if isinstance(value, dict) and "Ref" in value:
@@ -226,24 +233,40 @@ def test_names_fit_the_patterns_of_the_schemas_with_the_longest_run_id(variant: 
 
 def _references(value: Any) -> list[tuple[str, str | None]]:
     """Every (logical id, attribute) a value refers to; attribute None for Ref."""
-    found: list[tuple[str, str | None]] = []
+    return [(logical_id, attribute) for logical_id, attribute, _ in _guarded_references(value)]
+
+
+def _guarded_references(
+    value: Any, guards: frozenset[str] = frozenset()
+) -> list[tuple[str, str | None, frozenset[str]]]:
+    """Like ``_references``, with the conditions that hold wherever the reference is read.
+
+    A reference in the second member of ``Fn::If`` is read only when its condition holds.
+    One in the third member is read when it does not: the guard of the first member does
+    not cover it.
+    """
+    found: list[tuple[str, str | None, frozenset[str]]] = []
     if isinstance(value, dict):
         if "Ref" in value and len(value) == 1:
-            found.append((value["Ref"], None))
+            found.append((value["Ref"], None, guards))
         elif "Fn::GetAtt" in value and len(value) == 1:
             target = value["Fn::GetAtt"]
             logical_id, attribute = target if isinstance(target, list) else target.split(".", 1)
-            found.append((logical_id, attribute))
+            found.append((logical_id, attribute, guards))
         elif "Fn::Sub" in value and len(value) == 1 and isinstance(value["Fn::Sub"], str):
             for name in re.findall(r"\$\{([^}!]+)\}", value["Fn::Sub"]):
                 logical_id, _, attribute = name.partition(".")
-                found.append((logical_id, attribute or None))
+                found.append((logical_id, attribute or None, guards))
+        elif "Fn::If" in value and len(value) == 1:
+            condition, when_true, when_false = value["Fn::If"]
+            found.extend(_guarded_references(when_true, guards | {condition}))
+            found.extend(_guarded_references(when_false, guards))
         else:
             for item in value.values():
-                found.extend(_references(item))
+                found.extend(_guarded_references(item, guards))
     elif isinstance(value, list):
         for item in value:
-            found.extend(_references(item))
+            found.extend(_guarded_references(item, guards))
     return found
 
 
@@ -257,8 +280,8 @@ def test_every_reference_has_a_target_and_every_attribute_exists(variant: str) -
     for name in conditional:
         assert resources[name]["Condition"] in template["Conditions"]
     for where, body in [*resources.items(), *template["Outputs"].items()]:
-        for logical_id, attribute in _references(body):
-            if logical_id in parameters or logical_id in PSEUDO:
+        for logical_id, attribute, guards in _guarded_references(body):
+            if logical_id in parameters or logical_id in PSEUDO or logical_id == "AWS::NoValue":
                 assert attribute is None
                 continue
             assert logical_id in resources, f"{where} refers to {logical_id}, which does not exist"
@@ -266,20 +289,175 @@ def test_every_reference_has_a_target_and_every_attribute_exists(variant: str) -
                 type_name = resources[logical_id]["Type"]
                 assert attribute in snapshots.getatt_attributes(type_name), (where, attribute)
             if logical_id in conditional:
-                # What refers to a conditional resource must carry the same condition
-                assert body.get("Condition") == resources[logical_id]["Condition"], where
+                # What refers to a conditional resource must carry the same condition, or
+                # read the reference only where an Fn::If on that condition says it exists
+                carried = {body.get("Condition")} | guards
+                assert resources[logical_id]["Condition"] in carried, where
+
+
+def _holds(condition: dict[str, Any], template: dict[str, Any], parameters: dict[str, str]) -> bool:
+    """A condition of these templates: ``Fn::Equals`` of a parameter and a text."""
+    (operator,) = condition
+    assert operator == "Fn::Equals", operator
+    left, right = condition["Fn::Equals"]
+    assert set(left) == {"Ref"} and left["Ref"] in template["Parameters"]
+    return parameters[left["Ref"]] == right
+
+
+def _instantiate(
+    variant: str, parameters: dict[str, str] | None = None, template: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The template as CloudFormation sees it once the parameters are known.
+
+    Resources and outputs whose condition does not hold are gone, an ``Fn::If`` is its taken
+    branch, and ``AWS::NoValue`` removes a list member or a property. The templates are never
+    deployed by a test: this is the offline check that what is left refers to nothing absent.
+    """
+    loaded = copy.deepcopy(_load(variant) if template is None else template)
+    values = {name: spec.get("Default") for name, spec in loaded["Parameters"].items()}
+    values.update({"RunId": RUN, **(parameters or {})})
+    for name, allowed in ((n, s.get("AllowedValues")) for n, s in loaded["Parameters"].items()):
+        assert allowed is None or values[name] in allowed, name
+    holds = {
+        name: _holds(condition, loaded, values) for name, condition in loaded["Conditions"].items()
+    }
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, dict):
+            if set(value) == {"Fn::If"}:
+                name, when_true, when_false = value["Fn::If"]
+                return walk(when_true if holds[name] else when_false)
+            walked = {key: walk(item) for key, item in value.items()}
+            return {key: item for key, item in walked.items() if item != {"Ref": "AWS::NoValue"}}
+        if isinstance(value, list):
+            walked_items = [walk(item) for item in value]
+            return [item for item in walked_items if item != {"Ref": "AWS::NoValue"}]
+        return value
+
+    for section in ("Resources", "Outputs"):
+        loaded[section] = {
+            name: walk(body)
+            for name, body in loaded[section].items()
+            if "Condition" not in body or holds[body["Condition"]]
+        }
+    return loaded
+
+
+def _dangling(instance: dict[str, Any]) -> list[str]:
+    """What an instantiated template refers to that it does not hold."""
+    resources, parameters = instance["Resources"], set(instance["Parameters"])
+    problems = []
+    for where, body in [*resources.items(), *instance["Outputs"].items()]:
+        for logical_id, _ in _references(body):
+            if logical_id not in resources and logical_id not in parameters | set(PSEUDO):
+                problems.append(f"{where} refers to {logical_id}")
+        depends = body.get("DependsOn", [])
+        for target in [depends] if isinstance(depends, str) else depends:
+            if target not in resources:
+                problems.append(f"{where} depends on {target}")
+    return problems
+
+
+SWITCHES = [
+    {"DeployRuntimes": runtimes, "DeployMemory": memory}
+    for runtimes in ("true", "false")
+    for memory in ("true", "false")
+]
+
+
+@pytest.mark.parametrize("variant", naming.VARIANTS)
+@pytest.mark.parametrize(
+    "switches", SWITCHES, ids=lambda s: "-".join(f"{k}={v}" for k, v in s.items())
+)
+def test_every_value_of_the_parameters_gives_a_template_that_refers_to_nothing_absent(
+    variant: str, switches: dict[str, str]
+) -> None:
+    instance = _instantiate(variant, switches)
+    assert _dangling(instance) == []
+    resources = instance["Resources"]
+    with_memory, with_runtimes = (
+        switches["DeployMemory"] == "true",
+        switches["DeployRuntimes"] == "true",
+    )
+    memories, runtimes = {"AgentAMemory", "AgentBMemory"}, {"AgentARuntime", "AgentBRuntime"}
+    assert (memories <= set(resources)) == with_memory
+    assert (not memories & set(resources)) == (not with_memory)
+    assert (runtimes <= set(resources)) == with_runtimes
+    assert (not runtimes & set(resources)) == (not with_runtimes)
+    for letter in "AB":
+        if with_runtimes:
+            environment = resources[f"Agent{letter}Runtime"]["Properties"]["EnvironmentVariables"]
+            expected = (
+                {"Fn::GetAtt": [f"Agent{letter}Memory", "MemoryId"]} if with_memory else "off"
+            )
+            assert environment["TC_LAB_MEMORY_ID"] == expected
+        if variant == "fixed":
+            sids = [s["Sid"] for s in _statements(instance["Resources"], f"Agent{letter}Role")]
+            assert ("OwnMemory" in sids) == with_memory
+    if variant == "vulnerable":
+        # The shared role is the toolkit's own: its memory statement stays, whatever exists
+        sids = [s["Sid"] for s in _statements(resources, "SharedAgentRole")]
+        assert "BedrockAgentCoreMemory" in sids
+
+
+def test_the_walk_notices_a_reference_to_a_memory_that_is_not_there() -> None:
+    """The check above is not vacuous: without its Fn::If the runtime refers to nothing."""
+    template = copy.deepcopy(_load("fixed"))
+    environment = template["Resources"]["AgentARuntime"]["Properties"]["EnvironmentVariables"]
+    environment["TC_LAB_MEMORY_ID"] = {"Fn::GetAtt": ["AgentAMemory", "MemoryId"]}
+    instance = _instantiate("fixed", {"DeployMemory": "false"}, template)
+    assert _dangling(instance) == ["AgentARuntime refers to AgentAMemory"]
+    template = copy.deepcopy(_load("fixed"))
+    statement = template["Resources"]["AgentBRole"]["Properties"]["Policies"][1]["PolicyDocument"]
+    statement["Statement"][-1] = statement["Statement"][-1]["Fn::If"][1]
+    instance = _instantiate("fixed", {"DeployMemory": "false"}, template)
+    assert _dangling(instance) == ["AgentBRole refers to AgentBMemory"]
+
+
+@pytest.mark.parametrize("variant", naming.VARIANTS)
+def test_the_memory_switch_changes_nothing_but_the_memories_and_what_names_them(
+    variant: str,
+) -> None:
+    """With memory on or off the same resources exist, but the two memories and their statements."""
+    on = _instantiate(variant, {"DeployMemory": "true"})
+    off = _instantiate(variant, {"DeployMemory": "false"})
+    assert set(on["Resources"]) - set(off["Resources"]) == {"AgentAMemory", "AgentBMemory"}
+    assert set(off["Resources"]) <= set(on["Resources"])
+    assert set(on["Outputs"]) == set(off["Outputs"])
+    differing = {
+        name for name in off["Resources"] if off["Resources"][name] != on["Resources"][name]
+    }
+    expected = {"AgentARuntime", "AgentBRuntime"} | (
+        {"AgentARole", "AgentBRole"} if variant == "fixed" else set()
+    )
+    assert differing == expected
+
+
+def _either_branch(statements: list[Any]) -> list[dict[str, Any]]:
+    """The statements of a list, with an ``Fn::If`` replaced by what either branch holds.
+
+    This is how the scanner reads a template: the union of the branches. What an absent
+    statement (``AWS::NoValue``) stands for is nothing.
+    """
+    found: list[dict[str, Any]] = []
+    for item in statements:
+        if isinstance(item, dict) and set(item) == {"Fn::If"}:
+            found.extend(_either_branch(item["Fn::If"][1:]))
+        elif item != {"Ref": "AWS::NoValue"}:
+            found.append(item)
+    return found
 
 
 def _statements(resources: dict[str, Any], role: str) -> list[dict[str, Any]]:
     """Every identity statement of a role: its inline policies and its RolePolicy resources."""
     found: list[dict[str, Any]] = []
     for policy in resources[role]["Properties"].get("Policies", []):
-        found.extend(policy["PolicyDocument"]["Statement"])
+        found.extend(_either_branch(policy["PolicyDocument"]["Statement"]))
     for resource in resources.values():
         if resource["Type"] == "AWS::IAM::RolePolicy" and resource["Properties"]["RoleName"] == {
             "Ref": role
         }:
-            found.extend(resource["Properties"]["PolicyDocument"]["Statement"])
+            found.extend(_either_branch(resource["Properties"]["PolicyDocument"]["Statement"]))
     return found
 
 
@@ -499,7 +677,11 @@ def test_the_stack_is_small_short_lived_and_holds_no_secret(variant: str) -> Non
         environment = properties["EnvironmentVariables"]
         assert environment["TC_LAB_AGENT"] == f"agent_{letter}"
         assert environment["TC_LAB_MEMORY_ID"] == {
-            "Fn::GetAtt": [f"Agent{letter.upper()}Memory", "MemoryId"]
+            "Fn::If": [
+                "WithMemory",
+                {"Fn::GetAtt": [f"Agent{letter.upper()}Memory", "MemoryId"]},
+                "off",
+            ]
         }
         image = properties["AgentRuntimeArtifact"]["ContainerConfiguration"]["ContainerUri"]
         assert image == {

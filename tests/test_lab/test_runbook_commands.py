@@ -142,7 +142,8 @@ def test_each_line_runs_in_the_directory_its_paths_are_written_for() -> None:
             script = program.group(1).replace("$proof", "runtime-invoke")
             assert (directory / script).is_file(), (where, directory, line)
             scripts += 1
-    assert scripts == 12, scripts
+    # The twelve of the steps, and the five of "Running without memory"
+    assert scripts == 17, scripts
 
 
 def test_the_directory_walk_notices_a_missing_cd() -> None:

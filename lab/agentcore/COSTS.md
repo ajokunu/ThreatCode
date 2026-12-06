@@ -45,6 +45,9 @@ A session bills from start to end for the memory it holds and for the CPU it use
 - Typical: 26 sessions of about 90 seconds at 0.5 GB with 5 seconds of CPU each, at v1 prices, is about $0.01.
 - Ceiling: 26 sessions that all run to their 300 second cap at a full vCPU and 1 GB, at v2 prices, is about $0.31.
 
+A run deployed without memory (`--without-memory`) does not start the 8 sessions of the two memory proofs.
+Its 18 sessions cost about $0.004 in the typical case and $0.22 at the ceiling.
+
 The cap is real: the templates set the runtime session lifetime to 300 seconds and the idle timeout to 60 seconds, and the proof agent asks for 300 second interpreter sessions, which the drivers stop when a proof ends.
 The memory events and the Secrets Manager calls of a proof run cost less than a tenth of a cent together.
 

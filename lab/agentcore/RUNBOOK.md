@@ -102,6 +102,7 @@ Its base image is pinned by digest in `agent/Dockerfile`, and every Python packa
 
 About $0.0011 per hour, $0.027 per day, while a stack exists and is idle.
 About $0.01 for one run of all seven proofs, and at most about $0.31 if every session ran to its cap.
+A run deployed without memory runs the five proofs that need none: about $0.004, and at most about $0.22.
 `COSTS.md` has the prices, their sources, the date they were checked (2026-11-21) and the arithmetic.
 
 ## How long it takes
@@ -111,7 +112,7 @@ These are estimates; nothing has been timed.
 - Deploy with CloudFormation: 10 to 20 minutes, most of it waiting for the stack.
 - Deploy with Terraform: 10 to 20 minutes, plus the provider download on the first run.
 - One proof: 1 to 3 minutes; the pass-role proof up to 10, because it waits for a code interpreter to be created and deleted.
-- All seven proofs on one stack: 15 to 30 minutes.
+- All seven proofs on one stack: 15 to 30 minutes; the five proofs of a run without memory take a little less.
 - Recording for the collector, the snapshot and the replay: about 3 minutes.
 - Teardown: 5 to 15 minutes.
 - The whole verification, both stacks in both dialects: half a day with reading the results.
@@ -119,7 +120,7 @@ These are estimates; nothing has been timed.
 ## The run record, the expiry and the reminder
 
 A deploy writes `run.json` into the run directory when you have typed the run id, before it creates anything.
-It holds the run id, the Region, the dialect and the stack, when the run was deployed, when it is to be torn down by, and the account as a salted, slow digest; the account id itself is not written.
+It holds the run id, the Region, the dialect and the stack, whether the run has memory (`"memory": false` for a run deployed with `--without-memory`), when the run was deployed, when it is to be torn down by, and the account as a salted, slow digest; the account id itself is not written.
 Every later script for that run id asks AWS who the caller is and refuses unless the account is the recorded one and `--region` is the recorded Region.
 IAM roles are global and the rest of the lab lives in one Region, so without that check a teardown started with another Region would delete the roles, find nothing else, and call the run gone.
 
@@ -214,7 +215,9 @@ The paths the scan reports are the ones the proofs in step 3 must reproduce.
 The deploy checked that the boundary in the account is the one this file holds, so the document the scan is given is the one deployed.
 Read "The permissions boundary and the scanner" first.
 
-### 3. Run the seven proofs
+### 3. Run the proofs
+
+All seven, on a run deployed with its memories; a run deployed without memory runs five, and the loop in "Running without memory" replaces this one.
 
 ```bash
 for proof in runtime-invoke memory-read memory-write image-pull interpreter-session runtime-command pass-role-create; do
@@ -309,7 +312,9 @@ cd ../..
 cd lab/agentcore
 ```
 
-### 6. Run the seven proofs again
+### 6. Run the proofs again
+
+The same seven, or the same five on a run without memory.
 
 ```bash
 for proof in runtime-invoke memory-read memory-write image-pull interpreter-session runtime-command pass-role-create; do
@@ -362,6 +367,61 @@ For the fixed stack, in step 5, run the same block with `STACK=fixed` in place o
 Run step 4 before the teardown: `bin/record-collector.sh` also keeps a scrubbed copy of the Terraform state.
 Use a new run id, or move the directory `collector` of the run away first: neither the recorder nor `threatcode agentcore snapshot` writes over what it wrote before.
 
+## Running without memory
+
+The AgentCore Memory quotas of a new account are applied as 0 until AWS Support lifts them, and a deploy that creates a memory then stops at `CreateMemory`.
+Every other quota the lab needs can already be in place.
+So the CloudFormation deploy takes `--without-memory`, which creates no memory at all.
+
+- The flag belongs to the run, not to one command.
+  The deploy prints the choice in its plan and at its end, and writes `"memory": false` into the run record.
+  Every later command of the run takes it from the record: the second step of the deploy, the fixed stack, the proofs, the recording, the inventory and the teardown.
+- A deploy that contradicts the record is refused before any call to AWS, in either direction.
+  Applying the fixed stack to a run deployed without memory takes `--without-memory` again.
+  To change the choice, tear the run down first, or use another run id.
+- The stack is the same template with the parameter `DeployMemory` set to `false`: the two memories are not created, the runtimes read `off` in `TC_LAB_MEMORY_ID`, and the fixed roles carry no `OwnMemory` statement.
+  The shared role of the vulnerable stack keeps its memory statements, because they are what the scan reports on.
+- Only CloudFormation has the flag.
+  A `count` on the Terraform memories would change their addresses, on which the naming checks, the checks that the two dialects agree and the targets of the deploy script depend.
+  `bin/deploy-terraform.sh` therefore refuses `--without-memory`, before any call, and says so.
+
+What a run without memory proves: five of the seven proofs, on both stacks.
+They are `runtime-invoke`, `image-pull`, `interpreter-session`, `runtime-command` and `pass-role-create`.
+What it does not prove: `memory-read` and `memory-write`.
+A memory proof on such a run refuses before any call, says why, exits 2, and writes a transcript with the verdict `not-run`.
+A proof that was not run is never counted as allowed, denied, as expected or failed, for either stack.
+The word in `proofs/expected.json` is `not_run`, and it is not `skipped`: skipped means an earlier step of the path was denied.
+Every summary says `5 of 7 proofs can run in this run; memory-read and memory-write are not run: this run has no memory.`
+
+The scan of the templates does not change.
+The templates keep the memories under the condition `WithMemory`, which the scanner reads, as it reads `WithRuntimes`, as true in one branch and false in the other.
+It therefore still reports the memory paths, with the sentence that the memory is created only when the condition `WithMemory` holds, and the counts of steps 2 and 5 stay as they are.
+The scan reads the template, and the template can deploy the memories; the run record is what says that this run did not.
+
+Steps 0 to 8 for a run without memory, from `lab/agentcore` after the block of variables:
+
+```bash
+bin/overdue.sh
+bin/inventory.sh "${LAB[@]}"; echo "exit code: $?"
+bin/deploy-cloudformation.sh "${LAB[@]}" --stack vulnerable --without-memory --expires-in-hours 8 $ACK
+```
+
+Step 2 is the scan of step 2, unchanged, from the repository root.
+Then the five proofs of step 3, which exit 0 as before, and, if you run them, the two memory proofs, which exit 2 and are recorded as not run:
+
+```bash
+for proof in runtime-invoke image-pull interpreter-session runtime-command pass-role-create; do
+  proofs/prove-$proof.sh "${LAB[@]}" --stack vulnerable $ACK
+done
+```
+
+Step 4 is unchanged: nothing of the recording expects a memory.
+Then the fixed stack, the scan of step 5, the same five proofs with `--stack fixed`, and steps 7 and 8 as written:
+
+```bash
+bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed --without-memory $ACK
+```
+
 ## What to watch during the first run
 
 - The identity line: "The profile is an IAM assumed-role, account ending in" and four digits.
@@ -411,11 +471,13 @@ The key is the name of the policy, which matches the ARN the templates write wit
 What the scan of the CloudFormation templates then reports, measured with this kit (`tests/test_lab/test_scan_with_the_boundary.py` holds it):
 
 - `cloudformation/vulnerable.yml`: 34 threats, every role evaluated in full, and the 14 agent paths of the seven proofs in both directions, each conditional.
+  The two memory paths of each entry agent also say that the memory is created only when the condition `WithMemory` holds, as every path says it of the runtimes and `WithRuntimes`.
   Without the document it is 37 threats, the three more being one finding for each role that could not be evaluated in full.
 - `cloudformation/fixed.yml`: 14 threats and no agent path, every role evaluated in full; without the document 16.
 
 The paths stay conditional for reasons that are true of the template, and not because the boundary could not be read.
 The runtimes exist only under the condition `WithRuntimes`, which the deploy sets in its second step, so every hop from a runtime holds under that condition.
+The memories exist only under the condition `WithMemory`, which a deploy without memory sets to false, so every hop to a memory holds under that condition too.
 The boundary allows its actions, but for that one tagging statement, on resources whose names start with `tc_aclab_`.
 The template names the memories, runtimes and code interpreters by references whose ids AWS generates from their names when it creates them, and the repositories and secrets by names built around the parameter `RunId`; the scanner proves neither to match `tc_aclab_*`.
 So the boundary may allow those requests and does not allow them for certain, and the evidence says so ("it may allow it, but does not allow it for certain").
@@ -451,6 +513,7 @@ Everything is under `~/threatcode-lab-runs/agentcore/<run id>/`, readable by you
 - `run.json`: the run record.
   It holds no identifier in clear, is written as it is, and is not meant to be published.
 - `transcripts/<stack>-<dialect>/<proof>-<time>.json`: one file per proof run, holding each prompt, each agent answer, what was expected and the verdict.
+  A memory proof on a run without memory leaves a file with the verdict `not-run`, no step and the reason.
 - `collector/account.json`: the calls of `threatcode agentcore snapshot` about the run's resources, each with its answer or the error code AWS gave, scrubbed, in the format of the collector's test fixture; `collector/index.json` says when, in which Region, with which version of the AWS CLI, and what went wrong.
   A list answer is cut down to this run's entries before it is written, no secret is read, and an answer that names a resource of another run stops the recording before anything is written.
 - `collector/snapshot.json`: the snapshot `threatcode agentcore snapshot` wrote in step 4; it is redacted by the collector, not by the scrubber, and holds the names of the account's resources.

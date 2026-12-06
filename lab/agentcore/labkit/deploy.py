@@ -12,7 +12,8 @@ The order is the same for both:
    are printed;
 4. the run id, typed at a terminal, confirms; nothing has been changed before
    it;
-5. the run record is written: account (as a digest), Region, run id, expiry;
+5. the run record is written: account (as a digest), Region, run id, expiry, and
+   whether the run has memory;
 6. the repositories are created, the image of the proof agent is built and
    pushed, and then everything else is created. A runtime cannot be created
    before its image exists, which is why there are two steps. Every resource
@@ -25,6 +26,13 @@ configuration under the run directory, outside git, and keeps its state there.
 
 Applying the fixed stack to a run that holds the vulnerable one changes the
 roles in place: both stacks use the same names.
+
+``--without-memory`` deploys no AgentCore Memory, for an account whose Memory
+quotas are still zero. It is a choice of the run, not of one command: it is
+printed, kept in the run record, and a deploy that contradicts the record is
+refused before anything is asked of AWS. Only CloudFormation has it; the
+Terraform configurations create their memories always, and the Terraform deploy
+refuses the flag (``refuse_terraform_without_memory``).
 """
 
 from __future__ import annotations
@@ -36,7 +44,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
-from labkit import costs, guard, inventory, naming, record, runner, scrub, teardown
+from labkit import costs, guard, inventory, naming, proofs, record, runner, scrub, teardown
 from labkit.lab import KIT_DIR
 from labkit.runner import Aws, CommandFailedError
 
@@ -224,12 +232,39 @@ def require_boundary(aws: Aws, caller: guard.Caller, say: Say) -> None:
     )
 
 
+def say_memory_choice(planned: record.RunRecord, say: Say) -> None:
+    """Print the choice of this run about memory, in the words later commands repeat."""
+    if planned.memory:
+        say("Memory: this run is deployed with its two AgentCore memories.")
+        return
+    say(
+        "Memory: this run is deployed WITHOUT memory (--without-memory). No AgentCore Memory is "
+        "created, and the run record says so; every later command of this run takes it from "
+        "there."
+    )
+    say(f"  {proofs.coverage(False)}")
+    say("  The memory proofs are recorded as not run, never as allowed, denied or failed.")
+
+
+def refuse_terraform_without_memory(memory: bool) -> None:
+    """The Terraform configurations have no switch for the memories: say so, before any call."""
+    if not memory:
+        raise guard.Refusal(
+            f"{record.WITHOUT_MEMORY_FLAG} is for the CloudFormation deploy only. The Terraform "
+            "configurations create their memories always: a count on them would change their "
+            "addresses, which the dialect parity checks, the naming checks and the deploy "
+            "script's targets depend on. Use deploy-cloudformation.sh, or wait for the account's "
+            "AgentCore Memory quotas. Nothing was changed."
+        )
+
+
 def print_plan(
     settings: guard.Settings, variant: str, dialect: str, planned: record.RunRecord, say: Say
 ) -> None:
     say("")
     say(f"PLAN: deploy the {variant} stack with {dialect}.")
-    say(costs.render_plan(variant, settings.names.prefix))
+    say(costs.render_plan(variant, settings.names.prefix, memory=planned.memory))
+    say_memory_choice(planned, say)
     say(
         f"Every resource is tagged {naming.PROJECT_TAG_KEY}={naming.PROJECT_TAG_VALUE}, "
         f"{naming.RUN_TAG_KEY}={settings.run_id} and "
@@ -253,7 +288,7 @@ def print_plan(
         say("Use a dedicated account that holds nothing else, and tear the stack down the same")
         say("day.")
     say("")
-    say(costs.render_cost())
+    say(costs.render_cost(memory=planned.memory))
     say("")
     say(f"This run is to be torn down by {planned.expires_utc} (UTC).")
     say("After that, every lab script says that it is overdue, until a teardown finds nothing.")
@@ -325,6 +360,8 @@ def _after(
     say(f"The {variant} stack of run {settings.run_id} is deployed with {dialect}.")
     say(f"It costs about ${costs.idle_usd_per_hour():.4f} per hour while it exists.")
     say(f"It is to be torn down by {planned.expires_utc}; bin/overdue.sh lists it until then.")
+    if not planned.memory:
+        say(f"Without memory: {proofs.coverage(False)}")
     say("Next: the proofs in proofs/, then bin/record-collector.sh, then the teardown.")
     say("To stop at any time: bin/panic-teardown.sh with the same profile, Region and run id.")
 
@@ -426,8 +463,12 @@ def _prepare(
     hours: int,
     not_empty: bool,
     say: Say,
+    *,
+    memory: bool = True,
 ) -> tuple[Aws, guard.Caller, inventory.Inventory, record.RunRecord]:
     """Everything a deploy does before it shows its plan. Reads only."""
+    # The record of this machine decides about memory before AWS is asked anything
+    record.require_same_memory(record.load(settings), memory, settings)
     aws, caller = preflight(settings, tools, say)
     existing_record = record.pin(settings, caller)
     require_boundary(aws, caller, say)
@@ -435,7 +476,9 @@ def _prepare(
     existing = collector.collect()
     _describe_existing(existing, existing_record, settings, say)
     require_dedicated_account(collector, settings, not_empty, say)
-    planned = record.planned(settings, caller, existing_record, dialect, variant, hours)
+    planned = record.planned(
+        settings, caller, existing_record, dialect, variant, hours, memory=memory
+    )
     if existing_record is not None and existing_record.active:
         say(
             f"This run has a record: first deployed {existing_record.created_utc}; its time "
@@ -457,6 +500,7 @@ def _cloudformation_deploy(
     expires_utc: str,
     *,
     runtimes: bool,
+    memory: bool,
 ) -> None:
     aws.run(
         "cloudformation",
@@ -469,6 +513,7 @@ def _cloudformation_deploy(
         f"RunId={settings.run_id}",
         f"ImageTag={image_tag}",
         f"DeployRuntimes={'true' if runtimes else 'false'}",
+        f"DeployMemory={'true' if memory else 'false'}",
         "--capabilities",
         "CAPABILITY_NAMED_IAM",
         "--tags",
@@ -489,11 +534,12 @@ def deploy_cloudformation(
     *,
     hours: int = record.DEFAULT_EXPIRY_HOURS,
     not_empty: bool = False,
+    memory: bool = True,
     say: Say = guard.say,
     confirm: Confirm = guard.confirm,
 ) -> int:
     aws, caller, existing, planned = _prepare(
-        settings, variant, "cloudformation", ("aws", "docker"), hours, not_empty, say
+        settings, variant, "cloudformation", ("aws", "docker"), hours, not_empty, say, memory=memory
     )
     print_plan(settings, variant, "CloudFormation", planned, say)
     say("Steps: create the stack without runtimes, push the image, add the runtimes.")
@@ -509,13 +555,25 @@ def deploy_cloudformation(
             say("")
             say("Step 1 of 3: the stack without runtimes. This takes a few minutes.")
             _cloudformation_deploy(
-                aws, settings, variant, image_tag, planned.expires_utc, runtimes=False
+                aws,
+                settings,
+                variant,
+                image_tag,
+                planned.expires_utc,
+                runtimes=False,
+                memory=planned.memory,
             )
         build_and_push(aws, caller, settings, image_tag, say)
         say("")
         say("Last step: the complete stack. This takes several minutes.")
         _cloudformation_deploy(
-            aws, settings, variant, image_tag, planned.expires_utc, runtimes=True
+            aws,
+            settings,
+            variant,
+            image_tag,
+            planned.expires_utc,
+            runtimes=True,
+            memory=planned.memory,
         )
         put_secret_markers(aws, settings, say)
     except (CommandFailedError, runner.ToolMissingError) as exc:
@@ -564,9 +622,11 @@ def deploy_terraform(
     *,
     hours: int = record.DEFAULT_EXPIRY_HOURS,
     not_empty: bool = False,
+    memory: bool = True,
     say: Say = guard.say,
     confirm: Confirm = guard.confirm,
 ) -> int:
+    refuse_terraform_without_memory(memory)
     aws, caller, _, planned = _prepare(
         settings, variant, "terraform", ("aws", "docker", "terraform"), hours, not_empty, say
     )

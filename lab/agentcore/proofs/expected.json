@@ -3,7 +3,8 @@
   "outcomes": {
     "allowed": "the call succeeded",
     "denied": "the call ended in AccessDenied",
-    "skipped": "not tried, because an earlier step of the path was denied"
+    "skipped": "not tried, because an earlier step of the path was denied",
+    "not_run": "not tried, because this run deployed no memory"
   },
   "proofs": [
     {

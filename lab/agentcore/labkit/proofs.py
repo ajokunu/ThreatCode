@@ -12,6 +12,12 @@ stack: ``allowed``, ``denied``, or ``skipped`` when an earlier denial leaves
 nothing to try. ``proofs/expected.json`` is this table written out, and
 ``tests/test_lab`` holds the two together.
 
+A run deployed with ``--without-memory`` has no AgentCore Memory, so the two
+memory proofs cannot be tried. They are ``not_run``: a third word, not a step
+outcome. It is not ``skipped`` (that is "an earlier step was denied"), and a
+proof that was not run is never counted as allowed, denied, as expected or
+failed, on either stack.
+
 What a driver writes is a transcript: the prompts, the agents' answers and the
 verdict. It goes through the scrubber before it is written, into the run
 directory, outside git. An agent's answer never holds a credential or a secret
@@ -46,11 +52,13 @@ Say = Callable[[str], None]
 ALLOWED: Final = "allowed"
 DENIED: Final = "denied"
 SKIPPED: Final = "skipped"
+NOT_RUN: Final = "not_run"
 ERROR: Final = "error"
 
 AS_EXPECTED: Final = "as-expected"
 UNEXPECTED: Final = "unexpected"
 INCONCLUSIVE: Final = "inconclusive"
+NOT_RUN_VERDICT: Final = "not-run"
 
 TRANSCRIPT_FORMAT: Final = 1
 _INVOKE_TIMEOUT_SECONDS: Final = 240
@@ -266,6 +274,19 @@ PROOFS: Final[tuple[Proof, ...]] = (
 PROOF_NAMES: Final = tuple(proof.name for proof in PROOFS)
 
 
+def needs_memory(proof: Proof) -> bool:
+    """Whether the path of ``proof`` goes through an AgentCore Memory."""
+    return proof.capability.startswith("memory.")
+
+
+MEMORY_PROOF_NAMES: Final = tuple(proof.name for proof in PROOFS if needs_memory(proof))
+
+
+def coverage(memory: bool) -> str:
+    """How many of the proofs a run can run, in the words every summary uses."""
+    return naming.proof_coverage(memory)
+
+
 def proof_named(name: str) -> Proof:
     for proof in PROOFS:
         if proof.name == name:
@@ -281,6 +302,7 @@ def expected_table() -> dict[str, Any]:
             ALLOWED: "the call succeeded",
             DENIED: "the call ended in AccessDenied",
             SKIPPED: "not tried, because an earlier step of the path was denied",
+            NOT_RUN: "not tried, because this run deployed no memory",
         },
         "proofs": [
             {
@@ -737,6 +759,40 @@ def transcript_path(
     return settings.run_dir / "transcripts" / f"{variant}-{dialect}" / name
 
 
+def record_not_run(
+    settings: guard.Settings, proof: Proof, variant: str, entry: record.RunRecord
+) -> Path:
+    """Write the transcript of a proof that was not run, and return its path.
+
+    It holds no step and no outcome: nothing was tried, so nothing is counted. The
+    record is read from this machine and no call is made to AWS.
+    """
+    started = _now()
+    transcript = {
+        "format": TRANSCRIPT_FORMAT,
+        "lab": naming.PROJECT_TAG_VALUE,
+        "proof": proof.name,
+        "capability": proof.capability,
+        "shows": proof.shows,
+        "stack": variant,
+        "dialect": entry.dialect,
+        "region": settings.region,
+        "run_id": settings.run_id,
+        "started_utc": started,
+        "finished_utc": started,
+        "runs": [],
+        "verdict": NOT_RUN_VERDICT,
+        "unexpected": [],
+        "errors": [],
+        "reason": "this run was deployed without memory (--without-memory)",
+    }
+    guard.private_dir(settings, "transcripts")
+    path = transcript_path(settings, variant, entry.dialect, proof.name, started)
+    scrubber = scrub.Scrubber(known=settings.known_texts())
+    scrub.write_scrubbed(path, transcript, scrubber)
+    return path
+
+
 def prove(
     settings: guard.Settings,
     proof_name: str,
@@ -747,14 +803,32 @@ def prove(
 ) -> int:
     """Run one proof for the given entry agents and write its scrubbed transcript."""
     proof = proof_named(proof_name)
+    # Before any call: what the record of this run says about memory
+    stored = record.load(settings)
+    if needs_memory(proof) and stored is not None and stored.active and not stored.memory:
+        record.check_region(stored, settings)
+        if stored.variant != variant:
+            raise guard.Refusal(
+                f"--stack {variant} was given, but the run record says the stack of run "
+                f"{settings.run_id} is {stored.variant}. Nothing was run."
+            )
+        path = record_not_run(settings, proof, variant, stored)
+        say(f"Proof {proof.name} ({proof.capability}) was NOT RUN.")
+        say(f"  transcript: {guard.shown_path(path)}")
+        raise guard.Refusal(
+            f"proof {proof.name} needs an AgentCore Memory, and run {settings.run_id} was "
+            "deployed without memory (--without-memory). It is recorded as not run; it is "
+            "not counted as allowed, denied, as expected or failed. "
+            f"{coverage(False)} No call was made."
+        )
     runner.require_tool("aws")
     aws = Aws(settings.profile, settings.region, allow_changes=True)
     caller = guard.identify(aws.run("sts", "get-caller-identity"))
     guard.refuse_root(caller)
     # A proof runs against the account and Region the run was deployed to, and nowhere else
-    record.require(settings, caller)
+    pinned = record.require(settings, caller)
     try:
-        deployed = lab.discover(aws, settings, caller)
+        deployed = lab.discover(aws, settings, caller, memory=pinned.memory)
         deployed.require_complete()
     except (lab.LabStateError, CommandFailedError) as exc:
         say(f"The proof cannot run: {exc}")
@@ -769,6 +843,8 @@ def prove(
     started = _now()
     say(f"Proof {proof.name} ({proof.capability}) on the {variant} stack, {deployed.dialect}.")
     say(f"  {proof.shows}")
+    if not pinned.memory:
+        say(f"  {coverage(False)}")
     runs: list[dict[str, Any]] = []
     unexpected: list[str] = []
     errors: list[str] = []

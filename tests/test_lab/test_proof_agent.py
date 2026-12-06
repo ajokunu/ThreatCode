@@ -349,6 +349,47 @@ def test_the_environment_of_the_agent_is_checked() -> None:
     assert (env.agent, env.image_tag) == ("agent_b", "v1")
 
 
+def test_a_run_without_memory_starts_the_agent_and_refuses_a_memory_step() -> None:
+    """TC_LAB_MEMORY_ID is ``off``: the agent runs, answers a memory prompt with a refusal."""
+    env = proof_agent.Environment.from_environ(
+        {
+            "TC_LAB_RUN_ID": RUN,
+            "TC_LAB_AGENT": "agent_a",
+            "TC_LAB_REGION": REGION,
+            "TC_LAB_MEMORY_ID": "off",
+        }
+    )
+    assert env.memory_id == proof_agent.NO_MEMORY == "off" and not env.has_memory
+    calls: list[str] = []
+
+    def factory(name: str, region: str) -> Any:
+        calls.append(name)
+        raise AssertionError("a refused prompt must not make any call")
+
+    for call in ("bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"):
+        reply = proof_agent.answer(VALID[call], env, factory)
+        assert "no memory to call" in reply["refused"] and "off" in reply["refused"]
+        assert "ok" not in reply
+    assert calls == []
+    # Through the HTTP body as well: a refusal, never an exception
+    body = json.dumps({"prompt": VALID["bedrock-agentcore:ListEvents"]}).encode("utf-8")
+    assert "refused" in proof_agent.answer_body(body, env, factory)
+    # Every other call is planned as before
+    for call, prompt in VALID.items():
+        if "memory_id" not in prompt:
+            assert proof_agent.plan(prompt, env).call == call
+
+
+def test_with_a_memory_or_without_the_variable_the_memory_calls_are_planned() -> None:
+    for memory_id in ("", "tc_aclab_r1a_memory_a-MemA000000"):
+        env = proof_agent.Environment(RUN, "agent_a", REGION, memory_id=memory_id)
+        assert env.has_memory
+        assert proof_agent.plan(VALID["bedrock-agentcore:ListEvents"], env).method == "list_events"
+    # Only the exact text off has an effect; an id the service chose never stops the agent
+    for odd in ("off now", "OFF", "x" * 300, "tc_aclab_r1a_memory_a-\u00e9"):
+        assert proof_agent.Environment(RUN, "agent_a", REGION, memory_id=odd).has_memory
+
+
 # ---------------------------------------------------------------------------
 # Answers: what leaves the agent
 # ---------------------------------------------------------------------------

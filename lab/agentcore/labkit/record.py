@@ -25,6 +25,11 @@ What the record holds:
 - the dialect and the stack that were deployed last;
 - when the run was first deployed and when it is to be torn down by. The same
   time is on the tag ``ExpiresUtc`` of the lab's resources;
+- whether the run has memory: ``false`` for a run deployed with
+  ``--without-memory``, which creates no AgentCore Memory and so cannot run the
+  two memory proofs (see ``proofs``). Every later command of the run takes it
+  from here, and a deploy that contradicts it is refused. A record without the
+  field is a run with memory;
 - the state: ``deploying`` from the confirmation on, ``deployed`` when a deploy
   finished, ``torn-down`` when a teardown or an inventory found nothing left.
 
@@ -111,6 +116,8 @@ class RunRecord:
     expires_utc: str
     state: str
     torn_down_utc: str = ""
+    memory: bool = True
+    """False for a run deployed with ``--without-memory``: no memory exists, none is expected."""
 
     def __post_init__(self) -> None:
         """Every field has a fixed shape, so the file can hold nothing else."""
@@ -130,6 +137,7 @@ class RunRecord:
                     "torn_down_utc",
                     self.torn_down_utc == "" or _TIME.fullmatch(self.torn_down_utc) is not None,
                 ),
+                ("memory", isinstance(self.memory, bool)),
             )
             if not good
         ]
@@ -166,6 +174,7 @@ class RunRecord:
             "expires_utc": self.expires_utc,
             "state": self.state,
             "torn_down_utc": self.torn_down_utc,
+            "memory": self.memory,
         }
 
 
@@ -206,7 +215,11 @@ def _from_json(loaded: object) -> RunRecord:
     texts["account_digest"] = account.get("digest")
     if not all(isinstance(value, str) for value in texts.values()):
         raise ValueError("not a run record: a field is missing")
-    return RunRecord(**{name: str(value) for name, value in texts.items()})
+    # Records written before the option existed have no field: those runs have memory
+    # (a value that is not true or false is refused by the record itself)
+    return RunRecord(
+        **{name: str(value) for name, value in texts.items()}, memory=loaded.get("memory", True)
+    )
 
 
 def record_path(run_dir: Path) -> Path:
@@ -251,6 +264,16 @@ def save(settings: guard.Settings, record: RunRecord) -> None:
     scrub.write_private(record_path(settings.run_dir), text)
 
 
+def check_region(found: RunRecord, settings: guard.Settings) -> None:
+    """Refuse a command started with another Region than the record's. Reads nothing from AWS."""
+    if found.region != settings.region:
+        raise guard.Refusal(
+            f"run {settings.run_id} is recorded in Region {found.region}, and this command was "
+            f"started with --region {settings.region}. Nothing was done. Start it again with "
+            f"--region {found.region}."
+        )
+
+
 def pin(settings: guard.Settings, caller: guard.Caller) -> RunRecord | None:
     """Hold this command to the record of its run id. None when there is no record.
 
@@ -262,12 +285,7 @@ def pin(settings: guard.Settings, caller: guard.Caller) -> RunRecord | None:
     found = load(settings)
     if found is None:
         return None
-    if found.region != settings.region:
-        raise guard.Refusal(
-            f"run {settings.run_id} is recorded in Region {found.region}, and this command was "
-            f"started with --region {settings.region}. Nothing was done. Start it again with "
-            f"--region {found.region}."
-        )
+    check_region(found, settings)
     if not found.is_account(caller.account):
         raise guard.Refusal(
             f"run {settings.run_id} was deployed to another account than the one this profile "
@@ -295,6 +313,37 @@ def require(settings: guard.Settings, caller: guard.Caller) -> RunRecord:
     return found
 
 
+WITHOUT_MEMORY_FLAG: Final = "--without-memory"
+
+
+def require_same_memory(existing: RunRecord | None, memory: bool, settings: guard.Settings) -> None:
+    """Refuse a deploy whose memory choice is not the one this run was deployed with.
+
+    Reads the record only, so it runs before any call to AWS. A run is deployed
+    with memory or without it; changing that in place would leave the stack, the
+    roles and the run record saying different things, and a proof of a path that
+    needs a memory would then run, or be counted as not run, on a wrong premise.
+    A run that was torn down is free to choose again.
+    """
+    if existing is None or not existing.active or existing.memory == memory:
+        return
+    if existing.memory:
+        said = (
+            f"{WITHOUT_MEMORY_FLAG} was given, but run {settings.run_id} was deployed with its "
+            "memories"
+        )
+    else:
+        said = (
+            f"{WITHOUT_MEMORY_FLAG} was not given, but run {settings.run_id} was deployed "
+            "without memory"
+        )
+    raise guard.Refusal(
+        f"{said}, as its run record says. A run keeps that choice until it is torn down: "
+        "either repeat the deploy with the choice the record holds, or tear the run down and "
+        f"deploy it again, or use another run id. Nothing was changed."
+    )
+
+
 def expiry_hours(value: object) -> int:
     try:
         hours = int(str(value))
@@ -316,6 +365,8 @@ def planned(
     variant: str,
     hours: int,
     clock: Clock = now_utc,
+    *,
+    memory: bool = True,
 ) -> RunRecord:
     """The record a deploy will write. Nothing is written here.
 
@@ -324,6 +375,7 @@ def planned(
     does not buy more time.
     """
     if existing is not None and existing.active:
+        # ``require_same_memory`` has refused a deploy that contradicts the record by now
         return replace(existing, dialect=dialect, variant=variant, state=DEPLOYING)
     now = clock()
     salt = new_salt()
@@ -337,6 +389,7 @@ def planned(
         created_utc=stamp(now),
         expires_utc=stamp(now + datetime.timedelta(hours=hours)),
         state=DEPLOYING,
+        memory=memory,
     )
 
 
@@ -393,9 +446,10 @@ def run_ids(out_dir: Path) -> tuple[str, ...]:
 
 
 def describe(entry: RunRecord) -> str:
+    memory = "" if entry.memory else f", without memory ({naming.proof_coverage(False)[:-1]})"
     return (
-        f"run {entry.run_id}: {entry.variant} stack, {entry.dialect}, Region {entry.region}, "
-        f"deployed {entry.created_utc}, to be torn down by {entry.expires_utc}"
+        f"run {entry.run_id}: {entry.variant} stack, {entry.dialect}, Region {entry.region}"
+        f"{memory}, deployed {entry.created_utc}, to be torn down by {entry.expires_utc}"
     )
 
 

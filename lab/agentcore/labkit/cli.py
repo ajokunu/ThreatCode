@@ -7,8 +7,8 @@ command name and passes its own arguments on. The commands and what they need:
 command                     changes   extra options
 ==========================  ========  ==========================================
 deploy-cloudformation       yes       --stack, --image-tag, --expires-in-hours,
-deploy-terraform            yes         and the flag for an account that is not
-                                        empty
+deploy-terraform            yes         --without-memory (CloudFormation only), and
+                                        the flag for an account that is not empty
 teardown-cloudformation     yes       --no-run-record
 teardown-terraform          yes       --no-run-record
 panic-teardown              yes       --no-run-record
@@ -235,6 +235,15 @@ def _run(command: str, argv: Sequence[str]) -> int:
             "that every lab script says that the run is overdue.",
         )
         built.add_argument(
+            record.WITHOUT_MEMORY_FLAG,
+            dest="without_memory",
+            action="store_true",
+            help="deploy no AgentCore Memory, for an account whose Memory quotas are still "
+            "zero. The run keeps this choice in its record; later commands take it from there, "
+            "and a deploy that contradicts it is refused. The two memory proofs are then not "
+            "run. CloudFormation only.",
+        )
+        built.add_argument(
             deploy.NOT_EMPTY_FLAG,
             dest="not_empty",
             action="store_true",
@@ -273,7 +282,12 @@ def _run(command: str, argv: Sequence[str]) -> int:
         image_tag = deploy.check_image_tag(arguments.image_tag)
         hours = record.expiry_hours(arguments.expires_in_hours)
         return _DEPLOYS[command](
-            settings, variant, image_tag, hours=hours, not_empty=bool(arguments.not_empty)
+            settings,
+            variant,
+            image_tag,
+            hours=hours,
+            not_empty=bool(arguments.not_empty),
+            memory=not arguments.without_memory,
         )
     if command in _TEARDOWNS:
         if command == "teardown-terraform":

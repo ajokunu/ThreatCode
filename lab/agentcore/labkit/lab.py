@@ -47,6 +47,8 @@ class Lab:
     passrole_interpreter_id: str
     secret_arns: dict[str, str] = field(repr=False)
     role_names: frozenset[str]
+    memory: bool = True
+    """False for a run deployed without memory: no memory exists and none is missing."""
 
     def runtime_arn(self, agent: str) -> str:
         runtime_id = self.runtime_ids.get(agent)
@@ -78,8 +80,8 @@ class Lab:
             for what, present in (
                 ("the runtime of agent_a", "agent_a" in self.runtime_ids),
                 ("the runtime of agent_b", "agent_b" in self.runtime_ids),
-                ("the memory of agent_a", "agent_a" in self.memory_ids),
-                ("the memory of agent_b", "agent_b" in self.memory_ids),
+                ("the memory of agent_a", "agent_a" in self.memory_ids or not self.memory),
+                ("the memory of agent_b", "agent_b" in self.memory_ids or not self.memory),
                 ("the code interpreter", bool(self.interpreter_id)),
                 ("the interpreter secret", "interpreter" in self.secret_arns),
                 ("the pass-role secret", "passrole" in self.secret_arns),
@@ -122,8 +124,14 @@ def _by_agent(names: naming.Names, items: list[inventory.Found], name_of: str) -
     return found
 
 
-def discover(aws: Aws, settings: guard.Settings, caller: guard.Caller) -> Lab:
-    """Ask AWS what exists of this run. Raises ``CommandFailedError`` if a listing fails."""
+def discover(
+    aws: Aws, settings: guard.Settings, caller: guard.Caller, *, memory: bool = True
+) -> Lab:
+    """Ask AWS what exists of this run. Raises ``CommandFailedError`` if a listing fails.
+
+    ``memory`` is what the run record says: a run without memory is complete without one.
+    The memories are listed all the same, so that a stray one is seen.
+    """
     names = settings.names
     collector = inventory.Collector(aws, names)
     interpreters = collector.interpreters()
@@ -155,4 +163,5 @@ def discover(aws: Aws, settings: guard.Settings, caller: guard.Caller) -> Lab:
         passrole_interpreter_id=interpreter(names.passrole_interpreter),
         secret_arns=secret_arns,
         role_names=role_names,
+        memory=memory,
     )

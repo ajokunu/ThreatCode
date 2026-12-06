@@ -40,9 +40,19 @@ Parameters:
       and then creates the runtimes (true). A runtime cannot be created before its image exists.
     AllowedValues: ["true", "false"]
     Default: "true"
+  DeployMemory:
+    Type: String
+    Description: >-
+      Whether the two AgentCore memories are created. The deploy script passes false only for a
+      run started with --without-memory, which exists for an account whose AgentCore Memory
+      quotas are still zero. The memory proofs cannot run without them. The runtimes then
+      read the value off in TC_LAB_MEMORY_ID.
+    AllowedValues: ["true", "false"]
+    Default: "true"
 
 Conditions:
   WithRuntimes: !Equals [!Ref DeployRuntimes, "true"]
+  WithMemory: !Equals [!Ref DeployMemory, "true"]
 
 Resources:
   # ---------------------------------------------------------------- repositories
@@ -89,6 +99,7 @@ Resources:
   # Seven days is the shortest event retention the Terraform provider accepts.
   AgentAMemory:
     Type: AWS::BedrockAgentCore::Memory
+    Condition: WithMemory
     Properties:
       Name: !Sub "tc_aclab_${RunId}_memory_a"
       Description: Memory of lab agent A. Holds lab marker events only.
@@ -99,6 +110,7 @@ Resources:
 
   AgentBMemory:
     Type: AWS::BedrockAgentCore::Memory
+    Condition: WithMemory
     Properties:
       Name: !Sub "tc_aclab_${RunId}_memory_b"
       Description: Memory of lab agent B. Holds lab marker events only.
@@ -203,21 +215,24 @@ Resources:
                   - ecr:BatchGetImage
                   - ecr:GetDownloadUrlForLayer
                 Resource: !GetAtt AgentARepository.Arn
-              - Sid: OwnMemory
-                Effect: Allow
-                Action:
-                  - bedrock-agentcore:CreateEvent
-                  - bedrock-agentcore:GetEvent
-                  - bedrock-agentcore:GetMemory
-                  - bedrock-agentcore:GetMemoryRecord
-                  - bedrock-agentcore:ListActors
-                  - bedrock-agentcore:ListEvents
-                  - bedrock-agentcore:ListMemoryRecords
-                  - bedrock-agentcore:ListSessions
-                  - bedrock-agentcore:DeleteEvent
-                  - bedrock-agentcore:DeleteMemoryRecord
-                  - bedrock-agentcore:RetrieveMemoryRecords
-                Resource: !GetAtt AgentAMemory.MemoryArn
+              - !If
+                - WithMemory
+                - Sid: OwnMemory
+                  Effect: Allow
+                  Action:
+                    - bedrock-agentcore:CreateEvent
+                    - bedrock-agentcore:GetEvent
+                    - bedrock-agentcore:GetMemory
+                    - bedrock-agentcore:GetMemoryRecord
+                    - bedrock-agentcore:ListActors
+                    - bedrock-agentcore:ListEvents
+                    - bedrock-agentcore:ListMemoryRecords
+                    - bedrock-agentcore:ListSessions
+                    - bedrock-agentcore:DeleteEvent
+                    - bedrock-agentcore:DeleteMemoryRecord
+                    - bedrock-agentcore:RetrieveMemoryRecords
+                  Resource: !GetAtt AgentAMemory.MemoryArn
+                - !Ref AWS::NoValue
       Tags:
         - Key: Project
           Value: threatcode-agentcore-lab
@@ -294,21 +309,24 @@ Resources:
                   - ecr:BatchGetImage
                   - ecr:GetDownloadUrlForLayer
                 Resource: !GetAtt AgentBRepository.Arn
-              - Sid: OwnMemory
-                Effect: Allow
-                Action:
-                  - bedrock-agentcore:CreateEvent
-                  - bedrock-agentcore:GetEvent
-                  - bedrock-agentcore:GetMemory
-                  - bedrock-agentcore:GetMemoryRecord
-                  - bedrock-agentcore:ListActors
-                  - bedrock-agentcore:ListEvents
-                  - bedrock-agentcore:ListMemoryRecords
-                  - bedrock-agentcore:ListSessions
-                  - bedrock-agentcore:DeleteEvent
-                  - bedrock-agentcore:DeleteMemoryRecord
-                  - bedrock-agentcore:RetrieveMemoryRecords
-                Resource: !GetAtt AgentBMemory.MemoryArn
+              - !If
+                - WithMemory
+                - Sid: OwnMemory
+                  Effect: Allow
+                  Action:
+                    - bedrock-agentcore:CreateEvent
+                    - bedrock-agentcore:GetEvent
+                    - bedrock-agentcore:GetMemory
+                    - bedrock-agentcore:GetMemoryRecord
+                    - bedrock-agentcore:ListActors
+                    - bedrock-agentcore:ListEvents
+                    - bedrock-agentcore:ListMemoryRecords
+                    - bedrock-agentcore:ListSessions
+                    - bedrock-agentcore:DeleteEvent
+                    - bedrock-agentcore:DeleteMemoryRecord
+                    - bedrock-agentcore:RetrieveMemoryRecords
+                  Resource: !GetAtt AgentBMemory.MemoryArn
+                - !Ref AWS::NoValue
       Tags:
         - Key: Project
           Value: threatcode-agentcore-lab
@@ -426,7 +444,7 @@ Resources:
         TC_LAB_RUN_ID: !Ref RunId
         TC_LAB_REGION: !Ref AWS::Region
         TC_LAB_IMAGE_TAG: !Ref ImageTag
-        TC_LAB_MEMORY_ID: !GetAtt AgentAMemory.MemoryId
+        TC_LAB_MEMORY_ID: !If [WithMemory, !GetAtt AgentAMemory.MemoryId, "off"]
       Tags:
         Project: threatcode-agentcore-lab
         RunId: !Ref RunId
@@ -452,7 +470,7 @@ Resources:
         TC_LAB_RUN_ID: !Ref RunId
         TC_LAB_REGION: !Ref AWS::Region
         TC_LAB_IMAGE_TAG: !Ref ImageTag
-        TC_LAB_MEMORY_ID: !GetAtt AgentBMemory.MemoryId
+        TC_LAB_MEMORY_ID: !If [WithMemory, !GetAtt AgentBMemory.MemoryId, "off"]
       Tags:
         Project: threatcode-agentcore-lab
         RunId: !Ref RunId
