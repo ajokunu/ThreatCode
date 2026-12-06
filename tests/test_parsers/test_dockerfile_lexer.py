@@ -45,19 +45,22 @@ def only(text: str) -> Instruction:
 # bound on the clock: one of 1.0 seconds took 44 and 99 seconds under the same load.
 #
 # A run of backslashes is the exception, and it is not the lexer that is superlinear: the one
-# regex match holds one backtracking record per two characters (about 170 bytes per character,
-# 31 MB at 180,000 and 50 MB at 300,000), so its cost per character is set by where that
-# memory lives (cache, the allocator's heap, fresh pages from the kernel) and not by the code.
-# On macOS the cost per character rises 2 to 3 times between 19,000 and 75,000 characters and
-# is flat from there to 2,000,000 (linear). On glibc, in 5 of 8 Linux jobs of the CI, 16 times
-# the input (19,000 to 300,000 characters) took 51 to 81 times the CPU: a linear 16 times a
-# factor of 3 to 5, probably the allocator, whose mmap threshold grows to at most 32 MB and
-# so sits between those two sizes. A step of 4 times from 45,000 to 180,000 characters then
-# failed on the macOS runner (9 times the CPU), whose smaller caches move the rise to larger
-# sizes. The run is therefore measured where every platform is flat: from 250,000 to
-# 2,000,000 characters (42 MB to 340 MB of records, all above glibc's 32 MB mmap threshold and
-# every runner's caches), a step of 8 times with the bound at 22, the geometric mean of 8
-# (linear) and 64 (quadratic), so about three times from both sides.
+# regex match holds one backtracking record per two characters (150 to 170 bytes per character
+# in two measurements, about 29 MB at 180,000 and 48 MB at 300,000), so its cost per character
+# is set by where that memory lives (cache, the allocator's heap, fresh pages from the kernel)
+# and not by the code. On macOS the cost per character rises 1.5 to 3 times between 19,000 and
+# 75,000 characters and is about flat from there to 2,000,000 (linear). On glibc, in 5 of 8
+# Linux jobs of the CI, 16 times the input (19,000 to 300,000 characters) took 51 to 81 times
+# the CPU: a linear 16 times a factor of 3 to 5, probably the allocator, whose mmap threshold
+# grows to at most 32 MB and so sits between those two sizes. A step of 4 times from 45,000 to
+# 180,000 characters then failed once on the macOS runner (9 times the CPU), probably because
+# the rise sits at larger sizes there. The run is therefore measured from 250,000 to 2,000,000
+# characters (about 40 MB to 320 MB of records, above glibc's 32 MB mmap threshold and far
+# above the CPUs' caches; only macOS was measured), a step of 8 times with the bound at 22,
+# about the geometric mean of 8 (linear) and 64 (quadratic). On macOS, idle and under load,
+# linear code took 6.3 to 10.9 times, a rescan in C every 64 characters 43 times and every 256
+# characters 25 to 36 times (caught, the last with little margin). A rescan every 1,024
+# characters about doubles the work at every size, and no bound on growth sees a constant factor.
 LINES_BOUND = 6
 CPU_GROWTH = 16
 CPU_BOUND = 50.0
