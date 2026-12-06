@@ -52,15 +52,18 @@ def only(text: str) -> Instruction:
 # is flat from there to 2,000,000 (linear). On glibc, in 5 of 8 Linux jobs of the CI, 16 times
 # the input (19,000 to 300,000 characters) took 51 to 81 times the CPU: a linear 16 times a
 # factor of 3 to 5, probably the allocator, whose mmap threshold grows to at most 32 MB and
-# so sits between those two sizes. The run is therefore measured over a step of 4 times, in
-# the one regime (8 MB to 31 MB of records, under the 32 MB), with the bound at 7: the
-# geometric mean of 4 (linear) and 16 (quadratic) is 8, pulled down for the noise of a busy
-# machine. A scan in C of the whole text once every 4 characters is caught every time.
+# so sits between those two sizes. A step of 4 times from 45,000 to 180,000 characters then
+# failed on the macOS runner (9 times the CPU), whose smaller caches move the rise to larger
+# sizes. The run is therefore measured where every platform is flat: from 250,000 to
+# 2,000,000 characters (42 MB to 340 MB of records, all above glibc's 32 MB mmap threshold and
+# every runner's caches), a step of 8 times with the bound at 22, the geometric mean of 8
+# (linear) and 64 (quadratic), so about three times from both sides.
 LINES_BOUND = 6
 CPU_GROWTH = 16
 CPU_BOUND = 50.0
-MEMORY_BOUND_GROWTH = 4
-MEMORY_BOUND_CPU_BOUND = 7.0
+MEMORY_BOUND_GROWTH = 8
+MEMORY_BOUND_CPU_BOUND = 22.0
+MEMORY_BOUND_LARGE = 2_000_000
 
 
 def _superlinear_growth(
@@ -412,7 +415,7 @@ class TestShell:
         grown = _superlinear_growth(
             "\\".__mul__,
             shell_pipelines,
-            180_000,
+            MEMORY_BOUND_LARGE,
             growth=MEMORY_BOUND_GROWTH,
             bound=MEMORY_BOUND_CPU_BOUND,
         )
