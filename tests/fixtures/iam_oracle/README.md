@@ -13,8 +13,15 @@ Nothing in the test suite talks to AWS.
   A case also carries a note, feature tags, an optional caveat and a hash of what is sent.
 - `recorded.json` holds what AWS answered for each case: a decision (`allowed`, `explicitDeny` or `implicitDeny`) per action and resource, or the error code when AWS refused the request.
   A request that AWS refuses, for example because a policy is malformed, is recorded as such and is not a failure.
+  The recording holds 1,147 cases, made in three runs of the recorder in the order of the cases: 1,091 requests were evaluated and 56 were refused.
   The first 880 cases were recorded on 2026-11-20: 829 requests were evaluated and 51 were refused.
-  The 240 cases after them were added on 2026-11-22, when the evaluator began to evaluate a permissions boundary; see "The cases for the permissions boundary" below.
+  The 240 cases after them were added and recorded on 2026-11-22, when the evaluator began to evaluate a permissions boundary: all 240 were evaluated; see "The cases for the permissions boundary" below.
+  The 27 cases after those were added and recorded on 2026-11-22, when the evaluator stopped counting a statement that grants nothing as a grant and began to read an empty `Condition` block: 22 requests were evaluated and 5 were refused.
+  Twelve of the 27 have ids that begin with `nowhere-`: statements that may allow an action nowhere (a `NotResource` that covers every ARN of the action), an empty `Condition` block, and values of the wrong type.
+  AWS refused the five whose policy has a `Sid`, a `Resource`, a `NotResource` or a condition operator of the wrong type, as invalid input.
+  Fifteen begin with `secure-transport-`: the Deny that CDK's `enforceSSL` writes, and its near relatives, each asked with `aws:SecureTransport` given as true, as false and not given.
+  All fifteen were evaluated.
+  The `recorded_on` field of `recorded.json` holds the date of the last run in UTC, 2026-11-23, which was still 2026-11-22 in the local time of the commits that added it.
   A case that is in `cases.json` and not in `recorded.json` is never skipped: `check` names it as not recorded and exits with 1, and the tests that need its answer fail until it is recorded.
 
 ## How the cases are generated
@@ -77,9 +84,10 @@ Error text from the AWS CLI is never printed or stored as it arrives, because it
 
 ## The script that made this recording
 
-`recorded.json` was made on 2026-11-20 with `scripts/record_iam_oracle.py` as it was at commit `8bb51ac`.
+The first 880 cases of `recorded.json` were recorded on 2026-11-20 with `scripts/record_iam_oracle.py` as it was at commit `8bb51ac`.
 The SHA-256 of that version of the script is `6f9734d0f41d5eb635ffd3bc3824a834f0acf6b2588fb173e8e0599558a2bfbf`.
-The script changed after the recording, to close the findings of its security review, and the recording was not made again.
+The 267 cases after them were recorded on 2026-11-22 with the script as it was at commit `2a1bbf7`, the last commit that changed it: its SHA-256 is `4eb31eaf1b7fd8bf0da52c2d60ff336ed7a59a407a5c80562c0dd9f2689fa413`.
+The script changed after the first 880 cases were recorded, to close the findings of its security review, and those cases were not recorded again.
 What changed:
 
 - An error message was cut to 300 characters before it was scrubbed; it is now judged whole and never cut.
