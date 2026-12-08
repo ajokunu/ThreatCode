@@ -57,7 +57,7 @@ Root cannot be limited by any policy, leaves no named owner in CloudTrail, and a
 
 ## What the operator policy allows, and what it does not
 
-It has 25 statements in two customer managed policies, each within the size limit of a managed policy.
+It has 26 statements in two customer managed policies, each within the size limit of a managed policy.
 `tc_aclab_operator_agentcore` (`lab-operator-agentcore-policy.json`) holds every statement on AgentCore and on the log groups AgentCore makes; `tc_aclab_operator` (`lab-operator-policy.json`) holds all the rest.
 A statement is in exactly one of them, and `tests/test_lab` checks both the line between them and the size of each.
 
@@ -77,6 +77,11 @@ A statement is in exactly one of them, and `tests/test_lab` checks both the line
   A pattern such as `runtime/*` would also match every resource of the kind that exists: the lab identity could tag a code interpreter that is not the lab's and then delete it through `TaggedInterpreters`.
   The grants of `TagResource` on the lab's names stay as they were, so after the create the lab identity can tag only what is named `tc_aclab_*`.
   The statement does not limit the tag keys, because CloudFormation adds its own `aws:cloudformation:*` tags to the create, as the CloudTrail record of run `r1a` showed.
+- AgentCore default endpoint at create time: `CreateAgentRuntimeEndpoint` on exactly `runtime/${*}`, with no condition (statement `CreateTheDefaultEndpointOfARuntimeAsItIsCreated`).
+  Every new runtime gets a default endpoint, and AWS checks the action that creates an endpoint while the runtime is created, on the runtime kind's ARN with a literal `*` for the id, which `runtime/tc_aclab_*` in `LabRuntimesAndTheirEndpoints` does not match (run `r2a`, see the last section).
+  The statement names no runtime that exists, as no AgentCore id is `*`, so it allows only that check, and `CreateAgentRuntime` itself stays held to the request tag by `CreateTaggedLabAgentCoreResources`.
+  It has no condition because it is not known whether AgentCore presents the request tags to this check, and a condition that is not met would refuse the create again.
+  `LabRuntimesAndTheirEndpoints` keeps the action on the lab's runtimes, and no lab role creates a runtime, so the boundary has nothing for it.
 - AgentCore code interpreters of any name: read their tags, list and stop their sessions and delete them, only when they carry the tag `Project=threatcode-agentcore-lab` (statement `TaggedInterpreters`).
   A lab role may create a code interpreter under any name, so the teardown finds one by its tags and must be able to delete it; by its name alone, without the tag, a lab code interpreter can only be read and tagged.
 - AgentCore data plane: `InvokeAgentRuntime` on the lab runtimes, which is how a proof prompts an agent, and stopping sessions.
@@ -150,8 +155,12 @@ If a deploy stops with an access denied error that names an action, stop, run `b
 The statement `CreateTaggedLabAgentCoreResources` requires the request tag on create calls; if AgentCore does not present the tag at create time, that condition is the first thing to relax.
 The first deploy, on 2026-11-24, showed that AgentCore does present it to `CreateCodeInterpreter`: that create passed with the condition in place.
 It also showed that a create that carries tags is then refused on `bedrock-agentcore:TagResource`, evaluated on `code-interpreter-custom/*` with a literal `*`, so the operator policy now has `TagLabAgentCoreResourcesAsTheyAreCreated` and the boundary's `TagLabCodeInterpretersForTheRun` names that one ARN, written `code-interpreter-custom/${*}`.
-The first thing the next run has to confirm is that a create passes that check with the ARN written so, for runtimes and memories as well: what AWS evaluates is known for a code interpreter only, and the repository's evaluator reads `${*}` as unknown and cannot confirm the match.
-If a create is refused on `TagResource`, read the resource the refusal names and name exactly that resource, with `${*}` for each literal `*`, in the statement of the policy the refusal points to; do not go back to a pattern such as `runtime/*`, which also matches every resource of the kind that exists.
+Run `r2a`, on 2026-12-08, confirmed that for a code interpreter: CloudFormation created it with the lab's tags under the operator policy as it stood, and it is `READY`.
+It also showed that a create can be refused on another action than `TagResource`: both runtimes were refused on `bedrock-agentcore:CreateAgentRuntimeEndpoint`, evaluated on `runtime/*` with a literal `*` for the id, because the template has no endpoint resource, every new runtime gets its default endpoint, and AWS checks the endpoint-creating action while the runtime is created.
+`LabRuntimesAndTheirEndpoints` allows that action on `runtime/tc_aclab_*` only, and the statement was the same in the version installed before, so no deploy had reached a runtime until then.
+The statement `CreateTheDefaultEndpointOfARuntimeAsItIsCreated` now names that one ARN, written `runtime/${*}`, with no condition.
+Still open after `r2a`: the checks that come after this one for a runtime (its `TagResource` check, its workload identity), and the ARN with `${*}` for a memory, as what AWS evaluates is known for a code interpreter and the runtime's endpoint only; the repository's evaluator reads `${*}` as unknown and cannot confirm a match.
+If a create is refused on any action, `TagResource` or another, read the resource the refusal names and name exactly that action on exactly that resource, with `${*}` for each literal `*`, in the statement of the policy the refusal points to; do not go back to a pattern such as `runtime/*`, which also matches every resource of the kind that exists.
 Whether AWS presents the request tags to that second check as well is not known yet either, and it is the next thing to confirm: both statements require them.
 If a create is still refused on `TagResource` with the ARN it names in place, relax first the condition of `TagLabAgentCoreResourcesAsTheyAreCreated`, and keep its three ARNs.
 For the boundary, relax only the `StringEquals` of `TagLabCodeInterpretersForTheRun` and keep its `aws:TagKeys`; the create itself stays held to the tags of the run by `CreateCodeInterpretersTaggedForTheRun`, which is evaluated with the request tags as the operator's create was.

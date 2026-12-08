@@ -258,7 +258,7 @@ def test_the_policy_is_a_policy() -> None:
     policy = _policy()
     # No statement is in both files, and a Sid names one statement of the two
     sids = [statement["Sid"] for statement in policy["Statement"]]
-    assert len(sids) == len(set(sids)) == 25
+    assert len(sids) == len(set(sids)) == 26
     for statement in policy["Statement"]:
         assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
         assert statement["Effect"] == "Allow"
@@ -566,6 +566,11 @@ def test_what_can_be_scoped_is_scoped_to_the_lab() -> None:
                 and resource in BY_REQUEST_TAG[statement["Sid"]][1]
             ):
                 continue  # held to its action and condition just above
+            if (statement["Sid"], resource) == (
+                ENDPOINT_AT_CREATE_SID,
+                ENDPOINT_AT_CREATE_ARN_POLICY,
+            ):
+                continue  # held to its one action and its one ARN, in the test of the endpoint
             assert (
                 re.search(r"[:/]tc[_-]aclab[_-]\*", resource)
                 or resource.endswith("workload-identity-directory/default")
@@ -1288,3 +1293,80 @@ def test_the_docs_check_of_a_run_without_memory_fails_when_a_sentence_or_figure_
             _check_the_words_of_a_run_without_memory(changed, page)
         else:
             _check_the_words_of_a_run_without_memory(runbook, changed)
+
+
+# Run r2a, 2026-12-08: the stack's two runtimes were refused on
+# bedrock-agentcore:CreateAgentRuntimeEndpoint, evaluated on the runtime kind's ARN with a
+# literal * for the id, while AWS made each runtime's default endpoint. LabRuntimesAndTheirEndpoints
+# names runtime/tc_aclab_*, which that ARN does not match. The statement that fixes it names
+# the ARN of the refusal, with no condition: no runtime has the id *, so it allows the check
+# of a create and nothing that exists, and CreateAgentRuntime stays held to the request tag.
+ENDPOINT_ACTION = "bedrock-agentcore:CreateAgentRuntimeEndpoint"
+ENDPOINT_AT_CREATE_ARN = f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:runtime/*"
+ENDPOINT_AT_CREATE_SID = "CreateTheDefaultEndpointOfARuntimeAsItIsCreated"
+ENDPOINT_AT_CREATE_ARN_POLICY = "arn:aws:bedrock-agentcore:*:*:runtime/${*}"
+A_LAB_RUNTIME = (
+    f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:"
+    "runtime/tc_aclab_r1a_ticket-AbC12dEf34"
+)
+
+
+def _allows(statement: dict[str, Any], action: str, arn: str) -> bool:
+    return action in _actions(statement) and any(
+        iam_resource_matches(resource, arn) for resource in _resources(statement)
+    )
+
+
+def test_the_default_endpoint_of_a_runtime_may_be_created_as_the_runtime_is() -> None:
+    statements = _policy_file(AGENTCORE_POLICY_PATH)["Statement"]
+    # The refusal of run r2a, asked of the policy: some statement allows it
+    on_the_refused_arn = [
+        s for s in statements if _allows(s, ENDPOINT_ACTION, ENDPOINT_AT_CREATE_ARN)
+    ]
+    assert [s["Sid"] for s in on_the_refused_arn] == [ENDPOINT_AT_CREATE_SID]
+    statement = on_the_refused_arn[0]
+    # Exactly the one action on exactly the one ARN, held to no condition on purpose
+    assert statement == {
+        "Sid": ENDPOINT_AT_CREATE_SID,
+        "Effect": "Allow",
+        "Action": ENDPOINT_ACTION,
+        "Resource": ENDPOINT_AT_CREATE_ARN_POLICY,
+    }
+    documented = snapshots.iam_action(ENDPOINT_ACTION)
+    assert documented is not None and "runtime" in documented.resource_types
+    # The lab's own runtimes keep the action, and a runtime that is not the lab's has it from no one
+    assert _allows(
+        next(s for s in statements if s["Sid"] == "LabRuntimesAndTheirEndpoints"),
+        ENDPOINT_ACTION,
+        A_LAB_RUNTIME,
+    )
+    assert not any(
+        _allows(s, ENDPOINT_ACTION, FOREIGN_AGENTCORE_RESOURCES[0]) for s in _policy()["Statement"]
+    )
+    assert not iam_resource_matches(statement["Resource"], A_LAB_RUNTIME)
+    assert not iam_resource_matches(statement["Resource"], FOREIGN_AGENTCORE_RESOURCES[0])
+    # No lab role creates a runtime: the boundary holds nothing for the action
+    boundary = _policy_file(BOUNDARY_PATH)["Statement"]
+    assert not any(ENDPOINT_ACTION in _actions(s) for s in boundary)
+    # CreateAgentRuntime itself stays held to the request tag
+    held = next(s for s in statements if s["Sid"] == "CreateTaggedLabAgentCoreResources")
+    assert "bedrock-agentcore:CreateAgentRuntime" in _actions(held)
+    assert held["Condition"] == {
+        "StringEquals": {f"aws:RequestTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE}
+    }
+
+
+def test_the_documents_say_what_the_endpoint_statement_does() -> None:
+    """The sentences about the statement of run r2a name it, the ARN and the count of statements."""
+    readme = (LAB_DIR / "iam" / "README.md").read_text(encoding="utf-8")
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    statements = _policy()["Statement"]
+    assert f"It has {len(statements)} statements in two customer managed policies" in readme
+    for text in (readme, runbook):
+        assert f"`{ENDPOINT_AT_CREATE_SID}`" in text
+        assert "`runtime/${*}`" in text
+        assert "r2a" in text and "2026-12-08" in text
+    assert "`CreateAgentRuntimeEndpoint` on exactly `runtime/${*}`" in readme
+    assert ENDPOINT_AT_CREATE_ARN_POLICY.endswith("runtime/${*}")
+    # The runbook says how an installed policy is brought up to a changed file
+    assert "`aws iam create-policy-version --set-as-default`" in runbook
