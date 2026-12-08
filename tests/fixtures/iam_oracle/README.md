@@ -16,8 +16,9 @@ Nothing in the test suite talks to AWS.
   The recording holds 1,147 cases, made in three runs of the recorder in the order of the cases: 1,091 requests were evaluated and 56 were refused.
   The first 880 cases were recorded on 2026-11-20: 829 requests were evaluated and 51 were refused.
   The 240 cases after them were added and recorded on 2026-11-22, when the evaluator began to evaluate a permissions boundary: all 240 were evaluated; see "The cases for the permissions boundary" below.
-  The 27 cases after those were added and recorded on 2026-11-22, when the evaluator stopped counting a statement that grants nothing as a grant and began to read an empty `Condition` block: 22 requests were evaluated and 5 were refused.
+  The 27 cases after those were added and recorded on 2026-11-22, when the evaluator stopped counting a statement that grants nothing as a grant and began to treat a document with a statement element of the wrong type as unreadable: 22 requests were evaluated and 5 were refused.
   Twelve of the 27 have ids that begin with `nowhere-`: statements that may allow an action nowhere (a `NotResource` that covers every ARN of the action), an empty `Condition` block, and values of the wrong type.
+  The two cases with an empty `Condition` block ask AWS about a reading of the evaluator that the commit which added them did not change.
   AWS refused the five whose policy has a `Sid`, a `Resource`, a `NotResource` or a condition operator of the wrong type, as invalid input.
   Fifteen begin with `secure-transport-`: the Deny that CDK's `enforceSSL` writes, and its near relatives, each asked with `aws:SecureTransport` given as true, as false and not given.
   All fifteen were evaluated.
@@ -84,22 +85,27 @@ Error text from the AWS CLI is never printed or stored as it arrives, because it
 
 ## The script that made this recording
 
-The first 880 cases of `recorded.json` were recorded on 2026-11-20 with `scripts/record_iam_oracle.py` as it was at commit `8bb51ac`.
+The first 880 cases of `recorded.json` were recorded on 2026-11-20 with `scripts/record_iam_oracle.py` as it was at commit `9e0f5ed2`, where it was added on 2026-11-19.
 The SHA-256 of that version of the script is `6f9734d0f41d5eb635ffd3bc3824a834f0acf6b2588fb173e8e0599558a2bfbf`.
-The 267 cases after them were recorded on 2026-11-22 with the script as it was at commit `2a1bbf7`, the last commit that changed it: its SHA-256 is `4eb31eaf1b7fd8bf0da52c2d60ff336ed7a59a407a5c80562c0dd9f2689fa413`.
-The script changed after the first 880 cases were recorded, to close the findings of its security review, and those cases were not recorded again.
-What changed:
+The 267 cases after them were recorded on 2026-11-22 with the script as it was at commit `2a1bbf74`, the last commit that changed it: its SHA-256 is `4eb31eaf1b7fd8bf0da52c2d60ff336ed7a59a407a5c80562c0dd9f2689fa413`.
+The script changed twice after the first 880 cases were recorded, and those cases were not recorded again.
+The first change, at commit `1b9c4f47` on 2026-11-21, closed the findings of its security review.
+What it changed:
 
 - An error message was cut to 300 characters before it was scrubbed; it is now judged whole and never cut.
 - Text from a response passed a list of forbidden patterns; it now has to match the allowlist of known forms described above, and `check` holds a recording to that allowlist too.
 - The list of forbidden patterns, which still runs behind the allowlist, now knows twelve digits written in groups of four.
-- The environment of the `aws` process was this process's environment without a list of names; it is now built from a list of names.
+- The environment of the `aws` process was this process's environment minus a list of names to drop; it is now built from a list of names.
 - The `aws` process had no standard input but kept the terminal; it now has neither.
 - A connection failure or timeout of the CLI stopped the run; it is now retried like throttling.
+- An action was stored as AWS spelled it in its answer; it is now stored as the case spells it, where AWS answers in another letter case.
 
-None of these changes how a request is built or how a decision is read, so the recording is what the changed script would store for the same answers.
-`check` of the changed script accepts the recording, which includes the allowlist: every text in it has a known form, and nothing in it is a placeholder.
-Written again by the changed script, the file is the same byte for byte.
+The second change, at commit `2a1bbf74` on 2026-11-22, changed only the texts of the messages that stop a run (a refused call, a lost connection and an expired session), which now name the variables the `aws` process was given.
+It changes nothing that is stored.
+
+None of these changes how a request is built or which decision is stored for a probe, so the recording is what the script as it is now would store for the same answers.
+`check` of the script as it is now accepts the recording, which includes the allowlist: every text in it has a known form, and nothing in it is a placeholder.
+Written again by the script as it is now, the file is the same byte for byte.
 `tests/test_scripts/test_record_iam_oracle.py` holds the committed recording to all of that in `test_the_committed_recording_passes`.
 
 ## How the test reads the recording
@@ -110,10 +116,11 @@ Written again by the changed script, the file is the same byte for byte.
    Fix the first in `src/threatcode/iam`.
    For the second, give the case a caveat in `scripts/iam_oracle_corpus.py` with the reason and its source, and run `generate`.
    A caveat is not part of the content hash, so the recording stays valid.
-4. An exactness failure in which the evaluator is deliberately more careful than the simulator goes into the `EXCEPTIONS` table of the test, with a reason that cites the AWS documentation it rests on.
+4. An exactness failure in which the evaluator deliberately does not call `definite` what the simulator allows goes into the `EXCEPTIONS` table of the test, with a reason that cites the AWS documentation it rests on.
    A row can excuse one thing only: AWS allows a request and the evaluator keeps it possible without calling it `definite`.
    The table has 27 rows, and a row that is not needed fails.
    Eleven of them, whose case ids begin with `bounded-`, were written before their cases were recorded: each predicts that the simulator allows a request the evaluator keeps `conditional` on purpose, and a row that predicts wrongly fails as one that is not needed.
+   Twenty-five of the 27 rows are places where the simulator is not the last word, and two are a limit of the evaluator; both are described below.
 5. A `definite` answer for a request AWS refused is a failure that no table excuses.
    The cases under a caveat for the whole case are the one place where it is not looked for, because nothing of them is compared.
    Where the refusal is a verdict on a policy, the evaluator has to find that policy unreadable too; the `REFUSALS` table of the test says which of AWS's messages are such a verdict, and a message it does not know fails.
@@ -133,7 +140,7 @@ The recording showed five more places, which the test handles without a caveat.
 
 - `NotResource`: the simulator matches the patterns of this element segment by segment, so a wildcard before the resource part does not match a colon while a colon follows it in the pattern.
   The same pattern in a `Resource` element is a glob over the whole ARN, and the User Guide defines `NotResource` as every resource except those specified ([NotResource](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notresource.html)).
-  Where the two readings differ the evaluator answers with neither, which takes two rows of `EXCEPTIONS`.
+  Where the two readings differ the evaluator answers with neither, which takes two rows of `EXCEPTIONS` for recorded cases and two more for the same patterns inside a permissions boundary.
 - `NotPrincipal`: the simulator lets a role or user through a Deny that lists a service only, denies a caller that is itself listed, and reads an Allow as "everyone but".
   The User Guide says the element denies all principals except those listed, and that its use with Allow is not supported ([NotPrincipal](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notprincipal.html)).
   The evaluator keeps such a request possible and never certain, which takes six rows of `EXCEPTIONS`.
@@ -149,7 +156,7 @@ The recording showed five more places, which the test handles without a caveat.
   The evaluator keeps such a grant possible and never certain, which takes six rows of `EXCEPTIONS` for recorded cases and nine of the rows that predict.
   Under a boundary that allows the request the guide and the simulator agree, and the evaluator says `definite`.
 
-The last two rows of `EXCEPTIONS` are a limit of the evaluator and not of the simulator.
+The two rows of `EXCEPTIONS` for `variable-star-2012-special` and `variable-question-2012-special` are a limit of the evaluator and not of the simulator.
 Under Version 2012-10-17 AWS reads `${*}` and `${?}` as the literal characters ([Policy variables](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_variables.html)), and the simulator is right to allow the one ARN that ends in the character.
 A pattern of the evaluator cannot spell a wildcard character that stands for itself, so it leaves the variable unresolved and answers `unknown`.
 That loses exactness for such a resource and never soundness or completeness.
