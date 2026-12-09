@@ -57,7 +57,7 @@ Root cannot be limited by any policy, leaves no named owner in CloudTrail, and a
 
 ## What the operator policy allows, and what it does not
 
-It has 26 statements in two customer managed policies, each within the size limit of a managed policy.
+It has 27 statements in two customer managed policies, each within the size limit of a managed policy.
 `tc_aclab_operator_agentcore` (`lab-operator-agentcore-policy.json`) holds every statement on AgentCore and on the log groups AgentCore makes; `tc_aclab_operator` (`lab-operator-policy.json`) holds all the rest.
 A statement is in exactly one of them, and `tests/test_lab` checks both the line between them and the size of each.
 
@@ -82,6 +82,13 @@ A statement is in exactly one of them, and `tests/test_lab` checks both the line
   The statement names no runtime that exists, as no AgentCore id is `*`, so it allows only that check, and `CreateAgentRuntime` itself stays held to the request tag by `CreateTaggedLabAgentCoreResources`.
   It has no condition because it is not known whether AgentCore presents the request tags to this check, and a condition that is not met would refuse the create again.
   `LabRuntimesAndTheirEndpoints` keeps the action on the lab's runtimes, and no lab role creates a runtime, so the boundary has nothing for it.
+- AgentCore workload identity at create time: `TagResource` on exactly `workload-identity-directory/default/workload-identity/tc_aclab_*`, with no condition (statement `TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated`).
+  AgentCore gives every new runtime a workload identity, named after the runtime with a hyphen and ten characters that the service adds, and tags it while the runtime is created (run `r2b`, see the last section).
+  That check is evaluated on the identity's own ARN with its real name, so it has no literal `*` in it, and `WorkloadIdentitiesOfLabRuntimes` allows create, get and delete on that pattern and not `TagResource`.
+  The statement is a statement of its own, on that one pattern, because the other resource of `WorkloadIdentitiesOfLabRuntimes`, the directory, was named by no refusal.
+  It has no condition because it is not known whether AgentCore presents the request tags to this check, and a condition that is not met would refuse the create again; the lab's name prefix holds it, as it holds every other statement on a named lab resource.
+  Besides the create, the lab identity may tag a workload identity with the lab's name prefix at any time; no statement of the three policies reads the tags of a workload identity, so that changes no grant, and `UntagResource` is not allowed on it.
+  No lab role creates a runtime, so the boundary has nothing for it.
 - AgentCore code interpreters of any name: read their tags, list and stop their sessions and delete them, only when they carry the tag `Project=threatcode-agentcore-lab` (statement `TaggedInterpreters`).
   A lab role may create a code interpreter under any name, so the teardown finds one by its tags and must be able to delete it; by its name alone, without the tag, a lab code interpreter can only be read and tagged.
 - AgentCore data plane: `InvokeAgentRuntime` on the lab runtimes, which is how a proof prompts an agent, and stopping sessions.
@@ -159,7 +166,14 @@ Run `r2a`, on 2026-12-08, confirmed that for a code interpreter: CloudFormation 
 It also showed that a create can be refused on another action than `TagResource`: both runtimes were refused on `bedrock-agentcore:CreateAgentRuntimeEndpoint`, evaluated on `runtime/*` with a literal `*` for the id, because the template has no endpoint resource, every new runtime gets its default endpoint, and AWS checks the endpoint-creating action while the runtime is created.
 `LabRuntimesAndTheirEndpoints` allows that action on `runtime/tc_aclab_*` only, and the statement was the same in the version installed before, so no deploy had reached a runtime until then.
 The statement `CreateTheDefaultEndpointOfARuntimeAsItIsCreated` now names that one ARN, written `runtime/${*}`, with no condition.
-Still open after `r2a`: the checks that come after this one for a runtime (its `TagResource` check, its workload identity), and the ARN with `${*}` for a memory, as what AWS evaluates is known for a code interpreter and the runtime's endpoint only; the repository's evaluator reads `${*}` as unknown and cannot confirm a match.
+Run `r2b`, on 2026-12-09, was deployed with that statement installed (the vulnerable stack, CloudFormation).
+Neither runtime was refused on `CreateAgentRuntimeEndpoint` again, and the create went further.
+Both runtimes were then refused on `bedrock-agentcore:TagResource`, evaluated on the ARN of the runtime's workload identity with its real name: AgentCore gives a new runtime a workload identity, named after the runtime with a hyphen and ten characters that the service adds, and tags it while the runtime is created.
+That ARN has no literal `*`, unlike the checks on `code-interpreter-custom/*` and `runtime/*`, and `WorkloadIdentitiesOfLabRuntimes` allowed create, get and delete on it and not `TagResource`.
+CloudFormation rolled the update back, the stack stood without runtimes, and a listing of workload identities minutes later returned none, so the refused create left no workload identity behind.
+The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` existed in the account after the run and not before it; the run does not say which call made it.
+The statement `TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated` now names that action on that one pattern, with no condition.
+Still open after `r2b`: whether the runtime's own `TagResource` check on `runtime/${*}` was evaluated and passed before that refusal, as no refusal named it; whether AgentCore presents the request tags to the workload identity's check; every check that comes after this one for a runtime, and every check of an update or a delete; and the ARN with `${*}` for a memory, as nothing about a memory is known; the repository's evaluator reads `${*}` as unknown and cannot confirm a match.
 If a create is refused on any action, `TagResource` or another, read the resource the refusal names and name exactly that action on exactly that resource, with `${*}` for each literal `*`, in the statement of the policy the refusal points to; do not go back to a pattern such as `runtime/*`, which also matches every resource of the kind that exists.
 Whether AWS presents the request tags to that second check as well is not known yet either, and it is the next thing to confirm: both statements require them.
 If a create is still refused on `TagResource` with the ARN it names in place, relax first the condition of `TagLabAgentCoreResourcesAsTheyAreCreated`, and keep its three ARNs.

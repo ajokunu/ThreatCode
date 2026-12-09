@@ -258,7 +258,7 @@ def test_the_policy_is_a_policy() -> None:
     policy = _policy()
     # No statement is in both files, and a Sid names one statement of the two
     sids = [statement["Sid"] for statement in policy["Statement"]]
-    assert len(sids) == len(set(sids)) == 26
+    assert len(sids) == len(set(sids)) == 27
     for statement in policy["Statement"]:
         assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
         assert statement["Effect"] == "Allow"
@@ -1370,3 +1370,95 @@ def test_the_documents_say_what_the_endpoint_statement_does() -> None:
     assert ENDPOINT_AT_CREATE_ARN_POLICY.endswith("runtime/${*}")
     # The runbook says how an installed policy is brought up to a changed file
     assert "`aws iam create-policy-version --set-as-default`" in runbook
+
+
+# Run r2b, 2026-12-09: with the endpoint statement installed, both runtimes were refused on
+# bedrock-agentcore:TagResource, evaluated on the ARN of the runtime's workload identity with
+# its real name: the runtime's name, a hyphen and ten characters that AgentCore adds. The
+# statement that fixes it names that action on the pattern WorkloadIdentitiesOfLabRuntimes
+# already uses for the identity of a lab runtime, with no condition: it is not known whether
+# AgentCore presents the request tags to this check.
+WORKLOAD_IDENTITY_TAG_ACTION = "bedrock-agentcore:TagResource"
+WORKLOAD_IDENTITY_TAG_SID = "TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated"
+WORKLOAD_IDENTITY_TAG_ARN_POLICY = (
+    "arn:aws:bedrock-agentcore:*:*:workload-identity-directory/default/workload-identity/tc_aclab_*"
+)
+_WORKLOAD_IDENTITY_PREFIX = (
+    f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:"
+    "workload-identity-directory/default"
+)
+# The ARN of the refusal: the name of run r2b's first runtime, a hyphen, ten made-up characters
+THE_WORKLOAD_IDENTITY_OF_R2B = (
+    f"{_WORKLOAD_IDENTITY_PREFIX}/workload-identity/tc_aclab_r2b_agent_a-AbC12dEf34"
+)
+A_FOREIGN_WORKLOAD_IDENTITY = (
+    f"{_WORKLOAD_IDENTITY_PREFIX}/workload-identity/other_agent-AbC12dEf34"
+)
+
+
+def test_the_workload_identity_of_a_runtime_may_be_tagged_as_the_runtime_is_created() -> None:
+    statements = _policy()["Statement"]
+    # The refusal of run r2b, asked of the operator policies: some statement allows it
+    allowing = [
+        s
+        for s in statements
+        if _allows(s, WORKLOAD_IDENTITY_TAG_ACTION, THE_WORKLOAD_IDENTITY_OF_R2B)
+    ]
+    assert [s["Sid"] for s in allowing] == [WORKLOAD_IDENTITY_TAG_SID]
+    statement = allowing[0]
+    # Exactly the one action on exactly the one resource, held to no condition on purpose
+    assert statement == {
+        "Sid": WORKLOAD_IDENTITY_TAG_SID,
+        "Effect": "Allow",
+        "Action": WORKLOAD_IDENTITY_TAG_ACTION,
+        "Resource": WORKLOAD_IDENTITY_TAG_ARN_POLICY,
+    }
+    # The statement is in the AgentCore policy, with the other statements on AgentCore
+    in_the_agentcore_policy = _policy_file(AGENTCORE_POLICY_PATH)["Statement"]
+    assert statement in in_the_agentcore_policy
+    # A workload identity that is not the lab's, and the directory itself, are not allowed
+    assert not any(
+        _allows(s, WORKLOAD_IDENTITY_TAG_ACTION, A_FOREIGN_WORKLOAD_IDENTITY) for s in statements
+    )
+    assert not any(
+        _allows(s, WORKLOAD_IDENTITY_TAG_ACTION, _WORKLOAD_IDENTITY_PREFIX) for s in statements
+    )
+    # The lab's identity may not be untagged, and the new statement does not reach the
+    # create, get or delete that WorkloadIdentitiesOfLabRuntimes holds
+    assert not any(
+        _allows(s, "bedrock-agentcore:UntagResource", THE_WORKLOAD_IDENTITY_OF_R2B)
+        for s in statements
+    )
+    assert "bedrock-agentcore:TagResource" not in _actions(
+        next(s for s in statements if s["Sid"] == "WorkloadIdentitiesOfLabRuntimes")
+    )
+    # The service reference takes TagResource on a workload identity
+    documented = snapshots.iam_action(WORKLOAD_IDENTITY_TAG_ACTION)
+    assert documented is not None and "workload-identity" in documented.resource_types
+    # No statement of the three policies reads the tags of a workload identity, so tagging
+    # one changes no grant: the only condition on a resource tag is on code interpreters
+    for path in (*POLICY_PATHS, BOUNDARY_PATH):
+        for other in _policy_file(path)["Statement"]:
+            if any("workload-identity" in resource for resource in _resources(other)):
+                assert "ResourceTag" not in json.dumps(other.get("Condition", {})), other["Sid"]
+    # No lab role creates a runtime: the boundary holds nothing for it
+    assert not any(
+        any("workload-identity" in resource for resource in _resources(s))
+        for s in _policy_file(BOUNDARY_PATH)["Statement"]
+    )
+
+
+def test_the_documents_say_what_the_workload_identity_statement_does() -> None:
+    """The sentences about the statement of run r2b name it, its ARN, its date and the count."""
+    readme = (LAB_DIR / "iam" / "README.md").read_text(encoding="utf-8")
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    changelog = (LAB_DIR.parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+    statements = _policy()["Statement"]
+    assert f"It has {len(statements)} statements in two customer managed policies" in readme
+    resource = WORKLOAD_IDENTITY_TAG_ARN_POLICY.split(":")[-1]
+    for text in (readme, runbook):
+        assert f"`{WORKLOAD_IDENTITY_TAG_SID}`" in text
+        assert f"`{resource}`" in text
+        assert "r2b" in text and "2026-12-09" in text
+    assert "`TagResource` on exactly `" + resource + "`" in readme
+    assert f"exactly `{resource}`" in changelog and "`r2b`" in changelog
