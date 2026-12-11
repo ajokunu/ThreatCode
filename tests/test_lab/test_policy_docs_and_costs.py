@@ -1406,21 +1406,19 @@ def test_the_workload_identity_of_a_runtime_may_be_tagged_as_the_runtime_is_crea
     ]
     assert [s["Sid"] for s in allowing] == [WORKLOAD_IDENTITY_TAG_SID]
     statement = allowing[0]
-    # Exactly the one action on exactly the one resource, held to no condition on purpose
-    assert statement == {
-        "Sid": WORKLOAD_IDENTITY_TAG_SID,
-        "Effect": "Allow",
-        "Action": WORKLOAD_IDENTITY_TAG_ACTION,
-        "Resource": WORKLOAD_IDENTITY_TAG_ARN_POLICY,
-    }
+    # The one action, held to no condition on purpose; its resources are the two of
+    # WorkloadIdentitiesOfLabRuntimes since run r2c, checked by the test of the directory below
+    assert set(statement) == {"Sid", "Effect", "Action", "Resource"}
+    assert statement["Action"] == WORKLOAD_IDENTITY_TAG_ACTION
+    assert WORKLOAD_IDENTITY_TAG_ARN_POLICY in statement["Resource"]
     # The statement is in the AgentCore policy, with the other statements on AgentCore
     in_the_agentcore_policy = _policy_file(AGENTCORE_POLICY_PATH)["Statement"]
     assert statement in in_the_agentcore_policy
-    # A workload identity that is not the lab's, and the directory itself, are not allowed
+    # A workload identity that is not the lab's is not allowed; the directory is, since run r2c
     assert not any(
         _allows(s, WORKLOAD_IDENTITY_TAG_ACTION, A_FOREIGN_WORKLOAD_IDENTITY) for s in statements
     )
-    assert not any(
+    assert any(
         _allows(s, WORKLOAD_IDENTITY_TAG_ACTION, _WORKLOAD_IDENTITY_PREFIX) for s in statements
     )
     # The lab's identity may not be untagged, and the new statement does not reach the
@@ -1460,5 +1458,76 @@ def test_the_documents_say_what_the_workload_identity_statement_does() -> None:
         assert f"`{WORKLOAD_IDENTITY_TAG_SID}`" in text
         assert f"`{resource}`" in text
         assert "r2b" in text and "2026-12-09" in text
-    assert "`TagResource` on exactly `" + resource + "`" in readme
+    # Since run r2c the README names the directory before the identity pattern
+    assert (
+        "`TagResource` on exactly `workload-identity-directory/default` and `" + resource in readme
+    )
     assert f"exactly `{resource}`" in changelog and "`r2b`" in changelog
+
+
+# Run r2c, 2026-12-11: with the statement above installed, neither runtime was refused on the
+# workload identity again, and both were then refused on bedrock-agentcore:TagResource,
+# evaluated on the ARN of the workload identity directory, workload-identity-directory/default.
+# The statement gains that one resource, with no condition: it is not known whether AgentCore
+# presents the request tags to this check either.
+WORKLOAD_IDENTITY_DIRECTORY_ARN_POLICY = (
+    "arn:aws:bedrock-agentcore:*:*:workload-identity-directory/default"
+)
+THE_DIRECTORY_OF_R2C = _WORKLOAD_IDENTITY_PREFIX
+ANOTHER_DIRECTORY = (
+    f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:workload-identity-directory/other"
+)
+
+
+def test_the_directory_of_the_workload_identities_may_be_tagged_as_a_runtime_is_created() -> None:
+    statements = _policy()["Statement"]
+    # The refusal of run r2c, asked of the operator policies: some statement allows it
+    allowing = [
+        s for s in statements if _allows(s, WORKLOAD_IDENTITY_TAG_ACTION, THE_DIRECTORY_OF_R2C)
+    ]
+    assert [s["Sid"] for s in allowing] == [WORKLOAD_IDENTITY_TAG_SID]
+    # Exactly the one action on exactly the two resources, in the order of
+    # WorkloadIdentitiesOfLabRuntimes, held to no condition on purpose
+    assert allowing[0] == {
+        "Sid": WORKLOAD_IDENTITY_TAG_SID,
+        "Effect": "Allow",
+        "Action": WORKLOAD_IDENTITY_TAG_ACTION,
+        "Resource": [WORKLOAD_IDENTITY_DIRECTORY_ARN_POLICY, WORKLOAD_IDENTITY_TAG_ARN_POLICY],
+    }
+    identities = next(s for s in statements if s["Sid"] == "WorkloadIdentitiesOfLabRuntimes")
+    assert allowing[0]["Resource"] == identities["Resource"]
+    # The identity of a lab runtime is still allowed, a foreign identity and another directory
+    # are not, and nothing may be untagged
+    assert [
+        s["Sid"]
+        for s in statements
+        if _allows(s, WORKLOAD_IDENTITY_TAG_ACTION, THE_WORKLOAD_IDENTITY_OF_R2B)
+    ] == [WORKLOAD_IDENTITY_TAG_SID]
+    for arn in (A_FOREIGN_WORKLOAD_IDENTITY, ANOTHER_DIRECTORY):
+        assert not any(_allows(s, WORKLOAD_IDENTITY_TAG_ACTION, arn) for s in statements)
+    for arn in (THE_DIRECTORY_OF_R2C, THE_WORKLOAD_IDENTITY_OF_R2B):
+        assert not any(_allows(s, "bedrock-agentcore:UntagResource", arn) for s in statements)
+    # The service reference takes TagResource on the directory
+    documented = snapshots.iam_action(WORKLOAD_IDENTITY_TAG_ACTION)
+    assert documented is not None
+    assert "workload-identity-directory" in documented.resource_types
+    # No statement of the three policies reads the tags of a directory or of an identity
+    for path in (*POLICY_PATHS, BOUNDARY_PATH):
+        for other in _policy_file(path)["Statement"]:
+            if any("workload-identity" in resource for resource in _resources(other)):
+                assert "ResourceTag" not in json.dumps(other.get("Condition", {})), other["Sid"]
+
+
+def test_the_documents_say_what_the_directory_statement_does() -> None:
+    """The sentences about the directory name the statement, its ARNs, its run and its date."""
+    readme = (LAB_DIR / "iam" / "README.md").read_text(encoding="utf-8")
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    changelog = (LAB_DIR.parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+    directory = WORKLOAD_IDENTITY_DIRECTORY_ARN_POLICY.split(":")[-1]
+    identities = WORKLOAD_IDENTITY_TAG_ARN_POLICY.split(":")[-1]
+    for text in (readme, runbook):
+        assert f"`{WORKLOAD_IDENTITY_TAG_SID}`" in text
+        assert f"`{directory}` and `{identities}`" in text
+        assert "r2c" in text and "2026-12-11" in text
+    assert f"`TagResource` on exactly `{directory}` and `{identities}`" in readme
+    assert f"names `{directory}`" in changelog and "`r2c`" in changelog

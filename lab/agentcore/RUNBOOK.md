@@ -544,6 +544,7 @@ A value that is itself a plain word, or a name made of plain words, passes the s
 Run `r1a`, on 2026-11-24, in a dedicated account one hour old, with CloudFormation, the vulnerable stack and `us-east-1`, stopped in the first step of the deploy and was torn down with the kit's own scripts.
 Run `r2a`, on 2026-12-08, got one step further: its vulnerable deploy failed at the two runtimes, and the stack stood without them until it was torn down.
 Run `r2b`, on 2026-12-09, went one check further: its vulnerable deploy failed at the same two runtimes, on another action, and the stack stood without them.
+Run `r2c`, on 2026-12-11, went one resource further: its vulnerable deploy failed at the same two runtimes, on the same action and another resource, and the stack stood without them.
 
 What it confirmed:
 
@@ -558,6 +559,10 @@ What it confirmed:
   `WorkloadIdentitiesOfLabRuntimes` allowed create, get and delete on that pattern and not `TagResource`; the operator policy now allows `TagResource` on exactly `workload-identity-directory/default/workload-identity/tc_aclab_*` (statement `TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated`), with no condition.
   CloudFormation rolled the update back, and a listing of workload identities minutes later returned none: the refused create left no workload identity behind.
   The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` existed in the account after the run and not before it; the run does not say which call made it.
+- Run `r2c`, on 2026-12-11, with that statement installed, was not refused on the workload identity's ARN again, and both runtimes were then refused on `bedrock-agentcore:TagResource`, evaluated on `workload-identity-directory/default`, the ARN of the identity's directory (access denied, the same for both runtimes).
+  The tagging of a new runtime's workload identity is therefore checked on the identity's ARN and also on its directory's; the two runs say nothing more about the order of the checks.
+  CloudFormation rolled the update back (`UPDATE_ROLLBACK_COMPLETE`), the resources of the deploy's first step stand and there is no runtime, and a listing of workload identities as the operator, minutes later, returned none.
+  The statement `TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated` now names `TagResource` on exactly `workload-identity-directory/default` and `workload-identity-directory/default/workload-identity/tc_aclab_*`, with no condition, so the operator may also tag the default directory at any time.
 - Both memories failed with an access denied error of `CreateMemory` that said "Contact customer support for assistance"; the administrator of the account got the same answer, so it was the account, which was too new, and not the kit.
 - A changed managed policy took about a minute to reach the service.
 - A failed `aws cloudformation deploy` prints only "Failed to create/update the stack"; the reason was in the stack's events, which the deploy script now prints itself.
@@ -572,9 +577,9 @@ The first run settles them; note the answers.
 
 - Whether the Terraform configurations pass `terraform validate`: Terraform was never run on them; the deploy script runs `init`, `validate` and `plan` before it asks for the confirmation, so a mistake shows up before anything is created.
 - Whether a create with tags passes the `TagResource` check on the ARN written with `${*}`, for runtimes and memories (a code interpreter did, in `r2a`); `iam/README.md` says what to do if a create is refused on any action.
-- Whether the runtime's own `TagResource` check on `runtime/${*}` was evaluated and passed before the refusal of `r2b` (no refusal named it), whether a runtime passes every check that comes after its workload identity's, and the checks of an update and of a delete, for example of the fixed stack.
+- Whether the runtime's own `TagResource` check on `runtime/${*}` was evaluated and passed before the refusals of `r2b` and `r2c` (no refusal named it), whether a runtime passes every check that comes after the tagging of its workload identity and of its directory, and the checks of an update and of a delete, for example of the fixed stack.
 - Whether a memory passes its own `TagResource` check on `memory/${*}`: nothing about a memory is known.
-- Whether the two operator policies are sufficient beyond the first step of a deploy, and whether AWS presents the request tags to the `TagResource` check of a create of a runtime and of a memory, and to that of a runtime's workload identity (the statement for it has no condition), which `TagLabAgentCoreResourcesAsTheyAreCreated` requires (a code interpreter's passed it in `r2a`, with the boundary's `TagLabCodeInterpretersForTheRun` for the lab roles still untried).
+- Whether the two operator policies are sufficient beyond the first step of a deploy, and whether AWS presents the request tags to the `TagResource` check of a create of a runtime and of a memory, and to those of a runtime's workload identity and of its directory (the statement for them has no condition), which `TagLabAgentCoreResourcesAsTheyAreCreated` requires (a code interpreter's passed it in `r2a`, with the boundary's `TagLabCodeInterpretersForTheRun` for the lab roles still untried).
 - Whether CloudFormation and Terraform create and delete the lab roles with nothing but the role actions the operator policy holds under the boundary condition.
 - Whether the permissions boundary is wide enough for a runtime to start and log; a boundary denial in a proof is reported as an error that names the boundary.
 - Whether AWS words a denial by a permissions boundary so that the proofs recognise it; they look for the words "permissions boundary" in the error text.

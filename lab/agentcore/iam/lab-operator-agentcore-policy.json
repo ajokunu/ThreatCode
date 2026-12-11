@@ -130,7 +130,10 @@
       "Sid": "TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated",
       "Effect": "Allow",
       "Action": "bedrock-agentcore:TagResource",
-      "Resource": "arn:aws:bedrock-agentcore:*:*:workload-identity-directory/default/workload-identity/tc_aclab_*"
+      "Resource": [
+        "arn:aws:bedrock-agentcore:*:*:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:*:*:workload-identity-directory/default/workload-identity/tc_aclab_*"
+      ]
     },
     {
       "Sid": "LogGroupsOfLabRuntimes",
