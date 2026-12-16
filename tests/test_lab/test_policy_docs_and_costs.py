@@ -1157,8 +1157,8 @@ def test_the_code_of_the_kit_is_python_3_10_and_uses_the_standard_library_only()
     standard = {
         "__future__", "argparse", "collections", "dataclasses", "datetime", "functools",
         "hashlib", "hmac", "http", "json", "os", "pathlib", "re", "secrets", "shutil",
-        "subprocess", "sys", "tempfile", "threading", "time", "traceback", "types", "typing",
-        "uuid",
+        "subprocess", "sys", "tempfile", "termios", "threading", "time", "traceback", "types",
+        "typing", "uuid",
     }  # fmt: skip
     files = [*sorted((LAB_DIR / "labkit").glob("*.py")), LAB_DIR / "labctl.py"]
     files += sorted((LAB_DIR / "agent").glob("*.py"))
@@ -1365,7 +1365,6 @@ def test_the_documents_say_what_the_endpoint_statement_does() -> None:
     for text in (readme, runbook):
         assert f"`{ENDPOINT_AT_CREATE_SID}`" in text
         assert "`runtime/${*}`" in text
-        assert "r2a" in text and "2026-12-08" in text
     assert "`CreateAgentRuntimeEndpoint` on exactly `runtime/${*}`" in readme
     assert ENDPOINT_AT_CREATE_ARN_POLICY.endswith("runtime/${*}")
     # The runbook says how an installed policy is brought up to a changed file
@@ -1457,12 +1456,11 @@ def test_the_documents_say_what_the_workload_identity_statement_does() -> None:
     for text in (readme, runbook):
         assert f"`{WORKLOAD_IDENTITY_TAG_SID}`" in text
         assert f"`{resource}`" in text
-        assert "r2b" in text and "2026-12-09" in text
     # Since run r2c the README names the directory before the identity pattern
     assert (
         "`TagResource` on exactly `workload-identity-directory/default` and `" + resource in readme
     )
-    assert f"exactly `{resource}`" in changelog and "`r2b`" in changelog
+    assert f"exactly `{resource}`" in changelog
 
 
 # Run r2c, 2026-12-11: with the statement above installed, neither runtime was refused on the
@@ -1528,6 +1526,355 @@ def test_the_documents_say_what_the_directory_statement_does() -> None:
     for text in (readme, runbook):
         assert f"`{WORKLOAD_IDENTITY_TAG_SID}`" in text
         assert f"`{directory}` and `{identities}`" in text
-        assert "r2c" in text and "2026-12-11" in text
     assert f"`TagResource` on exactly `{directory}` and `{identities}`" in readme
-    assert f"names `{directory}`" in changelog and "`r2c`" in changelog
+    assert f"names `{directory}`" in changelog
+
+
+# What the runs showed, as the documents say it. A sentence stands alone on its line, so a run id,
+# its date and its finding are tied together by asserting the whole line, and a loose substring
+# elsewhere in a file cannot stand for it. The dates are the ones the runs were made on.
+RUN_DATES = {
+    "r2a": "2026-12-08",
+    "r2b": "2026-12-09",
+    "r2c": "2026-12-11",
+    "r2d": "2026-12-16",
+    "r2e": "2026-12-16",
+}
+
+RUNBOOK_LIST = (
+    (
+        "Run `r2a`, on 2026-12-08, got one step further: its vulnerable deploy failed at the "
+        "two runtimes, and the run was torn down at 00:07:55 UTC on 2026-12-09, before its "
+        "deadline, and proved nothing about the runtimes."
+    ),
+    (
+        "Run `r2b`, on 2026-12-09, went further: its vulnerable deploy failed at the same "
+        "two runtimes, on another action, and the stack stood without them."
+    ),
+    (
+        "Run `r2c`, on 2026-12-11, went one resource further: its vulnerable deploy failed "
+        "at the same two runtimes, on the same action and another resource, and the stack "
+        "stood without them."
+    ),
+    (
+        "Run `r2d`, on 2026-12-16, was the first whose vulnerable deploy created both "
+        "runtimes: no create-time check refused it, it ran the five proofs that need no "
+        "memory on two images, and it was torn down at 20:50 UTC, before its deadline; its "
+        "fixed stack was never deployed."
+    ),
+    (
+        "Run `r2e`, on 2026-12-16, deployed the vulnerable stack and then the fixed stack "
+        "over it, ran the five proofs that need no memory on each, and was torn down at "
+        "22:16 UTC; each of the five ended as expected."
+    ),
+)
+
+RUNBOOK_CONFIRMED = (
+    (
+        "Run `r2a`, on 2026-12-08, confirmed that a tagged `CreateCodeInterpreter` passes "
+        "under the operator policy as it was: CloudFormation created the code interpreter "
+        "with the lab's tags and it is `READY`."
+    ),
+    (
+        "Both runtimes of `r2a` were refused on "
+        "`bedrock-agentcore:CreateAgentRuntimeEndpoint`, evaluated on `runtime/*` with a "
+        "literal `*` for the id: the template has no endpoint resource, every new runtime "
+        "gets a default endpoint, and AWS checks the endpoint-creating action while the "
+        "runtime is created."
+    ),
+    (
+        "Run `r2b`, on 2026-12-09, with that statement installed, was not refused on "
+        "`CreateAgentRuntimeEndpoint` again, and both runtimes were then refused on "
+        "`bedrock-agentcore:TagResource`, evaluated on the ARN of the runtime's workload "
+        "identity with its real name (the runtime's name, a hyphen and ten characters that "
+        "AgentCore adds, and no literal `*`)."
+    ),
+    (
+        "The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` was "
+        "absent from the account at about 00:10 UTC on 2026-12-09, hours before the deploy "
+        "began at 13:27 UTC, and existed after the run; the run does not say which call made "
+        "it."
+    ),
+    (
+        "Run `r2c`, on 2026-12-11, with that statement installed, was not refused on the "
+        "workload identity's ARN again, and both runtimes were then refused on "
+        "`bedrock-agentcore:TagResource`, evaluated on "
+        "`workload-identity-directory/default`, the ARN of the identity's directory (access "
+        "denied, the same for both runtimes)."
+    ),
+    (
+        "Runs `r2d` and `r2e`, on 2026-12-16, were deployed with `--without-memory` into one "
+        "dedicated account, in `us-east-1`, with CloudFormation, and the AgentCore operator "
+        "policy installed for both was the kit's file as it was at commit `bfa7b577`, "
+        "installed as that policy's fifth version before `r2d` and read back identical to "
+        "the file."
+    ),
+    (
+        "Neither run was refused at a create-time check of a runtime: the three statements "
+        "for the checks of a create (`TagLabAgentCoreResourcesAsTheyAreCreated`, "
+        "`CreateTheDefaultEndpointOfARuntimeAsItIsCreated` and "
+        "`TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated`) were enough for both runtimes, "
+        "which CloudFormation created with the tags `Project` and `RunId` and which reached "
+        "`READY`."
+    ),
+    (
+        "A second deploy of the vulnerable stack in `r2d`, with `--image-tag v2`, ended with "
+        "the stack `UPDATE_COMPLETE` and both runtimes updated in place and `READY`, with no "
+        "refusal."
+    ),
+    (
+        "The deploy of the fixed stack in `r2e` updated the stack in place with no refusal, "
+        "and the shared role gave way to one role per agent."
+    ),
+    (
+        "The typed confirmation refused the first try of the fixed deploy of `r2e` with the "
+        'words "not confirmed: that is not the run id of this run".'
+    ),
+    (
+        "Run `r2e` ran the five proofs that need no memory on the vulnerable stack from "
+        "21:52 and then on the fixed one from 22:10, each from both entry agents, and every "
+        "proof ended as expected with exit code 0."
+    ),
+    (
+        "In `r2d` the first attempts cost two fixes, and each ended both interpreter proofs "
+        "with exit code 4."
+    ),
+)
+
+RUNBOOK_TAG_AND_MEMORY = (
+    "Without the flag the tag is `v1`.",
+    (
+        "In `r2d`, a second deploy with `--image-tag v2` ended with the stack "
+        "`UPDATE_COMPLETE` and both runtimes updated in place and `READY`."
+    ),
+    (
+        "The deploy of the fixed stack in step 5 names the same tag as the last deploy of "
+        "the vulnerable stack, and a run that never named a tag needs none there either."
+    ),
+    (
+        "If the deploys of this run named an image tag, add the same `--image-tag` to the "
+        'command above, as in `bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed '
+        "--image-tag v2 $ACK`."
+    ),
+    (
+        "A `not-run` record for each of the two stacks needs the two memory proofs run on "
+        "each stack while that stack is deployed."
+    ),
+    (
+        "Once the fixed stack is deployed, a memory proof with `--stack vulnerable` is "
+        "refused, with exit code 2 and the words that the run record names the fixed stack, "
+        "and no transcript is written: `r2e` ran them only after the fixed deploy, so it "
+        "holds a `not-run` transcript for the fixed stack and none for the vulnerable one."
+    ),
+)
+
+README_SENTENCES = (
+    (
+        "Run `r2a`, on 2026-12-08, confirmed that for a code interpreter: CloudFormation "
+        "created it with the lab's tags under the operator policy as it stood, and it is "
+        "`READY`."
+    ),
+    (
+        "Both operator policies had been compared with the kit's files before that deploy: "
+        "the default version of each was equal to its file."
+    ),
+    (
+        "It also showed that a create can be refused on another action than `TagResource`: "
+        "both runtimes were refused on `bedrock-agentcore:CreateAgentRuntimeEndpoint`, "
+        "evaluated on `runtime/*` with a literal `*` for the id, because the template has no "
+        "endpoint resource, every new runtime gets its default endpoint, and AWS checks the "
+        "endpoint-creating action while the runtime is created."
+    ),
+    (
+        "Run `r2b`, on 2026-12-09, was deployed with that statement installed (the "
+        "vulnerable stack, CloudFormation)."
+    ),
+    (
+        "Both runtimes were then refused on `bedrock-agentcore:TagResource`, evaluated on "
+        "the ARN of the runtime's workload identity with its real name: AgentCore gives a "
+        "new runtime a workload identity, named after the runtime with a hyphen and ten "
+        "characters that the service adds, and tags it while the runtime is created."
+    ),
+    (
+        "The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` was "
+        "absent from the account at about 00:10 UTC on 2026-12-09, hours before the deploy "
+        "began at 13:27 UTC, and existed after the run; the run does not say which call made "
+        "it."
+    ),
+    (
+        "Run `r2c`, on 2026-12-11, was deployed with that statement installed (the "
+        "vulnerable stack, CloudFormation)."
+    ),
+    (
+        "Both runtimes were then refused on `bedrock-agentcore:TagResource`, evaluated on "
+        "`workload-identity-directory/default`, the ARN of the directory, with the answer "
+        "that no identity-based policy allows the action (the handler's error code was "
+        "access denied, the same for both runtimes)."
+    ),
+    (
+        "Run `r2d`, on 2026-12-16, was deployed with the AgentCore operator policy as the "
+        "kit's file stood at commit `bfa7b577`, installed as that policy's fifth version and "
+        "read back identical to the file (the vulnerable stack, CloudFormation, without "
+        "memory)."
+    ),
+    (
+        "No create-time check refused either runtime, and both reached `READY`: the three "
+        "statements for those checks, `TagLabAgentCoreResourcesAsTheyAreCreated`, "
+        "`CreateTheDefaultEndpointOfARuntimeAsItIsCreated` and "
+        "`TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated`, were enough for both runtimes."
+    ),
+    (
+        "Run `r2e`, on 2026-12-16, deployed the vulnerable stack and then the fixed stack "
+        "over it with the same policy, with no refusal by AWS at a create, an update or a "
+        "delete, and its five proofs that need no memory ended as expected on both stacks."
+    ),
+)
+
+CHANGELOG_SENTENCES = (
+    (
+        "The operator policy lets the lab identity create the default endpoint that a new "
+        "runtime gets, on exactly `runtime/${*}` with no condition, because the live run "
+        "`r2a` refused both runtimes of the vulnerable stack on `CreateAgentRuntimeEndpoint` "
+        "with a literal `*` for the id; the same run created a tagged code interpreter under "
+        "the policy as it was."
+    ),
+    (
+        "The operator policy also lets the lab identity tag the workload identity of a lab "
+        "runtime as the runtime is created, on exactly "
+        "`workload-identity-directory/default/workload-identity/tc_aclab_*` with no "
+        "condition, because the live run `r2b` got past the endpoint check and then refused "
+        "both runtimes of the vulnerable stack on `TagResource` for the identity AgentCore "
+        "gives each runtime; the run showed nothing about a memory or about any later check."
+    ),
+    (
+        "The same statement also names `workload-identity-directory/default`, because the "
+        "live run `r2c` got past the identity and then refused both runtimes on "
+        "`TagResource` for the directory of the identities; the operator may therefore tag "
+        "that directory at any time, and the run showed nothing about the tags of the "
+        "request, a memory, or any later check."
+    ),
+    (
+        "The proof agent's two commands inside a code interpreter turn the AWS CLI's pager "
+        "off with `--no-cli-pager`, because the live run `r2d` ended both interpreter proofs "
+        "on `Unable to redirect output to pager` (exit code 253): the code interpreter has "
+        "no pager program; an image built before this change must be pushed again under a "
+        "new tag."
+    ),
+    (
+        "The secret command also names the Region with `--region`, because the live run "
+        "`r2d` then ended both interpreter proofs on `You must specify a region` (exit code "
+        "253): the code interpreter gives the AWS CLI credentials but no default Region; the "
+        "run `r2e` ran both interpreter proofs to the end, and the secret command printed "
+        "the secret's name."
+    ),
+    (
+        "The live runs `r2d` and `r2e`, on 2026-12-16, in one dedicated account and one "
+        "Region (`us-east-1`), with CloudFormation and `--without-memory`, created both "
+        "runtimes with no refusal at a create-time check, updated the stack in place (both "
+        "runtimes, for a new image tag, in `r2d`; the shared role giving way to one role per "
+        "agent, as the fixed stack, in `r2e`), ran the five proofs that need no memory, and "
+        "were torn down with the kit's scripts."
+    ),
+    (
+        "In `r2e` each of the five proofs ended as expected on both stacks: every attack "
+        "step was allowed on the vulnerable stack, and every one that was tried on the fixed "
+        "stack was denied with an access denied error that said no identity-based policy "
+        "allows the action, the later steps of the two interpreter proofs being skipped "
+        "there."
+    ),
+    (
+        "The collector ran against that account in both runs, as the lab operator: the "
+        "snapshot ended incomplete, exit code 2, with four gaps, each a denied "
+        "`iam:GetPolicy` of the AWS managed policy of a service-linked role outside the lab, "
+        "and the replay of the recording passed."
+    ),
+    (
+        "The typed confirmation of a deploy discards whatever was typed into the terminal "
+        "before its prompt, so a key pressed while the plan was printing no longer spoils "
+        "the confirmation and a line typed ahead can no longer confirm a plan nobody has "
+        "read; the first try of the fixed deploy of `r2e` was refused because such a key was "
+        "read with the run id."
+    ),
+    (
+        "The inventory no longer reports the default endpoint of a runtime it found as a "
+        "leftover, because a tagged item below a found resource is part of that resource; "
+        "`r2d` printed that note for each of its live runtimes."
+    ),
+)
+
+
+def _sentences(path: Path) -> set[str]:
+    """Every line of a document without its indent and list marker: one sentence on each."""
+    text = path.read_text(encoding="utf-8")
+    return {line.strip().removeprefix("- ") for line in text.splitlines()}
+
+
+def test_the_runbook_ties_each_run_to_its_date_and_its_finding() -> None:
+    sentences = _sentences(LAB_DIR / "RUNBOOK.md")
+    for sentence in (*RUNBOOK_LIST, *RUNBOOK_CONFIRMED, *RUNBOOK_TAG_AND_MEMORY):
+        assert sentence in sentences, sentence
+    # The list at the top of "What the first run showed" has one sentence for each run, in order
+    runs = [
+        re.match(r"Run `(r\d[a-z])`, on (\d{4}-\d\d-\d\d)", sentence) for sentence in RUNBOOK_LIST
+    ]
+    assert [match.groups() for match in runs if match] == [
+        (run, date) for run, date in RUN_DATES.items()
+    ]
+
+
+def test_the_policy_readme_ties_each_run_to_its_date_and_its_finding() -> None:
+    sentences = _sentences(LAB_DIR / "iam" / "README.md")
+    for sentence in README_SENTENCES:
+        assert sentence in sentences, sentence
+    for sentence in README_SENTENCES:
+        match = re.match(r"Run `(r\d[a-z])`, on (\d{4}-\d\d-\d\d)", sentence)
+        if match:
+            assert RUN_DATES[match.group(1)] == match.group(2), sentence
+
+
+def test_the_changelog_ties_each_run_to_its_finding() -> None:
+    sentences = _sentences(REPO_DIR / "CHANGELOG.md")
+    for sentence in CHANGELOG_SENTENCES:
+        assert sentence in sentences, sentence
+    # The one sentence of the entry that carries a date names the runs it is about
+    assert any(
+        sentence.startswith("The live runs `r2d` and `r2e`, on 2026-12-16,")
+        for sentence in CHANGELOG_SENTENCES
+    )
+    # The sentences of the lab's entry that say what each live run refused name the run
+    # and the check it refused on
+    refusals = {
+        "r2a": "`CreateAgentRuntimeEndpoint`",
+        "r2b": "`TagResource` for the identity AgentCore gives each runtime",
+        "r2c": "`TagResource` for the directory of the identities",
+        "r2d": "`Unable to redirect output to pager`",
+    }
+    for run, refused in refusals.items():
+        assert any(
+            f"the live run `{run}`" in sentence and refused in sentence
+            for sentence in CHANGELOG_SENTENCES
+        ), run
+
+
+def test_the_documents_hold_no_sentence_that_the_runs_made_stale() -> None:
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    readme = (LAB_DIR / "iam" / "README.md").read_text(encoding="utf-8")
+    changelog = (REPO_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
+    # Written ahead of the facts, or true of one statement only, or settled since
+    for stale in (
+        "only as far as the first step of a deploy",
+        "until it was torn down",
+        "went one check further",
+        "the operator policy now allows `TagResource` on exactly "
+        "`workload-identity-directory/default/workload-identity/tc_aclab_*`",
+        "existed in the account after the run and not before it",
+        "AgentCore gives every new runtime a workload identity",
+        "the statement was the same in the version installed before",
+        "both statements require them",
+        "is not known yet either",
+        "no script in it has been executed against AWS",
+        "nothing has been timed",
+        "no result of it is reported anywhere",
+    ):
+        for name, text in (("runbook", runbook), ("readme", readme), ("changelog", changelog)):
+            assert stale not in text, f"{name}: {stale}"

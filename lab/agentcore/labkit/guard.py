@@ -319,6 +319,20 @@ def child_environment(tool: str, extra: dict[str, str] | None = None) -> dict[st
 # ---------------------------------------------------------------------------
 
 
+def _discard_pending_input(source: TextIO) -> None:
+    """Throw away what was typed into the terminal before now, so that only a line typed
+    after the prompt counts. A stream without a terminal's file descriptor, and a platform
+    without ``termios``, are left as they are."""
+    try:
+        import termios
+    except ImportError:  # Windows has no termios
+        return
+    try:
+        termios.tcflush(source.fileno(), termios.TCIFLUSH)
+    except (OSError, ValueError, AttributeError, termios.error):
+        return  # no file descriptor, or not a terminal: nothing to discard
+
+
 def confirm(
     run_id: str, what: str, *, stdin: TextIO | None = None, out: TextIO | None = None
 ) -> None:
@@ -335,6 +349,7 @@ def confirm(
             "this step needs a line typed at a terminal, and standard input is not one. "
             "Nothing was changed. Run the script yourself in an interactive shell."
         )
+    _discard_pending_input(source)
     TERMINAL.write(
         f"\nTo {what}, type the run id of this run and press Enter. Anything else stops here.\n> ",
         sink,

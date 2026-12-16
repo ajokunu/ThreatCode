@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,8 @@ TOOL_NAMES = ("aws", "terraform", "docker")
 ACK_FLAG = "--i-understand-this-creates-billable-resources"
 RUN_ID = "r1a"
 PROFILE = "tc-lab-test"
+# The end of the prompt of guard.confirm, as the terminal gets it
+CONFIRMATION_PROMPT_END = b"Anything else stops here.\n> "
 BASE_ARGUMENTS = ("--profile", PROFILE, "--region", fake_tools.REGION, "--run-id", RUN_ID)
 
 # The lab code is not installed: its package and the proof agent are found by path
@@ -251,6 +254,10 @@ def run_script_at_a_terminal(
 ) -> subprocess.CompletedProcess[str]:
     """Run a lab script whose standard input is a terminal, and type one line into it.
 
+    The line is typed once the confirmation's prompt has appeared on standard error: the
+    prompt discards what was typed before it. A script that ends without prompting gets
+    nothing typed.
+
     Standard output and standard error are pipes, so the test sees every byte the
     script and its child processes write, whoever wrote it.
     """
@@ -282,19 +289,42 @@ def run_script_at_a_terminal(
             stdin=terminal,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
             start_new_session=True,
         )
         os.close(terminal)
         terminal = -1
         reader.start()
-        os.write(controller, (typed + "\n").encode("utf-8"))
+        prompted = threading.Event()
+        pieces: dict[str, list[bytes]] = {"stdout": [], "stderr": []}
+
+        def collect(name: str, stream: Any) -> None:
+            for chunk in iter(lambda: os.read(stream.fileno(), 4096), b""):
+                pieces[name].append(chunk)
+                if name == "stderr" and CONFIRMATION_PROMPT_END in b"".join(pieces[name]):
+                    prompted.set()
+
+        collectors = [
+            threading.Thread(target=collect, args=(name, stream), daemon=True)
+            for name, stream in (("stdout", process.stdout), ("stderr", process.stderr))
+        ]
+        for collector in collectors:
+            collector.start()
+        deadline = time.monotonic() + 300
+        while not prompted.wait(0.05):
+            if process.poll() is not None or time.monotonic() > deadline:
+                break
+        if prompted.is_set():
+            os.write(controller, (typed + "\n").encode("utf-8"))
         try:
-            stdout, stderr = process.communicate(timeout=300)
+            process.wait(timeout=max(1.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             process.kill()
             raise
+        for collector in collectors:
+            collector.join(30)
+        stdout, stderr = (
+            b"".join(pieces[name]).decode("utf-8", "replace") for name in ("stdout", "stderr")
+        )
     finally:
         if terminal >= 0:
             os.close(terminal)

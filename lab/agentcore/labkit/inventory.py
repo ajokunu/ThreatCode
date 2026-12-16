@@ -457,6 +457,8 @@ class Collector:
                     inventory.found.append(item)
                 elif _bare(item.arn) in known:
                     continue  # already found by name
+                elif any(_bare(item.arn).startswith(f"{parent}/") for parent in known):
+                    continue  # part of a resource found by name, as a runtime's default endpoint
                 elif (listed := self._listed_interpreter(item)) is not None:
                     # A code interpreter AgentCore still lists, carrying the run's tags under a
                     # name the lab does not create

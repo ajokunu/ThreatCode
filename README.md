@@ -281,7 +281,7 @@ What could not be evaluated is listed in the coverage block of the report, and a
 
 An optional collector reads a deployed account instead of a file: it makes only the read calls of a fixed list, never reads a secret value, and writes a snapshot that `threatcode scan` reads.
 Of the environment variables of an agent or a Lambda function the snapshot keeps every name, and a value only where it equals the name, the id or the ARN of a resource that an agent can own and that the same run collected, such as a memory; every other value is withheld.
-It has not yet been run against a real account by its authors.
+It has been run against one real account, twice, with the identity of the proof lab's operator; both snapshots ended incomplete, with four gaps, as `docs/agentcore.md` says.
 
 ```bash
 pip install "threatcode[aws] @ git+https://github.com/ajokunu/ThreatCode.git"

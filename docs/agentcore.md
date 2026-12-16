@@ -240,7 +240,8 @@ Each hop moves from one resource to the next and has one of three kinds.
 
 **Capability.**
 What the hop lets the agent do, as an id from the capability catalog (`src/threatcode/agentcore/capabilities.py`), for example `memory.read`, `runtime.exec`, `interpreter.invoke` or `secrets.read`.
-Every capability in the catalog is tagged `docs-derived`: it rests on AWS documentation and published research, and none has been proven against a live account.
+Every capability in the catalog is tagged `docs-derived`: it rests on AWS documentation and published research.
+The proof lab has performed five of them against one live account (`runtime.invoke`, `image.pull`, `interpreter.invoke`, `runtime.exec` and `iam.pass_role_create`, in run `r2e`), and their tag stays as it is; the others have not been proven against a live account.
 
 **Allowed by.**
 Every hop lists the statements of the policy documents that allow it: the role, the policy, the index of the statement, the action and the resource pattern.
@@ -879,8 +880,9 @@ threatcode agentcore snapshot --profile audit --region us-west-2
 threatcode scan ~/threatcode-snapshots/agentcore-us-west-2-20261124T120000Z.json --no-llm
 ```
 
-The collector has not yet been run against a real AWS account by its authors.
-Every call it makes, every answer it keeps and every file it writes has been tested only against answers written by hand and checked by botocore's own Stubber against the service models.
+The collector has been run against one real AWS account by its authors, twice, with the identity of the lab operator of the proof lab (runs `r2d` and `r2e`, on 2026-12-16, in `us-east-1`, in an account made for the lab).
+Both snapshots ended incomplete, with exit code 2 and four gaps, each a denied `iam:GetPolicy` of the AWS managed policy of one of four service-linked roles of the account, because that identity may not read AWS managed policies; the policy `threatcode agentcore policy` prints allows that read, and no run has tried it.
+Apart from those two snapshots and the replay of one recording of that account's answers, every call it makes, every answer it keeps and every file it writes has been tested only against answers written by hand and checked by botocore's own Stubber against the service models.
 The pull-request job installs botocore and boto3 1.44.18, the release the lab recorder's maps are written against; the monthly drift workflow runs the same tests against the newest release.
 Treat the first run in your account as a test of the collector, and read the snapshot before you share it.
 The collector writes snapshots on Linux and macOS and refuses on Windows, with exit code 2 before it reads anything, because Windows lacks the calls that make the file private to the user and safe from a link put in its place (`os.getuid`, `O_NOFOLLOW`, `os.fchmod`); `threatcode scan` and `threatcode agentcore policy` work on every platform.
@@ -1129,7 +1131,7 @@ Some come from static analysis in general, and some from what has not been built
 **What the catalog assumes**
 
 - Every capability is derived from AWS documentation and published research.
-  None has been proven against a live account.
+  Five of them, `runtime.invoke`, `image.pull`, `interpreter.invoke`, `runtime.exec` and `iam.pass_role_create`, were performed against one live account by the proof lab in run `r2e`, on 2026-12-16, and are still tagged `docs-derived`; the others have not been proven against a live account.
   A role may succeed with fewer actions than the catalog asks for, and a secret encrypted with a customer managed key also needs `kms:Decrypt`, which the catalog does not ask for.
   Each capability lists its own caveats in `metadata.caveats` of the finding.
 - An action that lists no resource type in the AWS service reference applies, by AWS's own rule, to `*` only.
@@ -1245,8 +1247,8 @@ Some come from static analysis in general, and some from what has not been built
 
 **Not covered here**
 
-- No live account was used.
-  Whether each reported path can be exploited, and whether each fixed one is denied, has not been tested against AWS.
-  The proof lab under `lab/agentcore` was written and tested offline and has not been run against an account yet, so the agent paths of `passrole_privesc` and of the lab stacks stay what the scan calls them, conditional where it says conditional.
+- A live account was used only for the proof lab under `lab/agentcore`: in run `r2e`, on 2026-12-16, in one dedicated account and one Region, with CloudFormation, five of its seven proofs ran on both stacks, and the action each drives was allowed on the vulnerable stack and denied on the fixed one.
+  The two memory proofs and the Terraform half of the lab have not run, so whether a memory path can be exploited, and whether a Terraform deployment of the lab behaves the same, has not been tested against AWS, and nothing outside the lab's stacks has been.
+  The ratings are unchanged: the agent paths of `passrole_privesc` and of the lab stacks are still what the scan calls them, conditional where it says conditional.
 - Recall has not been measured: the run on public samples labelled what the scanner reported and did not list the paths it should have found, and a human has not reviewed the labels of the agent paths.
   The section "What a run on public samples showed" has the figures and what they do not show.

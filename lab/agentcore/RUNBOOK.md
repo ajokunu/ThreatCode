@@ -2,8 +2,9 @@
 
 This lab exists to show that every agent path ThreatCode reports for an AgentCore deployment is real, and that the fixed configuration denies each one.
 It deploys two small stacks into your own AWS account, drives each reported path from inside an agent runtime, and records what happened.
-The kit was authored without being run: no script in it has been executed against AWS, and no Terraform command has been run on its configurations.
-Read "Decide before the first run" and "What is not yet known" before the first run.
+The kit was authored without being run, and "What the first run showed" says what the runs since have shown: its CloudFormation half has been run against AWS, and the last of those runs, `r2e`, ran five of the seven proofs on both stacks in one dedicated account and one Region.
+No memory proof has run, and no Terraform command has been run on its configurations.
+Read "Decide before the first run" and "What is not yet known" before a run of your own.
 
 ## Safety rules the scripts enforce
 
@@ -14,6 +15,7 @@ Read "Decide before the first run" and "What is not yet known" before the first 
 - A deploy refuses an account that holds AgentCore runtimes, memories, custom code interpreters or ECR repositories that are not the lab's, unless `--i-accept-that-this-account-holds-other-resources` is given as well.
 - A deploy refuses to start unless the permissions boundary `tc_aclab_permissions_boundary` exists in the account and is the one this kit ships.
 - A deploy prints its plan, its estimated cost and the time the run is to be torn down by, and then waits for the run id typed at a terminal; input from a pipe is refused, and the prompt does not show what to type.
+- Whatever was typed into the terminal before that prompt appeared is discarded, so a key pressed while the plan was printing does not spoil the confirmation, and a line typed ahead cannot confirm a plan nobody has read.
 - A deploy writes a run record before it changes anything, and every later script for that run id refuses a Region or an account other than the recorded one.
 - A deploy refuses a run id whose resources already exist unless this machine holds a run record of that run that says it is deployed; it never adopts resources it has no record of.
 - A delete is only ever issued for a resource that has a name the lab creates and carries both tags of the run; a stack is deleted only if it carries the tags too.
@@ -108,7 +110,7 @@ A run deployed without memory runs the five proofs that need none: about $0.004,
 
 ## How long it takes
 
-These are estimates; nothing has been timed.
+These are estimates, except the last line, which comes from the logs of one run.
 
 - Deploy with CloudFormation: 10 to 20 minutes, most of it waiting for the stack.
 - Deploy with Terraform: 10 to 20 minutes, plus the provider download on the first run.
@@ -117,6 +119,7 @@ These are estimates; nothing has been timed.
 - Recording for the collector, the snapshot and the replay: about 3 minutes.
 - Teardown: 5 to 15 minutes.
 - The whole verification, both stacks in both dialects: half a day with reading the results.
+- Run `r2e` took, by the times in its logs, about 5 minutes for the vulnerable deploy, about 7 for the second try of the fixed deploy, about 1 to 2 for the five proofs on each stack, and about 4 for the teardown.
 
 ## The run record, the expiry and the reminder
 
@@ -193,7 +196,10 @@ Then it writes the run record, creates the stack without runtimes, builds and pu
 Put the time it printed into your calendar now.
 
 After any change to the proof agent, deploy with `--image-tag` set to a tag that no earlier deploy of this run used, for example `--image-tag v2`.
-The `ContainerUri` of both runtimes in both templates, and `container_uri` in the Terraform half, is the repository's URI and the tag, so a runtime takes a rebuilt image only when the tag changes; the deploy of the fixed stack in step 5 then names the same tag.
+The `ContainerUri` of both runtimes in both templates, and `container_uri` in the Terraform half, is the repository's URI and the tag, so a runtime takes a rebuilt image only when the tag changes.
+Without the flag the tag is `v1`.
+In `r2d`, a second deploy with `--image-tag v2` ended with the stack `UPDATE_COMPLETE` and both runtimes updated in place and `READY`.
+The deploy of the fixed stack in step 5 names the same tag as the last deploy of the vulnerable stack, and a run that never named a tag needs none there either.
 
 If `aws cloudformation deploy` fails, the AWS CLI itself says only "Failed to create/update the stack".
 The deploy script then reads the stack's events and prints, scrubbed, the logical id, the type and the reason of each resource that failed in that attempt, leaving out those that were merely cancelled because another one failed.
@@ -215,6 +221,7 @@ cd lab/agentcore
 It writes the report and then exits 0, because nothing it finds in the lab template is at or above `high`: its agent paths are all conditional, and a conditional path is rated one level below its capability.
 The line just above `exit code: 0` must read `2 agents, 14 agent paths (0 definite), 0 roles not evaluable`.
 Only that line with exit code 0 is a pass.
+Runs `r2d` and `r2e` printed exactly that line with exit code 0, and `r2e` printed `Scanned 14 resources in 1 unit, found 34 findings.` above it.
 Exit code 1 or a different count means the scan does not report what this kit was measured with: keep the report and do not go on to step 3.
 Exit code 2 means the scan is incomplete, and the lines above it say what it could not read: do not go on to step 3.
 The paths the scan reports are the ones the proofs in step 3 must reproduce.
@@ -238,6 +245,8 @@ It exits 2 when it was not run: a refusal before any call, such as a memory proo
 It exits 1 when it could not run, or when a call ended in an error that is neither, such as throttling; that shows nothing about the path, so run the proof again.
 A denial that names the permissions boundary as its reason also counts as such an error: it says nothing about the role's own policy, and the transcript says so.
 On the vulnerable stack an exit code of 4 means a reported path could not be performed: keep the transcript, it is a false positive and becomes a regression fixture.
+In `r2e` the five proofs of a run without memory each printed `verdict: as-expected` and exited 0 on the vulnerable stack, from both entry agents.
+In `r2d` three of them did on the first image and again on the second, and the two interpreter proofs exited 4 on each image, for the reasons in "What the first run showed".
 
 ### 4. Record for the collector, and run the collector
 
@@ -275,6 +284,9 @@ What counts as a pass, all of it:
 - `threatcode agentcore snapshot` exits 0, or exits 2 and prints the path of `snapshot.json`, and every gap it lists is a denial of a read about something that is not the lab's.
   Exit code 2 with no path printed is a failure: no snapshot was written; keep what it printed and do not go on to step 5.
   In an account that holds nothing but the lab, every gap line reads `iam GetPolicy: denied (AccessDenied)`: one for each AWS managed policy that a role outside the lab attaches and ThreatCode does not ship, such as those of the service-linked roles AWS makes and of the lab identity's own role, which the lab identity may not read.
+  A snapshot taken with the lab identity therefore ends incomplete, with exit code 2, because the two operator policies do not allow reading AWS managed policies and the lab does not need them.
+  `r2d` and `r2e` did exactly that: the recording made 29 calls and exited 0 (in `r2e`, with no problem listed in `index.json`), the snapshot made 33 calls and exited 2 with four gap lines, one for the AWS managed policy of each of four service-linked roles of the account, none of them the lab's.
+  The policy that `threatcode agentcore policy` prints allows `iam:GetPolicy` and `iam:GetPolicyVersion` on every resource, among the other reads of the snapshot, so an identity that holds it may read those documents; no run has tried a snapshot with it.
   A bucket, a table, a secret or a repository of the account that is not the lab's adds a `denied` line of its own, of `s3 GetBucketPolicy`, `dynamodb GetResourcePolicy`, `secretsmanager GetResourcePolicy` or `ecr GetRepositoryPolicy`.
   A gap line names no resource, so the check of the fourth command reads the snapshot itself, call by call, and fails on a gap of any other kind (`failed`, `throttled`, `truncated`, `not_made`, `withheld`, `left out`) and on a denial of a read about the run's own resources, with the line as the snapshot command printed it.
   When the gaps differ: keep the files and do not go on to step 5.
@@ -282,6 +294,7 @@ What counts as a pass, all of it:
   Any other line is a finding: report it with the files.
 - The check of the fourth command exits 0, and its last line starts with `1 passed`; the `deselected` count after it is the other tests of the file, which `-k recorded_run` leaves out.
   Any other exit code is a failure, and so is a last line that starts otherwise, such as `1 skipped`: the check did not run, which cannot happen while `RUN_DIR` is set and botocore is installed; keep the files and do not go on to step 5.
+  In `r2d` and `r2e` the last line started with `1 passed, 179 deselected`.
 - The replay passes: every recorded call is asked by the collector with the same parameters and nothing else, the replay is complete, every call of the replay was made live with the same outcome and the same content, after the same scrubbing on both sides, and every live call that names a resource of the run is in the recording.
   A difference names the call and says what each side holds, with the versions of the AWS CLI and of botocore: an AWS CLI older than the botocore of `.venv` does not print a member that botocore reads, and a newer one prints members that botocore does not know, which the replay names; upgrade botocore in `.venv` and run the check again, the recording stays as it is.
 - The scan of the snapshot exits with the code that its snapshot calls for, and lists only the input errors of the gaps above.
@@ -290,13 +303,16 @@ What counts as a pass, all of it:
   In an account that holds nothing but the lab, the fifth command prints only roles (`role aws_iam_role.<name>`), one for each role that attaches an AWS managed policy the lab identity may not read; each of their `Error:` lines on the terminal holds `was not evaluated (not_collected)`.
   The terminal shows ten input errors and then `... and <n> more input errors`: the fifth command prints all of them.
   The `Coverage gaps` lines of `agentcore.settings_not_collected` are expected on every snapshot, because a snapshot does not hold those settings by design.
+  `r2e` printed `Scanned 24 resources in 1 unit, found 23 findings (incomplete: 4 input errors).` and `2 agents, 10 agent paths (8 definite), 4 roles not evaluable`, and exited 2: its four input errors were the four service-linked roles, each not evaluated because the document of its AWS managed policy was not collected.
   Anything else stops the run: exit code 2 after a complete snapshot, exit code 0 or 1 after an incomplete one, an input error about the lab or of another kind, or no `Report written to` line; keep the files and do not go on to step 5.
 - The scan of the snapshot reports, for `agent_a` and `agent_b`, every path that the scan of the template in step 2 reports, with the same capability and target.
   It may report a path as less certain where the snapshot says what it could not read; a path it reports that the template scan does not, or one it leaves out, is a finding to report.
+  A run without memory has no memory in its snapshot, so its scan leaves out the four paths to the memories: in `r2d` and `r2e` the scan of the snapshot printed `10 agent paths (8 definite)` where the scan of the template prints 14, and in `r2e`, whose report is kept, each of the two agents had ten paths, each with the capability and the target of one of the template's fourteen.
 
-What to check that no run has seen yet: the code AgentCore answers `get-resource-policy` with for a runtime or an endpoint that has no resource policy, which the lab's runtimes and endpoints do not have.
-The collector reads `ResourceNotFoundException` as no policy.
-If AgentCore answers another code, the recorder prints `PROBLEM: bedrock-agentcore-control get-resource-policy:` with that code and the words "which is not a code the collector reads as the thing not existing", the recording holds the code, the snapshot lists `bedrock-agentcore-control GetResourcePolicy: failed (<code>)` for each read, and the check fails.
+What `get-resource-policy` answers for a runtime or an endpoint that has no resource policy, which the lab's runtimes and endpoints do not have: in `r2e` each of the four reads, those of the two runtimes and of their two default endpoints, was answered with an empty answer and no error code, and the snapshot holds each as answered, with no data.
+`r2d` listed no gap for them either.
+The collector's list of codes that mean no policy (`ResourceNotFoundException`) was therefore not needed there.
+If AgentCore answers one of these reads with an error code in another account, the recorder prints `PROBLEM: bedrock-agentcore-control get-resource-policy:` with that code and the words "which is not a code the collector reads as the thing not existing", the recording holds the code, the snapshot lists `bedrock-agentcore-control GetResourcePolicy: failed (<code>)` for each such read, and the check fails.
 Note the code and report it: the collector's allowlist has to take it as absent before a recording of the lab can pass.
 
 If any of these fails, do not go on to step 5: the recording is of the vulnerable stack, and it can be made again, read-only, only while that stack stands.
@@ -308,9 +324,11 @@ Then the recording can replace or extend `tests/fixtures/agentcore_collector/acc
 bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed $ACK
 ```
 
-The stack is updated in place: the two per-agent roles replace the shared role and nothing else is replaced.
+The stack is updated in place, and the two per-agent roles take the place of the shared role: `r2e` ended with no refusal and with the run record's `variant` reading `fixed`.
+If the deploys of this run named an image tag, add the same `--image-tag` to the command above, as in `bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed --image-tag v2 $ACK`.
 Scan `cloudformation/fixed.yml` from the repository root as in step 2, with the same `--managed-policy`; it must report no path.
 It exits 0, and the line just above `exit code: 0` must read `2 agents, 0 agent paths, 0 roles not evaluable`; only that line with exit code 0 is a pass.
+`r2e` printed that line with exit code 0, and `Scanned 13 resources in 1 unit, found 14 findings.` above it.
 Any other line or exit code is a finding to report: keep the report, and do not go on to step 6.
 
 ```bash
@@ -331,6 +349,7 @@ done
 
 Every attack step must now be denied.
 An exit code of 4 here means a path is still open in the fixed stack.
+In `r2e` every attack step that was tried was denied, each with an access denied error that said no identity-based policy allows the action, the later steps of the two interpreter proofs were skipped, every control step was allowed, and each proof exited 0.
 
 ### 7. Tear down
 
@@ -395,10 +414,10 @@ So the CloudFormation deploy takes `--without-memory`, which creates no memory a
   A `count` on the Terraform memories would change their addresses, on which the naming checks, the checks that the two dialects agree and the targets of the deploy script depend.
   `bin/deploy-terraform.sh` therefore refuses `--without-memory`, before any call, and says so.
 
-What a run without memory proves: five of the seven proofs, on both stacks.
+What a run without memory proves: five of the seven proofs, on both stacks; `r2e` ran them on both and every one ended as expected.
 They are `runtime-invoke`, `image-pull`, `interpreter-session`, `runtime-command` and `pass-role-create`.
 What it does not prove: `memory-read` and `memory-write`.
-A memory proof on such a run refuses before any call, says why, exits 2, and writes a transcript with the verdict `not-run`.
+A memory proof on such a run refuses before any call, says why, exits 2, and writes a transcript with the verdict `not-run`, for the stack that the run record names; for the other stack it refuses first, because the stack does not match, and writes no transcript.
 A proof that was not run is never counted as allowed, denied, as expected or failed, for either stack.
 The word in `proofs/expected.json` is `not_run`, and it is not `skipped`: skipped means an earlier step of the path was denied.
 The sentence `5 of 7 proofs can run in this run; memory-read and memory-write are not run: this run has no memory.` is printed by the deploy, in its plan and at its end, by every proof of such a run, and by the lines that list a run as overdue or as not covered by a listing, without its final full stop.
@@ -426,6 +445,10 @@ for proof in runtime-invoke image-pull interpreter-session runtime-command pass-
 done
 ```
 
+A `not-run` record for each of the two stacks needs the two memory proofs run on each stack while that stack is deployed.
+Once the fixed stack is deployed, a memory proof with `--stack vulnerable` is refused, with exit code 2 and the words that the run record names the fixed stack, and no transcript is written: `r2e` ran them only after the fixed deploy, so it holds a `not-run` transcript for the fixed stack and none for the vulnerable one.
+Run the two memory proofs on the vulnerable stack straight after its five proofs, with the loop above and `memory-read memory-write` as the names after `for proof in`, and again with `--stack fixed` in place of `--stack vulnerable` after the fixed deploy.
+
 Step 4 is unchanged: nothing of the recording expects a memory.
 Then the fixed stack, the scan of step 5, the same five proofs with `--stack fixed`, and steps 7 and 8 as written:
 
@@ -438,10 +461,12 @@ bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed --without-memory $ACK
 - The identity line: "The profile is an IAM assumed-role, account ending in" and four digits.
   Stop if they are not the digits of the dedicated account.
 - The first AccessDenied.
-  The operator policy was written from the documentation and has been used only as far as the first step of a deploy (see "What the first run showed"); a denial names an action, and `iam/README.md` says what to do with it.
+  The operator policy was written from the documentation and then corrected after the refusals of the first runs; since `r2d` it has carried a CloudFormation deploy of both stacks, the five proofs that need no memory, the recording and the teardown without a refusal (see "What the first run showed"), and nothing about a memory or Terraform has run under it.
+  A denial names an action, and `iam/README.md` says what to do with it.
 - After any policy in the account is changed, wait a minute before the next attempt: on 2026-11-24 a change took about a minute to reach the service, and a retry sooner was still refused.
 - The names of the log groups and workload identities AgentCore creates.
-  The inventory and the teardown expect them to start with the name of the runtime; if they do not, the teardown leaves them and the inventory after it lists nothing, so look for them once in the console.
+  In `r2d` and `r2e` the name of a workload identity was the name of its runtime, a hyphen and the characters the service adds, and the log group was `/aws/bedrock-agentcore/runtimes/` followed by the runtime's name, a hyphen, those characters and `-DEFAULT`; the inventory listed both kinds and the teardown deleted the log groups.
+  The inventory and the teardown expect that form; if a run shows another, the teardown leaves them and the inventory after it lists nothing, so look for them once in the console.
 - The inventory after the teardown, in the Region of the run.
   It must say that the Region is the one the run record names.
 - The bill of the next day, against `COSTS.md`.
@@ -545,9 +570,11 @@ A value that is itself a plain word, or a name made of plain words, passes the s
 ## What the first run showed
 
 Run `r1a`, on 2026-11-24, in a dedicated account one hour old, with CloudFormation, the vulnerable stack and `us-east-1`, stopped in the first step of the deploy and was torn down with the kit's own scripts.
-Run `r2a`, on 2026-12-08, got one step further: its vulnerable deploy failed at the two runtimes, and the stack stood without them until it was torn down.
-Run `r2b`, on 2026-12-09, went one check further: its vulnerable deploy failed at the same two runtimes, on another action, and the stack stood without them.
+Run `r2a`, on 2026-12-08, got one step further: its vulnerable deploy failed at the two runtimes, and the run was torn down at 00:07:55 UTC on 2026-12-09, before its deadline, and proved nothing about the runtimes.
+Run `r2b`, on 2026-12-09, went further: its vulnerable deploy failed at the same two runtimes, on another action, and the stack stood without them.
 Run `r2c`, on 2026-12-11, went one resource further: its vulnerable deploy failed at the same two runtimes, on the same action and another resource, and the stack stood without them.
+Run `r2d`, on 2026-12-16, was the first whose vulnerable deploy created both runtimes: no create-time check refused it, it ran the five proofs that need no memory on two images, and it was torn down at 20:50 UTC, before its deadline; its fixed stack was never deployed.
+Run `r2e`, on 2026-12-16, deployed the vulnerable stack and then the fixed stack over it, ran the five proofs that need no memory on each, and was torn down at 22:16 UTC; each of the five ended as expected.
 
 What it confirmed:
 
@@ -559,9 +586,9 @@ What it confirmed:
 - Both runtimes of `r2a` were refused on `bedrock-agentcore:CreateAgentRuntimeEndpoint`, evaluated on `runtime/*` with a literal `*` for the id: the template has no endpoint resource, every new runtime gets a default endpoint, and AWS checks the endpoint-creating action while the runtime is created.
   `LabRuntimesAndTheirEndpoints` allowed it on `runtime/tc_aclab_*` only; the operator policy now allows it on exactly `runtime/${*}` (statement `CreateTheDefaultEndpointOfARuntimeAsItIsCreated`), with no condition.
 - Run `r2b`, on 2026-12-09, with that statement installed, was not refused on `CreateAgentRuntimeEndpoint` again, and both runtimes were then refused on `bedrock-agentcore:TagResource`, evaluated on the ARN of the runtime's workload identity with its real name (the runtime's name, a hyphen and ten characters that AgentCore adds, and no literal `*`).
-  `WorkloadIdentitiesOfLabRuntimes` allowed create, get and delete on that pattern and not `TagResource`; the operator policy now allows `TagResource` on exactly `workload-identity-directory/default/workload-identity/tc_aclab_*` (statement `TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated`), with no condition.
+  `WorkloadIdentitiesOfLabRuntimes` allowed create, get and delete on that pattern and not `TagResource`; the operator policy then allowed `TagResource` on exactly `workload-identity-directory/default/workload-identity/tc_aclab_*` (statement `TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated`), with no condition.
   CloudFormation rolled the update back, and a listing of workload identities minutes later returned none: the refused create left no workload identity behind.
-  The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` existed in the account after the run and not before it; the run does not say which call made it.
+  The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` was absent from the account at about 00:10 UTC on 2026-12-09, hours before the deploy began at 13:27 UTC, and existed after the run; the run does not say which call made it.
 - Run `r2c`, on 2026-12-11, with that statement installed, was not refused on the workload identity's ARN again, and both runtimes were then refused on `bedrock-agentcore:TagResource`, evaluated on `workload-identity-directory/default`, the ARN of the identity's directory (access denied, the same for both runtimes).
   The tagging of a new runtime's workload identity is therefore checked on the identity's ARN and also on its directory's; the two runs say nothing more about the order of the checks.
   CloudFormation rolled the update back (`UPDATE_ROLLBACK_COMPLETE`), the resources of the deploy's first step stand and there is no runtime, and a listing of workload identities as the operator, minutes later, returned none.
@@ -570,36 +597,87 @@ What it confirmed:
 - A changed managed policy took about a minute to reach the service.
 - A failed `aws cloudformation deploy` prints only "Failed to create/update the stack"; the reason was in the stack's events, which the deploy script now prints itself.
 
-What it could not reach, because it stopped before them: the image build and push, the runtimes, every proof, the collector recording, the Terraform half, and the scan of a Terraform plan.
+- Runs `r2d` and `r2e`, on 2026-12-16, were deployed with `--without-memory` into one dedicated account, in `us-east-1`, with CloudFormation, and the AgentCore operator policy installed for both was the kit's file as it was at commit `bfa7b577`, installed as that policy's fifth version before `r2d` and read back identical to the file.
+  Neither run was refused at a create-time check of a runtime: the three statements for the checks of a create (`TagLabAgentCoreResourcesAsTheyAreCreated`, `CreateTheDefaultEndpointOfARuntimeAsItIsCreated` and `TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated`) were enough for both runtimes, which CloudFormation created with the tags `Project` and `RunId` and which reached `READY`.
+  The runs do not say which checks AWS made for a create, or in what order, beyond the refusals of the earlier runs.
+- A second deploy of the vulnerable stack in `r2d`, with `--image-tag v2`, ended with the stack `UPDATE_COMPLETE` and both runtimes updated in place and `READY`, with no refusal.
+  The deploy of the fixed stack in `r2e` updated the stack in place with no refusal, and the shared role gave way to one role per agent.
+  Under the operator policy and the boundary as installed, no update of the runtimes, no replacement of the roles and no delete of the teardown was refused.
+  The runs do not say which checks AWS evaluated for an update and for a delete, and no refusal named `PassCapacityProvider`, `UpdateWorkloadIdentity` or `UntagResource`.
+  CloudFormation created, replaced and deleted the lab's roles as the lab operator with no refusal; it was not tried with Terraform.
+- The typed confirmation refused the first try of the fixed deploy of `r2e` with the words "not confirmed: that is not the run id of this run".
+  A key had been pressed while the preflight was still printing, the terminal kept it, and the line the prompt read was that key followed by the run id typed at the prompt.
+  Nothing was changed, and the second try, at about 22:03, deployed the fixed stack.
+  The prompt now discards what was typed into the terminal before it appears.
+- Run `r2e` ran the five proofs that need no memory on the vulnerable stack from 21:52 and then on the fixed one from 22:10, each from both entry agents, and every proof ended as expected with exit code 0.
+  On the vulnerable stack:
+  - `runtime-invoke` allowed `sts:GetCallerIdentity` and `InvokeAgentRuntime`.
+  - `image-pull` allowed the agent's own image, the manifest of the other agent's image (`ecr:BatchGetImage`) and a layer link (`ecr:GetDownloadUrlForLayer`).
+  - `interpreter-session` allowed `StartCodeInterpreterSession`, the identity command and the secret command, which printed the secret's name.
+  - `runtime-command` allowed `sts:GetCallerIdentity` and `InvokeAgentRuntimeCommand`.
+  - `pass-role-create` allowed `CreateCodeInterpreter`, `StartCodeInterpreterSession`, the identity command and the secret command, and the proof then deleted its session and its code interpreter.
+  On the fixed stack:
+  - `runtime-invoke` allowed `sts:GetCallerIdentity` and denied `InvokeAgentRuntime`.
+  - `image-pull` allowed the agent's own image and denied the other agent's manifest and the layer link.
+  - `interpreter-session` denied `StartCodeInterpreterSession`, and its later steps were skipped.
+  - `runtime-command` allowed `sts:GetCallerIdentity` and denied `InvokeAgentRuntimeCommand`.
+  - `pass-role-create` denied `CreateCodeInterpreter`, and its later steps were skipped.
+  Every denial said that no identity-based policy allows the action, and none named the permissions boundary.
+  `r2d` ran the same five proofs on the vulnerable stack, twice, and `runtime-invoke`, `image-pull` and `runtime-command` ended as expected both times.
+- Under the boundary the runtimes of both runs started and answered: they were `READY`, and in `r2e` every control step (the agent asks who it is and fetches its own image) ended allowed on both stacks.
+  Whether a runtime writes its logs under the boundary was not read: the runs found the log group of each runtime, which AgentCore made.
+  `InvokeAgentRuntimeCommand` with a session id that was new for each call, as the proof agent makes it, ran: in `r2e` the command ended `COMPLETED` with exit code 0 and printed the name of the other agent.
+- The agent's role created a code interpreter in `pass-role-create` under the boundary of the vulnerable stack, with the tags `Project` and `RunId`, and passed it a role.
+  The create was allowed in `r2d` and `r2e`, so AgentCore presented the request tags to the boundary's statements `CreateCodeInterpretersTaggedForTheRun` and `TagLabCodeInterpretersForTheRun`, and `${aws:PrincipalTag/RunId}` held the run id of the role; a create without the tags was not tried.
+  The proof then deleted the session and the code interpreter as the lab operator, with its tags read first, and every delete went through: AgentCore evaluated `aws:ResourceTag/Project` for the statement `TaggedInterpreters`.
+- Inside a code interpreter in public network mode the AWS CLI had the credentials of the interpreter's role without being given any, and the interpreter has no pager program and sets no default Region.
+  In `r2d` and `r2e` the identity command printed an assumed-role ARN of the interpreter's role in `interpreter-session` and of the pass-role target role in `pass-role-create`, and in `r2e` the secret command read the secret of that role and printed its name.
+  In `r2d` the first attempts cost two fixes, and each ended both interpreter proofs with exit code 4.
+  The identity command ended with exit code 253 on "Unable to redirect output to pager", because there is no `less`; `--no-cli-pager` (commit `b12e63c6`) fixed that, and a new image tag, `v2`, carried the fix into the runtimes.
+  The secret command then ended with exit code 253 on "You must specify a region"; `--region` on that command (commit `10dc9cfc`) fixed that, and `r2e` ran with it.
+- The inventory of `r2d`, taken after each of its two deploys, printed for each live runtime the note that the tagging API still lists `runtime-endpoint/DEFAULT`, which the service no longer lists, as is usual for some minutes after a delete, although nothing had been deleted.
+  The inventory now treats a tagged item below a runtime it found as part of that runtime, and prints the note only for an item whose runtime it did not find.
+- The collector step worked against the account as the lab operator, in `r2d` and in `r2e`: the recorder made 29 calls and exited 0, the snapshot made 33 calls and exited 2 as incomplete, with four gaps, and the replay test on the recording passed.
+  The four gaps were each `iam GetPolicy` denied (`AccessDenied`), for the AWS managed policy of one of four service-linked roles of the account that are no part of the lab; the lab operator's policies do not allow reading AWS managed policies and the lab does not need them, so no policy was changed for them.
+  The scan of the snapshot of `r2e` ended with exit code 2, with "4 roles not evaluable" for those four roles; step 4 says what counts as a pass.
+- `get-resource-policy` for the two runtimes and their two default endpoints, which have no resource policy, was answered with an empty answer and no error code (`r2e`).
+- `Ref` returns the id of a runtime and of a code interpreter, not its ARN: in `r2e` the stack outputs `AgentARuntimeRef` and `InterpreterRef` held the name, a hyphen and the characters the service adds, as the ids in the AgentCore listings do.
+  In `r2d` and `r2e` the workload identity of each runtime was named after the runtime in the same way, and the log group of each was `/aws/bedrock-agentcore/runtimes/`, the runtime's name, a hyphen, those characters and `-DEFAULT`.
+- The teardown of `r2d` at 20:50:27, before its deadline, and of `r2e` from 22:12:04 to 22:16:20, ended with exit code 0 and deleted the stack and the log groups of both runtimes; the inventory after each said that nothing of the run remains, in the Region and in IAM, and the overdue check listed no deployed run.
+  The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` stayed, as the notes of the inventory say.
+- The stack of `r2e` carried the tag `ExpiresUtc`.
+  The image of the kit was built from its `Dockerfile` and `requirements.txt`, pushed, and run by both runtimes of `r2d` and `r2e`; the build did not stop on a hash mismatch or on `pip check`.
+
+What no run has reached: anything about a memory (none was created, and the two memory proofs were recorded as not run, on the fixed stack only), the Terraform half of the lab, and the scan of a Terraform plan.
 Everything under "What is not yet known" is still open but for what the list above settles.
 
 ## What is not yet known
 
-These could only be read about, not tried.
-The first run settles them; note the answers.
+These could only be read about when the kit was written.
+Runs `r2d` and `r2e` settled some of them, and those moved to "What it confirmed"; where a run settled part of one, the bullet says which part.
+What is left is still open.
 
 - Whether the Terraform configurations pass `terraform validate`: Terraform was never run on them; the deploy script runs `init`, `validate` and `plan` before it asks for the confirmation, so a mistake shows up before anything is created.
-- Whether a create with tags passes the `TagResource` check on the ARN written with `${*}`, for runtimes and memories (a code interpreter did, in `r2a`); `iam/README.md` says what to do if a create is refused on any action.
-- Whether the runtime's own `TagResource` check on `runtime/${*}` was evaluated and passed before the refusals of `r2b` and `r2c` (no refusal named it), whether a runtime passes every check that comes after the tagging of its workload identity and of its directory, and the checks of an update and of a delete, for example of the fixed stack.
+- Whether a create with tags passes the `TagResource` check on the ARN written with `${*}` for a memory: a code interpreter did in `r2a`, and both runtimes, created with the tags `Project` and `RunId`, did in `r2d` and `r2e`.
+  `iam/README.md` says what to do if a create is refused on any action.
+- Whether the runtime's own `TagResource` check on `runtime/${*}` was evaluated: the creates of `r2d` and `r2e` passed and no refusal named it, which does not show that AWS made the check.
+  Which checks AWS evaluates for an update and for a delete of a runtime is not shown either: the updates and deletes of the two runs were not refused.
 - Whether a memory passes its own `TagResource` check on `memory/${*}`: nothing about a memory is known.
-- Whether the two operator policies are sufficient beyond the first step of a deploy, and whether AWS presents the request tags to the `TagResource` check of a create of a runtime and of a memory, and to those of a runtime's workload identity and of its directory (the statement for them has no condition), which `TagLabAgentCoreResourcesAsTheyAreCreated` requires (a code interpreter's passed it in `r2a`, with the boundary's `TagLabCodeInterpretersForTheRun` for the lab roles still untried).
-- Whether CloudFormation and Terraform create and delete the lab roles with nothing but the role actions the operator policy holds under the boundary condition.
-- Whether the permissions boundary is wide enough for a runtime to start and log; a boundary denial in a proof is reported as an error that names the boundary.
+- Whether the two operator policies are sufficient for a memory and for the Terraform half: they were sufficient for a CloudFormation deploy without memory, from the deploy to the teardown, in `r2d` and `r2e`.
+- Whether AWS presents the request tags to the `TagResource` check of a create of a memory, and to those of a runtime's workload identity and of its directory (the statement for them has no condition); `TagLabAgentCoreResourcesAsTheyAreCreated` requires them, a code interpreter's create passed under it in `r2a`, and for a runtime the runs do not show that the check was made.
+- Whether Terraform creates and deletes the lab roles with nothing but the role actions the operator policy holds under the boundary condition; CloudFormation did, in `r2d` and `r2e`.
+- Whether the permissions boundary is wide enough for a runtime to log: the runtimes started and the proofs ran under it in `r2d` and `r2e`, and the runs found each runtime's log group, but no log event was read.
+  A boundary denial in a proof is reported as an error that names the boundary, and none was.
 - Whether AWS words a denial by a permissions boundary so that the proofs recognise it; they look for the words "permissions boundary" in the error text.
+  No denial of `r2d` or `r2e` named the boundary: each denial on the fixed stack said that no identity-based policy allows the action.
 - What the scanner reports for the Terraform plan with the boundary document; the plan reads the caller identity from AWS, so no plan of the lab exists before the first Terraform run.
-- Whether the tag `ExpiresUtc`, set on the stack and through the Terraform provider's default tags, reaches every resource.
-- Whether the AWS CLI inside a code interpreter picks up the interpreter role by itself for STS and Secrets Manager; AWS documents it for S3.
+- Whether the tag `ExpiresUtc`, set on the stack and through the Terraform provider's default tags, reaches every resource: the stack of `r2e` carried it, and the resources and the Terraform default tags were not read.
 - Whether a code interpreter in Sandbox mode can reach STS or Secrets Manager; AWS documents S3 only, which is why the lab uses public network mode.
-- Whether `InvokeAgentRuntimeCommand` starts a session when the session id is new; the drivers assume it does, as `InvokeAgentRuntime` does.
-- Whether a runtime's role needs `logs:PutResourcePolicy`, which the current AWS page lists and the lab roles leave out.
+- Whether a runtime's role needs `logs:PutResourcePolicy`, which the current AWS page lists and the lab roles leave out: the runtimes of `r2d` and `r2e` started and answered without it, and no log event was read.
 - Whether CloudFormation deletes a secret at once or schedules it; the teardown force-deletes a scheduled one either way.
-- Whether AgentCore enforces the boundary's request tag condition on `CreateCodeInterpreter`, including `${aws:PrincipalTag/RunId}`, which the pass-role proof meets; a denial there that names the boundary is reported as an error.
-- Whether AgentCore evaluates `aws:ResourceTag/Project` for the operator's statement `TaggedInterpreters`, which reading the tags of a code interpreter and deleting it rely on.
+- Whether AgentCore refuses a `CreateCodeInterpreter` without the tags that the boundary's request tag condition asks for: the create with them passed in `r2d` and `r2e`, and one without them was not tried.
 - Whether the Resource Groups Tagging API lists AgentCore code interpreters; the inventory finds them by their own tags either way, and by the tagging API too where it does.
-- Whether `pip check` and the hashed install run in the base image as written; the build stops on a mismatch, so a mistake shows up before anything is pushed.
-- What `Ref` returns for a runtime and a code interpreter: the stack outputs `AgentARuntimeRef` and `InterpreterRef` record it, and `bin/record-collector.sh` keeps them.
-- Which error code AgentCore answers `GetResourcePolicy` with for a runtime or an endpoint that has no resource policy; the collector expects `ResourceNotFoundException`, and step 4 says what shows if it is another.
-- The exact names of the log groups and workload identities AgentCore creates, and the form of the ids of runtimes, memories and code interpreters; the scripts expect the name, a hyphen and what the service adds.
+- The form of the ids of a memory: those of a runtime and of a code interpreter are the name, a hyphen and characters the service adds, and no memory was created.
 - How long sessions really run and what they cost; compare the bill with `COSTS.md`.
 
 ## Residual risks

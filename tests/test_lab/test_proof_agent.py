@@ -176,6 +176,37 @@ def test_the_interpreter_commands_turn_the_pager_off() -> None:
         proof_agent.INTERPRETER_SECRET_COMMAND,
     ):
         assert command.startswith("aws --no-cli-pager ")
+    identity = proof_agent.plan(
+        f"bedrock-agentcore:InvokeCodeInterpreter interpreter_id={INTERPRETER}"
+        " session_id=S000000001 command=identity",
+        ENV,
+    )
+    assert identity.arguments["arguments"] == {
+        "command": "aws --no-cli-pager sts get-caller-identity --query Arn --output text"
+    }
+
+
+def test_the_secret_command_names_the_region_of_another_environment() -> None:
+    """A fixed Region in the command would go unseen when every test plans in one Region."""
+    other_region = "eu-central-1"
+    assert other_region != REGION
+    other = proof_agent.Environment(RUN, "agent_a", other_region)
+    secret = (
+        f"arn:aws:secretsmanager:{other_region}:{ACCOUNT}:secret:"
+        f"tc_aclab_{RUN}_interpreter_secret-AbCdEf"
+    )
+    planned = proof_agent.plan(
+        f"bedrock-agentcore:InvokeCodeInterpreter interpreter_id={INTERPRETER}"
+        f" session_id=S000000001 command=read_secret secret_arn={secret}",
+        other,
+    )
+    assert planned.arguments["arguments"] == {
+        "command": (
+            f"aws --no-cli-pager --region {other_region} secretsmanager get-secret-value"
+            f" --secret-id {secret} --query Name --output text"
+        )
+    }
+    assert REGION not in planned.arguments["arguments"]["command"]
 
 
 def test_the_secret_command_names_the_region_of_its_environment() -> None:

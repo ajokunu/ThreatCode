@@ -305,6 +305,52 @@ def test_a_stale_tag_entry_of_a_deleted_resource_is_a_note(tools: Tools) -> None
     assert "note:" in done.stdout
 
 
+def _runtime_arns(tools: Tools) -> list[str]:
+    return [runtime["agentRuntimeArn"] for runtime in tools.world["runtimes"]]
+
+
+def test_the_default_endpoint_of_a_live_runtime_is_neither_a_note_nor_a_finding(
+    tools: Tools,
+) -> None:
+    """The tagging API lists a runtime's default endpoint; the runtime listing never does."""
+    _deploy_with_stack(tools)
+    arns = _runtime_arns(tools)
+    assert arns
+    tools.change(tagged=[f"{arn}/runtime-endpoint/DEFAULT" for arn in arns])
+    done = run_script(INVENTORY, *BASE_ARGUMENTS)
+    assert done.returncode == 3, done.stdout + done.stderr  # the runtimes themselves are found
+    assert "runtime-endpoint" not in done.stdout
+    assert "still lists" not in done.stdout
+    assert "tagged-resource" not in done.stdout
+
+
+def test_a_default_endpoint_whose_runtime_the_service_no_longer_lists_is_still_a_note(
+    tools: Tools,
+) -> None:
+    write_record()
+    gone = (
+        f"arn:aws:bedrock-agentcore:us-west-2:{ACCOUNT}:runtime/tc_aclab_{RUN_ID}_gone-Gone000000"
+    )
+    tools.change(tagged=[f"{gone}/runtime-endpoint/DEFAULT"])
+    done = run_script(INVENTORY, *BASE_ARGUMENTS)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "the tagging API still lists" in done.stdout
+    assert "runtime-endpoint/DEFAULT, which the service itself no longer lists" in done.stdout
+    assert "tagged-resource" not in done.stdout
+
+
+def test_an_endpoint_under_a_found_runtime_is_not_taken_for_a_neighbour_of_the_same_prefix(
+    tools: Tools,
+) -> None:
+    """Only an ARN below the found one plus a slash is part of it, not one that starts alike."""
+    _deploy_with_stack(tools)
+    arn = _runtime_arns(tools)[0]
+    tools.change(tagged=[f"{arn}2/runtime-endpoint/DEFAULT"])
+    done = run_script(INVENTORY, *BASE_ARGUMENTS)
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert "the tagging API still lists" in done.stdout
+
+
 def test_a_secret_scheduled_for_deletion_still_counts(tools: Tools) -> None:
     world = tools.world
     world["secrets"].append(
