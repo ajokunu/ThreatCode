@@ -136,8 +136,12 @@ def test_what_runs_inside_a_runtime_or_an_interpreter_is_fixed(tools: Tools) -> 
     assert commands == {
         proof_agent.WHOAMI_COMMAND,
         proof_agent.INTERPRETER_IDENTITY_COMMAND,
-        proof_agent.INTERPRETER_SECRET_COMMAND.format(secret_arn=secrets["interpreter"]),
-        proof_agent.INTERPRETER_SECRET_COMMAND.format(secret_arn=secrets["passrole"]),
+        proof_agent.INTERPRETER_SECRET_COMMAND.format(
+            region=fake_tools.REGION, secret_arn=secrets["interpreter"]
+        ),
+        proof_agent.INTERPRETER_SECRET_COMMAND.format(
+            region=fake_tools.REGION, secret_arn=secrets["passrole"]
+        ),
     }
 
 

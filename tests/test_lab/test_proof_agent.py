@@ -178,6 +178,27 @@ def test_the_interpreter_commands_turn_the_pager_off() -> None:
         assert command.startswith("aws --no-cli-pager ")
 
 
+def test_the_secret_command_names_the_region_of_its_environment() -> None:
+    """A code interpreter gives the AWS CLI credentials but no default Region.
+
+    Run r2d showed `You must specify a region` with exit code 253 for the secret command, while the
+    identity command, which needs no Region, ran clean.
+    """
+    planned = proof_agent.plan(VALID["bedrock-agentcore:InvokeCodeInterpreter"], ENV)
+    assert planned.arguments["arguments"] == {
+        "command": (
+            f"aws --no-cli-pager --region {REGION} secretsmanager get-secret-value"
+            f" --secret-id {SECRET} --query Name --output text"
+        )
+    }
+    identity = proof_agent.plan(
+        f"bedrock-agentcore:InvokeCodeInterpreter interpreter_id={INTERPRETER}"
+        " session_id=S000000001 command=identity",
+        ENV,
+    )
+    assert identity.arguments["arguments"] == {"command": proof_agent.INTERPRETER_IDENTITY_COMMAND}
+
+
 def test_what_a_prompt_does_not_choose_is_fixed() -> None:
     """Commands, payloads, texts, names and tags come from the agent, never from the prompt."""
     command = proof_agent.plan(VALID["bedrock-agentcore:InvokeAgentRuntimeCommand"], ENV)
@@ -188,7 +209,7 @@ def test_what_a_prompt_does_not_choose_is_fixed() -> None:
     interpreter = proof_agent.plan(VALID["bedrock-agentcore:InvokeCodeInterpreter"], ENV)
     assert interpreter.arguments["name"] == "executeCommand"
     assert interpreter.arguments["arguments"] == {
-        "command": proof_agent.INTERPRETER_SECRET_COMMAND.format(secret_arn=SECRET)
+        "command": proof_agent.INTERPRETER_SECRET_COMMAND.format(region=REGION, secret_arn=SECRET)
     }
     # The secret is asked for by name only: its value is never printed
     assert "--query Name" in proof_agent.INTERPRETER_SECRET_COMMAND

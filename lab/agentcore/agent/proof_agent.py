@@ -57,11 +57,15 @@ WHOAMI_COMMAND: Final = "/usr/local/bin/python3 /app/lab_whoami.py"
 # second asks for the name of the secret only: the value is never printed.
 # Both turn the AWS CLI's pager off: run r2d showed that version 2 pages its output and that
 # the code interpreter has no pager program, so the first command ended with exit code 253.
+# The second also names the Region: run r2d showed that the code interpreter gives the AWS CLI
+# credentials but no default Region, so the Secrets Manager call ended with exit code 253 on
+# "You must specify a region" (the identity call needs none).
 INTERPRETER_IDENTITY_COMMAND: Final = (
     "aws --no-cli-pager sts get-caller-identity --query Arn --output text"
 )
 INTERPRETER_SECRET_COMMAND: Final = (
-    "aws --no-cli-pager secretsmanager get-secret-value --secret-id {secret_arn}"  # noqa: S105 - prints a name
+    "aws --no-cli-pager --region {region} secretsmanager get-secret-value"  # noqa: S105 - prints a name
+    " --secret-id {secret_arn}"
     " --query Name --output text"
 )
 
@@ -455,7 +459,7 @@ def _start_code_interpreter_session(env: Environment, values: dict[str, str]) ->
     )
 
 
-def _invoke_code_interpreter(env: Environment, values: dict[str, str]) -> PlannedCall:  # noqa: ARG001 - a planner of the table
+def _invoke_code_interpreter(env: Environment, values: dict[str, str]) -> PlannedCall:
     if values["command"] == "identity":
         if "secret_arn" in values:
             raise Refused("command=identity takes no secret_arn")
@@ -463,7 +467,9 @@ def _invoke_code_interpreter(env: Environment, values: dict[str, str]) -> Planne
     else:
         if "secret_arn" not in values:
             raise Refused("command=read_secret needs secret_arn")
-        command = INTERPRETER_SECRET_COMMAND.format(secret_arn=values["secret_arn"])
+        command = INTERPRETER_SECRET_COMMAND.format(
+            region=env.region, secret_arn=values["secret_arn"]
+        )
     return PlannedCall(
         "bedrock-agentcore:InvokeCodeInterpreter",
         "bedrock-agentcore",
