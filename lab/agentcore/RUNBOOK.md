@@ -192,6 +192,9 @@ It prints who the profile is, checks the permissions boundary and that the accou
 Then it writes the run record, creates the stack without runtimes, builds and pushes the image, adds the runtimes, and stores the marker text in the two secrets.
 Put the time it printed into your calendar now.
 
+After any change to the proof agent, deploy with `--image-tag` set to a tag that no earlier deploy of this run used, for example `--image-tag v2`.
+The `ContainerUri` of both runtimes in both templates, and `container_uri` in the Terraform half, is the repository's URI and the tag, so a runtime takes a rebuilt image only when the tag changes; the deploy of the fixed stack in step 5 then names the same tag.
+
 If `aws cloudformation deploy` fails, the AWS CLI itself says only "Failed to create/update the stack".
 The deploy script then reads the stack's events and prints, scrubbed, the logical id, the type and the reason of each resource that failed in that attempt, leaving out those that were merely cancelled because another one failed.
 A reason that holds "Contact customer support" is the account's answer, not the kit's: an administrator gets the same, the account is not enabled for that service yet, and no policy change helps; wait and retry later.

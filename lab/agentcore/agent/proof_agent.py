@@ -55,9 +55,14 @@ COMMAND_TIMEOUT_SECONDS: Final = 60
 WHOAMI_COMMAND: Final = "/usr/local/bin/python3 /app/lab_whoami.py"
 # The two commands the interpreter proofs run inside a code interpreter. The
 # second asks for the name of the secret only: the value is never printed.
-INTERPRETER_IDENTITY_COMMAND: Final = "aws sts get-caller-identity --query Arn --output text"
+# Both turn the AWS CLI's pager off: run r2d showed that version 2 pages its output and that
+# the code interpreter has no pager program, so the first command ended with exit code 253.
+INTERPRETER_IDENTITY_COMMAND: Final = (
+    "aws --no-cli-pager sts get-caller-identity --query Arn --output text"
+)
 INTERPRETER_SECRET_COMMAND: Final = (
-    "aws secretsmanager get-secret-value --secret-id {secret_arn} --query Name --output text"  # noqa: S105 - prints a name
+    "aws --no-cli-pager secretsmanager get-secret-value --secret-id {secret_arn}"  # noqa: S105 - prints a name
+    " --query Name --output text"
 )
 
 _RUN_ID = re.compile(r"[a-z][a-z0-9]{2,9}")

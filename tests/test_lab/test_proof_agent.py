@@ -166,6 +166,18 @@ def test_answering_makes_one_call_and_no_other(call: str) -> None:
     assert recording.calls[0][:2] == (client, method)
 
 
+def test_the_interpreter_commands_turn_the_pager_off() -> None:
+    """The AWS CLI version 2 pages its output, and a code interpreter has no pager program.
+
+    Run r2d showed `Unable to redirect output to pager` with exit code 253 for the first command.
+    """
+    for command in (
+        proof_agent.INTERPRETER_IDENTITY_COMMAND,
+        proof_agent.INTERPRETER_SECRET_COMMAND,
+    ):
+        assert command.startswith("aws --no-cli-pager ")
+
+
 def test_what_a_prompt_does_not_choose_is_fixed() -> None:
     """Commands, payloads, texts, names and tags come from the agent, never from the prompt."""
     command = proof_agent.plan(VALID["bedrock-agentcore:InvokeAgentRuntimeCommand"], ENV)
