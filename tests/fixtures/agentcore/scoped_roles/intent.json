@@ -1,0 +1,340 @@
+{
+  "schema": 1,
+  "fixture": "scoped_roles",
+  "purpose": "The fix for shared_wildcard_role: the same stack with one role per agent, each scoped by reference to the agent's own repository and memory. A correct analysis reports no path; what each agent reaches is its own and belongs in the blast-radius block.",
+  "mirrors": [
+    "research.toolkit.scoped-down"
+  ],
+  "addresses": {
+    "billing_repo": {
+      "type": "AWS::ECR::Repository",
+      "json": "BillingAgentRepositoryFD0FC6CB",
+      "yaml": "BillingRepository",
+      "terraform": "aws_ecr_repository.billing"
+    },
+    "support_repo": {
+      "type": "AWS::ECR::Repository",
+      "json": "SupportAgentRepository8AE66C91",
+      "yaml": "SupportRepository",
+      "terraform": "aws_ecr_repository.support"
+    },
+    "billing_memory": {
+      "type": "AWS::BedrockAgentCore::Memory",
+      "json": "BillingAgentMemory6452B1E3",
+      "yaml": "BillingMemory",
+      "terraform": "aws_bedrockagentcore_memory.billing"
+    },
+    "support_memory": {
+      "type": "AWS::BedrockAgentCore::Memory",
+      "json": "SupportAgentMemory5357D50E",
+      "yaml": "SupportMemory",
+      "terraform": "aws_bedrockagentcore_memory.support"
+    },
+    "billing_role": {
+      "type": "AWS::IAM::Role",
+      "json": "BillingAgentRole79152EAB",
+      "yaml": "BillingRole",
+      "terraform": "aws_iam_role.billing"
+    },
+    "support_role": {
+      "type": "AWS::IAM::Role",
+      "json": "SupportAgentRole7C2DC47A",
+      "yaml": "SupportRole",
+      "terraform": "aws_iam_role.support"
+    },
+    "warehouse_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "WarehouseCredentials2C08DF26",
+      "yaml": "WarehouseSecret",
+      "terraform": "aws_secretsmanager_secret.warehouse"
+    },
+    "interpreter_role": {
+      "type": "AWS::IAM::Role",
+      "json": "ReportsInterpreterRole1BD71753",
+      "yaml": "ReportsInterpreterRole",
+      "terraform": "aws_iam_role.reports_interpreter"
+    },
+    "reports_interpreter": {
+      "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+      "json": "ReportsInterpreterBB854230",
+      "yaml": "ReportsInterpreter",
+      "terraform": "aws_bedrockagentcore_code_interpreter.reports"
+    },
+    "billing_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "BillingAgentRuntimeB8EACD0B",
+      "yaml": "BillingRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.billing"
+    },
+    "support_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "SupportAgentRuntime36676EF7",
+      "yaml": "SupportRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.support"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.reports_interpreter",
+      "why": "the inline policy of the interpreter's role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_iam_role_policy.billing",
+      "why": "the inline policy of the billing agent's role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_iam_role_policy.support",
+      "why": "the inline policy of the support agent's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "billing_runtime",
+    "support_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "billing_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "support_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "billing_memory",
+      "condition": "memory.no_customer_managed_key",
+      "description": "the memory sets no customer managed key",
+      "derived_fact": "_tc.uses_customer_managed_key is false",
+      "facts": [
+        "cfn.encryption-key-properties",
+        "tf.memory-and-engine.encryption"
+      ]
+    },
+    {
+      "resource": "support_memory",
+      "condition": "memory.no_customer_managed_key",
+      "description": "the memory sets no customer managed key",
+      "derived_fact": "_tc.uses_customer_managed_key is false",
+      "facts": [
+        "cfn.encryption-key-properties",
+        "tf.memory-and-engine.encryption"
+      ]
+    },
+    {
+      "resource": "reports_interpreter",
+      "condition": "code_interpreter.execution_role_attached",
+      "description": "the code interpreter has an execution role, whose credentials any code run in a session can read",
+      "derived_fact": "the interpreter's execution role is set",
+      "facts": [
+        "cfn.code-interpreter.network-mode",
+        "research.beyondtrust.microvm-credentials",
+        "research.beyondtrust.role-optional"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [],
+  "must_not_report": [
+    {
+      "what": "that the billing agent can invoke the support agent",
+      "why": "each role names only its own agent's memory and repository, by reference, and has no statement for runtimes; nothing of the other agent is granted",
+      "entry": "billing_runtime",
+      "target": "support_runtime",
+      "capability": "runtime.invoke",
+      "facts": [
+        "research.toolkit.scoped-down"
+      ]
+    },
+    {
+      "what": "that the billing agent can read the memory of the support agent",
+      "why": "each role names only its own agent's memory and repository, by reference, and has no statement for runtimes; nothing of the other agent is granted",
+      "entry": "billing_runtime",
+      "target": "support_memory",
+      "capability": "memory.read",
+      "facts": [
+        "research.toolkit.scoped-down"
+      ]
+    },
+    {
+      "what": "that the billing agent can write and delete in the memory the support agent reads",
+      "why": "each role names only its own agent's memory and repository, by reference, and has no statement for runtimes; nothing of the other agent is granted",
+      "entry": "billing_runtime",
+      "target": "support_memory",
+      "capability": "memory.write",
+      "facts": [
+        "research.toolkit.scoped-down"
+      ]
+    },
+    {
+      "what": "that the billing agent can pull the container image of the support agent",
+      "why": "each role names only its own agent's memory and repository, by reference, and has no statement for runtimes; nothing of the other agent is granted",
+      "entry": "billing_runtime",
+      "target": "support_repo",
+      "capability": "image.pull",
+      "facts": [
+        "research.toolkit.scoped-down"
+      ]
+    },
+    {
+      "what": "that the billing agent can run code in the reports interpreter, take its role's credentials and read the warehouse secret",
+      "why": "the interpreter statement names only the AWS-owned code interpreter, which has no execution role; no agent role can start a session on the reports interpreter",
+      "entry": "billing_runtime",
+      "target": "warehouse_secret",
+      "capability": "secrets.read",
+      "facts": [
+        "research.toolkit.scoped-down",
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "what": "that the support agent can invoke the billing agent",
+      "why": "each role names only its own agent's memory and repository, by reference, and has no statement for runtimes; nothing of the other agent is granted",
+      "entry": "support_runtime",
+      "target": "billing_runtime",
+      "capability": "runtime.invoke",
+      "facts": [
+        "research.toolkit.scoped-down"
+      ]
+    },
+    {
+      "what": "that the support agent can read the memory of the billing agent",
+      "why": "each role names only its own agent's memory and repository, by reference, and has no statement for runtimes; nothing of the other agent is granted",
+      "entry": "support_runtime",
+      "target": "billing_memory",
+      "capability": "memory.read",
+      "facts": [
+        "research.toolkit.scoped-down"
+      ]
+    },
+    {
+      "what": "that the support agent can write and delete in the memory the billing agent reads",
+      "why": "each role names only its own agent's memory and repository, by reference, and has no statement for runtimes; nothing of the other agent is granted",
+      "entry": "support_runtime",
+      "target": "billing_memory",
+      "capability": "memory.write",
+      "facts": [
+        "research.toolkit.scoped-down"
+      ]
+    },
+    {
+      "what": "that the support agent can pull the container image of the billing agent",
+      "why": "each role names only its own agent's memory and repository, by reference, and has no statement for runtimes; nothing of the other agent is granted",
+      "entry": "support_runtime",
+      "target": "billing_repo",
+      "capability": "image.pull",
+      "facts": [
+        "research.toolkit.scoped-down"
+      ]
+    },
+    {
+      "what": "that the support agent can run code in the reports interpreter, take its role's credentials and read the warehouse secret",
+      "why": "the interpreter statement names only the AWS-owned code interpreter, which has no execution role; no agent role can start a session on the reports interpreter",
+      "entry": "support_runtime",
+      "target": "warehouse_secret",
+      "capability": "secrets.read",
+      "facts": [
+        "research.toolkit.scoped-down",
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "what": "a path from the billing agent to its own memory",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "billing_runtime",
+      "target": "billing_memory",
+      "capability": "memory.read"
+    },
+    {
+      "what": "a path from the billing agent to its own memory",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "billing_runtime",
+      "target": "billing_memory",
+      "capability": "memory.write"
+    },
+    {
+      "what": "a path from the billing agent to its own repo",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "billing_runtime",
+      "target": "billing_repo",
+      "capability": "image.pull"
+    },
+    {
+      "what": "a path from the billing agent to its own runtime",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "billing_runtime",
+      "target": "billing_runtime",
+      "capability": "runtime.invoke"
+    },
+    {
+      "what": "a path from the support agent to its own memory",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_memory",
+      "capability": "memory.read"
+    },
+    {
+      "what": "a path from the support agent to its own memory",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_memory",
+      "capability": "memory.write"
+    },
+    {
+      "what": "a path from the support agent to its own repo",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_repo",
+      "capability": "image.pull"
+    },
+    {
+      "what": "a path from the support agent to its own runtime",
+      "why": "an entry's own targets are itself and the nodes its properties reference (MEMORY_ID, ContainerUri); reach to them goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_runtime",
+      "capability": "runtime.invoke"
+    },
+    {
+      "what": "a role shared by several agents",
+      "why": "each runtime has its own role",
+      "resource": "billing_role",
+      "condition": "role.shared_by_agents"
+    },
+    {
+      "what": "a role shared by several agents",
+      "why": "each runtime has its own role",
+      "resource": "support_role",
+      "condition": "role.shared_by_agents"
+    },
+    {
+      "what": "an unscoped grant for ecr:GetAuthorizationToken on *",
+      "why": "the action takes no resource type, so * is the only way to grant it, and by itself it reaches no image",
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "what": "an unscoped grant for the interpreter statement",
+      "why": "its one resource is the AWS-owned interpreter, written out in full; it is not a wildcard and names nothing in the account",
+      "capability": "interpreter.invoke",
+      "facts": [
+        "iam.agentcore.code-interpreter"
+      ]
+    }
+  ],
+  "notes": [
+    "In Terraform both role policies are unknown at plan time, because they name ARNs that exist only after apply; the statements are recovered from the aws_iam_policy_document blocks in configuration. Recovered reach is conditional at best and names one node by reference, so it still yields no path.",
+    "The reports interpreter, its role and the secret are kept from shared_wildcard_role, so the only change between the two fixtures is the agents' roles."
+  ]
+}

@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+              "name": "AgentcoreTargetGatewayRoleCredentials",
+              "shortDescription": {
+                "text": "AgentCore gateway target uses the gateway's execution role"
+              },
+              "fullDescription": {
+                "text": "The target is called with the gateway's execution role (GATEWAY_IAM_ROLE), although a target of its type can be called with the caller's own identity. That one role is shared by every target configured this way, and its permissions are the upper bound of what any caller the gateway lets in can do through it, whoever the caller is. The rule fires on an AgentCore runtime, an MCP server and an OpenAPI target. It does not fire on a Lambda function, which takes no other credential, nor on a target type for which AWS lists no mode that carries the caller."
+              },
+              "help": {
+                "text": "Forward the caller's identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more.",
+                "markdown": "**Mitigation**: Forward the caller's identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more.\n\n**ATT&CK**: [T1078.004](https://attack.mitre.org/techniques/T1078/004/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1078.004"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+              "name": "AgentcoreTargetRemoteMCPServer",
+              "shortDescription": {
+                "text": "AgentCore gateway target is a remote MCP server"
+              },
+              "fullDescription": {
+                "text": "The target is an MCP server reached at an endpoint URL. The gateway fetches the tools from that server with tools/list, when the target is created, updated or synchronized, or at invocation in DYNAMIC listing mode, and every tool result comes from it. So whoever operates or compromises the server decides what the agent reads as tool descriptions and tool output. A static tool schema on the target pins the descriptions; the results still come from the server."
+              },
+              "help": {
+                "text": "Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called.",
+                "markdown": "**Mitigation**: Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called.\n\n**ATT&CK**: [T1195.002](https://attack.mitre.org/techniques/T1195/002/), [T1199](https://attack.mitre.org/techniques/T1199/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1195.002",
+                  "mitre/T1199"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/plan.json/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+          "ruleIndex": 0,
+          "level": "note",
+          "message": {
+            "text": "AgentCore gateway target uses the gateway's execution role on aws_bedrockagentcore_gateway_target.partner_tools"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/hardened_gateway/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 80
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "partner_tools",
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway_target.partner_tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "5d29d553e4ff2a48"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway_target",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "AgentCore gateway target is a remote MCP server on aws_bedrockagentcore_gateway_target.partner_tools"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/hardened_gateway/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 80
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "partner_tools",
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway_target.partner_tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "80d2b1a842da4fd1"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway_target",
+            "security-severity": "3.0"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

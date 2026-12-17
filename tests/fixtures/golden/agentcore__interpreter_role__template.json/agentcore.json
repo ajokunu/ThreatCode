@@ -1,0 +1,98 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "definite",
+      "entry": "AnalystAgentRuntime39057D25",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "interpreter.invoke",
+          "certainty": "definite",
+          "destination": "WarehouseInterpreter1BCF0702",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:StartCodeInterpreterSession",
+              "assumptions": [],
+              "policy": "AnalystAgentRole85A8FD92#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:WarehouseInterpreter1BCF0702#arn>",
+              "role": "AnalystAgentRole85A8FD92",
+              "sid": "UseInterpreters",
+              "statement_index": 0
+            },
+            {
+              "action": "bedrock-agentcore:InvokeCodeInterpreter",
+              "assumptions": [],
+              "policy": "AnalystAgentRole85A8FD92#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:WarehouseInterpreter1BCF0702#arn>",
+              "role": "AnalystAgentRole85A8FD92",
+              "sid": "UseInterpreters",
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "AnalystAgentRuntime39057D25"
+        },
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "destination": "WarehouseCredentials2C08DF26",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [],
+              "policy": "WarehouseInterpreterRole6CB89783#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:WarehouseCredentials2C08DF26#arn>",
+              "role": "WarehouseInterpreterRole6CB89783",
+              "sid": "ReadWarehouseCredentials",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "WarehouseInterpreter1BCF0702"
+        }
+      ],
+      "id": "843f29fce9e2",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "high",
+      "target": "WarehouseCredentials2C08DF26"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "AnalystAgentRuntime39057D25",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "interpreter.invoke",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AnalystAgentRole85A8FD92",
+          "target": "WarehouseInterpreter1BCF0702",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 2,
+          "own": false,
+          "role": "WarehouseInterpreterRole6CB89783",
+          "target": "WarehouseCredentials2C08DF26",
+          "threat_id": "843f29fce9e2"
+        }
+      ],
+      "roles": [
+        "AnalystAgentRole85A8FD92",
+        "WarehouseInterpreterRole6CB89783"
+      ],
+      "truncated": false
+    }
+  ]
+}

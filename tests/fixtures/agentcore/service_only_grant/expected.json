@@ -1,0 +1,9 @@
+{
+  "fixture": "service_only_grant",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [],
+    "yaml": [],
+    "terraform": []
+  }
+}

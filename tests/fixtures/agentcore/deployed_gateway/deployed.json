@@ -1,0 +1,51 @@
+{
+  "about": [
+    "What AWS holds for the stack of anonymous_gateway once its gateway and the gateway's role are deployed, and what this change does to it: it adds the target.",
+    "tests/test_agentcore/test_access_deployed.py derives plan.deployed.json from ../anonymous_gateway/plan.json, which Terraform made, and this file: it is the plan Terraform would make with these values in its state.",
+    "existing: resources that are deployed, with the attributes AWS computed for them; they stay as they are.",
+    "created: resources this change creates, with the attributes that are known when the plan is made because they read existing resources only; every other computed attribute stays known only after apply.",
+    "before and read are empty: this change updates nothing in place, and Terraform read both data sources when it made the plan this one is derived from.",
+    "Every name, id and ARN is made up, in account 123456789012 and Region us-east-1; nothing was deployed and no AWS API was called."
+  ],
+  "existing": {
+    "aws_iam_role.gateway": {
+      "arn": "arn:aws:iam::123456789012:role/tools-gateway",
+      "create_date": "2026-10-01T09:12:44Z",
+      "id": "tools-gateway",
+      "inline_policy": [
+        {
+          "name": "call-partner-tools",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":\"execute-api:Invoke\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp\",\"Sid\":\"InvokePartnerApi\"}]}"
+        }
+      ],
+      "managed_policy_arns": [],
+      "name_prefix": "",
+      "tags_all": {},
+      "unique_id": "AROAEXAMPLEGATEWAY001"
+    },
+    "aws_iam_role_policy.gateway": {
+      "id": "tools-gateway:call-partner-tools",
+      "name_prefix": "",
+      "role": "tools-gateway"
+    },
+    "aws_bedrockagentcore_gateway.tools": {
+      "gateway_arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/tools-gateway-0a1b2c3d4e",
+      "gateway_id": "tools-gateway-0a1b2c3d4e",
+      "gateway_url": "https://tools-gateway-0a1b2c3d4e.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp",
+      "role_arn": "arn:aws:iam::123456789012:role/tools-gateway",
+      "tags_all": {},
+      "workload_identity_details": [
+        {
+          "workload_identity_arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/tools-gateway-0a1b2c3d4e"
+        }
+      ]
+    }
+  },
+  "before": {},
+  "created": {
+    "aws_bedrockagentcore_gateway_target.partner_tools": {
+      "gateway_identifier": "tools-gateway-0a1b2c3d4e"
+    }
+  },
+  "read": {}
+}

@@ -1,0 +1,40 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "ConciergeRole",
+      "target": "ConciergeRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ConciergeRuntime",
+      "target": "ConciergeRole",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ConciergeRuntime",
+      "target": "ConciergeRole",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "ConciergeMemory": {
+      "category": "database",
+      "zone": "data"
+    },
+    "ConciergeRepository": {
+      "category": "container",
+      "zone": "private"
+    },
+    "ConciergeRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "ConciergeRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

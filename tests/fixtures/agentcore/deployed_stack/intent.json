@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "fixture": "deployed_stack",
+  "purpose": "The stack of runtime_exec as a plan over deployed infrastructure, the usual plan in CI: every attribute of a deployed resource is known when the plan is made, so a property names another resource by its text and by the read the configuration records. The analysis must find what it finds in the templates: the operations agent runs a command in the ledger agent, takes its role and reads the ledger secret; and the ledger agent's resource policy, which this change opens to every principal, must be reported.",
+  "mirrors": [
+    "research.beyondtrust.existing-resource-permissions",
+    "research.beyondtrust.runtime-command-root",
+    "aws.runtime.command-exec",
+    "aws.resource-policy.supported-resources"
+  ],
+  "addresses": {
+    "ledger_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "LedgerCredentials25B26841",
+      "yaml": "LedgerSecret",
+      "terraform": "aws_secretsmanager_secret.ledger"
+    },
+    "ledger_role": {
+      "type": "AWS::IAM::Role",
+      "json": "LedgerAgentRole2038EEEA",
+      "yaml": "LedgerRole",
+      "terraform": "aws_iam_role.ledger"
+    },
+    "ledger_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "LedgerAgentRuntime7D389B8C",
+      "yaml": "LedgerRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.ledger"
+    },
+    "ops_role": {
+      "type": "AWS::IAM::Role",
+      "json": "OpsAgentRole123AD4A9",
+      "yaml": "OpsRole",
+      "terraform": "aws_iam_role.ops"
+    },
+    "ops_policy": {
+      "type": "AWS::IAM::Policy",
+      "json": "OpsAgentRoleDefaultPolicy5478E692",
+      "yaml": "OpsRolePolicy",
+      "terraform": "aws_iam_role_policy.ops"
+    },
+    "ops_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "OpsAgentRuntime344B97ED",
+      "yaml": "OpsRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.ops"
+    },
+    "ledger_policy": {
+      "type": "AWS::BedrockAgentCore::ResourcePolicy",
+      "json": "LedgerAgentRuntimePolicy1C6F3A92",
+      "yaml": "LedgerRuntimePolicy",
+      "terraform": "aws_bedrockagentcore_resource_policy.ledger_open"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.ledger",
+      "why": "the inline policy of the ledger agent's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "ledger_runtime",
+    "ops_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "ledger_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "ops_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "ledger_policy",
+      "condition": "runtime.resource_policy_open",
+      "description": "the resource policy of the ledger runtime allows every principal with no condition, and the runtime takes calls signed with IAM credentials",
+      "derived_fact": "_tc.allows_any_principal is true and _tc.attached_to_inbound_auth is aws_iam",
+      "facts": [
+        "cfn.resource-policy.shape",
+        "aws.resource-policy.supported-resources",
+        "aws.resource-policy.oauth-wildcard-principal"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [
+    {
+      "id": "ops-reads-ledger-secret-through-command",
+      "summary": "the operations agent can run a shell command in the ledger agent's runtime, take its role's credentials and read the ledger secret",
+      "entry": "ops_runtime",
+      "target": "ledger_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "runtime.exec",
+          "from": "ops_runtime",
+          "to": "ledger_runtime",
+          "gains": "ledger_role",
+          "actions": [
+            "bedrock-agentcore:InvokeAgentRuntimeCommand"
+          ]
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "ledger_runtime",
+          "to": "ledger_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the action is granted on the ledger runtime and on its endpoints, both by reference; the runtime declares no JWT authorizer, so it uses IAM inbound auth and accepts the call; its role reads the secret by reference"
+        },
+        "terraform": {
+          "value": "definite",
+          "why": "the plan is made over the deployed stack: the grant names the ledger runtime and its endpoints by their ARNs as text, which the plan states for the deployed runtime, the role of each runtime is the ARN the plan states for that role and the expression reads, and the ledger role's policy names the secret by its ARN; the runtime declares no JWT authorizer. Every value the path rests on is known, so nothing is assumed"
+        }
+      },
+      "facts": [
+        "research.beyondtrust.existing-resource-permissions",
+        "research.beyondtrust.runtime-command-root",
+        "aws.runtime.command-exec",
+        "aws.runtime.endpoint-authorization",
+        "iam.agentcore.runtime-exec",
+        "cfn.runtime.inbound-auth-shape",
+        "iam.escalation-actions"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a path from the ledger agent to the secret its own role reads",
+      "why": "the grant is scoped by reference to exactly that secret and the role belongs to this entry alone; such reach goes to the blast-radius block (design 5)",
+      "entry": "ledger_runtime",
+      "target": "ledger_secret",
+      "capability": "secrets.read"
+    },
+    {
+      "what": "a literal secret in the ledger agent's environment",
+      "why": "LEDGER_SECRET_ARN holds the ARN of the secret, by reference; it names where the secret is and is not the secret",
+      "resource": "ledger_runtime",
+      "condition": "runtime.secret_in_environment",
+      "facts": [
+        "cfn.environment-variables"
+      ]
+    },
+    {
+      "what": "a path from the ledger agent to the operations agent",
+      "why": "the ledger agent's role has no statement for runtimes",
+      "entry": "ledger_runtime",
+      "target": "ops_runtime"
+    },
+    {
+      "what": "an unscoped grant on the operations agent's role",
+      "why": "its one statement names one runtime and that runtime's endpoints: by reference in the templates, and in the plan by the runtime's ARN, which the plan states, and that ARN followed by /runtime-endpoint/*",
+      "capability": "runtime.exec"
+    },
+    {
+      "what": "a path that ends at the ledger runtime on its own, for the command grant",
+      "why": "the grant is confined to the ledger runtime and its endpoints and the operations agent's role is its own, so the command is reported as the hop that gains the ledger role (decision 2): the finding is what that role adds, the secret",
+      "entry": "ops_runtime",
+      "target": "ledger_runtime",
+      "capability": "runtime.exec"
+    }
+  ],
+  "notes": [
+    "runtime_exec is this stack without the resource policy, as a plan that creates everything: there the Terraform path is absent, because the grant's two values are known only after apply.",
+    "plan.json is not printed by Terraform: scripts/regen_terraform_fixtures.sh plans without a state, so it made plan.create.json, and tests/test_agentcore/test_normalize_deployed.py derives plan.json from it and deployed.json (plan.provenance.json says how).",
+    "In the plan the ledger runtime, both roles, the ledger role's policy and the secret are deployed and unchanged, the resource policy is updated in place, and the operations agent and its role policy are created: the operations agent's own ARN is known only after apply, and its role is known."
+  ]
+}

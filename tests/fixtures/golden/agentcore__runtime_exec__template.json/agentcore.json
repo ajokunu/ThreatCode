@@ -1,0 +1,119 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "definite",
+      "entry": "OpsAgentRuntime344B97ED",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "runtime.exec",
+          "certainty": "definite",
+          "destination": "LedgerAgentRuntime7D389B8C",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+              "assumptions": [],
+              "policy": "OpsAgentRoleDefaultPolicy5478E692#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:LedgerAgentRuntime7D389B8C#arn>",
+              "role": "OpsAgentRole123AD4A9",
+              "sid": "RunCommandsInLedgerAgent",
+              "statement_index": 0
+            },
+            {
+              "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+              "assumptions": [],
+              "policy": "OpsAgentRoleDefaultPolicy5478E692#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:LedgerAgentRuntime7D389B8C#arn>/runtime-endpoint/*",
+              "role": "OpsAgentRole123AD4A9",
+              "sid": "RunCommandsInLedgerAgent",
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "OpsAgentRuntime344B97ED"
+        },
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "destination": "LedgerCredentials25B26841",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [],
+              "policy": "LedgerAgentRole2038EEEA#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:LedgerCredentials25B26841#arn>",
+              "role": "LedgerAgentRole2038EEEA",
+              "sid": "ReadLedgerCredentials",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "LedgerAgentRuntime7D389B8C"
+        }
+      ],
+      "id": "ec802bc58d59",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "high",
+      "target": "LedgerCredentials25B26841"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "LedgerAgentRuntime7D389B8C",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "LedgerAgentRole2038EEEA",
+          "target": "LedgerCredentials25B26841",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "LedgerAgentRole2038EEEA"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "OpsAgentRuntime344B97ED",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "runtime.exec",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "OpsAgentRole123AD4A9",
+          "target": "LedgerAgentRuntime7D389B8C",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 2,
+          "own": false,
+          "role": "LedgerAgentRole2038EEEA",
+          "target": "LedgerCredentials25B26841",
+          "threat_id": "ec802bc58d59"
+        }
+      ],
+      "roles": [
+        "OpsAgentRole123AD4A9",
+        "LedgerAgentRole2038EEEA"
+      ],
+      "truncated": false
+    }
+  ]
+}

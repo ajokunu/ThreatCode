@@ -1,0 +1,36 @@
+{
+  "blast_radius": [
+    {
+      "agent": "LedgerAgentRuntime7D389B8C",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "LedgerAgentRole2038EEEA",
+          "target": "LedgerCredentials25B26841",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "LedgerAgentRole2038EEEA"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "OpsAgentRuntime344B97ED",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [],
+      "roles": [
+        "OpsAgentRole123AD4A9"
+      ],
+      "truncated": false
+    }
+  ]
+}

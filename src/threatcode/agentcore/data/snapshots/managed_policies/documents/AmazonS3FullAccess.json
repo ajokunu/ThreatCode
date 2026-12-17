@@ -1,0 +1,1 @@
+{"arn":"arn:aws:iam::aws:policy/AmazonS3FullAccess","created":"2015-02-06T18:40:00Z","document":{"Statement":[{"Action":["s3:*","s3-object-lambda:*"],"Effect":"Allow","Resource":"*"}],"Version":"2012-10-17"},"edited":"2021-09-27T20:16:00Z","name":"AmazonS3FullAccess","version":"v2"}

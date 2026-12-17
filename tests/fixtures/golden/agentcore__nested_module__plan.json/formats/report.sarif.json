@@ -1,0 +1,569 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+              "name": "AgentcoreRoleTrustNoSourceCondition",
+              "shortDescription": {
+                "text": "AgentCore execution role trust policy without source conditions"
+              },
+              "fullDescription": {
+                "text": "The trust policy lets the AgentCore service assume the role in a statement that has neither a condition on aws:SourceAccount nor one on aws:SourceArn. The trust policy AWS documents carries both, and they are what keeps the service from assuming the role for a resource of another account. A condition on either key counts as a pin here, whatever its value: the value AWS documents for aws:SourceArn ends in a wildcard and covers every AgentCore resource of the account and Region, so a role that passes this rule is tied to the account, not to one resource."
+              },
+              "help": {
+                "text": "Add a StringEquals condition on aws:SourceAccount for this account and an ArnLike condition on aws:SourceArn, as AWS documents. To tie the role to one resource, name that resource's ARN in aws:SourceArn in place of the documented wildcard.",
+                "markdown": "**Mitigation**: Add a StringEquals condition on aws:SourceAccount for this account and an ArnLike condition on aws:SourceArn, as AWS documents. To tie the role to one resource, name that resource's ARN in aws:SourceArn in place of the documented wildcard.\n\n**ATT&CK**: [T1078.004](https://attack.mitre.org/techniques/T1078/004/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/spoofing",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1078.004"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SSM_NO_ALLOWED_PATTERN",
+              "name": "SSMNoAllowedPattern",
+              "shortDescription": {
+                "text": "SSM parameter without allowed pattern"
+              },
+              "fullDescription": {
+                "text": "The parameter does not define an allowed_pattern. Any value that fits the type can be stored, including a malformed one that a consumer then misreads."
+              },
+              "help": {
+                "text": "Define an allowed_pattern that matches the values the consumers expect.",
+                "markdown": "**Mitigation**: Define an allowed_pattern that matches the values the consumers expect."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "SSM_NO_DESCRIPTION",
+              "name": "SSMNoDescription",
+              "shortDescription": {
+                "text": "SSM parameter without description"
+              },
+              "fullDescription": {
+                "text": "The parameter has no description, so its purpose and owner are not recorded. When a value changes unexpectedly, nobody can tell which system depends on it or who should have changed it."
+              },
+              "help": {
+                "text": "Add a description that names the owner and the system that reads the parameter.",
+                "markdown": "**Mitigation**: Add a description that names the owner and the system that reads the parameter."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/plan.json/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "AgentCore execution role trust policy without source conditions on module.agent[\"billing\"].module.role.aws_iam_role.this"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 223
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "this",
+                  "fullyQualifiedName": "module.agent[\"billing\"].module.role.aws_iam_role.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4fe5886f65e9e861"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "spoofing",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "AgentCore execution role trust policy without source conditions on module.agent[\"support\"].module.role.aws_iam_role.this"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 415
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "this",
+                  "fullyQualifiedName": "module.agent[\"support\"].module.role.aws_iam_role.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "90424f41239ce5d4"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "spoofing",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_ALLOWED_PATTERN",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "SSM parameter without allowed pattern on aws_ssm_parameter.billing_role_arn"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 38
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "billing_role_arn",
+                  "fullyQualifiedName": "aws_ssm_parameter.billing_role_arn",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "3c57e029589d2fa4"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ssm_parameter",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_DESCRIPTION",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "SSM parameter without description on aws_ssm_parameter.billing_role_arn"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 38
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "billing_role_arn",
+                  "fullyQualifiedName": "aws_ssm_parameter.billing_role_arn",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "dfbb52e57a6728bd"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ssm_parameter",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_ALLOWED_PATTERN",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "SSM parameter without allowed pattern on aws_ssm_parameter.runtime_arn[\"billing\"]"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 68
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "runtime_arn",
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arn[\"billing\"]",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b761b6358ad19052"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ssm_parameter",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_DESCRIPTION",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "SSM parameter without description on aws_ssm_parameter.runtime_arn[\"billing\"]"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 68
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "runtime_arn",
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arn[\"billing\"]",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "69248b43589d8f0e"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ssm_parameter",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_ALLOWED_PATTERN",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "SSM parameter without allowed pattern on aws_ssm_parameter.runtime_arn[\"support\"]"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 99
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "runtime_arn",
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arn[\"support\"]",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "8cc637bd350cd201"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ssm_parameter",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_DESCRIPTION",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "SSM parameter without description on aws_ssm_parameter.runtime_arn[\"support\"]"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 99
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "runtime_arn",
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arn[\"support\"]",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "2a85eb74e4aa806e"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ssm_parameter",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 134
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "this",
+                  "fullyQualifiedName": "module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "88ba91c75495de47"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 326
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "this",
+                  "fullyQualifiedName": "module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "f4bdd9f3eafb14ea"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "warning",
+              "message": {
+                "text": "aws_iam_role_policy 'module.agent[\"billing\"].module.role.aws_iam_role_policy.memory' points at its target through 'aws_iam_role.this.id', which this scan cannot resolve, so it might configure any of the 2 aws_iam_role resources of this input; findings that rest on attached_policy_arns, attached_policy_statements, inline_policy_statements being unset are not reported for them"
+              },
+              "descriptor": {
+                "id": "enrich.unresolved_companion"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                      "uriBaseId": "%SRCROOT%"
+                    },
+                    "region": {
+                      "startLine": 251
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "level": "warning",
+              "message": {
+                "text": "aws_iam_role_policy 'module.agent[\"support\"].module.role.aws_iam_role_policy.memory' points at its target through 'aws_iam_role.this.id', which this scan cannot resolve, so it might configure any of the 2 aws_iam_role resources of this input; findings that rest on attached_policy_arns, attached_policy_statements, inline_policy_statements being unset are not reported for them"
+              },
+              "descriptor": {
+                "id": "enrich.unresolved_companion"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "tests/fixtures/agentcore/nested_module/plan.json",
+                      "uriBaseId": "%SRCROOT%"
+                    },
+                    "region": {
+                      "startLine": 443
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

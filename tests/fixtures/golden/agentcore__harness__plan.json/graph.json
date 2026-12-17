@@ -1,0 +1,144 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "target": "aws_bedrockagentcore_harness.research",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "target": "aws_iam_role.coordinator",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "target": "aws_iam_role.coordinator",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "target": "aws_iam_role_policy.coordinator",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_harness.research",
+      "target": "aws_iam_role.research_harness",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_harness.research",
+      "target": "aws_iam_role.research_harness",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_harness.research",
+      "target": "aws_iam_role_policy.research_harness",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.coordinator",
+      "target": "aws_iam_role_policy.coordinator",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.research_harness",
+      "target": "aws_iam_role_policy.research_harness",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.coordinator",
+      "target": "aws_iam_role.coordinator",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.coordinator",
+      "target": "aws_iam_role.coordinator",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.coordinator",
+      "target": "data.aws_iam_policy_document.coordinator",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.research_harness",
+      "target": "aws_iam_role.research_harness",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.research_harness",
+      "target": "aws_iam_role.research_harness",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.research_harness",
+      "target": "data.aws_iam_policy_document.research_harness",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.coordinator",
+      "target": "aws_bedrockagentcore_harness.research",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.research_harness",
+      "target": "aws_secretsmanager_secret.research",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.coordinator": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_harness.research": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_iam_role.coordinator": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.research_harness": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.coordinator": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.research_harness": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_secretsmanager_secret.research": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "data.aws_iam_policy_document.coordinator": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "data.aws_iam_policy_document.research_harness": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

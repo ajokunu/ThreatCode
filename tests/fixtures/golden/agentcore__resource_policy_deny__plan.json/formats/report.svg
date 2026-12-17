@@ -1,0 +1,729 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 2321" width="1216" height="2321" role="img" aria-labelledby="tc0577d052-title tc0577d052-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tc0577d052-title">ThreatCode threat model of plan.json</title><desc id="tc0577d052-desc">Data flow diagram of 17 resources in 3 trust zones with 24 threats (7 medium, 15 low, 2 info) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tc0577d052-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tc0577d052-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1216" height="2321"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tc0577d052-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tc0577d052-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tc0577d052-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc0577d052-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tc0577d052-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tc0577d052-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc0577d052-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tc0577d052-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tc0577d052-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="1216" height="2321" fill="#ffffff"/>
+<rect x="0" y="0" width="1216" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="1200" y="27" fill="#94a3b8" font-size="11" text-anchor="end">17 resources · 24 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="1216" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="1216" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#eab308"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">7 Medium</text>
+<rect x="92" y="54" width="55" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="102" cy="63" r="3" fill="#2563eb"/>
+<text x="109" y="67" fill="#1e293b" font-size="10" font-weight="600">15 Low</text>
+<rect x="155" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
+<circle cx="165" cy="63" r="3" fill="#94a3b8"/>
+<text x="172" y="67" fill="#1e293b" font-size="10" font-weight="600">2 Info</text>
+<text x="1200" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 24 threats across 3 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="1216" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#1d4ed8" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="230" width="1216" height="228" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="254" fill="#15803d" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="458" width="1216" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="482" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M214.0,190.0 L214.0,194.0 Q214.0,198.0 218.0,198.0 L294.0,198.0 Q300.0,198.0 300.0,204.0 L300.0,471.3 Q300.0,477.3 306.0,477.3 L622.0,477.3 Q628.0,477.3 628.0,483.3 L628.0,498.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.analyst → aws_iam_role_policy.analyst
+Dependency: depends on</title>
+</g>
+<g class="edge-group">
+<path d="M194.0,190.0 L194.0,202.0 Q194.0,208.0 200.0,208.0 L304.0,208.0 Q310.0,208.0 310.0,214.0 L310.0,423.3 Q310.0,429.3 304.0,429.3 L170.0,429.3 Q164.0,429.3 164.0,435.3 L164.0,498.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.analyst → aws_iam_role.analyst
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M426.0,190.0 L426.0,194.0 Q426.0,198.0 430.0,198.0 L506.0,198.0 Q512.0,198.0 512.0,204.0 L512.0,478.0 Q512.0,484.0 518.0,484.0 L834.0,484.0 Q840.0,484.0 840.0,490.0 L840.0,498.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.reporter → aws_iam_role_policy.reporter
+Dependency: depends on</title>
+</g>
+<g class="edge-group">
+<path d="M406.0,190.0 L406.0,202.0 Q406.0,208.0 412.0,208.0 L516.0,208.0 Q522.0,208.0 522.0,214.0 L522.0,426.7 Q522.0,432.7 516.0,432.7 L402.0,432.7 Q396.0,432.7 396.0,438.7 L396.0,498.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.reporter → aws_iam_role.reporter
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M292.0,297.0 L328.0,297.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_dynamodb_resource_policy.orders → aws_dynamodb_table.orders
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M752.0,163.0 L716.0,163.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_ecr_repository_policy.images → aws_ecr_repository.images
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M638.0,552.0 L638.0,562.0 Q638.0,568.0 632.0,568.0 L220.0,568.0 Q214.0,568.0 214.0,562.0 L214.0,552.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role_policy.analyst → aws_iam_role.analyst
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M850.0,552.0 L850.0,578.0 Q850.0,584.0 844.0,584.0 L432.0,584.0 Q426.0,584.0 426.0,578.0 L426.0,552.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role_policy.reporter → aws_iam_role.reporter
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M194.0,552.0 L194.0,556.0 Q194.0,560.0 198.0,560.0 L614.0,560.0 Q618.0,560.0 618.0,556.0 L618.0,552.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.analyst → aws_iam_role_policy.analyst
+IAM Binding: has policy</title>
+</g>
+<g class="edge-group">
+<path d="M406.0,552.0 L406.0,570.0 Q406.0,576.0 412.0,576.0 L824.0,576.0 Q830.0,576.0 830.0,570.0 L830.0,552.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.reporter → aws_iam_role_policy.reporter
+IAM Binding: has policy</title>
+</g>
+<g class="edge-group">
+<path d="M204.0,498.0 L204.0,442.0 Q204.0,436.0 210.0,436.0 L400.0,436.0 Q406.0,436.0 406.0,430.0 L406.0,324.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.analyst → aws_dynamodb_table.orders
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M184.0,498.0 L184.0,438.7 Q184.0,432.7 190.0,432.7 L314.0,432.7 Q320.0,432.7 320.0,426.7 L320.0,252.0 Q320.0,246.0 326.0,246.0 L612.0,246.0 Q618.0,246.0 618.0,240.0 L618.0,190.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.analyst → aws_ecr_repository.images
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M224.0,498.0 L224.0,432.0 Q224.0,426.0 230.0,426.0 L612.0,426.0 Q618.0,426.0 618.0,420.0 L618.0,324.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.analyst → aws_s3_bucket.archive
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M244.0,498.0 L244.0,448.7 Q244.0,442.7 250.0,442.7 L824.0,442.7 Q830.0,442.7 830.0,436.7 L830.0,324.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.analyst → aws_s3_bucket.reports
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M264.0,498.0 L264.0,480.0 Q264.0,474.0 270.0,474.0 L1036.0,474.0 Q1042.0,474.0 1042.0,468.0 L1042.0,324.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.analyst → aws_secretsmanager_secret.payroll
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M144.0,498.0 L144.0,432.0 Q144.0,426.0 150.0,426.0 L190.0,426.0 Q194.0,426.0 194.0,422.0 L194.0,418.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.analyst → aws_secretsmanager_secret.sealed
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M376.0,498.0 L376.0,435.3 Q376.0,429.3 382.0,429.3 L420.0,429.3 Q426.0,429.3 426.0,423.3 L426.0,324.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.reporter → aws_dynamodb_table.orders
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M416.0,498.0 L416.0,445.3 Q416.0,439.3 422.0,439.3 L526.0,439.3 Q532.0,439.3 532.0,433.3 L532.0,262.0 Q532.0,256.0 538.0,256.0 L632.0,256.0 Q638.0,256.0 638.0,250.0 L638.0,190.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.reporter → aws_ecr_repository.images
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M436.0,498.0 L436.0,442.0 Q436.0,436.0 442.0,436.0 L632.0,436.0 Q638.0,436.0 638.0,430.0 L638.0,324.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.reporter → aws_s3_bucket.archive
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M456.0,498.0 L456.0,435.3 Q456.0,429.3 462.0,429.3 L844.0,429.3 Q850.0,429.3 850.0,423.3 L850.0,324.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.reporter → aws_s3_bucket.reports
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M476.0,498.0 L476.0,486.7 Q476.0,480.7 482.0,480.7 L1056.0,480.7 Q1062.0,480.7 1062.0,474.7 L1062.0,324.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.reporter → aws_secretsmanager_secret.payroll
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M356.0,498.0 L356.0,445.3 Q356.0,439.3 350.0,439.3 L220.0,439.3 Q214.0,439.3 214.0,433.3 L214.0,418.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc0577d052-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.reporter → aws_secretsmanager_secret.sealed
+IAM Binding: can read</title>
+</g>
+<g class="node" id="tc0577d052-node-aws_bedrockagentcore_agent_runtime_analy-8e76a4" data-id="aws_bedrockagentcore_agent_runtime.analyst" filter="url(#tc0577d052-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">agent_runtime.analyst</text>
+<title>aws_bedrockagentcore_agent_runtime.analyst
+Zone: PRIVATE | Category: serverless
+
+6 threats:
+  MEDIUM - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (image.pull) (Info Disclosure)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="282" cy="132" r="7" fill="#eab308"/><text x="282" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">6</text>
+</g>
+<g class="node" id="tc0577d052-node-aws_bedrockagentcore_agent_runtime_repor-513bb8" data-id="aws_bedrockagentcore_agent_runtime.reporter" filter="url(#tc0577d052-shadow)">
+<rect x="328" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="416" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">agent_runtime.reporter</text>
+<title>aws_bedrockagentcore_agent_runtime.reporter
+Zone: PRIVATE | Category: serverless
+
+6 threats:
+  MEDIUM - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (image.pull) (Info Disclosure)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="494" cy="132" r="7" fill="#eab308"/><text x="494" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">6</text>
+</g>
+<g class="node" id="tc0577d052-node-aws_ecr_repository_images-b479aa" data-id="aws_ecr_repository.images" filter="url(#tc0577d052-shadow)">
+<rect x="540" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="628" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_ecr_repository</text>
+<text x="628" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ecr_repository.images</text>
+<title>aws_ecr_repository.images
+Zone: PRIVATE | Category: container
+
+2 threats:
+  MEDIUM - ECR repository allows image tags to be overwritten (Tampering)
+  LOW - ECR repository does not scan images on push (Tampering)</title>
+<circle cx="706" cy="132" r="7" fill="#eab308"/><text x="706" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc0577d052-node-aws_ecr_repository_policy_images-de3a87" data-id="aws_ecr_repository_policy.images" filter="url(#tc0577d052-shadow)">
+<rect x="752" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="840" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_ecr_repository_policy</text>
+<text x="840" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">repository_policy.images</text>
+<title>aws_ecr_repository_policy.images
+Zone: PRIVATE | Category: container</title>
+</g>
+<g class="node" id="tc0577d052-node-aws_dynamodb_resource_policy_orders-9713d4" data-id="aws_dynamodb_resource_policy.orders" filter="url(#tc0577d052-shadow)">
+<rect x="116" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_dynamodb_resource_policy</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">resource_policy.orders</text>
+<title>aws_dynamodb_resource_policy.orders
+Zone: DATA | Category: database</title>
+</g>
+<g class="node" id="tc0577d052-node-aws_dynamodb_table_orders-cf3a0e" data-id="aws_dynamodb_table.orders" filter="url(#tc0577d052-shadow)">
+<rect x="328" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="416" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="416" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_dynamodb_table</text>
+<text x="416" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">dynamodb_table.orders</text>
+<title>aws_dynamodb_table.orders
+Zone: DATA | Category: database</title>
+</g>
+<g class="node" id="tc0577d052-node-aws_s3_bucket_archive-c5f538" data-id="aws_s3_bucket.archive" filter="url(#tc0577d052-shadow)">
+<rect x="540" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="628" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="628" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="628" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_s3_bucket</text>
+<text x="628" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">archive</text>
+<title>aws_s3_bucket.archive
+Zone: DATA | Category: storage
+
+Settings folded into this resource (1):
+  aws_s3_bucket_policy.archive</title>
+</g>
+<g class="node" id="tc0577d052-node-aws_s3_bucket_reports-f974a4" data-id="aws_s3_bucket.reports" filter="url(#tc0577d052-shadow)">
+<rect x="752" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="840" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="840" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="840" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_s3_bucket</text>
+<text x="840" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">reports</text>
+<title>aws_s3_bucket.reports
+Zone: DATA | Category: storage</title>
+</g>
+<g class="node" id="tc0577d052-node-aws_secretsmanager_secret_payroll-7f2388" data-id="aws_secretsmanager_secret.payroll" filter="url(#tc0577d052-shadow)">
+<rect x="964" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="1052" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="1052" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="1052" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_secretsmanager_secret</text>
+<text x="1052" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">payroll</text>
+<title>aws_secretsmanager_secret.payroll
+Zone: DATA | Category: secret
+
+Settings folded into this resource (1):
+  aws_secretsmanager_secret_policy.payroll
+
+2 threats:
+  MEDIUM - Secrets Manager secret without rotation (Info Disclosure)
+  LOW - Secrets Manager secret not encrypted with a customer-managed KMS key (Info Disclosure)</title>
+<circle cx="1130" cy="266" r="7" fill="#eab308"/><text x="1130" y="270" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc0577d052-node-aws_secretsmanager_secret_sealed-0d2121" data-id="aws_secretsmanager_secret.sealed" filter="url(#tc0577d052-shadow)">
+<rect x="116" y="370" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="370" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="412" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="385" fill="#64748b" font-size="9" text-anchor="middle">aws_secretsmanager_secret</text>
+<text x="204" y="401" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">sealed</text>
+<title>aws_secretsmanager_secret.sealed
+Zone: DATA | Category: secret
+
+Settings folded into this resource (1):
+  aws_secretsmanager_secret_policy.sealed
+
+2 threats:
+  MEDIUM - Secrets Manager secret without rotation (Info Disclosure)
+  LOW - Secrets Manager secret not encrypted with a customer-managed KMS key (Info Disclosure)</title>
+<circle cx="282" cy="360" r="7" fill="#eab308"/><text x="282" y="364" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc0577d052-node-aws_iam_role_analyst-75dc0e" data-id="aws_iam_role.analyst" filter="url(#tc0577d052-shadow)">
+<rect x="116" y="498" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="501" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="519" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="204" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role.analyst</text>
+<title>aws_iam_role.analyst
+Zone: MANAGEMENT | Category: iam
+
+3 threats:
+  MEDIUM - Role of an agent holds a grant on a wildcard (secrets.read) (Elevation of Privilege)
+  LOW - Role of an agent holds a grant on a wildcard (data.read) (Elevation of Privilege)
+  LOW - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)</title>
+<circle cx="282" cy="494" r="7" fill="#eab308"/><text x="282" y="498" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">3</text>
+</g>
+<g class="node" id="tc0577d052-node-aws_iam_role_reporter-c1ba33" data-id="aws_iam_role.reporter" filter="url(#tc0577d052-shadow)">
+<rect x="328" y="498" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="331" y="501" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="416" y="519" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="416" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role.reporter</text>
+<title>aws_iam_role.reporter
+Zone: MANAGEMENT | Category: iam
+
+3 threats:
+  MEDIUM - Role of an agent holds a grant on a wildcard (secrets.read) (Elevation of Privilege)
+  LOW - Role of an agent holds a grant on a wildcard (data.read) (Elevation of Privilege)
+  LOW - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)</title>
+<circle cx="494" cy="494" r="7" fill="#eab308"/><text x="494" y="498" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">3</text>
+</g>
+<g class="node" id="tc0577d052-node-aws_iam_role_policy_analyst-15cea4" data-id="aws_iam_role_policy.analyst" filter="url(#tc0577d052-shadow)">
+<rect x="540" y="498" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="543" y="501" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="628" y="519" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role_policy</text>
+<text x="628" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role_policy.analyst</text>
+<title>aws_iam_role_policy.analyst
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tc0577d052-node-aws_iam_role_policy_reporter-895b9c" data-id="aws_iam_role_policy.reporter" filter="url(#tc0577d052-shadow)">
+<rect x="752" y="498" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="755" y="501" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="840" y="519" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role_policy</text>
+<text x="840" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role_policy.reporter</text>
+<title>aws_iam_role_policy.reporter
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="attack-paths">
+<text x="16" y="610" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="632" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="647" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="agent-paths">
+<text x="16" y="690" fill="#1e293b" font-size="12" font-weight="600">Agent Paths (5 of 10 shown)</text>
+<text x="16" y="706.0" fill="#64748b" font-size="9">The first box of each path is an agent taken to be prompt-injected (or a gateway anyone can call); the path is what it reaches that is not its own.</text>
+<g class="agent-path" data-severity="medium" data-threat="645f9642bb03">
+<text x="20" y="731" fill="#a16207" font-size="10" font-weight="600">Agent Path A1 (Medium, conditional): secrets.read</text>
+<g class="agent-path-stop" data-id="aws_bedrockagentcore_agent_runtime.analyst"><title>aws_bedrockagentcore_agent_runtime.analyst
+Entry: taken to be prompt-injected</title><rect x="45" y="745" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="111" y="758.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">aws_bedrockagentcore_</tspan><tspan x="111" dy="11">agent_runtime.analyst</tspan></text><text x="111" y="790" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="761" x2="289" y2="761" stroke="#eab308" stroke-width="1.5" marker-end="url(#tc0577d052-arrow-path-medium)"/><text x="233" y="756" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="aws_secretsmanager_secret.payroll"><title>aws_secretsmanager_secret.payroll
+Hop 1: access with secrets.read (conditional)
+Allowed by: secretsmanager:GetSecretValue</title><rect x="289" y="745" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="355" y="758.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">aws_secretsmanager_</tspan><tspan x="355" dy="11">secret.payroll</tspan></text><text x="355" y="790" fill="#475569" font-size="9" text-anchor="middle">access, conditional</text></g>
+</g>
+<g class="agent-path" data-severity="medium" data-threat="78f576637dc4">
+<text x="20" y="820" fill="#a16207" font-size="10" font-weight="600">Agent Path A2 (Medium, conditional): secrets.read</text>
+<g class="agent-path-stop" data-id="aws_bedrockagentcore_agent_runtime.reporter"><title>aws_bedrockagentcore_agent_runtime.reporter
+Entry: taken to be prompt-injected</title><rect x="45" y="834" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="111" y="847.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">aws_bedrockagentcore_</tspan><tspan x="111" dy="11">agent_runtime.reporter</tspan></text><text x="111" y="879" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="850" x2="289" y2="850" stroke="#eab308" stroke-width="1.5" marker-end="url(#tc0577d052-arrow-path-medium)"/><text x="233" y="845" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="aws_secretsmanager_secret.payroll"><title>aws_secretsmanager_secret.payroll
+Hop 1: access with secrets.read (conditional)
+Allowed by: secretsmanager:GetSecretValue</title><rect x="289" y="834" width="132" height="32" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="355" y="847.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">aws_secretsmanager_</tspan><tspan x="355" dy="11">secret.payroll</tspan></text><text x="355" y="879" fill="#475569" font-size="9" text-anchor="middle">access, conditional</text></g>
+</g>
+<g class="agent-path" data-severity="low" data-threat="2254632c9167">
+<text x="20" y="909" fill="#1d4ed8" font-size="10" font-weight="600">Agent Path A3 (Low, conditional): data.read</text>
+<g class="agent-path-stop" data-id="aws_bedrockagentcore_agent_runtime.analyst"><title>aws_bedrockagentcore_agent_runtime.analyst
+Entry: taken to be prompt-injected</title><rect x="45" y="923" width="132" height="32" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><text x="111" y="936.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">aws_bedrockagentcore_</tspan><tspan x="111" dy="11">agent_runtime.analyst</tspan></text><text x="111" y="968" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="939" x2="289" y2="939" stroke="#2563eb" stroke-width="1.5" marker-end="url(#tc0577d052-arrow-path-low)"/><text x="233" y="934" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">data.read</text>
+<g class="agent-path-stop" data-id="aws_dynamodb_table.orders"><title>aws_dynamodb_table.orders
+Hop 1: access with data.read (conditional)
+Allowed by: dynamodb:GetItem</title><rect x="289" y="923" width="132" height="32" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><text x="355" y="936.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">aws_dynamodb_</tspan><tspan x="355" dy="11">table.orders</tspan></text><text x="355" y="968" fill="#475569" font-size="9" text-anchor="middle">access, conditional</text></g>
+</g>
+<g class="agent-path" data-severity="low" data-threat="20d80a88cf75">
+<text x="20" y="998" fill="#1d4ed8" font-size="10" font-weight="600">Agent Path A4 (Low, conditional): image.pull</text>
+<g class="agent-path-stop" data-id="aws_bedrockagentcore_agent_runtime.analyst"><title>aws_bedrockagentcore_agent_runtime.analyst
+Entry: taken to be prompt-injected</title><rect x="45" y="1012" width="132" height="32" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><text x="111" y="1025.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">aws_bedrockagentcore_</tspan><tspan x="111" dy="11">agent_runtime.analyst</tspan></text><text x="111" y="1057" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="1028" x2="289" y2="1028" stroke="#2563eb" stroke-width="1.5" marker-end="url(#tc0577d052-arrow-path-low)"/><text x="233" y="1023" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">image.pull</text>
+<g class="agent-path-stop" data-id="aws_ecr_repository.images"><title>aws_ecr_repository.images
+Hop 1: access with image.pull (conditional)
+Allowed by: ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken</title><rect x="289" y="1012" width="132" height="32" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><text x="355" y="1025.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">aws_ecr_</tspan><tspan x="355" dy="11">repository.images</tspan></text><text x="355" y="1057" fill="#475569" font-size="9" text-anchor="middle">access, conditional</text></g>
+</g>
+<g class="agent-path" data-severity="low" data-threat="c379a18f6393">
+<text x="20" y="1087" fill="#1d4ed8" font-size="10" font-weight="600">Agent Path A5 (Low, conditional): data.read</text>
+<g class="agent-path-stop" data-id="aws_bedrockagentcore_agent_runtime.analyst"><title>aws_bedrockagentcore_agent_runtime.analyst
+Entry: taken to be prompt-injected</title><rect x="45" y="1101" width="132" height="32" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><text x="111" y="1114.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">aws_bedrockagentcore_</tspan><tspan x="111" dy="11">agent_runtime.analyst</tspan></text><text x="111" y="1146" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="1117" x2="289" y2="1117" stroke="#2563eb" stroke-width="1.5" marker-end="url(#tc0577d052-arrow-path-low)"/><text x="233" y="1112" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">data.read</text>
+<g class="agent-path-stop" data-id="aws_s3_bucket.archive"><title>aws_s3_bucket.archive
+Hop 1: access with data.read (conditional)
+Allowed by: s3:GetObject</title><rect x="289" y="1101" width="132" height="32" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><text x="355" y="1120.0" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">aws_s3_bucket.archive</text><text x="355" y="1146" fill="#475569" font-size="9" text-anchor="middle">access, conditional</text></g>
+</g>
+<text x="20" y="1174" fill="#64748b" font-size="10">5 more agent paths not shown; see the JSON, Markdown or SARIF report</text>
+</g>
+<g class="threat-table">
+<text x="16" y="1216" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (24)</text>
+<rect x="16" y="1226" width="1184" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="1244" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="1244" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="269" y="1244" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="473" y="1244" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="709" y="1244" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="904" y="1244" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="1028" y="1244" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="1146" y="1244" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="1254" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1266" r="3" fill="#eab308"/>
+<text x="36" y="1268" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1267.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.analyst</tspan></text>
+<text x="269" y="1267.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (secrets.read)</tspan></text>
+<text x="473" y="1267.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.analyst is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1267.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1267.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1267.5" fill="#64748b" font-size="9">plan.json:7</text>
+<text x="1146" y="1267.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (secrets.read): aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.payroll, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -&gt; aws_secretsmanager_secret.payroll: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on * (statement 0 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1285" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1296" r="3" fill="#eab308"/>
+<text x="36" y="1298" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1298.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.reporter</tspan></text>
+<text x="269" y="1298.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (secrets.read)</tspan></text>
+<text x="473" y="1298.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.reporter is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1298.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1298.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1298.5" fill="#64748b" font-size="9">plan.json:66</text>
+<text x="1146" y="1298.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (secrets.read): aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.payroll, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -&gt; aws_secretsmanager_secret.payroll: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on * (statement 0 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1316" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1328" r="3" fill="#eab308"/>
+<text x="36" y="1330" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1329.5" fill="#475569" font-size="9">aws_ecr_repository.images</text>
+<text x="269" y="1329.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">ECR repository allows image tags to</tspan><tspan x="269" dy="11">be overwritten</tspan></text>
+<text x="473" y="1329.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">image_tag_mutability is MUTABLE, which is also</tspan><tspan x="473" dy="10">the default.</tspan></text>
+<text x="709" y="1329.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1525: Implant Internal Image</text>
+<text x="904" y="1329.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="1329.5" fill="#64748b" font-size="9">plan.json:195</text>
+<text x="1146" y="1329.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository allows image tags to be overwritten: image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it.
+
+Mitigation: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1347" width="1184" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1358" r="3" fill="#eab308"/>
+<text x="36" y="1360" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1360.5" fill="#475569" font-size="9">aws_iam_role.analyst</text>
+<text x="269" y="1360.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (secrets.read)</tspan></text>
+<text x="473" y="1360.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role aws_iam_role.analyst holds</tspan><tspan x="473" dy="10">secrets.read through a grant that is not</tspan><tspan x="473" dy="10">confined to named resources:</tspan><tspan x="473" dy="10">secretsmanager:GetSecretValue on * (statemen...</tspan></text>
+<text x="709" y="1360.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1360.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1360.5" fill="#64748b" font-size="9">plan.json:246</text>
+<text x="1146" y="1360.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (secrets.read): The role aws_iam_role.analyst holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of aws_iam_role_policy.analyst#policy). Read the value of a secret in Secrets Manager. aws_bedrockagentcore_agent_runtime.analyst runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1397" width="1184" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="1408" r="3" fill="#eab308"/>
+<text x="36" y="1410" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1410.5" fill="#475569" font-size="9">aws_iam_role.reporter</text>
+<text x="269" y="1410.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (secrets.read)</tspan></text>
+<text x="473" y="1410.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role aws_iam_role.reporter holds</tspan><tspan x="473" dy="10">secrets.read through a grant that is not</tspan><tspan x="473" dy="10">confined to named resources:</tspan><tspan x="473" dy="10">secretsmanager:GetSecretValue on * (statemen...</tspan></text>
+<text x="709" y="1410.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1410.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1410.5" fill="#64748b" font-size="9">plan.json:274</text>
+<text x="1146" y="1410.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (secrets.read): The role aws_iam_role.reporter holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of aws_iam_role_policy.reporter#policy). Read the value of a secret in Secrets Manager. aws_bedrockagentcore_agent_runtime.reporter runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1447" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1458" r="3" fill="#eab308"/>
+<text x="36" y="1460" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1460.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_secretsmanager_secret.</tspan><tspan x="90" dy="11">payroll</tspan></text>
+<text x="269" y="1460.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Secrets Manager secret without</tspan><tspan x="269" dy="11">rotation</tspan></text>
+<text x="473" y="1460.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The secret has no automatic rotation</tspan><tspan x="473" dy="10">configured.</tspan></text>
+<text x="709" y="1460.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1460.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1460.5" fill="#64748b" font-size="9">plan.json:425</text>
+<text x="1146" y="1460.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret without rotation: The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful.
+
+Mitigation: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1478" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1490" r="3" fill="#eab308"/>
+<text x="36" y="1492" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1491.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_secretsmanager_secret.</tspan><tspan x="90" dy="11">sealed</tspan></text>
+<text x="269" y="1491.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Secrets Manager secret without</tspan><tspan x="269" dy="11">rotation</tspan></text>
+<text x="473" y="1491.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The secret has no automatic rotation</tspan><tspan x="473" dy="10">configured.</tspan></text>
+<text x="709" y="1491.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1491.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1491.5" fill="#64748b" font-size="9">plan.json:452</text>
+<text x="1146" y="1491.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret without rotation: The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful.
+
+Mitigation: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1509" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1520" r="3" fill="#2563eb"/>
+<text x="36" y="1522" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1522.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.analyst</tspan></text>
+<text x="269" y="1522.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (data.read)</tspan></text>
+<text x="473" y="1522.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.analyst is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1522.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1522.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1522.5" fill="#64748b" font-size="9">plan.json:7</text>
+<text x="1146" y="1522.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (data.read): aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -&gt; aws_s3_bucket.reports: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1540" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1552" r="3" fill="#2563eb"/>
+<text x="36" y="1554" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1553.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.analyst</tspan></text>
+<text x="269" y="1553.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (data.read)</tspan></text>
+<text x="473" y="1553.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.analyst is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1553.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1553.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1553.5" fill="#64748b" font-size="9">plan.json:7</text>
+<text x="1146" y="1553.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (data.read): aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -&gt; aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1571" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1582" r="3" fill="#2563eb"/>
+<text x="36" y="1584" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1584.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.analyst</tspan></text>
+<text x="269" y="1584.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (data.read)</tspan></text>
+<text x="473" y="1584.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.analyst is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1584.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1584.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1584.5" fill="#64748b" font-size="9">plan.json:7</text>
+<text x="1146" y="1584.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (data.read): aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.archive, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -&gt; aws_s3_bucket.archive: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1602" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1614" r="3" fill="#2563eb"/>
+<text x="36" y="1616" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1615.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.analyst</tspan></text>
+<text x="269" y="1615.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (image.pull)</tspan></text>
+<text x="473" y="1615.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.analyst is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1615.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1615.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1615.5" fill="#64748b" font-size="9">plan.json:7</text>
+<text x="1146" y="1615.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (image.pull): aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.images, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -&gt; aws_ecr_repository.images: image.pull (access, conditional), allowed by ecr:BatchGetImage on * (statement 2 of aws_iam_role_policy.analyst#policy); ecr:GetDownloadUrlForLayer on * (statement 2 of aws_iam_role_policy.analyst#policy); ecr:GetAuthorizationToken on * (statement 2 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1633" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1644" r="3" fill="#2563eb"/>
+<text x="36" y="1646" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1646.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.reporter</tspan></text>
+<text x="269" y="1646.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (data.read)</tspan></text>
+<text x="473" y="1646.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.reporter is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1646.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1646.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1646.5" fill="#64748b" font-size="9">plan.json:66</text>
+<text x="1146" y="1646.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (data.read): aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.archive, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -&gt; aws_s3_bucket.archive: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1664" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1676" r="3" fill="#2563eb"/>
+<text x="36" y="1678" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1677.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.reporter</tspan></text>
+<text x="269" y="1677.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (data.read)</tspan></text>
+<text x="473" y="1677.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.reporter is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1677.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1677.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1677.5" fill="#64748b" font-size="9">plan.json:66</text>
+<text x="1146" y="1677.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (data.read): aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -&gt; aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1695" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1706" r="3" fill="#2563eb"/>
+<text x="36" y="1708" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1708.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.reporter</tspan></text>
+<text x="269" y="1708.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (data.read)</tspan></text>
+<text x="473" y="1708.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.reporter is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1708.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1708.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1708.5" fill="#64748b" font-size="9">plan.json:66</text>
+<text x="1146" y="1708.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (data.read): aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -&gt; aws_s3_bucket.reports: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1726" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1738" r="3" fill="#2563eb"/>
+<text x="36" y="1740" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1739.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.reporter</tspan></text>
+<text x="269" y="1739.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (image.pull)</tspan></text>
+<text x="473" y="1739.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">aws_bedrockagentcore_agent_runtime.reporter is</tspan><tspan x="473" dy="10">an agent and is taken to be prompt-injected.</tspan></text>
+<text x="709" y="1739.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1739.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1739.5" fill="#64748b" font-size="9">plan.json:66</text>
+<text x="1146" y="1739.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (image.pull): aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.images, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -&gt; aws_ecr_repository.images: image.pull (access, conditional), allowed by ecr:BatchGetImage on * (statement 2 of aws_iam_role_policy.reporter#policy); ecr:GetDownloadUrlForLayer on * (statement 2 of aws_iam_role_policy.reporter#policy); ecr:GetAuthorizationToken on * (statement 2 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1757" width="1184" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1768" r="3" fill="#2563eb"/>
+<text x="36" y="1770" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1770.5" fill="#475569" font-size="9">aws_ecr_repository.images</text>
+<text x="269" y="1770.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">ECR repository does not scan images</tspan><tspan x="269" dy="11">on push</tspan></text>
+<text x="473" y="1770.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">image_scanning_configuration.scan_on_push is</tspan><tspan x="473" dy="10">not true (it is false by default), so images</tspan><tspan x="473" dy="10">are not checked for known vulnerabilities when</tspan><tspan x="473" dy="10">they are pushed.</tspan></text>
+<text x="709" y="1770.5" fill="#6d28d9" font-size="8" class="threat-mitre">-</text>
+<text x="904" y="1770.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="1770.5" fill="#64748b" font-size="9">plan.json:195</text>
+<text x="1146" y="1770.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository does not scan images on push: image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show.
+
+Mitigation: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1807" width="1184" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="1818" r="3" fill="#2563eb"/>
+<text x="36" y="1820" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1820.5" fill="#475569" font-size="9">aws_iam_role.analyst</text>
+<text x="269" y="1820.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (data.read)</tspan></text>
+<text x="473" y="1820.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role aws_iam_role.analyst holds data.read</tspan><tspan x="473" dy="10">through a grant that is not confined to named</tspan><tspan x="473" dy="10">resources: s3:GetObject on * (statement 1 of</tspan><tspan x="473" dy="10">aws_iam_role_policy.analyst#policy).</tspan></text>
+<text x="709" y="1820.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1820.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1820.5" fill="#64748b" font-size="9">plan.json:246</text>
+<text x="1146" y="1820.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (data.read): The role aws_iam_role.analyst holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.analyst runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1857" width="1184" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1868" r="3" fill="#2563eb"/>
+<text x="36" y="1870" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1870.5" fill="#475569" font-size="9">aws_iam_role.analyst</text>
+<text x="269" y="1870.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (image.pull)</tspan></text>
+<text x="473" y="1870.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role aws_iam_role.analyst holds image.pull</tspan><tspan x="473" dy="10">through a grant that is not confined to named</tspan><tspan x="473" dy="10">resources: ecr:BatchGetImage on * (statement 2</tspan><tspan x="473" dy="10">of aws_iam_role_policy.analyst#policy);...</tspan></text>
+<text x="709" y="1870.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1870.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1870.5" fill="#64748b" font-size="9">plan.json:246</text>
+<text x="1146" y="1870.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (image.pull): The role aws_iam_role.analyst holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of aws_iam_role_policy.analyst#policy); ecr:GetDownloadUrlForLayer on * (statement 2 of aws_iam_role_policy.analyst#policy); ecr:GetAuthorizationToken on * (statement 2 of aws_iam_role_policy.analyst#policy). Pull another agent&#x27;s container image, with its code and whatever is baked in. aws_bedrockagentcore_agent_runtime.analyst runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1907" width="1184" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="1918" r="3" fill="#2563eb"/>
+<text x="36" y="1920" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1920.5" fill="#475569" font-size="9">aws_iam_role.reporter</text>
+<text x="269" y="1920.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (data.read)</tspan></text>
+<text x="473" y="1920.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role aws_iam_role.reporter holds data.read</tspan><tspan x="473" dy="10">through a grant that is not confined to named</tspan><tspan x="473" dy="10">resources: s3:GetObject on * (statement 1 of</tspan><tspan x="473" dy="10">aws_iam_role_policy.reporter#policy).</tspan></text>
+<text x="709" y="1920.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1920.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1920.5" fill="#64748b" font-size="9">plan.json:274</text>
+<text x="1146" y="1920.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (data.read): The role aws_iam_role.reporter holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.reporter runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1957" width="1184" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1968" r="3" fill="#2563eb"/>
+<text x="36" y="1970" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1970.5" fill="#475569" font-size="9">aws_iam_role.reporter</text>
+<text x="269" y="1970.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (image.pull)</tspan></text>
+<text x="473" y="1970.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role aws_iam_role.reporter holds image.pull</tspan><tspan x="473" dy="10">through a grant that is not confined to named</tspan><tspan x="473" dy="10">resources: ecr:BatchGetImage on * (statement 2</tspan><tspan x="473" dy="10">of aws_iam_role_policy.reporter#policy);...</tspan></text>
+<text x="709" y="1970.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1970.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1970.5" fill="#64748b" font-size="9">plan.json:274</text>
+<text x="1146" y="1970.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (image.pull): The role aws_iam_role.reporter holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of aws_iam_role_policy.reporter#policy); ecr:GetDownloadUrlForLayer on * (statement 2 of aws_iam_role_policy.reporter#policy); ecr:GetAuthorizationToken on * (statement 2 of aws_iam_role_policy.reporter#policy). Pull another agent&#x27;s container image, with its code and whatever is baked in. aws_bedrockagentcore_agent_runtime.reporter runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="2007" width="1184" height="40.0" fill="#ffffff"/>
+<circle cx="28" cy="2018" r="3" fill="#2563eb"/>
+<text x="36" y="2020" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="2020.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_secretsmanager_secret.</tspan><tspan x="90" dy="11">payroll</tspan></text>
+<text x="269" y="2020.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Secrets Manager secret not encrypted</tspan><tspan x="269" dy="11">with a customer-managed KMS key</tspan></text>
+<text x="473" y="2020.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The secret uses the default AWS managed key</tspan><tspan x="473" dy="10">(aws/secretsmanager) instead of a</tspan><tspan x="473" dy="10">customer-managed KMS key.</tspan></text>
+<text x="709" y="2020.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="2020.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="2020.5" fill="#64748b" font-size="9">plan.json:425</text>
+<text x="1146" y="2020.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret not encrypted with a customer-managed KMS key: The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read.
+
+Mitigation: Set kms_key_id to a customer-managed KMS key.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="2047" width="1184" height="40.0" fill="#f8fafc"/>
+<circle cx="28" cy="2058" r="3" fill="#2563eb"/>
+<text x="36" y="2060" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="2060.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_secretsmanager_secret.</tspan><tspan x="90" dy="11">sealed</tspan></text>
+<text x="269" y="2060.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Secrets Manager secret not encrypted</tspan><tspan x="269" dy="11">with a customer-managed KMS key</tspan></text>
+<text x="473" y="2060.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The secret uses the default AWS managed key</tspan><tspan x="473" dy="10">(aws/secretsmanager) instead of a</tspan><tspan x="473" dy="10">customer-managed KMS key.</tspan></text>
+<text x="709" y="2060.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="2060.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="2060.5" fill="#64748b" font-size="9">plan.json:452</text>
+<text x="1146" y="2060.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret not encrypted with a customer-managed KMS key: The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read.
+
+Mitigation: Set kms_key_id to a customer-managed KMS key.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="2087" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="2098" r="3" fill="#94a3b8"/>
+<text x="36" y="2100" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="2100.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.analyst</tspan></text>
+<text x="269" y="2100.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">AgentCore runtime in PUBLIC network</tspan><tspan x="269" dy="11">mode</tspan></text>
+<text x="473" y="2100.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="709" y="2100.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1567: Exfiltration Over Web Service</text>
+<text x="904" y="2100.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="2100.5" fill="#64748b" font-size="9">plan.json:7</text>
+<text x="1146" y="2100.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="2118" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="2130" r="3" fill="#94a3b8"/>
+<text x="36" y="2132" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="2131.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.reporter</tspan></text>
+<text x="269" y="2131.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">AgentCore runtime in PUBLIC network</tspan><tspan x="269" dy="11">mode</tspan></text>
+<text x="473" y="2131.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="709" y="2131.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1567: Exfiltration Over Web Service</text>
+<text x="904" y="2131.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="2131.5" fill="#64748b" font-size="9">plan.json:66</text>
+<text x="1146" y="2131.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="2161" width="1216" height="140" fill="#f8fafc"/>
+<line x1="0" y1="2161" x2="1216" y2="2161" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="2181" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="2198" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="2202" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="2219" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="2219" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="2227" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="2220" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="2234" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="2238" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="2252" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="2254" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="2256" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="2270" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="2274" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="2181" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="2204" x2="290" y2="2204" stroke="#94a3b8" stroke-width="1"/><polygon points="290,2201 296,2204 290,2207" fill="#94a3b8"/>
+<text x="302" y="2202" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="2222" x2="290" y2="2222" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,2219 296,2222 290,2225" fill="#3b82f6"/>
+<text x="302" y="2220" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="2240" x2="290" y2="2240" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,2237 296,2240 290,2243" fill="#f97316"/>
+<text x="302" y="2238" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="2258" x2="290" y2="2258" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,2255 296,2258 290,2261" fill="#22c55e"/>
+<text x="302" y="2256" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="2181" fill="#1e293b" font-size="10" font-weight="600">Attack and Agent Paths</text>
+<line x1="496" y1="2204" x2="526" y2="2204" stroke="#dc2626" stroke-width="2.6" filter="url(#tc0577d052-glow)"/><polygon points="526,2200 533,2204 526,2208" fill="#dc2626"/>
+<text x="538" y="2202" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="2216" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="2226" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="2220" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="2234" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="2244" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="2238" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<rect x="496" y="2252" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><rect x="514" y="2252" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+<text x="538" y="2256" fill="#64748b" font-size="9">Agent path box (dashed: not in input)</text>
+<text x="513" y="2276" fill="#b91c1c" font-size="10" font-weight="600" text-anchor="middle">A1</text>
+<text x="538" y="2274" fill="#64748b" font-size="9">Agent path number (listed below)</text>
+<text x="732" y="2181" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="2204" r="6" fill="#dc2626"/>
+<text x="756" y="2207" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="2222" r="6" fill="#f97316"/>
+<text x="756" y="2225" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="2240" r="6" fill="#eab308"/>
+<text x="756" y="2243" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="2258" r="6" fill="#2563eb"/>
+<text x="756" y="2261" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="2279" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="1200" y="2293" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

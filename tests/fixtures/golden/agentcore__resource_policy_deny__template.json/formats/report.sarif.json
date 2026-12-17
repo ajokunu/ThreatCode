@@ -1,0 +1,2512 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_UNSCOPED_SECRETS_READ",
+              "name": "AgentcoreUnscopedSecretsRead",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: secrets read"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (secrets read) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentcorePathSecretsRead",
+              "shortDescription": {
+                "text": "Agent path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_DATA_READ",
+              "name": "AgentcoreUnscopedDataRead",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: data read"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (data read) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+              "name": "AgentcoreUnscopedImagePull",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: image pull"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (image pull) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_DATA_READ",
+              "name": "AgentcorePathDataRead",
+              "shortDescription": {
+                "text": "Agent path: data read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (data read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_IMAGE_PULL",
+              "name": "AgentcorePathImagePull",
+              "shortDescription": {
+                "text": "Agent path: image pull"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (image pull). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "S3_NO_VERSIONING",
+              "name": "S3NoVersioning",
+              "shortDescription": {
+                "text": "S3 bucket without versioning"
+              },
+              "fullDescription": {
+                "text": "Versioning is not enabled on the bucket, or it is suspended. Without versions, an overwritten or deleted object cannot be recovered, so an attacker or a faulty job that deletes data destroys it for good."
+              },
+              "help": {
+                "text": "Add an aws_s3_bucket_versioning resource with versioning_configuration status Enabled, and consider MFA delete and a lifecycle rule for old versions.",
+                "markdown": "**Mitigation**: Add an aws_s3_bucket_versioning resource with versioning_configuration status Enabled, and consider MFA delete and a lifecycle rule for old versions.\n\n**ATT&CK**: [T1485](https://attack.mitre.org/techniques/T1485/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1485"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "DYNAMODB_NO_PITR",
+              "name": "DynamodbNoPitr",
+              "shortDescription": {
+                "text": "DynamoDB table without point-in-time recovery"
+              },
+              "fullDescription": {
+                "text": "Point-in-time recovery is not enabled for the table. Without it, items that are overwritten or deleted, by an attacker, a faulty deployment or a bad query, cannot be restored to an earlier state."
+              },
+              "help": {
+                "text": "Add a point_in_time_recovery block with enabled set to true.",
+                "markdown": "**Mitigation**: Add a point_in_time_recovery block with enabled set to true.\n\n**ATT&CK**: [T1485](https://attack.mitre.org/techniques/T1485/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1485"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SmNoRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful."
+              },
+              "help": {
+                "text": "Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.",
+                "markdown": "**Mitigation**: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "ECR_MUTABLE_TAGS",
+              "name": "ECRMutableTags",
+              "shortDescription": {
+                "text": "ECR repository allows image tags to be overwritten"
+              },
+              "fullDescription": {
+                "text": "image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it."
+              },
+              "help": {
+                "text": "Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.",
+                "markdown": "**Mitigation**: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.\n\n**ATT&CK**: [T1525](https://attack.mitre.org/techniques/T1525/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1525"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_DATA_READ/low",
+              "name": "AgentcorePathDataRead",
+              "shortDescription": {
+                "text": "Agent path: data read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (data read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1530"
+                ],
+                "precision": "medium",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "S3_NO_ENCRYPTION",
+              "name": "S3NoEncryption",
+              "shortDescription": {
+                "text": "S3 bucket not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The bucket does not use a customer-managed KMS key (SSE-KMS) for its default encryption. S3 already encrypts every new object with S3-managed keys (SSE-S3), so the data is encrypted at rest; what is missing is a key you control. With SSE-S3 anyone who can read an object can read its plaintext, whereas a customer-managed key adds a second permission check in the key policy and an audit trail of every decrypt in CloudTrail."
+              },
+              "help": {
+                "text": "Add an aws_s3_bucket_server_side_encryption_configuration resource whose apply_server_side_encryption_by_default sets sse_algorithm to aws:kms with a customer-managed kms_master_key_id, and turn on bucket_key_enabled to limit KMS cost.",
+                "markdown": "**Mitigation**: Add an aws_s3_bucket_server_side_encryption_configuration resource whose apply_server_side_encryption_by_default sets sse_algorithm to aws:kms with a customer-managed kms_master_key_id, and turn on bucket_key_enabled to limit KMS cost.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "S3_NO_LOGGING",
+              "name": "S3NoLogging",
+              "shortDescription": {
+                "text": "S3 bucket without access logging"
+              },
+              "fullDescription": {
+                "text": "Server access logging is not configured for the bucket. Requests to the bucket leave no record in the bucket owner's logs, so unauthorized access cannot be reconstructed afterwards and actions cannot be attributed."
+              },
+              "help": {
+                "text": "Add an aws_s3_bucket_logging resource that writes to a separate logging bucket, and enable CloudTrail data events for buckets that hold sensitive data.",
+                "markdown": "**Mitigation**: Add an aws_s3_bucket_logging resource that writes to a separate logging bucket, and enable CloudTrail data events for buckets that hold sensitive data."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "DYNAMODB_NO_ENCRYPTION",
+              "name": "DynamodbNoEncryption",
+              "shortDescription": {
+                "text": "DynamoDB table not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The table does not name a customer-managed KMS key in server_side_encryption. DynamoDB encrypts all data at rest with an AWS owned key by default, so the data is encrypted; what is missing is a key you control. With a customer-managed key, access to the data needs a permission on the key as well as on the table, and every decrypt is recorded in CloudTrail."
+              },
+              "help": {
+                "text": "Set server_side_encryption with enabled true and a customer-managed kms_key_arn.",
+                "markdown": "**Mitigation**: Set server_side_encryption with enabled true and a customer-managed kms_key_arn.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SmNoKMSKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read."
+              },
+              "help": {
+                "text": "Set kms_key_id to a customer-managed KMS key.",
+                "markdown": "**Mitigation**: Set kms_key_id to a customer-managed KMS key.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "ECR_NO_SCAN_ON_PUSH",
+              "name": "ECRNoScanOnPush",
+              "shortDescription": {
+                "text": "ECR repository does not scan images on push"
+              },
+              "fullDescription": {
+                "text": "image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show."
+              },
+              "help": {
+                "text": "Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.",
+                "markdown": "**Mitigation**: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.json/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_SECRETS_READ",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (secrets.read) on AnalystAgentRole4C2E9A17. The role AnalystAgentRole4C2E9A17 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 239,
+                  "endLine": 324
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRole4C2E9A17",
+                  "fullyQualifiedName": "AnalystAgentRole4C2E9A17",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "d6cb08f223446401"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "8.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_SECRETS_READ",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (secrets.read) on ReporterAgentRole8B1D3F60. The role ReporterAgentRole8B1D3F60 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 325,
+                  "endLine": 410
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReporterAgentRole8B1D3F60",
+                  "fullyQualifiedName": "ReporterAgentRole8B1D3F60",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b46afa65bd9fb702"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "8.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (secrets.read) on ReporterAgentRuntime6E3B0D48. ReporterAgentRuntime6E3B0D48 is taken to be prompt-injected, so whoever controls it can use secrets.read on PayrollCredentials7B2F4D19, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of secretsmanager:GetSecretValue that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 448,
+                  "endLine": 484
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReporterAgentRuntime6E3B0D48",
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b422408aafcc5e5c"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "ReporterAgentRuntime6E3B0D48",
+            "target": "PayrollCredentials7B2F4D19",
+            "capability": "secrets.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: PayrollCredentials7B2F4D19"
+              },
+              "logicalLocations": [
+                {
+                  "name": "PayrollCredentials7B2F4D19",
+                  "fullyQualifiedName": "PayrollCredentials7B2F4D19",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 37,
+                  "endLine": 46
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ReporterAgentRuntime6E3B0D48 reaches PayrollCredentials7B2F4D19 in 1 hop (secrets.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ReporterAgentRuntime6E3B0D48",
+                            "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 448,
+                            "endLine": 484
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: ReporterAgentRuntime6E3B0D48, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "PayrollCredentials7B2F4D19",
+                            "fullyQualifiedName": "PayrollCredentials7B2F4D19",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 37,
+                            "endLine": 46
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with secrets.read on PayrollCredentials7B2F4D19 (definite; allowed by secretsmanager:GetSecretValue)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "ReporterAgentRuntime6E3B0D48",
+                        "destination": "PayrollCredentials7B2F4D19",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadAnySecret",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_DATA_READ",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (data.read) on AnalystAgentRole4C2E9A17. The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 239,
+                  "endLine": 324
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRole4C2E9A17",
+                  "fullyQualifiedName": "AnalystAgentRole4C2E9A17",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "9715fb5dfecdbb17"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+          "ruleIndex": 3,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (image.pull) on AnalystAgentRole4C2E9A17. The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (stat... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 239,
+                  "endLine": 324
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRole4C2E9A17",
+                  "fullyQualifiedName": "AnalystAgentRole4C2E9A17",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "8b4f0ec962343986"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on AnalystAgentRuntime2A7C5E91. AnalystAgentRuntime2A7C5E91 is taken to be prompt-injected, so whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of s3:GetObject that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 411,
+                  "endLine": 447
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRuntime2A7C5E91",
+                  "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "2d209fbed20fd68a"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "AnalystAgentRuntime2A7C5E91",
+            "target": "ReportsBucketE2B8C4D6",
+            "capability": "data.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: ReportsBucketE2B8C4D6"
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsBucketE2B8C4D6",
+                  "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 135,
+                  "endLine": 143
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "AnalystAgentRuntime2A7C5E91 reaches ReportsBucketE2B8C4D6 in 1 hop (data.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "AnalystAgentRuntime2A7C5E91",
+                            "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 411,
+                            "endLine": 447
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: AnalystAgentRuntime2A7C5E91, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ReportsBucketE2B8C4D6",
+                            "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 135,
+                            "endLine": 143
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on ReportsBucketE2B8C4D6 (definite; allowed by s3:GetObject)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "AnalystAgentRuntime2A7C5E91",
+                        "destination": "ReportsBucketE2B8C4D6",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (image.pull) on AnalystAgentRuntime2A7C5E91. AnalystAgentRuntime2A7C5E91 is taken to be prompt-injected, so whoever controls it can use image.pull on SharedImagesRepository4D7E1A93, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 411,
+                  "endLine": 447
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRuntime2A7C5E91",
+                  "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e03917d4d96780c1"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "AnalystAgentRuntime2A7C5E91",
+            "target": "SharedImagesRepository4D7E1A93",
+            "capability": "image.pull",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: SharedImagesRepository4D7E1A93"
+              },
+              "logicalLocations": [
+                {
+                  "name": "SharedImagesRepository4D7E1A93",
+                  "fullyQualifiedName": "SharedImagesRepository4D7E1A93",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 144,
+                  "endLine": 183
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "AnalystAgentRuntime2A7C5E91 reaches SharedImagesRepository4D7E1A93 in 1 hop (image.pull, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "AnalystAgentRuntime2A7C5E91",
+                            "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 411,
+                            "endLine": 447
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: AnalystAgentRuntime2A7C5E91, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SharedImagesRepository4D7E1A93",
+                            "fullyQualifiedName": "SharedImagesRepository4D7E1A93",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 144,
+                            "endLine": 183
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with image.pull on SharedImagesRepository4D7E1A93 (definite; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "AnalystAgentRuntime2A7C5E91",
+                        "destination": "SharedImagesRepository4D7E1A93",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "S3 bucket without versioning on ArchiveBucket5C9D1E27"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 77,
+                  "endLine": 85
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ArchiveBucket5C9D1E27",
+                  "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "8bbe587b9df1322e"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_PITR",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "DynamoDB table without point-in-time recovery on OrdersTable8C3B5F20"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 184,
+                  "endLine": 238
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "OrdersTable8C3B5F20",
+                  "fullyQualifiedName": "OrdersTable8C3B5F20",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "a3d8fc07ab4ab58d"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_dynamodb_table",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 8,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on PayrollCredentials7B2F4D19"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 37,
+                  "endLine": 46
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "PayrollCredentials7B2F4D19",
+                  "fullyQualifiedName": "PayrollCredentials7B2F4D19",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "0d8f874606d5127f"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_DATA_READ",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (data.read) on ReporterAgentRole8B1D3F60. The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 325,
+                  "endLine": 410
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReporterAgentRole8B1D3F60",
+                  "fullyQualifiedName": "ReporterAgentRole8B1D3F60",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "8f301345d8f8f61e"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+          "ruleIndex": 3,
+          "level": "warning",
+          "message": {
+            "text": "Role of an agent holds a grant on a wildcard (image.pull) on ReporterAgentRole8B1D3F60. The role ReporterAgentRole8B1D3F60 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (st... Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 325,
+                  "endLine": 410
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReporterAgentRole8B1D3F60",
+                  "fullyQualifiedName": "ReporterAgentRole8B1D3F60",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4e48dde1a14c960b"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on ReporterAgentRuntime6E3B0D48. ReporterAgentRuntime6E3B0D48 is taken to be prompt-injected, so whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of s3:GetObject that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 448,
+                  "endLine": 484
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReporterAgentRuntime6E3B0D48",
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "473ad589647398bb"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "ReporterAgentRuntime6E3B0D48",
+            "target": "ReportsBucketE2B8C4D6",
+            "capability": "data.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: ReportsBucketE2B8C4D6"
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsBucketE2B8C4D6",
+                  "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 135,
+                  "endLine": 143
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ReporterAgentRuntime6E3B0D48 reaches ReportsBucketE2B8C4D6 in 1 hop (data.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ReporterAgentRuntime6E3B0D48",
+                            "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 448,
+                            "endLine": 484
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: ReporterAgentRuntime6E3B0D48, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ReportsBucketE2B8C4D6",
+                            "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 135,
+                            "endLine": 143
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on ReportsBucketE2B8C4D6 (definite; allowed by s3:GetObject)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "ReporterAgentRuntime6E3B0D48",
+                        "destination": "ReportsBucketE2B8C4D6",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (image.pull) on ReporterAgentRuntime6E3B0D48. ReporterAgentRuntime6E3B0D48 is taken to be prompt-injected, so whoever controls it can use image.pull on SharedImagesRepository4D7E1A93, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 448,
+                  "endLine": 484
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReporterAgentRuntime6E3B0D48",
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e0e5067f1a0dad8a"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "ReporterAgentRuntime6E3B0D48",
+            "target": "SharedImagesRepository4D7E1A93",
+            "capability": "image.pull",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: SharedImagesRepository4D7E1A93"
+              },
+              "logicalLocations": [
+                {
+                  "name": "SharedImagesRepository4D7E1A93",
+                  "fullyQualifiedName": "SharedImagesRepository4D7E1A93",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 144,
+                  "endLine": 183
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ReporterAgentRuntime6E3B0D48 reaches SharedImagesRepository4D7E1A93 in 1 hop (image.pull, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ReporterAgentRuntime6E3B0D48",
+                            "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 448,
+                            "endLine": 484
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: ReporterAgentRuntime6E3B0D48, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "SharedImagesRepository4D7E1A93",
+                            "fullyQualifiedName": "SharedImagesRepository4D7E1A93",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 144,
+                            "endLine": 183
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with image.pull on SharedImagesRepository4D7E1A93 (definite; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "ReporterAgentRuntime6E3B0D48",
+                        "destination": "SharedImagesRepository4D7E1A93",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "S3 bucket without versioning on ReportsBucketE2B8C4D6"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 135,
+                  "endLine": 143
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsBucketE2B8C4D6",
+                  "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "29add3db994977d6"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 8,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on SealedCredentials9D4A2B71"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 13
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SealedCredentials9D4A2B71",
+                  "fullyQualifiedName": "SealedCredentials9D4A2B71",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "1698d0a9209c8afc"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "ECR_MUTABLE_TAGS",
+          "ruleIndex": 9,
+          "level": "warning",
+          "message": {
+            "text": "ECR repository allows image tags to be overwritten on SharedImagesRepository4D7E1A93"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 144,
+                  "endLine": 183
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SharedImagesRepository4D7E1A93",
+                  "fullyQualifiedName": "SharedImagesRepository4D7E1A93",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "ac092ddd85b6e059"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "5.5",
+            "root_cause": "image-tags-mutable"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ/low",
+          "ruleIndex": 10,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on AnalystAgentRuntime2A7C5E91. AnalystAgentRuntime2A7C5E91 is taken to be prompt-injected, so whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of s3:GetObject that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 411,
+                  "endLine": 447
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRuntime2A7C5E91",
+                  "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "d3d445df23f6a1b9"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "AnalystAgentRuntime2A7C5E91",
+            "target": "ArchiveBucket5C9D1E27",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: ArchiveBucket5C9D1E27"
+              },
+              "logicalLocations": [
+                {
+                  "name": "ArchiveBucket5C9D1E27",
+                  "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 77,
+                  "endLine": 85
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "AnalystAgentRuntime2A7C5E91 reaches ArchiveBucket5C9D1E27 in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "AnalystAgentRuntime2A7C5E91",
+                            "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 411,
+                            "endLine": 447
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: AnalystAgentRuntime2A7C5E91, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ArchiveBucket5C9D1E27",
+                            "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 77,
+                            "endLine": 85
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on ArchiveBucket5C9D1E27 (conditional; allowed by s3:GetObject); it holds when: This Deny statement of the resource policy may apply to the request."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "AnalystAgentRuntime2A7C5E91",
+                        "destination": "ArchiveBucket5C9D1E27",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "limited_by",
+                            "subject": "ArchiveBucketPolicy0A4F7B62#PolicyDocument.Statement.0",
+                            "text": "This Deny statement of the resource policy may apply to the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 11,
+          "level": "note",
+          "message": {
+            "text": "S3 bucket not encrypted with a customer-managed KMS key on ArchiveBucket5C9D1E27"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 77,
+                  "endLine": 85
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ArchiveBucket5C9D1E27",
+                  "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "8a86d444b09410dc"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 12,
+          "level": "note",
+          "message": {
+            "text": "S3 bucket without access logging on ArchiveBucket5C9D1E27"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 77,
+                  "endLine": 85
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ArchiveBucket5C9D1E27",
+                  "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "352269ac9188f87f"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleIndex": 13,
+          "level": "note",
+          "message": {
+            "text": "DynamoDB table not encrypted with a customer-managed KMS key on OrdersTable8C3B5F20"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 184,
+                  "endLine": 238
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "OrdersTable8C3B5F20",
+                  "fullyQualifiedName": "OrdersTable8C3B5F20",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "40a48f88c0b8cd5d"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_dynamodb_table",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 14,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on PayrollCredentials7B2F4D19"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 37,
+                  "endLine": 46
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "PayrollCredentials7B2F4D19",
+                  "fullyQualifiedName": "PayrollCredentials7B2F4D19",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "0ca8cfa68e4882bc"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ/low",
+          "ruleIndex": 10,
+          "level": "note",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (data.read) on ReporterAgentRuntime6E3B0D48. ReporterAgentRuntime6E3B0D48 is taken to be prompt-injected, so whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of s3:GetObject that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 448,
+                  "endLine": 484
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReporterAgentRuntime6E3B0D48",
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "f8fd01098400f24f"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "3.0",
+            "entry": "ReporterAgentRuntime6E3B0D48",
+            "target": "ArchiveBucket5C9D1E27",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: ArchiveBucket5C9D1E27"
+              },
+              "logicalLocations": [
+                {
+                  "name": "ArchiveBucket5C9D1E27",
+                  "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 77,
+                  "endLine": 85
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ReporterAgentRuntime6E3B0D48 reaches ArchiveBucket5C9D1E27 in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ReporterAgentRuntime6E3B0D48",
+                            "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 448,
+                            "endLine": 484
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: ReporterAgentRuntime6E3B0D48, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ArchiveBucket5C9D1E27",
+                            "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 77,
+                            "endLine": 85
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: access with data.read on ArchiveBucket5C9D1E27 (conditional; allowed by s3:GetObject); it holds when: This Deny statement of the resource policy may apply to the request."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "ReporterAgentRuntime6E3B0D48",
+                        "destination": "ArchiveBucket5C9D1E27",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "limited_by",
+                            "subject": "ArchiveBucketPolicy0A4F7B62#PolicyDocument.Statement.0",
+                            "text": "This Deny statement of the resource policy may apply to the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 11,
+          "level": "note",
+          "message": {
+            "text": "S3 bucket not encrypted with a customer-managed KMS key on ReportsBucketE2B8C4D6"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 135,
+                  "endLine": 143
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsBucketE2B8C4D6",
+                  "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "2078796ff5078845"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 12,
+          "level": "note",
+          "message": {
+            "text": "S3 bucket without access logging on ReportsBucketE2B8C4D6"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 135,
+                  "endLine": 143
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsBucketE2B8C4D6",
+                  "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "2900840837c3b90f"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 14,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on SealedCredentials9D4A2B71"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 13
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SealedCredentials9D4A2B71",
+                  "fullyQualifiedName": "SealedCredentials9D4A2B71",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "1c823eff96159fe6"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "ECR_NO_SCAN_ON_PUSH",
+          "ruleIndex": 15,
+          "level": "note",
+          "message": {
+            "text": "ECR repository does not scan images on push on SharedImagesRepository4D7E1A93"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 144,
+                  "endLine": 183
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SharedImagesRepository4D7E1A93",
+                  "fullyQualifiedName": "SharedImagesRepository4D7E1A93",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "19e3644bf44c567c"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "3.0",
+            "root_cause": "image-scanning-not-enabled"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 16,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on AnalystAgentRuntime2A7C5E91"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 411,
+                  "endLine": 447
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AnalystAgentRuntime2A7C5E91",
+                  "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "78b4fd0bc7cecfcb"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 16,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on ReporterAgentRuntime6E3B0D48"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/resource_policy_deny/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 448,
+                  "endLine": 484
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReporterAgentRuntime6E3B0D48",
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "3e65ec667fb24457"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,282 @@
+{
+ "Description": "ThreatCode AgentCore fixture interpreter_role: an agent that may run code in two code interpreters, one with an execution role and one without. JSON twin, in the shape cdk synth writes.",
+ "Resources": {
+  "WarehouseCredentials2C08DF26": {
+   "Type": "AWS::SecretsManager::Secret",
+   "Properties": {
+    "Name": "analytics/warehouse-credentials",
+    "Description": "Login of the reporting warehouse, read by the warehouse code interpreter"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/WarehouseCredentials/Resource"
+   }
+  },
+  "WarehouseInterpreterRole6CB89783": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "read-warehouse-credentials",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "ReadWarehouseCredentials",
+         "Effect": "Allow",
+         "Action": "secretsmanager:GetSecretValue",
+         "Resource": {
+          "Ref": "WarehouseCredentials2C08DF26"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/WarehouseInterpreter/Role/Resource"
+   }
+  },
+  "WarehouseInterpreter1BCF0702": {
+   "Type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+   "Properties": {
+    "Name": "warehouse_interpreter",
+    "Description": "Runs queries against the reporting warehouse",
+    "ExecutionRoleArn": {
+     "Fn::GetAtt": [
+      "WarehouseInterpreterRole6CB89783",
+      "Arn"
+     ]
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "SANDBOX"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/WarehouseInterpreter/Resource"
+   }
+  },
+  "ScratchInterpreter12966D98": {
+   "Type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+   "Properties": {
+    "Name": "scratch_interpreter",
+    "Description": "Runs throwaway calculations; it has no execution role",
+    "NetworkConfiguration": {
+     "NetworkMode": "SANDBOX"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ScratchInterpreter/Resource"
+   }
+  },
+  "AnalystAgentRole85A8FD92": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "use-interpreters",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "UseInterpreters",
+         "Effect": "Allow",
+         "Action": [
+          "bedrock-agentcore:StartCodeInterpreterSession",
+          "bedrock-agentcore:InvokeCodeInterpreter"
+         ],
+         "Resource": [
+          {
+           "Fn::GetAtt": [
+            "WarehouseInterpreter1BCF0702",
+            "CodeInterpreterArn"
+           ]
+          },
+          {
+           "Fn::GetAtt": [
+            "ScratchInterpreter12966D98",
+            "CodeInterpreterArn"
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/AnalystAgent/Role/Resource"
+   }
+  },
+  "AnalystAgentRuntime39057D25": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "analyst_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "AnalystAgentRole85A8FD92",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Ref": "AWS::AccountId"
+         },
+         ".dkr.ecr.",
+         {
+          "Ref": "AWS::Region"
+         },
+         ".amazonaws.com/agents/analyst:latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    },
+    "EnvironmentVariables": {
+     "WAREHOUSE_INTERPRETER_ID": {
+      "Fn::GetAtt": [
+       "WarehouseInterpreter1BCF0702",
+       "CodeInterpreterId"
+      ]
+     },
+     "SCRATCH_INTERPRETER_ID": {
+      "Fn::GetAtt": [
+       "ScratchInterpreter12966D98",
+       "CodeInterpreterId"
+      ]
+     }
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/AnalystAgent/Runtime/Resource"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

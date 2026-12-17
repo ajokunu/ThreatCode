@@ -6,12 +6,59 @@ Moved from tests/test_security.py; each test validates a specific OWASP audit fi
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
+import os
 import re
+import socket
+from collections.abc import Iterator
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _no_environment_and_no_network() -> Iterator[None]:
+    """The tests of this file depend neither on the developer's shell nor on the network.
+
+    The Anthropic client takes ``ANTHROPIC_BASE_URL`` from the environment and resolves its
+    host (``client._validate_base_url``), so a value in the shell made the client tests
+    look a name up, and fail when the network was down: the variable is removed. Every
+    lookup a test makes is of an address literal, which ``getaddrinfo`` answers without a
+    resolver, or of ``localhost``, answered here as the hosts file answers it; a lookup of
+    any other name fails the test.
+    """
+    real = socket.getaddrinfo
+
+    def lookup(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+        name = host.decode() if isinstance(host, bytes) else host
+        if name == "localhost":
+            return real("127.0.0.1", port, *args, **kwargs)
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            pytest.fail(f"a test of this file looked up {name!r}, which needs a resolver")
+        return real(host, port, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+        monkeypatch.setattr(socket, "getaddrinfo", lookup)
+        yield
+
+
+def _no_lookup(*args: object, **kwargs: object) -> object:
+    raise AssertionError("getaddrinfo was called")
+
+
+class TestNoEnvironmentAndNoNetwork:
+    def test_the_developer_s_base_url_is_removed(self) -> None:
+        assert "ANTHROPIC_BASE_URL" not in os.environ
+
+    def test_a_lookup_of_a_name_fails_the_test(self) -> None:
+        with pytest.raises(pytest.fail.Exception, match="needs a resolver"):
+            socket.getaddrinfo("api.anthropic.com", 443)
 
 
 class TestSSRFProtection:
@@ -338,6 +385,11 @@ class TestDryRunPayloadOfARealPlan:
 
 
 class TestMaxTokensValidation:
+    @pytest.fixture(autouse=True)
+    def _no_lookup_at_all(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Without a base URL the client resolves nothing."""
+        monkeypatch.setattr(socket, "getaddrinfo", _no_lookup)
+
     def test_max_tokens_clamped_high(self) -> None:
         """LLM10-04: max_tokens > 8192 is clamped."""
 

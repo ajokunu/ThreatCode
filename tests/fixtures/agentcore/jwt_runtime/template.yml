@@ -1,0 +1,104 @@
+# AgentCore fixture jwt_runtime, YAML twin.
+# The stack of runtime_exec with one change: the ledger runtime has a JWT authorizer.
+# A runtime has one inbound auth type, and one with a JWT authorizer rejects a command
+# call signed with IAM credentials, so the same grant gives no path here.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture jwt_runtime: the stack of runtime_exec with a JWT authorizer on the runtime that the command grant names. YAML twin, hand-written."
+
+Resources:
+  LedgerSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: finance/ledger-credentials
+      Description: "Login of the finance ledger, read by the ledger agent"
+
+  LedgerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: read-ledger-credentials
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadLedgerCredentials
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref LedgerSecret
+
+  LedgerRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: ledger_agent
+      RoleArn: !GetAtt LedgerRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/ledger:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        LEDGER_SECRET_ARN: !Ref LedgerSecret
+      AuthorizerConfiguration:
+        CustomJWTAuthorizer:
+          DiscoveryUrl: https://login.example.com/.well-known/openid-configuration
+          AllowedAudience:
+            - ledger-agent
+          AllowedClients:
+            - finance-portal
+
+  OpsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+
+  OpsRolePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: ops-diagnostics
+      Roles:
+        - !Ref OpsRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: RunCommandsInLedgerAgent
+            Effect: Allow
+            Action: bedrock-agentcore:InvokeAgentRuntimeCommand
+            Resource:
+              - !GetAtt LedgerRuntime.AgentRuntimeArn
+              - !Sub "${LedgerRuntime.AgentRuntimeArn}/runtime-endpoint/*"
+
+  OpsRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    DependsOn: OpsRolePolicy
+    Properties:
+      AgentRuntimeName: ops_agent
+      RoleArn: !GetAtt OpsRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/ops:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC

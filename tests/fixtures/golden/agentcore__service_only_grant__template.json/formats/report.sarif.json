@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "S3_NO_VERSIONING",
+              "name": "S3NoVersioning",
+              "shortDescription": {
+                "text": "S3 bucket without versioning"
+              },
+              "fullDescription": {
+                "text": "Versioning is not enabled on the bucket, or it is suspended. Without versions, an overwritten or deleted object cannot be recovered, so an attacker or a faulty job that deletes data destroys it for good."
+              },
+              "help": {
+                "text": "Add an aws_s3_bucket_versioning resource with versioning_configuration status Enabled, and consider MFA delete and a lifecycle rule for old versions.",
+                "markdown": "**Mitigation**: Add an aws_s3_bucket_versioning resource with versioning_configuration status Enabled, and consider MFA delete and a lifecycle rule for old versions.\n\n**ATT&CK**: [T1485](https://attack.mitre.org/techniques/T1485/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1485"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "S3_NO_ENCRYPTION",
+              "name": "S3NoEncryption",
+              "shortDescription": {
+                "text": "S3 bucket not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The bucket does not use a customer-managed KMS key (SSE-KMS) for its default encryption. S3 already encrypts every new object with S3-managed keys (SSE-S3), so the data is encrypted at rest; what is missing is a key you control. With SSE-S3 anyone who can read an object can read its plaintext, whereas a customer-managed key adds a second permission check in the key policy and an audit trail of every decrypt in CloudTrail."
+              },
+              "help": {
+                "text": "Add an aws_s3_bucket_server_side_encryption_configuration resource whose apply_server_side_encryption_by_default sets sse_algorithm to aws:kms with a customer-managed kms_master_key_id, and turn on bucket_key_enabled to limit KMS cost.",
+                "markdown": "**Mitigation**: Add an aws_s3_bucket_server_side_encryption_configuration resource whose apply_server_side_encryption_by_default sets sse_algorithm to aws:kms with a customer-managed kms_master_key_id, and turn on bucket_key_enabled to limit KMS cost.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "S3_NO_LOGGING",
+              "name": "S3NoLogging",
+              "shortDescription": {
+                "text": "S3 bucket without access logging"
+              },
+              "fullDescription": {
+                "text": "Server access logging is not configured for the bucket. Requests to the bucket leave no record in the bucket owner's logs, so unauthorized access cannot be reconstructed afterwards and actions cannot be attributed."
+              },
+              "help": {
+                "text": "Add an aws_s3_bucket_logging resource that writes to a separate logging bucket, and enable CloudTrail data events for buckets that hold sensitive data.",
+                "markdown": "**Mitigation**: Add an aws_s3_bucket_logging resource that writes to a separate logging bucket, and enable CloudTrail data events for buckets that hold sensitive data."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.json/"
+      },
+      "results": [
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "S3 bucket without versioning on ReportsBucketB7E3A915"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/service_only_grant/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 12
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsBucketB7E3A915",
+                  "fullyQualifiedName": "ReportsBucketB7E3A915",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b2e45f50f17ba56f"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "S3 bucket not encrypted with a customer-managed KMS key on ReportsBucketB7E3A915"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/service_only_grant/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 12
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsBucketB7E3A915",
+                  "fullyQualifiedName": "ReportsBucketB7E3A915",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "9c5f916c6cb81502"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "S3 bucket without access logging on ReportsBucketB7E3A915"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/service_only_grant/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 12
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsBucketB7E3A915",
+                  "fullyQualifiedName": "ReportsBucketB7E3A915",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "3936eaf0a4e5ccef"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_s3_bucket",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on CourierAgentRuntime9A5F0B37"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/service_only_grant/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 84,
+                  "endLine": 109
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "CourierAgentRuntime9A5F0B37",
+                  "fullyQualifiedName": "CourierAgentRuntime9A5F0B37",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "3a7ab8c16aec739f"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

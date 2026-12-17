@@ -466,7 +466,20 @@ def _validate_ports(argument: Any, ctx: _Context, path: str) -> None:
 # ---------------------------------------------------------------------------
 
 _BUILTIN_DIR = Path(__file__).parent / "builtin"
+# The directory of the built-in rule files, for whatever inspects them
+BUILTIN_RULES_DIR = _BUILTIN_DIR
 _TOP_LEVEL_KEYS = frozenset({"rules", "deprecated_ids"})
+
+
+def builtin_rule_files(directory: Path | None = None) -> list[Path]:
+    """Every built-in rule file, in the order the rules are loaded.
+
+    ``directory`` replaces the built-in rule directory. This is the one place that says
+    which files are rule files, so anything that inspects the built-in rules sees the
+    files the engine loads.
+    """
+    directory = _BUILTIN_DIR if directory is None else directory
+    return sorted(directory.rglob("*.yml")) if directory.exists() else []
 
 
 def _source_group(path: Path) -> str:
@@ -693,18 +706,17 @@ def _builtin_bundle() -> _BuiltinBundle:
     deprecated: set[str] = set()
     files: list[tuple[str, int]] = []
     seen: set[str] = set()
-    if _BUILTIN_DIR.exists():
-        for path in sorted(_BUILTIN_DIR.rglob("*.yml")):
-            loaded = load_rule_file(path)
-            for rule in loaded.rules:
-                if rule.id in seen:
-                    raise RuleLoadError(
-                        f"Duplicate rule ID '{rule.id}' in built-in rules. Rule IDs must be unique."
-                    )
-                seen.add(rule.id)
-            rules.extend(loaded.rules)
-            deprecated |= loaded.deprecated_ids
-            files.append((path.name, path.stat().st_size))
+    for path in builtin_rule_files():
+        loaded = load_rule_file(path)
+        for rule in loaded.rules:
+            if rule.id in seen:
+                raise RuleLoadError(
+                    f"Duplicate rule ID '{rule.id}' in built-in rules. Rule IDs must be unique."
+                )
+            seen.add(rule.id)
+        rules.extend(loaded.rules)
+        deprecated |= loaded.deprecated_ids
+        files.append((path.name, path.stat().st_size))
     return _BuiltinBundle(tuple(rules), frozenset(deprecated), tuple(files))
 
 

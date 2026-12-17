@@ -1,0 +1,549 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_GATEWAY_NO_AUTH",
+              "name": "AgentcoreGatewayNoAuth",
+              "shortDescription": {
+                "text": "AgentCore gateway with no inbound authentication"
+              },
+              "fullDescription": {
+                "text": "The gateway's authorizer type is NONE. It performs no inbound authentication or authorization: requests can be unauthenticated and any caller is forwarded to the targets. Unless a policy engine, an interceptor Lambda function or the target itself enforces authorization, anyone who can reach the gateway URL can use its tools with the credentials the gateway holds for them."
+              },
+              "help": {
+                "text": "Use CUSTOM_JWT or AWS_IAM inbound authorization. Where NONE is intended, for example in front of a runtime that validates the token itself, make sure every target enforces authorization, and deny creating NONE gateways elsewhere with the bedrock-agentcore:GatewayAuthorizerType condition key.",
+                "markdown": "**Mitigation**: Use CUSTOM_JWT or AWS_IAM inbound authorization. Where NONE is intended, for example in front of a runtime that validates the token itself, make sure every target enforces authorization, and deny creating NONE gateways elsewhere with the bedrock-agentcore:GatewayAuthorizerType condition key.\n\n**ATT&CK**: [T1190](https://attack.mitre.org/techniques/T1190/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/spoofing",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1190"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_GATEWAY_INVOKE",
+              "name": "AgentcorePathGatewayInvoke",
+              "shortDescription": {
+                "text": "Agent path: gateway invoke"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (gateway invoke). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1078.004](https://attack.mitre.org/techniques/T1078/004/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI02",
+                  "owasp-agentic-top-10/ASI07",
+                  "mitre/T1078.004"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_GATEWAY_NO_CMK",
+              "name": "AgentcoreGatewayNoCmk",
+              "shortDescription": {
+                "text": "AgentCore gateway not encrypted with a customer managed key"
+              },
+              "fullDescription": {
+                "text": "The gateway names no KMS key, so its data at rest is encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot control who may use the key, rotate it on its own schedule, disable it, or audit its use."
+              },
+              "help": {
+                "text": "Set the gateway's KMS key ARN to a customer managed key whose key policy allows the gateway service role.",
+                "markdown": "**Mitigation**: Set the gateway's KMS key ARN to a customer managed key whose key policy allows the gateway service role.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+              "name": "AgentcoreGatewayNoPolicyEngine",
+              "shortDescription": {
+                "text": "AgentCore gateway without a policy engine"
+              },
+              "fullDescription": {
+                "text": "No policy engine is attached to the gateway. A policy engine is where the gateway itself decides per tool call who may call which tool with which input. Without one, every caller the gateway lets in can call every tool of every target unless an interceptor Lambda function or the target decides otherwise; this rule does not look at interceptors. On a gateway that offloads authorization (NONE or AUTHENTICATE_ONLY) a policy engine is one of the three places AWS names for enforcing it."
+              },
+              "help": {
+                "text": "Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted.",
+                "markdown": "**Mitigation**: Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted.\n\n**ATT&CK**: [T1548](https://attack.mitre.org/techniques/T1548/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI02",
+                  "mitre/T1548"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+              "name": "AgentcoreTargetGatewayRoleCredentials",
+              "shortDescription": {
+                "text": "AgentCore gateway target uses the gateway's execution role"
+              },
+              "fullDescription": {
+                "text": "The target is called with the gateway's execution role (GATEWAY_IAM_ROLE), although a target of its type can be called with the caller's own identity. That one role is shared by every target configured this way, and its permissions are the upper bound of what any caller the gateway lets in can do through it, whoever the caller is. The rule fires on an AgentCore runtime, an MCP server and an OpenAPI target. It does not fire on a Lambda function, which takes no other credential, nor on a target type for which AWS lists no mode that carries the caller."
+              },
+              "help": {
+                "text": "Forward the caller's identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more.",
+                "markdown": "**Mitigation**: Forward the caller's identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more.\n\n**ATT&CK**: [T1078.004](https://attack.mitre.org/techniques/T1078/004/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1078.004"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+              "name": "AgentcoreTargetRemoteMCPServer",
+              "shortDescription": {
+                "text": "AgentCore gateway target is a remote MCP server"
+              },
+              "fullDescription": {
+                "text": "The target is an MCP server reached at an endpoint URL. The gateway fetches the tools from that server with tools/list, when the target is created, updated or synchronized, or at invocation in DYNAMIC listing mode, and every tool result comes from it. So whoever operates or compromises the server decides what the agent reads as tool descriptions and tool output. A static tool schema on the target pins the descriptions; the results still come from the server."
+              },
+              "help": {
+                "text": "Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called.",
+                "markdown": "**Mitigation**: Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called.\n\n**ATT&CK**: [T1195.002](https://attack.mitre.org/techniques/T1195/002/), [T1199](https://attack.mitre.org/techniques/T1199/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI04",
+                  "mitre/T1195.002",
+                  "mitre/T1199"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.json/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_AUTH",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "AgentCore gateway with no inbound authentication on ToolsGateway8B0F5FDE"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 70,
+                  "endLine": 87
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGateway8B0F5FDE",
+                  "fullyQualifiedName": "ToolsGateway8B0F5FDE",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "697af84658f6a209"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "spoofing",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway",
+            "security-severity": "8.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_GATEWAY_INVOKE",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (gateway.invoke) on ToolsGateway8B0F5FDE. ToolsGateway8B0F5FDE accepts requests from anyone, so whoever calls it can use gateway.invoke on ToolsGatewayPartnerToolsA2B7624E (certainty: definite). Mitigation: Require inbound auth on ToolsGateway8B0F5FDE."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 70,
+                  "endLine": 87
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGateway8B0F5FDE",
+                  "fullyQualifiedName": "ToolsGateway8B0F5FDE",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "3c596359b2ed0c2a"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway",
+            "security-severity": "5.5",
+            "entry": "ToolsGateway8B0F5FDE",
+            "target": "ToolsGatewayPartnerToolsA2B7624E",
+            "capability": "gateway.invoke",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: ToolsGatewayPartnerToolsA2B7624E"
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGatewayPartnerToolsA2B7624E",
+                  "fullyQualifiedName": "ToolsGatewayPartnerToolsA2B7624E",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 88,
+                  "endLine": 121
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ToolsGateway8B0F5FDE reaches ToolsGatewayPartnerToolsA2B7624E in 1 hop (gateway.invoke, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ToolsGateway8B0F5FDE",
+                            "fullyQualifiedName": "ToolsGateway8B0F5FDE",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 70,
+                            "endLine": 87
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: ToolsGateway8B0F5FDE, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "ToolsGatewayPartnerToolsA2B7624E",
+                            "fullyQualifiedName": "ToolsGatewayPartnerToolsA2B7624E",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 88,
+                            "endLine": 121
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: influence with gateway.invoke on ToolsGatewayPartnerToolsA2B7624E (definite; no grant is needed, ToolsGateway8B0F5FDE takes requests from anyone)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "influence"
+                      ],
+                      "properties": {
+                        "source": "ToolsGateway8B0F5FDE",
+                        "destination": "ToolsGatewayPartnerToolsA2B7624E",
+                        "kind": "influence",
+                        "capability": "gateway.invoke",
+                        "certainty": "definite",
+                        "evidence": [],
+                        "assumptions": [],
+                        "open_access": {
+                          "resource": "ToolsGateway8B0F5FDE",
+                          "fact": "inbound_auth",
+                          "value": "none",
+                          "text": "ToolsGateway8B0F5FDE has no inbound auth: it forwards the request of anyone to its targets, and no credentials are needed."
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_CMK",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "AgentCore gateway not encrypted with a customer managed key on ToolsGateway8B0F5FDE"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 70,
+                  "endLine": 87
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGateway8B0F5FDE",
+                  "fullyQualifiedName": "ToolsGateway8B0F5FDE",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "e3a3ca07af85507a"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore gateway without a policy engine on ToolsGateway8B0F5FDE"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 70,
+                  "endLine": 87
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGateway8B0F5FDE",
+                  "fullyQualifiedName": "ToolsGateway8B0F5FDE",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "ee48502a2cfdb502"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "AgentCore gateway target uses the gateway's execution role on ToolsGatewayPartnerToolsA2B7624E"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 88,
+                  "endLine": 121
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGatewayPartnerToolsA2B7624E",
+                  "fullyQualifiedName": "ToolsGatewayPartnerToolsA2B7624E",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "c5779afc4c620ea1"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway_target",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+          "ruleIndex": 5,
+          "level": "note",
+          "message": {
+            "text": "AgentCore gateway target is a remote MCP server on ToolsGatewayPartnerToolsA2B7624E"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/anonymous_gateway/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 88,
+                  "endLine": 121
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGatewayPartnerToolsA2B7624E",
+                  "fullyQualifiedName": "ToolsGatewayPartnerToolsA2B7624E",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "33fe4a7973c66f77"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway_target",
+            "security-severity": "3.0"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

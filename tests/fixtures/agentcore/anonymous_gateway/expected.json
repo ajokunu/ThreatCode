@@ -1,0 +1,54 @@
+{
+  "fixture": "anonymous_gateway",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_GATEWAY_INVOKE",
+        "entry": "ToolsGateway8B0F5FDE",
+        "target": "ToolsGatewayPartnerToolsA2B7624E",
+        "hops": [
+          [
+            "ToolsGateway8B0F5FDE",
+            "ToolsGatewayPartnerToolsA2B7624E",
+            "influence",
+            "gateway.invoke"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_GATEWAY_INVOKE",
+        "entry": "ToolsGateway",
+        "target": "PartnerToolsTarget",
+        "hops": [
+          [
+            "ToolsGateway",
+            "PartnerToolsTarget",
+            "influence",
+            "gateway.invoke"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_GATEWAY_INVOKE",
+        "entry": "aws_bedrockagentcore_gateway.tools",
+        "target": "aws_bedrockagentcore_gateway_target.partner_tools",
+        "hops": [
+          [
+            "aws_bedrockagentcore_gateway.tools",
+            "aws_bedrockagentcore_gateway_target.partner_tools",
+            "influence",
+            "gateway.invoke"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ]
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway8B0F5FDE",
+      "target": "ToolsGatewayKeyBAC32E33",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway8B0F5FDE",
+      "target": "ToolsGatewayRole270CAD48",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway8B0F5FDE",
+      "target": "ToolsPolicyEngine6ACE8802",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGatewayPartnerToolsA2B7624E",
+      "target": "ToolsGateway8B0F5FDE",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsPolicyEngine6ACE8802",
+      "target": "ToolsGatewayKeyBAC32E33",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsPolicyEngineAllowOrderLookup41BE346A",
+      "target": "ToolsGateway8B0F5FDE",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "ToolsPolicyEngineAllowOrderLookup41BE346A",
+      "target": "ToolsPolicyEngine6ACE8802",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "ToolsGateway8B0F5FDE": {
+      "category": "network",
+      "zone": "dmz"
+    },
+    "ToolsGatewayKeyBAC32E33": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "ToolsGatewayPartnerToolsA2B7624E": {
+      "category": "network",
+      "zone": "internet"
+    },
+    "ToolsGatewayRole270CAD48": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "ToolsPolicyEngine6ACE8802": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "ToolsPolicyEngineAllowOrderLookup41BE346A": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

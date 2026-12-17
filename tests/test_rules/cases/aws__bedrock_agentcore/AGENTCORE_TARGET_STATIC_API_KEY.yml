@@ -1,0 +1,88 @@
+# An OpenAPI target called with an API key; the fix uses OAuth.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Partner:
+          Type: AWS::BedrockAgentCore::GatewayTarget
+          Properties:
+            Name: partner-tools
+            GatewayIdentifier: tools-gateway-abcdefghij
+            CredentialProviderConfigurations:
+              - CredentialProviderType: API_KEY
+                CredentialProvider:
+                  ApiKeyCredentialProvider:
+                    ProviderArn: arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/partner
+                    CredentialLocation: HEADER
+                    CredentialParameterName: X-API-Key
+            TargetConfiguration:
+              Mcp:
+                OpenApiSchema:
+                  S3:
+                    Uri: s3://example-shop-artifacts/openapi/partner-orders.json
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Partner:
+          Type: AWS::BedrockAgentCore::GatewayTarget
+          Properties:
+            Name: partner-tools
+            GatewayIdentifier: tools-gateway-abcdefghij
+            CredentialProviderConfigurations:
+              - CredentialProviderType: OAUTH
+                CredentialProvider:
+                  OAuthCredentialProvider:
+                    ProviderArn: arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/oauth2credentialprovider/partner
+                    Scopes: [orders.read]
+            TargetConfiguration:
+              Mcp:
+                OpenApiSchema:
+                  S3:
+                    Uri: s3://example-shop-artifacts/openapi/partner-orders.json
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_gateway_target" "partner" {
+        name               = "partner-tools"
+        gateway_identifier = "tools-gateway-abcdefghij"
+
+        credential_provider_configuration {
+          api_key {
+            provider_arn              = "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/partner"
+            credential_location       = "HEADER"
+            credential_parameter_name = "X-API-Key"
+          }
+        }
+
+        target_configuration {
+          mcp {
+            open_api_schema {
+              s3 {
+                uri = "s3://example-shop-artifacts/openapi/partner-orders.json"
+              }
+            }
+          }
+        }
+      }
+    good: |
+      resource "aws_bedrockagentcore_gateway_target" "partner" {
+        name               = "partner-tools"
+        gateway_identifier = "tools-gateway-abcdefghij"
+
+        credential_provider_configuration {
+          oauth {
+            provider_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/oauth2credentialprovider/partner"
+            scopes       = ["orders.read"]
+          }
+        }
+
+        target_configuration {
+          mcp {
+            open_api_schema {
+              s3 {
+                uri = "s3://example-shop-artifacts/openapi/partner-orders.json"
+              }
+            }
+          }
+        }
+      }

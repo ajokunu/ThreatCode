@@ -1,0 +1,82 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "LedgerRole",
+      "target": "LedgerSecret",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "LedgerRuntime",
+      "target": "LedgerRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "LedgerRuntime",
+      "target": "LedgerSecret",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "LedgerRuntimePolicy",
+      "target": "LedgerRuntime",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OpsRolePolicy",
+      "target": "LedgerRuntime",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "OpsRolePolicy",
+      "target": "OpsRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OpsRuntime",
+      "target": "OpsRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OpsRuntime",
+      "target": "OpsRolePolicy",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "LedgerRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "LedgerRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "LedgerRuntimePolicy": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "LedgerSecret": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "OpsRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "OpsRolePolicy": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "OpsRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

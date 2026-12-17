@@ -1,0 +1,2319 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_agent_runtime.deploy",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime",
+          "name": "deploy",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "agent_runtime_artifact": [
+              {
+                "code_configuration": [],
+                "container_configuration": [
+                  {
+                    "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/deploy:latest"
+                  }
+                ]
+              }
+            ],
+            "agent_runtime_name": "deploy_agent",
+            "authorizer_configuration": [],
+            "description": null,
+            "environment_variables": null,
+            "filesystem_configuration": [],
+            "network_configuration": [
+              {
+                "network_mode": "PUBLIC",
+                "network_mode_config": []
+              }
+            ],
+            "protocol_configuration": [],
+            "region": "us-east-1",
+            "request_header_configuration": [],
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "agent_runtime_artifact": [
+              {
+                "code_configuration": [],
+                "container_configuration": [
+                  {}
+                ]
+              }
+            ],
+            "authorizer_configuration": [],
+            "filesystem_configuration": [],
+            "lifecycle_configuration": [],
+            "network_configuration": [
+              {
+                "network_mode_config": []
+              }
+            ],
+            "protocol_configuration": [],
+            "request_header_configuration": [],
+            "tags_all": {},
+            "workload_identity_details": []
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway.tools",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway",
+          "name": "tools",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "authorizer_configuration": [],
+            "authorizer_type": "AWS_IAM",
+            "description": "Tools for the shop's agents",
+            "exception_level": null,
+            "interceptor_configuration": [],
+            "kms_key_arn": null,
+            "name": "tools-gateway",
+            "policy_engine_configuration": [],
+            "protocol_configuration": [],
+            "protocol_type": "MCP",
+            "region": "us-east-1",
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "authorizer_configuration": [],
+            "interceptor_configuration": [],
+            "policy_engine_configuration": [],
+            "protocol_configuration": [],
+            "tags_all": {},
+            "workload_identity_details": []
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway_target.order_lookup",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway_target",
+          "name": "order_lookup",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "credential_provider_configuration": [
+              {
+                "api_key": [],
+                "caller_iam_credentials": [],
+                "gateway_iam_role": [
+                  {
+                    "region": null,
+                    "service": null
+                  }
+                ],
+                "jwt_passthrough": [],
+                "oauth": []
+              }
+            ],
+            "description": "Looks up an order by its id",
+            "metadata_configuration": [],
+            "name": "order-lookup",
+            "private_endpoint": [],
+            "region": "us-east-1",
+            "target_configuration": [
+              {
+                "http": [],
+                "inference": [],
+                "mcp": [
+                  {
+                    "api_gateway": [],
+                    "connector": [],
+                    "lambda": [
+                      {
+                        "tool_schema": [
+                          {
+                            "inline_payload": [
+                              {
+                                "description": "Look up an order by its id",
+                                "input_schema": [
+                                  {
+                                    "description": null,
+                                    "items": [],
+                                    "property": [
+                                      {
+                                        "description": "The id of the order",
+                                        "items": [],
+                                        "name": "order_id",
+                                        "property": [],
+                                        "required": true,
+                                        "type": "string"
+                                      }
+                                    ],
+                                    "type": "object"
+                                  }
+                                ],
+                                "name": "lookup_order",
+                                "output_schema": []
+                              }
+                            ],
+                            "s3": []
+                          }
+                        ]
+                      }
+                    ],
+                    "mcp_server": [],
+                    "open_api_schema": [],
+                    "smithy_model": []
+                  }
+                ]
+              }
+            ],
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "credential_provider_configuration": [
+              {
+                "api_key": [],
+                "caller_iam_credentials": [],
+                "gateway_iam_role": [
+                  {}
+                ],
+                "jwt_passthrough": [],
+                "oauth": []
+              }
+            ],
+            "metadata_configuration": [],
+            "private_endpoint": [],
+            "target_configuration": [
+              {
+                "http": [],
+                "inference": [],
+                "mcp": [
+                  {
+                    "api_gateway": [],
+                    "connector": [],
+                    "lambda": [
+                      {
+                        "tool_schema": [
+                          {
+                            "inline_payload": [
+                              {
+                                "input_schema": [
+                                  {
+                                    "items": [],
+                                    "property": [
+                                      {
+                                        "items": [],
+                                        "property": []
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "output_schema": []
+                              }
+                            ],
+                            "s3": []
+                          }
+                        ]
+                      }
+                    ],
+                    "mcp_server": [],
+                    "open_api_schema": [],
+                    "smithy_model": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "aws_iam_role.deploy",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "deploy",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "deploy-agent-runtime",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "gateway",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "tools-gateway",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role.order_lookup",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "order_lookup",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "order-lookup",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.deploy",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "deploy",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "update-order-lookup"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "gateway",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "invoke-order-lookup"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.order_lookup",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "order_lookup",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "read-orders-database-login"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        },
+        {
+          "address": "aws_lambda_function.order_lookup",
+          "mode": "managed",
+          "type": "aws_lambda_function",
+          "name": "order_lookup",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "capacity_provider_config": [],
+            "code_signing_config_arn": null,
+            "dead_letter_config": [],
+            "description": "Looks up an order for the tools gateway",
+            "durable_config": [],
+            "environment": [],
+            "file_system_config": [],
+            "filename": null,
+            "function_name": "order-lookup",
+            "handler": "index.handler",
+            "image_config": [],
+            "image_uri": null,
+            "kms_key_arn": null,
+            "layers": null,
+            "memory_size": 128,
+            "package_type": "Zip",
+            "publish": false,
+            "publish_to": null,
+            "region": "us-east-1",
+            "replace_security_groups_on_destroy": null,
+            "replacement_security_group_ids": null,
+            "reserved_concurrent_executions": -1,
+            "runtime": "python3.13",
+            "s3_bucket": "example-shop-artifacts",
+            "s3_key": "order-lookup/handler.zip",
+            "s3_object_version": null,
+            "skip_destroy": false,
+            "snap_start": [],
+            "source_kms_key_arn": null,
+            "tags": null,
+            "tenancy_config": [],
+            "timeout": 3,
+            "timeouts": null,
+            "use_resource_timeout_for_propagation": null,
+            "vpc_config": []
+          },
+          "sensitive_values": {
+            "architectures": [],
+            "capacity_provider_config": [],
+            "dead_letter_config": [],
+            "durable_config": [],
+            "environment": [],
+            "ephemeral_storage": [],
+            "file_system_config": [],
+            "image_config": [],
+            "logging_config": [],
+            "snap_start": [],
+            "tags_all": {},
+            "tenancy_config": [],
+            "tracing_config": [],
+            "vpc_config": []
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "function_name": null,
+            "region": null
+          }
+        },
+        {
+          "address": "aws_secretsmanager_secret.orders",
+          "mode": "managed",
+          "type": "aws_secretsmanager_secret",
+          "name": "orders",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "description": "Login of the orders database, read by the order lookup function",
+            "force_overwrite_replica_secret": false,
+            "kms_key_id": null,
+            "name": "shop/orders-database",
+            "recovery_window_in_days": 30,
+            "region": "us-east-1",
+            "replica": [],
+            "tags": null,
+            "type": null
+          },
+          "sensitive_values": {
+            "replica": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "arn": null
+          }
+        },
+        {
+          "address": "data.aws_iam_policy_document.deploy",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "deploy",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "override_json": null,
+            "override_policy_documents": null,
+            "policy_id": null,
+            "source_json": null,
+            "source_policy_documents": null,
+            "statement": [
+              {
+                "actions": [
+                  "lambda:UpdateFunctionCode"
+                ],
+                "condition": [],
+                "effect": null,
+                "not_actions": null,
+                "not_principals": [],
+                "not_resources": null,
+                "principals": [],
+                "resources": [
+                  null
+                ],
+                "sid": "UpdateOrderLookupCode"
+              }
+            ],
+            "version": null
+          },
+          "sensitive_values": {
+            "statement": [
+              {
+                "actions": [
+                  false
+                ],
+                "condition": [],
+                "not_principals": [],
+                "principals": [],
+                "resources": [
+                  false
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "data.aws_iam_policy_document.gateway",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "gateway",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "override_json": null,
+            "override_policy_documents": null,
+            "policy_id": null,
+            "source_json": null,
+            "source_policy_documents": null,
+            "statement": [
+              {
+                "actions": [
+                  "lambda:InvokeFunction"
+                ],
+                "condition": [],
+                "effect": null,
+                "not_actions": null,
+                "not_principals": [],
+                "not_resources": null,
+                "principals": [],
+                "resources": [
+                  null
+                ],
+                "sid": "InvokeOrderLookup"
+              }
+            ],
+            "version": null
+          },
+          "sensitive_values": {
+            "statement": [
+              {
+                "actions": [
+                  false
+                ],
+                "condition": [],
+                "not_principals": [],
+                "principals": [],
+                "resources": [
+                  false
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "data.aws_iam_policy_document.order_lookup",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "order_lookup",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "override_json": null,
+            "override_policy_documents": null,
+            "policy_id": null,
+            "source_json": null,
+            "source_policy_documents": null,
+            "statement": [
+              {
+                "actions": [
+                  "secretsmanager:GetSecretValue"
+                ],
+                "condition": [],
+                "effect": null,
+                "not_actions": null,
+                "not_principals": [],
+                "not_resources": null,
+                "principals": [],
+                "resources": [
+                  null
+                ],
+                "sid": "ReadOrdersDatabaseLogin"
+              }
+            ],
+            "version": null
+          },
+          "sensitive_values": {
+            "statement": [
+              {
+                "actions": [
+                  false
+                ],
+                "condition": [],
+                "not_principals": [],
+                "principals": [],
+                "resources": [
+                  false
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "data.aws_iam_policy_document.deploy",
+      "mode": "data",
+      "type": "aws_iam_policy_document",
+      "name": "deploy",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "override_json": null,
+          "override_policy_documents": null,
+          "policy_id": null,
+          "source_json": null,
+          "source_policy_documents": null,
+          "statement": [
+            {
+              "actions": [
+                "lambda:UpdateFunctionCode"
+              ],
+              "condition": [],
+              "effect": null,
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [],
+              "resources": [
+                null
+              ],
+              "sid": "UpdateOrderLookupCode"
+            }
+          ],
+          "version": null
+        },
+        "after_unknown": {
+          "id": true,
+          "json": true,
+          "minified_json": true,
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                true
+              ]
+            }
+          ]
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false
+              ]
+            }
+          ]
+        }
+      },
+      "action_reason": "read_because_config_unknown"
+    },
+    {
+      "address": "data.aws_iam_policy_document.gateway",
+      "mode": "data",
+      "type": "aws_iam_policy_document",
+      "name": "gateway",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "override_json": null,
+          "override_policy_documents": null,
+          "policy_id": null,
+          "source_json": null,
+          "source_policy_documents": null,
+          "statement": [
+            {
+              "actions": [
+                "lambda:InvokeFunction"
+              ],
+              "condition": [],
+              "effect": null,
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [],
+              "resources": [
+                null
+              ],
+              "sid": "InvokeOrderLookup"
+            }
+          ],
+          "version": null
+        },
+        "after_unknown": {
+          "id": true,
+          "json": true,
+          "minified_json": true,
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                true
+              ]
+            }
+          ]
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false
+              ]
+            }
+          ]
+        }
+      },
+      "action_reason": "read_because_config_unknown"
+    },
+    {
+      "address": "data.aws_iam_policy_document.order_lookup",
+      "mode": "data",
+      "type": "aws_iam_policy_document",
+      "name": "order_lookup",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "override_json": null,
+          "override_policy_documents": null,
+          "policy_id": null,
+          "source_json": null,
+          "source_policy_documents": null,
+          "statement": [
+            {
+              "actions": [
+                "secretsmanager:GetSecretValue"
+              ],
+              "condition": [],
+              "effect": null,
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [],
+              "resources": [
+                null
+              ],
+              "sid": "ReadOrdersDatabaseLogin"
+            }
+          ],
+          "version": null
+        },
+        "after_unknown": {
+          "id": true,
+          "json": true,
+          "minified_json": true,
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                true
+              ]
+            }
+          ]
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false
+              ]
+            }
+          ]
+        }
+      },
+      "action_reason": "read_because_config_unknown"
+    },
+    {
+      "address": "aws_bedrockagentcore_agent_runtime.deploy",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_agent_runtime",
+      "name": "deploy",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {
+                  "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/deploy:latest"
+                }
+              ]
+            }
+          ],
+          "agent_runtime_name": "deploy_agent",
+          "authorizer_configuration": [],
+          "description": null,
+          "environment_variables": null,
+          "filesystem_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode": "PUBLIC",
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "region": "us-east-1",
+          "request_header_configuration": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "agent_runtime_arn": true,
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "agent_runtime_id": true,
+          "agent_runtime_version": true,
+          "authorizer_configuration": [],
+          "filesystem_configuration": [],
+          "lifecycle_configuration": true,
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "platform_version": true,
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "authorizer_configuration": [],
+          "filesystem_configuration": [],
+          "lifecycle_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_gateway.tools",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_gateway",
+      "name": "tools",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "authorizer_configuration": [],
+          "authorizer_type": "AWS_IAM",
+          "description": "Tools for the shop's agents",
+          "exception_level": null,
+          "interceptor_configuration": [],
+          "kms_key_arn": null,
+          "name": "tools-gateway",
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "protocol_type": "MCP",
+          "region": "us-east-1",
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "authorizer_configuration": [],
+          "gateway_arn": true,
+          "gateway_id": true,
+          "gateway_url": true,
+          "interceptor_configuration": [],
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "authorizer_configuration": [],
+          "interceptor_configuration": [],
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_gateway_target.order_lookup",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_gateway_target",
+      "name": "order_lookup",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [
+                {
+                  "region": null,
+                  "service": null
+                }
+              ],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "description": "Looks up an order by its id",
+          "metadata_configuration": [],
+          "name": "order-lookup",
+          "private_endpoint": [],
+          "region": "us-east-1",
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [
+                    {
+                      "tool_schema": [
+                        {
+                          "inline_payload": [
+                            {
+                              "description": "Look up an order by its id",
+                              "input_schema": [
+                                {
+                                  "description": null,
+                                  "items": [],
+                                  "property": [
+                                    {
+                                      "description": "The id of the order",
+                                      "items": [],
+                                      "name": "order_id",
+                                      "property": [],
+                                      "required": true,
+                                      "type": "string"
+                                    }
+                                  ],
+                                  "type": "object"
+                                }
+                              ],
+                              "name": "lookup_order",
+                              "output_schema": []
+                            }
+                          ],
+                          "s3": []
+                        }
+                      ]
+                    }
+                  ],
+                  "mcp_server": [],
+                  "open_api_schema": [],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ],
+          "timeouts": null
+        },
+        "after_unknown": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [
+                {}
+              ],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "gateway_identifier": true,
+          "metadata_configuration": [],
+          "private_endpoint": [],
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [
+                    {
+                      "lambda_arn": true,
+                      "tool_schema": [
+                        {
+                          "inline_payload": [
+                            {
+                              "input_schema": [
+                                {
+                                  "items": [],
+                                  "property": [
+                                    {
+                                      "items": [],
+                                      "property": []
+                                    }
+                                  ]
+                                }
+                              ],
+                              "output_schema": []
+                            }
+                          ],
+                          "s3": []
+                        }
+                      ]
+                    }
+                  ],
+                  "mcp_server": [],
+                  "open_api_schema": [],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ],
+          "target_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [
+                {}
+              ],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "metadata_configuration": [],
+          "private_endpoint": [],
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [
+                    {
+                      "tool_schema": [
+                        {
+                          "inline_payload": [
+                            {
+                              "input_schema": [
+                                {
+                                  "items": [],
+                                  "property": [
+                                    {
+                                      "items": [],
+                                      "property": []
+                                    }
+                                  ]
+                                }
+                              ],
+                              "output_schema": []
+                            }
+                          ],
+                          "s3": []
+                        }
+                      ]
+                    }
+                  ],
+                  "mcp_server": [],
+                  "open_api_schema": [],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.deploy",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "deploy",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "deploy-agent-runtime",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.gateway",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "gateway",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "tools-gateway",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.order_lookup",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "order_lookup",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "order-lookup",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.deploy",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "deploy",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "update-order-lookup"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.gateway",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "gateway",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "invoke-order-lookup"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.order_lookup",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "order_lookup",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "read-orders-database-login"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "aws_lambda_function.order_lookup",
+      "mode": "managed",
+      "type": "aws_lambda_function",
+      "name": "order_lookup",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "capacity_provider_config": [],
+          "code_signing_config_arn": null,
+          "dead_letter_config": [],
+          "description": "Looks up an order for the tools gateway",
+          "durable_config": [],
+          "environment": [],
+          "file_system_config": [],
+          "filename": null,
+          "function_name": "order-lookup",
+          "handler": "index.handler",
+          "image_config": [],
+          "image_uri": null,
+          "kms_key_arn": null,
+          "layers": null,
+          "memory_size": 128,
+          "package_type": "Zip",
+          "publish": false,
+          "publish_to": null,
+          "region": "us-east-1",
+          "replace_security_groups_on_destroy": null,
+          "replacement_security_group_ids": null,
+          "reserved_concurrent_executions": -1,
+          "runtime": "python3.13",
+          "s3_bucket": "example-shop-artifacts",
+          "s3_key": "order-lookup/handler.zip",
+          "s3_object_version": null,
+          "skip_destroy": false,
+          "snap_start": [],
+          "source_kms_key_arn": null,
+          "tags": null,
+          "tenancy_config": [],
+          "timeout": 3,
+          "timeouts": null,
+          "use_resource_timeout_for_propagation": null,
+          "vpc_config": []
+        },
+        "after_unknown": {
+          "architectures": true,
+          "arn": true,
+          "capacity_provider_config": [],
+          "code_sha256": true,
+          "dead_letter_config": [],
+          "durable_config": [],
+          "environment": [],
+          "ephemeral_storage": true,
+          "file_system_config": [],
+          "id": true,
+          "image_config": [],
+          "invoke_arn": true,
+          "last_modified": true,
+          "logging_config": true,
+          "qualified_arn": true,
+          "qualified_invoke_arn": true,
+          "response_streaming_invoke_arn": true,
+          "role": true,
+          "signing_job_arn": true,
+          "signing_profile_version_arn": true,
+          "snap_start": [],
+          "source_code_hash": true,
+          "source_code_size": true,
+          "tags_all": true,
+          "tenancy_config": [],
+          "tracing_config": true,
+          "version": true,
+          "vpc_config": []
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "architectures": [],
+          "capacity_provider_config": [],
+          "dead_letter_config": [],
+          "durable_config": [],
+          "environment": [],
+          "ephemeral_storage": [],
+          "file_system_config": [],
+          "image_config": [],
+          "logging_config": [],
+          "snap_start": [],
+          "tags_all": {},
+          "tenancy_config": [],
+          "tracing_config": [],
+          "vpc_config": []
+        },
+        "after_identity": {
+          "account_id": null,
+          "function_name": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "aws_secretsmanager_secret.orders",
+      "mode": "managed",
+      "type": "aws_secretsmanager_secret",
+      "name": "orders",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "description": "Login of the orders database, read by the order lookup function",
+          "force_overwrite_replica_secret": false,
+          "kms_key_id": null,
+          "name": "shop/orders-database",
+          "recovery_window_in_days": 30,
+          "region": "us-east-1",
+          "replica": [],
+          "tags": null,
+          "type": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "replica": [],
+          "tags_all": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "replica": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "arn": null
+        }
+      }
+    }
+  ],
+  "prior_state": {
+    "format_version": "1.0",
+    "terraform_version": "1.17.2",
+    "values": {
+      "root_module": {
+        "resources": [
+          {
+            "address": "data.aws_iam_policy_document.agentcore_trust",
+            "mode": "data",
+            "type": "aws_iam_policy_document",
+            "name": "agentcore_trust",
+            "provider_name": "registry.terraform.io/hashicorp/aws",
+            "schema_version": 0,
+            "values": {
+              "id": "3738020557",
+              "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AssumeRolePolicy\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRole\",\n      \"Principal\": {\n        \"Service\": \"bedrock-agentcore.amazonaws.com\"\n      },\n      \"Condition\": {\n        \"ArnLike\": {\n          \"aws:SourceArn\": \"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"\n        },\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"123456789012\"\n        }\n      }\n    }\n  ]\n}",
+              "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AssumeRolePolicy\",\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}}}]}",
+              "override_json": null,
+              "override_policy_documents": null,
+              "policy_id": null,
+              "source_json": null,
+              "source_policy_documents": null,
+              "statement": [
+                {
+                  "actions": [
+                    "sts:AssumeRole"
+                  ],
+                  "condition": [
+                    {
+                      "test": "ArnLike",
+                      "values": [
+                        "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+                      ],
+                      "variable": "aws:SourceArn"
+                    },
+                    {
+                      "test": "StringEquals",
+                      "values": [
+                        "123456789012"
+                      ],
+                      "variable": "aws:SourceAccount"
+                    }
+                  ],
+                  "effect": "Allow",
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        "bedrock-agentcore.amazonaws.com"
+                      ],
+                      "type": "Service"
+                    }
+                  ],
+                  "resources": [],
+                  "sid": "AssumeRolePolicy"
+                }
+              ],
+              "version": "2012-10-17"
+            },
+            "sensitive_values": {
+              "statement": [
+                {
+                  "actions": [
+                    false
+                  ],
+                  "condition": [
+                    {
+                      "values": [
+                        false
+                      ]
+                    },
+                    {
+                      "values": [
+                        false
+                      ]
+                    }
+                  ],
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        false
+                      ]
+                    }
+                  ],
+                  "resources": []
+                }
+              ]
+            }
+          },
+          {
+            "address": "data.aws_iam_policy_document.lambda_trust",
+            "mode": "data",
+            "type": "aws_iam_policy_document",
+            "name": "lambda_trust",
+            "provider_name": "registry.terraform.io/hashicorp/aws",
+            "schema_version": 0,
+            "values": {
+              "id": "2690255455",
+              "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRole\",\n      \"Principal\": {\n        \"Service\": \"lambda.amazonaws.com\"\n      }\n    }\n  ]\n}",
+              "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}]}",
+              "override_json": null,
+              "override_policy_documents": null,
+              "policy_id": null,
+              "source_json": null,
+              "source_policy_documents": null,
+              "statement": [
+                {
+                  "actions": [
+                    "sts:AssumeRole"
+                  ],
+                  "condition": [],
+                  "effect": "Allow",
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        "lambda.amazonaws.com"
+                      ],
+                      "type": "Service"
+                    }
+                  ],
+                  "resources": [],
+                  "sid": ""
+                }
+              ],
+              "version": "2012-10-17"
+            },
+            "sensitive_values": {
+              "statement": [
+                {
+                  "actions": [
+                    false
+                  ],
+                  "condition": [],
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        false
+                      ]
+                    }
+                  ],
+                  "resources": []
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "6.73.0",
+        "expressions": {
+          "region": {
+            "constant_value": "us-east-1"
+          },
+          "skip_credentials_validation": {
+            "constant_value": true
+          },
+          "skip_metadata_api_check": {
+            "constant_value": true
+          },
+          "skip_region_validation": {
+            "constant_value": true
+          },
+          "skip_requesting_account_id": {
+            "constant_value": true
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_agent_runtime.deploy",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime",
+          "name": "deploy",
+          "provider_config_key": "aws",
+          "expressions": {
+            "agent_runtime_artifact": [
+              {
+                "container_configuration": [
+                  {
+                    "container_uri": {
+                      "constant_value": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/deploy:latest"
+                    }
+                  }
+                ]
+              }
+            ],
+            "agent_runtime_name": {
+              "constant_value": "deploy_agent"
+            },
+            "network_configuration": [
+              {
+                "network_mode": {
+                  "constant_value": "PUBLIC"
+                }
+              }
+            ],
+            "role_arn": {
+              "references": [
+                "aws_iam_role.deploy.arn",
+                "aws_iam_role.deploy"
+              ]
+            }
+          },
+          "schema_version": 0,
+          "depends_on": [
+            "aws_iam_role_policy.deploy"
+          ]
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway.tools",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway",
+          "name": "tools",
+          "provider_config_key": "aws",
+          "expressions": {
+            "authorizer_type": {
+              "constant_value": "AWS_IAM"
+            },
+            "description": {
+              "constant_value": "Tools for the shop's agents"
+            },
+            "name": {
+              "constant_value": "tools-gateway"
+            },
+            "protocol_type": {
+              "constant_value": "MCP"
+            },
+            "role_arn": {
+              "references": [
+                "aws_iam_role.gateway.arn",
+                "aws_iam_role.gateway"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway_target.order_lookup",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway_target",
+          "name": "order_lookup",
+          "provider_config_key": "aws",
+          "expressions": {
+            "credential_provider_configuration": [
+              {
+                "gateway_iam_role": [
+                  {}
+                ]
+              }
+            ],
+            "description": {
+              "constant_value": "Looks up an order by its id"
+            },
+            "gateway_identifier": {
+              "references": [
+                "aws_bedrockagentcore_gateway.tools.gateway_id",
+                "aws_bedrockagentcore_gateway.tools"
+              ]
+            },
+            "name": {
+              "constant_value": "order-lookup"
+            },
+            "target_configuration": [
+              {
+                "mcp": [
+                  {
+                    "lambda": [
+                      {
+                        "lambda_arn": {
+                          "references": [
+                            "aws_lambda_function.order_lookup.arn",
+                            "aws_lambda_function.order_lookup"
+                          ]
+                        },
+                        "tool_schema": [
+                          {
+                            "inline_payload": [
+                              {
+                                "description": {
+                                  "constant_value": "Look up an order by its id"
+                                },
+                                "input_schema": [
+                                  {
+                                    "property": [
+                                      {
+                                        "description": {
+                                          "constant_value": "The id of the order"
+                                        },
+                                        "name": {
+                                          "constant_value": "order_id"
+                                        },
+                                        "required": {
+                                          "constant_value": true
+                                        },
+                                        "type": {
+                                          "constant_value": "string"
+                                        }
+                                      }
+                                    ],
+                                    "type": {
+                                      "constant_value": "object"
+                                    }
+                                  }
+                                ],
+                                "name": {
+                                  "constant_value": "lookup_order"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.deploy",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "deploy",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.agentcore_trust.json",
+                "data.aws_iam_policy_document.agentcore_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "deploy-agent-runtime"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "gateway",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.agentcore_trust.json",
+                "data.aws_iam_policy_document.agentcore_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "tools-gateway"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.order_lookup",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "order_lookup",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.lambda_trust.json",
+                "data.aws_iam_policy_document.lambda_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "order-lookup"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.deploy",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "deploy",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "update-order-lookup"
+            },
+            "policy": {
+              "references": [
+                "data.aws_iam_policy_document.deploy.json",
+                "data.aws_iam_policy_document.deploy"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.deploy.id",
+                "aws_iam_role.deploy"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "gateway",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "invoke-order-lookup"
+            },
+            "policy": {
+              "references": [
+                "data.aws_iam_policy_document.gateway.json",
+                "data.aws_iam_policy_document.gateway"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.gateway.id",
+                "aws_iam_role.gateway"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.order_lookup",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "order_lookup",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "read-orders-database-login"
+            },
+            "policy": {
+              "references": [
+                "data.aws_iam_policy_document.order_lookup.json",
+                "data.aws_iam_policy_document.order_lookup"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.order_lookup.id",
+                "aws_iam_role.order_lookup"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_lambda_function.order_lookup",
+          "mode": "managed",
+          "type": "aws_lambda_function",
+          "name": "order_lookup",
+          "provider_config_key": "aws",
+          "expressions": {
+            "description": {
+              "constant_value": "Looks up an order for the tools gateway"
+            },
+            "function_name": {
+              "constant_value": "order-lookup"
+            },
+            "handler": {
+              "constant_value": "index.handler"
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.order_lookup.arn",
+                "aws_iam_role.order_lookup"
+              ]
+            },
+            "runtime": {
+              "constant_value": "python3.13"
+            },
+            "s3_bucket": {
+              "constant_value": "example-shop-artifacts"
+            },
+            "s3_key": {
+              "constant_value": "order-lookup/handler.zip"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_secretsmanager_secret.orders",
+          "mode": "managed",
+          "type": "aws_secretsmanager_secret",
+          "name": "orders",
+          "provider_config_key": "aws",
+          "expressions": {
+            "description": {
+              "constant_value": "Login of the orders database, read by the order lookup function"
+            },
+            "name": {
+              "constant_value": "shop/orders-database"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.agentcore_trust",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "agentcore_trust",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "sts:AssumeRole"
+                  ]
+                },
+                "condition": [
+                  {
+                    "test": {
+                      "constant_value": "StringEquals"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "123456789012"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceAccount"
+                    }
+                  },
+                  {
+                    "test": {
+                      "constant_value": "ArnLike"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceArn"
+                    }
+                  }
+                ],
+                "principals": [
+                  {
+                    "identifiers": {
+                      "constant_value": [
+                        "bedrock-agentcore.amazonaws.com"
+                      ]
+                    },
+                    "type": {
+                      "constant_value": "Service"
+                    }
+                  }
+                ],
+                "sid": {
+                  "constant_value": "AssumeRolePolicy"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.deploy",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "deploy",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "lambda:UpdateFunctionCode"
+                  ]
+                },
+                "resources": {
+                  "references": [
+                    "aws_lambda_function.order_lookup.arn",
+                    "aws_lambda_function.order_lookup"
+                  ]
+                },
+                "sid": {
+                  "constant_value": "UpdateOrderLookupCode"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.gateway",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "gateway",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "lambda:InvokeFunction"
+                  ]
+                },
+                "resources": {
+                  "references": [
+                    "aws_lambda_function.order_lookup.arn",
+                    "aws_lambda_function.order_lookup"
+                  ]
+                },
+                "sid": {
+                  "constant_value": "InvokeOrderLookup"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.lambda_trust",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "lambda_trust",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "sts:AssumeRole"
+                  ]
+                },
+                "principals": [
+                  {
+                    "identifiers": {
+                      "constant_value": [
+                        "lambda.amazonaws.com"
+                      ]
+                    },
+                    "type": {
+                      "constant_value": "Service"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.order_lookup",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "order_lookup",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "secretsmanager:GetSecretValue"
+                  ]
+                },
+                "resources": {
+                  "references": [
+                    "aws_secretsmanager_secret.orders.arn",
+                    "aws_secretsmanager_secret.orders"
+                  ]
+                },
+                "sid": {
+                  "constant_value": "ReadOrdersDatabaseLogin"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        }
+      ]
+    }
+  },
+  "relevant_attributes": [
+    {
+      "resource": "data.aws_iam_policy_document.agentcore_trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.deploy",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.gateway",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_lambda_function.order_lookup",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.lambda_trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.gateway",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.gateway",
+      "attribute": [
+        "id"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.order_lookup",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.deploy",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.deploy",
+      "attribute": [
+        "id"
+      ]
+    },
+    {
+      "resource": "aws_bedrockagentcore_gateway.tools",
+      "attribute": [
+        "gateway_id"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.order_lookup",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_secretsmanager_secret.orders",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.order_lookup",
+      "attribute": [
+        "id"
+      ]
+    }
+  ],
+  "timestamp": "2026-11-22T11:48:19Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}

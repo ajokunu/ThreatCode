@@ -6,7 +6,10 @@ Each family module (`aws`, `azure`, `gcp`, `docker`, `kubernetes`, `mcp` and
 - `CATEGORIES`: resource type prefix to `NodeCategory`,
 - `ZONES`: resource type prefix to `TrustZone`,
 - optionally `zone_override(resource_type, properties)`, which returns a
-  `TrustZone` when a property of the resource decides the zone, else `None`.
+  `TrustZone` when a property of the resource decides the zone, else `None`,
+- optionally `category_override(resource_type)`, which returns a `NodeCategory` for a type
+  that no exact entry names and that must not take the category of a prefix it starts
+  with, else `None`.
 
 This module merges the families into one lookup.
 A type matches the longest registered prefix, so `aws_s3_bucket` finds
@@ -54,9 +57,10 @@ from typing import Any, Literal
 
 from threatcode.ir.catalog import aws, azure, dependency, docker, gcp, kubernetes, mcp
 from threatcode.ir.catalog.types import NodeCategory, TrustZone
-from threatcode.values import is_unknown
+from threatcode.values import is_unknown, missing_is_unknown
 
 ZoneOverride = Callable[[str, dict[str, Any]], TrustZone | None]
+CategoryOverride = Callable[[str], NodeCategory | None]
 TriState = Literal["true", "false", "unknown"]
 
 # Order is the order the entries had in one table, which keeps dict order stable
@@ -70,6 +74,9 @@ for _family in FAMILIES:
 
 _ZONE_OVERRIDES: tuple[ZoneOverride, ...] = tuple(
     override for override in (getattr(f, "zone_override", None) for f in FAMILIES) if override
+)
+_CATEGORY_OVERRIDES: tuple[CategoryOverride, ...] = tuple(
+    override for override in (getattr(f, "category_override", None) for f in FAMILIES) if override
 )
 
 # The zone a type gets when neither a property override nor an explicit prefix decides it
@@ -143,6 +150,10 @@ def categorize_resource(resource_type: str) -> NodeCategory:
     # Exact match first
     if resource_type in CATEGORY_MAP:
         return CATEGORY_MAP[resource_type]
+    for category_override in _CATEGORY_OVERRIDES:
+        overridden = category_override(resource_type)
+        if overridden is not None:
+            return overridden
     # Prefix match (e.g., aws_s3_bucket matches aws_s3)
     for prefix, category in _CATEGORY_PREFIXES:
         if resource_type.startswith(prefix):
@@ -165,8 +176,9 @@ def tri_state(value: Any, evidence: str = "config") -> TriState:
     any other string, number, list          unknown
     a mapping (``{"Ref": ...}``)            unknown
     ``None`` (the property is absent)       false for ``config`` evidence, because a missing
-                                            property is a fact there; unknown for ``design``,
-                                            where a missing property is a question
+                                            property is a fact there; unknown for ``design``
+                                            and ``deployed``, where a missing property is a
+                                            question (``values.missing_is_unknown``)
     ======================================  =========
 
     Only ``"true"`` selects an exposure.
@@ -174,7 +186,7 @@ def tri_state(value: Any, evidence: str = "config") -> TriState:
     if isinstance(value, bool):
         return "true" if value else "false"
     if value is None:
-        return "unknown" if evidence == "design" else "false"
+        return "unknown" if missing_is_unknown(evidence) else "false"
     if is_unknown(value):
         return "unknown"
     if isinstance(value, str):

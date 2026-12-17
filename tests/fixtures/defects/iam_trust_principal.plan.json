@@ -1,0 +1,51 @@
+{
+  "_provenance": "Hand-written minimal plan JSON for known-defect 2 (IAM_OVERPERMISSIVE_ROLE misses a trust policy whose principal is every AWS account). Not produced by terraform show -json. The *_control role uses the one shape the rule matches today, the bare \"Principal\":\"*\"; the other two roles trust the same set of callers, written as {\"AWS\": \"*\"} and {\"AWS\": [\"*\"]}, with no Condition. The policies are minified, as the AWS provider normalizes them.",
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.minified_control",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "minified_control",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "minified-control",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role.aws_wildcard",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "aws_wildcard",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "aws-wildcard",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"*\"},\"Action\":\"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role.aws_wildcard_list",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "aws_wildcard_list",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "aws-wildcard-list",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":[\"*\"]},\"Action\":\"sts:AssumeRole\"}]}"
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [],
+  "configuration": {
+    "root_module": {}
+  }
+}

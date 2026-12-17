@@ -1,0 +1,30 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "PartnerToolsTarget",
+      "target": "ToolsGateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway",
+      "target": "GatewayRole",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "GatewayRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "PartnerToolsTarget": {
+      "category": "network",
+      "zone": "internet"
+    },
+    "ToolsGateway": {
+      "category": "network",
+      "zone": "internet"
+    }
+  }
+}

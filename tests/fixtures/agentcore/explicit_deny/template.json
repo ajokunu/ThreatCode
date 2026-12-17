@@ -1,0 +1,568 @@
+{
+ "Description": "ThreatCode AgentCore fixture explicit_deny: the shared wildcard role with an explicit Deny on invoking the support agent. JSON twin, in the shape cdk synth writes.",
+ "Resources": {
+  "BillingAgentRepositoryFD0FC6CB": {
+   "Type": "AWS::ECR::Repository",
+   "Properties": {
+    "RepositoryName": "agents/billing"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/BillingAgent/Repository/Resource"
+   }
+  },
+  "SupportAgentRepository8AE66C91": {
+   "Type": "AWS::ECR::Repository",
+   "Properties": {
+    "RepositoryName": "agents/support"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SupportAgent/Repository/Resource"
+   }
+  },
+  "BillingAgentMemory6452B1E3": {
+   "Type": "AWS::BedrockAgentCore::Memory",
+   "Properties": {
+    "Name": "billing_memory",
+    "EventExpiryDuration": 30
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/BillingAgent/Memory/Resource"
+   }
+  },
+  "SupportAgentMemory5357D50E": {
+   "Type": "AWS::BedrockAgentCore::Memory",
+   "Properties": {
+    "Name": "support_memory",
+    "EventExpiryDuration": 30
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SupportAgent/Memory/Resource"
+   }
+  },
+  "AgentRoleF4A42D6B": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/AgentRole/Resource"
+   }
+  },
+  "AgentRoleDefaultPolicy1027F5D2": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyName": "agents-shared-access",
+    "Roles": [
+     {
+      "Ref": "AgentRoleF4A42D6B"
+     }
+    ],
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "ECRImageAccess",
+       "Effect": "Allow",
+       "Action": [
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer"
+       ],
+       "Resource": [
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":ecr:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":repository/*"
+          ]
+         ]
+        }
+       ]
+      },
+      {
+       "Sid": "ECRTokenAccess",
+       "Effect": "Allow",
+       "Action": [
+        "ecr:GetAuthorizationToken"
+       ],
+       "Resource": "*"
+      },
+      {
+       "Sid": "BedrockAgentCoreRuntime",
+       "Effect": "Allow",
+       "Action": [
+        "bedrock-agentcore:InvokeAgentRuntime",
+        "bedrock-agentcore:InvokeAgentRuntimeForUser"
+       ],
+       "Resource": [
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":bedrock-agentcore:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":runtime/*"
+          ]
+         ]
+        }
+       ]
+      },
+      {
+       "Sid": "BedrockAgentCoreMemory",
+       "Effect": "Allow",
+       "Action": [
+        "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:GetEvent",
+        "bedrock-agentcore:GetMemory",
+        "bedrock-agentcore:GetMemoryRecord",
+        "bedrock-agentcore:ListActors",
+        "bedrock-agentcore:ListEvents",
+        "bedrock-agentcore:ListMemoryRecords",
+        "bedrock-agentcore:ListSessions",
+        "bedrock-agentcore:DeleteEvent",
+        "bedrock-agentcore:DeleteMemoryRecord",
+        "bedrock-agentcore:RetrieveMemoryRecords"
+       ],
+       "Resource": [
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":bedrock-agentcore:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":memory/*"
+          ]
+         ]
+        }
+       ]
+      },
+      {
+       "Sid": "BedrockAgentCoreCodeInterpreter",
+       "Effect": "Allow",
+       "Action": [
+        "bedrock-agentcore:CreateCodeInterpreter",
+        "bedrock-agentcore:StartCodeInterpreterSession",
+        "bedrock-agentcore:InvokeCodeInterpreter",
+        "bedrock-agentcore:StopCodeInterpreterSession",
+        "bedrock-agentcore:DeleteCodeInterpreter",
+        "bedrock-agentcore:ListCodeInterpreters",
+        "bedrock-agentcore:GetCodeInterpreter",
+        "bedrock-agentcore:GetCodeInterpreterSession",
+        "bedrock-agentcore:ListCodeInterpreterSessions"
+       ],
+       "Resource": [
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":bedrock-agentcore:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           "aws",
+           ":code-interpreter/*"
+          ]
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":bedrock-agentcore:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":code-interpreter/*"
+          ]
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":bedrock-agentcore:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":code-interpreter-custom/*"
+          ]
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/AgentRole/DefaultPolicy/Resource"
+   }
+  },
+  "WarehouseCredentials2C08DF26": {
+   "Type": "AWS::SecretsManager::Secret",
+   "Properties": {
+    "Name": "analytics/warehouse-credentials",
+    "Description": "Login of the reporting warehouse, read by the reports code interpreter"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/WarehouseCredentials/Resource"
+   }
+  },
+  "ReportsInterpreterRole1BD71753": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "read-warehouse-credentials",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "ReadWarehouseCredentials",
+         "Effect": "Allow",
+         "Action": "secretsmanager:GetSecretValue",
+         "Resource": {
+          "Ref": "WarehouseCredentials2C08DF26"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ReportsInterpreter/Role/Resource"
+   }
+  },
+  "ReportsInterpreterBB854230": {
+   "Type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+   "Properties": {
+    "Name": "reports_interpreter",
+    "Description": "Runs the monthly reports against the warehouse",
+    "ExecutionRoleArn": {
+     "Fn::GetAtt": [
+      "ReportsInterpreterRole1BD71753",
+      "Arn"
+     ]
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "SANDBOX"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ReportsInterpreter/Resource"
+   }
+  },
+  "BillingAgentRuntimeB8EACD0B": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "billing_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "AgentRoleF4A42D6B",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Fn::GetAtt": [
+           "BillingAgentRepositoryFD0FC6CB",
+           "RepositoryUri"
+          ]
+         },
+         ":latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    },
+    "EnvironmentVariables": {
+     "MEMORY_ID": {
+      "Fn::GetAtt": [
+       "BillingAgentMemory6452B1E3",
+       "MemoryId"
+      ]
+     }
+    }
+   },
+   "DependsOn": [
+    "AgentRoleDefaultPolicy1027F5D2"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/BillingAgent/Runtime/Resource"
+   }
+  },
+  "SupportAgentRuntime36676EF7": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "support_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "AgentRoleF4A42D6B",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Fn::GetAtt": [
+           "SupportAgentRepository8AE66C91",
+           "RepositoryUri"
+          ]
+         },
+         ":latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    },
+    "EnvironmentVariables": {
+     "MEMORY_ID": {
+      "Fn::GetAtt": [
+       "SupportAgentMemory5357D50E",
+       "MemoryId"
+      ]
+     }
+    }
+   },
+   "DependsOn": [
+    "AgentRoleDefaultPolicy1027F5D2"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SupportAgent/Runtime/Resource"
+   }
+  },
+  "AgentRoleSupportInvokeGuardF5A178BA": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyName": "deny-support-agent-invoke",
+    "Roles": [
+     {
+      "Ref": "AgentRoleF4A42D6B"
+     }
+    ],
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "DenyInvokeSupportAgent",
+       "Effect": "Deny",
+       "Action": [
+        "bedrock-agentcore:InvokeAgentRuntime",
+        "bedrock-agentcore:InvokeAgentRuntimeForUser"
+       ],
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "SupportAgentRuntime36676EF7",
+          "AgentRuntimeArn"
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           {
+            "Fn::GetAtt": [
+             "SupportAgentRuntime36676EF7",
+             "AgentRuntimeArn"
+            ]
+           },
+           "/runtime-endpoint/*"
+          ]
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/AgentRole/SupportInvokeGuard/Resource"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

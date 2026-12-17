@@ -1,0 +1,101 @@
+# AgentCore fixture interpreter_role, YAML twin.
+# An agent with the two session actions on two code interpreters, named by reference.
+# The warehouse interpreter has an execution role that reads a secret: code the agent
+# runs there can take that role's credentials.
+# The scratch interpreter has no execution role, so a session on it exposes nothing.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture interpreter_role: an agent that may run code in two code interpreters, one with an execution role and one without. YAML twin, hand-written."
+
+Resources:
+  WarehouseSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: analytics/warehouse-credentials
+      Description: "Login of the reporting warehouse, read by the warehouse code interpreter"
+
+  WarehouseInterpreterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: read-warehouse-credentials
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadWarehouseCredentials
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref WarehouseSecret
+
+  WarehouseInterpreter:
+    Type: AWS::BedrockAgentCore::CodeInterpreterCustom
+    Properties:
+      Name: warehouse_interpreter
+      Description: "Runs queries against the reporting warehouse"
+      ExecutionRoleArn: !GetAtt WarehouseInterpreterRole.Arn
+      NetworkConfiguration:
+        NetworkMode: SANDBOX
+
+  ScratchInterpreter:
+    Type: AWS::BedrockAgentCore::CodeInterpreterCustom
+    Properties:
+      Name: scratch_interpreter
+      Description: "Runs throwaway calculations; it has no execution role"
+      NetworkConfiguration:
+        NetworkMode: SANDBOX
+
+  AnalystRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: use-interpreters
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: UseInterpreters
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:StartCodeInterpreterSession
+                  - bedrock-agentcore:InvokeCodeInterpreter
+                Resource:
+                  - !GetAtt WarehouseInterpreter.CodeInterpreterArn
+                  - !GetAtt ScratchInterpreter.CodeInterpreterArn
+
+  AnalystRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: analyst_agent
+      RoleArn: !GetAtt AnalystRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/analyst:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        WAREHOUSE_INTERPRETER_ID: !GetAtt WarehouseInterpreter.CodeInterpreterId
+        SCRATCH_INTERPRETER_ID: !GetAtt ScratchInterpreter.CodeInterpreterId

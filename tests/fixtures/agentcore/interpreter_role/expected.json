@@ -1,0 +1,51 @@
+{
+  "fixture": "interpreter_role",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "AnalystAgentRuntime39057D25",
+        "target": "WarehouseCredentials2C08DF26",
+        "hops": [
+          [
+            "AnalystAgentRuntime39057D25",
+            "WarehouseInterpreter1BCF0702",
+            "assume",
+            "interpreter.invoke"
+          ],
+          [
+            "WarehouseInterpreter1BCF0702",
+            "WarehouseCredentials2C08DF26",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "AnalystRuntime",
+        "target": "WarehouseSecret",
+        "hops": [
+          [
+            "AnalystRuntime",
+            "WarehouseInterpreter",
+            "assume",
+            "interpreter.invoke"
+          ],
+          [
+            "WarehouseInterpreter",
+            "WarehouseSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "terraform": []
+  }
+}

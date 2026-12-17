@@ -1,0 +1,20 @@
+[
+  {
+    "resource_address": "LedgerAgentRuntime7D389B8C",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  },
+  {
+    "resource_address": "OpsAgentRuntime344B97ED",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

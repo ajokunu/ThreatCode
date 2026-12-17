@@ -1,0 +1,184 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRole",
+      "target": "ArchiveBucket",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRole",
+      "target": "ImagesRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRole",
+      "target": "OrdersTable",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRole",
+      "target": "PayrollSecret",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRole",
+      "target": "ReportsBucket",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRole",
+      "target": "SealedSecret",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystRuntime",
+      "target": "AnalystRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "ArchiveBucketPolicy",
+      "target": "ArchiveBucket",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "ArchiveBucketPolicy",
+      "target": "ArchiveBucket",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "PayrollSecretPolicy",
+      "target": "AnalystRole",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "PayrollSecretPolicy",
+      "target": "PayrollSecret",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "PayrollSecretPolicy",
+      "target": "PayrollSecret",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterRole",
+      "target": "ArchiveBucket",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterRole",
+      "target": "ImagesRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterRole",
+      "target": "OrdersTable",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterRole",
+      "target": "PayrollSecret",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterRole",
+      "target": "ReportsBucket",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterRole",
+      "target": "SealedSecret",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterRuntime",
+      "target": "ReporterRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SealedSecretPolicy",
+      "target": "SealedSecret",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SealedSecretPolicy",
+      "target": "SealedSecret",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "AnalystRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AnalystRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ArchiveBucket": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "ArchiveBucketPolicy": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "ImagesRepository": {
+      "category": "container",
+      "zone": "private"
+    },
+    "OrdersTable": {
+      "category": "database",
+      "zone": "data"
+    },
+    "PayrollSecret": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "PayrollSecretPolicy": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "ReporterRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "ReporterRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsBucket": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "SealedSecret": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "SealedSecretPolicy": {
+      "category": "secret",
+      "zone": "data"
+    }
+  }
+}

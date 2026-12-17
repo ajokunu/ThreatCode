@@ -1,0 +1,56 @@
+# A JWT authorizer that checks the issuer only; the fix sets the allowed audience.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Tools:
+          Type: AWS::BedrockAgentCore::Gateway
+          Properties:
+            Name: tools-gateway
+            RoleArn: arn:aws:iam::123456789012:role/tools-gateway
+            ProtocolType: MCP
+            AuthorizerType: CUSTOM_JWT
+            AuthorizerConfiguration:
+              CustomJWTAuthorizer:
+                DiscoveryUrl: https://login.example.com/.well-known/openid-configuration
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Tools:
+          Type: AWS::BedrockAgentCore::Gateway
+          Properties:
+            Name: tools-gateway
+            RoleArn: arn:aws:iam::123456789012:role/tools-gateway
+            ProtocolType: MCP
+            AuthorizerType: CUSTOM_JWT
+            AuthorizerConfiguration:
+              CustomJWTAuthorizer:
+                DiscoveryUrl: https://login.example.com/.well-known/openid-configuration
+                AllowedAudience: [tools-gateway]
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_gateway" "tools" {
+        name            = "tools-gateway"
+        role_arn        = "arn:aws:iam::123456789012:role/tools-gateway"
+        protocol_type   = "MCP"
+        authorizer_type = "CUSTOM_JWT"
+        authorizer_configuration {
+          custom_jwt_authorizer {
+            discovery_url    = "https://login.example.com/.well-known/openid-configuration"
+          }
+        }
+      }
+    good: |
+      resource "aws_bedrockagentcore_gateway" "tools" {
+        name            = "tools-gateway"
+        role_arn        = "arn:aws:iam::123456789012:role/tools-gateway"
+        protocol_type   = "MCP"
+        authorizer_type = "CUSTOM_JWT"
+        authorizer_configuration {
+          custom_jwt_authorizer {
+            discovery_url    = "https://login.example.com/.well-known/openid-configuration"
+            allowed_audience = ["tools-gateway"]
+          }
+        }
+      }

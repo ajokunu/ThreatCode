@@ -1,0 +1,1834 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_agent_runtime.orders",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime",
+          "name": "orders",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "agent_runtime_artifact": [
+              {
+                "code_configuration": [],
+                "container_configuration": [
+                  {
+                    "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:latest"
+                  }
+                ]
+              }
+            ],
+            "agent_runtime_name": "orders_agent",
+            "authorizer_configuration": [],
+            "description": null,
+            "environment_variables": {
+              "LOG_LEVEL": "info",
+              "PAYMENTS_API_KEY": "0c4e7a9d2b5f8e1a3c6d9f2b4e7a0c5d"
+            },
+            "filesystem_configuration": [],
+            "network_configuration": [
+              {
+                "network_mode": "PUBLIC",
+                "network_mode_config": []
+              }
+            ],
+            "protocol_configuration": [],
+            "region": "us-east-1",
+            "request_header_configuration": [],
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "agent_runtime_artifact": [
+              {
+                "code_configuration": [],
+                "container_configuration": [
+                  {}
+                ]
+              }
+            ],
+            "authorizer_configuration": [],
+            "environment_variables": {},
+            "filesystem_configuration": [],
+            "lifecycle_configuration": [],
+            "network_configuration": [
+              {
+                "network_mode_config": []
+              }
+            ],
+            "protocol_configuration": [],
+            "request_header_configuration": [],
+            "tags_all": {},
+            "workload_identity_details": []
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_agent_runtime_endpoint.orders_live",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime_endpoint",
+          "name": "orders_live",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "description": "The endpoint the shop's backend calls",
+            "name": "orders_live",
+            "region": "us-east-1",
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "tags_all": {}
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_code_interpreter.scratch",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_code_interpreter",
+          "name": "scratch",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "certificate": [],
+            "description": "Runs what the orders agent writes, with outbound internet access",
+            "execution_role_arn": null,
+            "name": "scratch_interpreter",
+            "network_configuration": [
+              {
+                "network_mode": "PUBLIC",
+                "vpc_config": []
+              }
+            ],
+            "region": "us-east-1",
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "certificate": [],
+            "network_configuration": [
+              {
+                "vpc_config": []
+              }
+            ],
+            "tags_all": {}
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway.forwarding",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway",
+          "name": "forwarding",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "authorizer_configuration": [],
+            "authorizer_type": "AUTHENTICATE_ONLY",
+            "description": "Checks that a call is signed and leaves every other decision to the tools behind it",
+            "exception_level": null,
+            "interceptor_configuration": [],
+            "kms_key_arn": null,
+            "name": "forwarding-gateway",
+            "policy_engine_configuration": [],
+            "protocol_configuration": [],
+            "protocol_type": "MCP",
+            "region": "us-east-1",
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "authorizer_configuration": [],
+            "interceptor_configuration": [],
+            "policy_engine_configuration": [],
+            "protocol_configuration": [],
+            "tags_all": {},
+            "workload_identity_details": []
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway.orders",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway",
+          "name": "orders",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "authorizer_configuration": [
+              {
+                "custom_jwt_authorizer": [
+                  {
+                    "allowed_audience": null,
+                    "allowed_clients": null,
+                    "allowed_scopes": null,
+                    "allowed_workload_configuration": [],
+                    "custom_claim": [],
+                    "discovery_url": "https://login.example.com/.well-known/openid-configuration",
+                    "private_endpoint": [],
+                    "private_endpoint_overrides": []
+                  }
+                ]
+              }
+            ],
+            "authorizer_type": "CUSTOM_JWT",
+            "description": "Order tools, still as they were set up for the first demo",
+            "exception_level": "DEBUG",
+            "interceptor_configuration": [],
+            "kms_key_arn": null,
+            "name": "orders-gateway",
+            "policy_engine_configuration": [
+              {
+                "mode": "LOG_ONLY"
+              }
+            ],
+            "protocol_configuration": [],
+            "protocol_type": "MCP",
+            "region": "us-east-1",
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "authorizer_configuration": [
+              {
+                "custom_jwt_authorizer": [
+                  {
+                    "allowed_workload_configuration": [],
+                    "custom_claim": [],
+                    "private_endpoint": [],
+                    "private_endpoint_overrides": []
+                  }
+                ]
+              }
+            ],
+            "interceptor_configuration": [],
+            "policy_engine_configuration": [
+              {}
+            ],
+            "protocol_configuration": [],
+            "tags_all": {},
+            "workload_identity_details": []
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway_target.partner_api",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway_target",
+          "name": "partner_api",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "credential_provider_configuration": [
+              {
+                "api_key": [
+                  {
+                    "credential_location": "HEADER",
+                    "credential_parameter_name": "X-API-Key",
+                    "credential_prefix": null,
+                    "provider_arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/partner-api"
+                  }
+                ],
+                "caller_iam_credentials": [],
+                "gateway_iam_role": [],
+                "jwt_passthrough": [],
+                "oauth": []
+              }
+            ],
+            "description": "The partner's order API, described by an OpenAPI document",
+            "metadata_configuration": [],
+            "name": "partner-api",
+            "private_endpoint": [],
+            "region": "us-east-1",
+            "target_configuration": [
+              {
+                "http": [],
+                "inference": [],
+                "mcp": [
+                  {
+                    "api_gateway": [],
+                    "connector": [],
+                    "lambda": [],
+                    "mcp_server": [],
+                    "open_api_schema": [
+                      {
+                        "inline_payload": [],
+                        "s3": [
+                          {
+                            "bucket_owner_account_id": null,
+                            "uri": "s3://example-shop-artifacts/openapi/partner-orders.json"
+                          }
+                        ]
+                      }
+                    ],
+                    "smithy_model": []
+                  }
+                ]
+              }
+            ],
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "credential_provider_configuration": [
+              {
+                "api_key": [
+                  {}
+                ],
+                "caller_iam_credentials": [],
+                "gateway_iam_role": [],
+                "jwt_passthrough": [],
+                "oauth": []
+              }
+            ],
+            "metadata_configuration": [],
+            "private_endpoint": [],
+            "target_configuration": [
+              {
+                "http": [],
+                "inference": [],
+                "mcp": [
+                  {
+                    "api_gateway": [],
+                    "connector": [],
+                    "lambda": [],
+                    "mcp_server": [],
+                    "open_api_schema": [
+                      {
+                        "inline_payload": [],
+                        "s3": [
+                          {}
+                        ]
+                      }
+                    ],
+                    "smithy_model": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_policy.permit_all",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_policy",
+          "name": "permit_all",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "definition": [
+              {
+                "cedar": [
+                  {
+                    "statement": "permit(principal, action, resource);"
+                  }
+                ]
+              }
+            ],
+            "description": "Left over from the first demo: lets every caller call every tool",
+            "name": "permit_all",
+            "region": "us-east-1",
+            "timeouts": null,
+            "validation_mode": "IGNORE_ALL_FINDINGS"
+          },
+          "sensitive_values": {
+            "definition": [
+              {
+                "cedar": [
+                  {}
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_policy_engine.orders",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_policy_engine",
+          "name": "orders",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "description": "Evaluates every tool call of the orders gateway and enforces none",
+            "encryption_key_arn": null,
+            "name": "orders_policy_engine",
+            "region": "us-east-1",
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "tags_all": {}
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_resource_policy.orders_open",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_resource_policy",
+          "name": "orders_open",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "policy": "{\"Statement\":[{\"Action\":\"bedrock-agentcore:InvokeAgentRuntime\",\"Effect\":\"Allow\",\"Principal\":\"*\",\"Resource\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*\",\"Sid\":\"AnyoneInvokes\"}],\"Version\":\"2012-10-17\"}",
+            "region": "us-east-1"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_bedrockagentcore_workload_identity.orders",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_workload_identity",
+          "name": "orders",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "allowed_resource_oauth2_return_urls": null,
+            "name": "orders-agent",
+            "region": "us-east-1",
+            "tags": null,
+            "tags_all": {}
+          },
+          "sensitive_values": {
+            "tags_all": {}
+          }
+        },
+        {
+          "address": "aws_iam_role.agent",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "agent",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "orders-agent-runtime",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role.forwarding_gateway",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "forwarding_gateway",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "forwarding-gateway",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "gateway",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "orders-gateway",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_bedrockagentcore_agent_runtime.orders",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_agent_runtime",
+      "name": "orders",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {
+                  "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:latest"
+                }
+              ]
+            }
+          ],
+          "agent_runtime_name": "orders_agent",
+          "authorizer_configuration": [],
+          "description": null,
+          "environment_variables": {
+            "LOG_LEVEL": "info",
+            "PAYMENTS_API_KEY": "0c4e7a9d2b5f8e1a3c6d9f2b4e7a0c5d"
+          },
+          "filesystem_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode": "PUBLIC",
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "region": "us-east-1",
+          "request_header_configuration": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "agent_runtime_arn": true,
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "agent_runtime_id": true,
+          "agent_runtime_version": true,
+          "authorizer_configuration": [],
+          "environment_variables": {},
+          "filesystem_configuration": [],
+          "lifecycle_configuration": true,
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "platform_version": true,
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "authorizer_configuration": [],
+          "environment_variables": {},
+          "filesystem_configuration": [],
+          "lifecycle_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_agent_runtime_endpoint.orders_live",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_agent_runtime_endpoint",
+      "name": "orders_live",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "description": "The endpoint the shop's backend calls",
+          "name": "orders_live",
+          "region": "us-east-1",
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "agent_runtime_arn": true,
+          "agent_runtime_endpoint_arn": true,
+          "agent_runtime_id": true,
+          "agent_runtime_version": true,
+          "tags_all": {}
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {}
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_code_interpreter.scratch",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_code_interpreter",
+      "name": "scratch",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "certificate": [],
+          "description": "Runs what the orders agent writes, with outbound internet access",
+          "execution_role_arn": null,
+          "name": "scratch_interpreter",
+          "network_configuration": [
+            {
+              "network_mode": "PUBLIC",
+              "vpc_config": []
+            }
+          ],
+          "region": "us-east-1",
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "certificate": [],
+          "code_interpreter_arn": true,
+          "code_interpreter_id": true,
+          "network_configuration": [
+            {
+              "vpc_config": []
+            }
+          ],
+          "tags_all": {}
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "certificate": [],
+          "network_configuration": [
+            {
+              "vpc_config": []
+            }
+          ],
+          "tags_all": {}
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_gateway.forwarding",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_gateway",
+      "name": "forwarding",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "authorizer_configuration": [],
+          "authorizer_type": "AUTHENTICATE_ONLY",
+          "description": "Checks that a call is signed and leaves every other decision to the tools behind it",
+          "exception_level": null,
+          "interceptor_configuration": [],
+          "kms_key_arn": null,
+          "name": "forwarding-gateway",
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "protocol_type": "MCP",
+          "region": "us-east-1",
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "authorizer_configuration": [],
+          "gateway_arn": true,
+          "gateway_id": true,
+          "gateway_url": true,
+          "interceptor_configuration": [],
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "authorizer_configuration": [],
+          "interceptor_configuration": [],
+          "policy_engine_configuration": [],
+          "protocol_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_gateway.orders",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_gateway",
+      "name": "orders",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "authorizer_configuration": [
+            {
+              "custom_jwt_authorizer": [
+                {
+                  "allowed_audience": null,
+                  "allowed_clients": null,
+                  "allowed_scopes": null,
+                  "allowed_workload_configuration": [],
+                  "custom_claim": [],
+                  "discovery_url": "https://login.example.com/.well-known/openid-configuration",
+                  "private_endpoint": [],
+                  "private_endpoint_overrides": []
+                }
+              ]
+            }
+          ],
+          "authorizer_type": "CUSTOM_JWT",
+          "description": "Order tools, still as they were set up for the first demo",
+          "exception_level": "DEBUG",
+          "interceptor_configuration": [],
+          "kms_key_arn": null,
+          "name": "orders-gateway",
+          "policy_engine_configuration": [
+            {
+              "mode": "LOG_ONLY"
+            }
+          ],
+          "protocol_configuration": [],
+          "protocol_type": "MCP",
+          "region": "us-east-1",
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "authorizer_configuration": [
+            {
+              "custom_jwt_authorizer": [
+                {
+                  "allowed_workload_configuration": [],
+                  "custom_claim": [],
+                  "private_endpoint": [],
+                  "private_endpoint_overrides": []
+                }
+              ]
+            }
+          ],
+          "gateway_arn": true,
+          "gateway_id": true,
+          "gateway_url": true,
+          "interceptor_configuration": [],
+          "policy_engine_configuration": [
+            {
+              "arn": true
+            }
+          ],
+          "protocol_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "authorizer_configuration": [
+            {
+              "custom_jwt_authorizer": [
+                {
+                  "allowed_workload_configuration": [],
+                  "custom_claim": [],
+                  "private_endpoint": [],
+                  "private_endpoint_overrides": []
+                }
+              ]
+            }
+          ],
+          "interceptor_configuration": [],
+          "policy_engine_configuration": [
+            {}
+          ],
+          "protocol_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_gateway_target.partner_api",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_gateway_target",
+      "name": "partner_api",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [
+                {
+                  "credential_location": "HEADER",
+                  "credential_parameter_name": "X-API-Key",
+                  "credential_prefix": null,
+                  "provider_arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/partner-api"
+                }
+              ],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "description": "The partner's order API, described by an OpenAPI document",
+          "metadata_configuration": [],
+          "name": "partner-api",
+          "private_endpoint": [],
+          "region": "us-east-1",
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [],
+                  "mcp_server": [],
+                  "open_api_schema": [
+                    {
+                      "inline_payload": [],
+                      "s3": [
+                        {
+                          "bucket_owner_account_id": null,
+                          "uri": "s3://example-shop-artifacts/openapi/partner-orders.json"
+                        }
+                      ]
+                    }
+                  ],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ],
+          "timeouts": null
+        },
+        "after_unknown": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [
+                {}
+              ],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "gateway_identifier": true,
+          "metadata_configuration": [],
+          "private_endpoint": [],
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [],
+                  "mcp_server": [],
+                  "open_api_schema": [
+                    {
+                      "inline_payload": [],
+                      "s3": [
+                        {}
+                      ]
+                    }
+                  ],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ],
+          "target_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "credential_provider_configuration": [
+            {
+              "api_key": [
+                {}
+              ],
+              "caller_iam_credentials": [],
+              "gateway_iam_role": [],
+              "jwt_passthrough": [],
+              "oauth": []
+            }
+          ],
+          "metadata_configuration": [],
+          "private_endpoint": [],
+          "target_configuration": [
+            {
+              "http": [],
+              "inference": [],
+              "mcp": [
+                {
+                  "api_gateway": [],
+                  "connector": [],
+                  "lambda": [],
+                  "mcp_server": [],
+                  "open_api_schema": [
+                    {
+                      "inline_payload": [],
+                      "s3": [
+                        {}
+                      ]
+                    }
+                  ],
+                  "smithy_model": []
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_policy.permit_all",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_policy",
+      "name": "permit_all",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "definition": [
+            {
+              "cedar": [
+                {
+                  "statement": "permit(principal, action, resource);"
+                }
+              ]
+            }
+          ],
+          "description": "Left over from the first demo: lets every caller call every tool",
+          "name": "permit_all",
+          "region": "us-east-1",
+          "timeouts": null,
+          "validation_mode": "IGNORE_ALL_FINDINGS"
+        },
+        "after_unknown": {
+          "definition": [
+            {
+              "cedar": [
+                {}
+              ]
+            }
+          ],
+          "policy_arn": true,
+          "policy_engine_id": true,
+          "policy_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "definition": [
+            {
+              "cedar": [
+                {}
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_policy_engine.orders",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_policy_engine",
+      "name": "orders",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "description": "Evaluates every tool call of the orders gateway and enforces none",
+          "encryption_key_arn": null,
+          "name": "orders_policy_engine",
+          "region": "us-east-1",
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "policy_engine_arn": true,
+          "policy_engine_id": true,
+          "tags_all": {}
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {}
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_resource_policy.orders_open",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_resource_policy",
+      "name": "orders_open",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "policy": "{\"Statement\":[{\"Action\":\"bedrock-agentcore:InvokeAgentRuntime\",\"Effect\":\"Allow\",\"Principal\":\"*\",\"Resource\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*\",\"Sid\":\"AnyoneInvokes\"}],\"Version\":\"2012-10-17\"}",
+          "region": "us-east-1"
+        },
+        "after_unknown": {
+          "resource_arn": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_workload_identity.orders",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_workload_identity",
+      "name": "orders",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "allowed_resource_oauth2_return_urls": null,
+          "name": "orders-agent",
+          "region": "us-east-1",
+          "tags": null,
+          "tags_all": {}
+        },
+        "after_unknown": {
+          "tags_all": {},
+          "workload_identity_arn": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {}
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.agent",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "agent",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "orders-agent-runtime",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.forwarding_gateway",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "forwarding_gateway",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "forwarding-gateway",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.gateway",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "gateway",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "orders-gateway",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    }
+  ],
+  "prior_state": {
+    "format_version": "1.0",
+    "terraform_version": "1.17.2",
+    "values": {
+      "root_module": {
+        "resources": [
+          {
+            "address": "data.aws_iam_policy_document.agentcore_trust",
+            "mode": "data",
+            "type": "aws_iam_policy_document",
+            "name": "agentcore_trust",
+            "provider_name": "registry.terraform.io/hashicorp/aws",
+            "schema_version": 0,
+            "values": {
+              "id": "3738020557",
+              "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AssumeRolePolicy\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRole\",\n      \"Principal\": {\n        \"Service\": \"bedrock-agentcore.amazonaws.com\"\n      },\n      \"Condition\": {\n        \"ArnLike\": {\n          \"aws:SourceArn\": \"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"\n        },\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"123456789012\"\n        }\n      }\n    }\n  ]\n}",
+              "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AssumeRolePolicy\",\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}}}]}",
+              "override_json": null,
+              "override_policy_documents": null,
+              "policy_id": null,
+              "source_json": null,
+              "source_policy_documents": null,
+              "statement": [
+                {
+                  "actions": [
+                    "sts:AssumeRole"
+                  ],
+                  "condition": [
+                    {
+                      "test": "ArnLike",
+                      "values": [
+                        "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+                      ],
+                      "variable": "aws:SourceArn"
+                    },
+                    {
+                      "test": "StringEquals",
+                      "values": [
+                        "123456789012"
+                      ],
+                      "variable": "aws:SourceAccount"
+                    }
+                  ],
+                  "effect": "Allow",
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        "bedrock-agentcore.amazonaws.com"
+                      ],
+                      "type": "Service"
+                    }
+                  ],
+                  "resources": [],
+                  "sid": "AssumeRolePolicy"
+                }
+              ],
+              "version": "2012-10-17"
+            },
+            "sensitive_values": {
+              "statement": [
+                {
+                  "actions": [
+                    false
+                  ],
+                  "condition": [
+                    {
+                      "values": [
+                        false
+                      ]
+                    },
+                    {
+                      "values": [
+                        false
+                      ]
+                    }
+                  ],
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        false
+                      ]
+                    }
+                  ],
+                  "resources": []
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "6.73.0",
+        "expressions": {
+          "region": {
+            "constant_value": "us-east-1"
+          },
+          "skip_credentials_validation": {
+            "constant_value": true
+          },
+          "skip_metadata_api_check": {
+            "constant_value": true
+          },
+          "skip_region_validation": {
+            "constant_value": true
+          },
+          "skip_requesting_account_id": {
+            "constant_value": true
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_agent_runtime.orders",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime",
+          "name": "orders",
+          "provider_config_key": "aws",
+          "expressions": {
+            "agent_runtime_artifact": [
+              {
+                "container_configuration": [
+                  {
+                    "container_uri": {
+                      "constant_value": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:latest"
+                    }
+                  }
+                ]
+              }
+            ],
+            "agent_runtime_name": {
+              "constant_value": "orders_agent"
+            },
+            "environment_variables": {
+              "constant_value": {
+                "LOG_LEVEL": "info",
+                "PAYMENTS_API_KEY": "0c4e7a9d2b5f8e1a3c6d9f2b4e7a0c5d"
+              }
+            },
+            "network_configuration": [
+              {
+                "network_mode": {
+                  "constant_value": "PUBLIC"
+                }
+              }
+            ],
+            "role_arn": {
+              "references": [
+                "aws_iam_role.agent.arn",
+                "aws_iam_role.agent"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_agent_runtime_endpoint.orders_live",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime_endpoint",
+          "name": "orders_live",
+          "provider_config_key": "aws",
+          "expressions": {
+            "agent_runtime_id": {
+              "references": [
+                "aws_bedrockagentcore_agent_runtime.orders.agent_runtime_id",
+                "aws_bedrockagentcore_agent_runtime.orders"
+              ]
+            },
+            "description": {
+              "constant_value": "The endpoint the shop's backend calls"
+            },
+            "name": {
+              "constant_value": "orders_live"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_code_interpreter.scratch",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_code_interpreter",
+          "name": "scratch",
+          "provider_config_key": "aws",
+          "expressions": {
+            "description": {
+              "constant_value": "Runs what the orders agent writes, with outbound internet access"
+            },
+            "name": {
+              "constant_value": "scratch_interpreter"
+            },
+            "network_configuration": [
+              {
+                "network_mode": {
+                  "constant_value": "PUBLIC"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway.forwarding",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway",
+          "name": "forwarding",
+          "provider_config_key": "aws",
+          "expressions": {
+            "authorizer_type": {
+              "constant_value": "AUTHENTICATE_ONLY"
+            },
+            "description": {
+              "constant_value": "Checks that a call is signed and leaves every other decision to the tools behind it"
+            },
+            "name": {
+              "constant_value": "forwarding-gateway"
+            },
+            "protocol_type": {
+              "constant_value": "MCP"
+            },
+            "role_arn": {
+              "references": [
+                "aws_iam_role.forwarding_gateway.arn",
+                "aws_iam_role.forwarding_gateway"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway.orders",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway",
+          "name": "orders",
+          "provider_config_key": "aws",
+          "expressions": {
+            "authorizer_configuration": [
+              {
+                "custom_jwt_authorizer": [
+                  {
+                    "discovery_url": {
+                      "constant_value": "https://login.example.com/.well-known/openid-configuration"
+                    }
+                  }
+                ]
+              }
+            ],
+            "authorizer_type": {
+              "constant_value": "CUSTOM_JWT"
+            },
+            "description": {
+              "constant_value": "Order tools, still as they were set up for the first demo"
+            },
+            "exception_level": {
+              "constant_value": "DEBUG"
+            },
+            "name": {
+              "constant_value": "orders-gateway"
+            },
+            "policy_engine_configuration": [
+              {
+                "arn": {
+                  "references": [
+                    "aws_bedrockagentcore_policy_engine.orders.policy_engine_arn",
+                    "aws_bedrockagentcore_policy_engine.orders"
+                  ]
+                },
+                "mode": {
+                  "constant_value": "LOG_ONLY"
+                }
+              }
+            ],
+            "protocol_type": {
+              "constant_value": "MCP"
+            },
+            "role_arn": {
+              "references": [
+                "aws_iam_role.gateway.arn",
+                "aws_iam_role.gateway"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_gateway_target.partner_api",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_gateway_target",
+          "name": "partner_api",
+          "provider_config_key": "aws",
+          "expressions": {
+            "credential_provider_configuration": [
+              {
+                "api_key": [
+                  {
+                    "credential_location": {
+                      "constant_value": "HEADER"
+                    },
+                    "credential_parameter_name": {
+                      "constant_value": "X-API-Key"
+                    },
+                    "provider_arn": {
+                      "constant_value": "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/partner-api"
+                    }
+                  }
+                ]
+              }
+            ],
+            "description": {
+              "constant_value": "The partner's order API, described by an OpenAPI document"
+            },
+            "gateway_identifier": {
+              "references": [
+                "aws_bedrockagentcore_gateway.orders.gateway_id",
+                "aws_bedrockagentcore_gateway.orders"
+              ]
+            },
+            "name": {
+              "constant_value": "partner-api"
+            },
+            "target_configuration": [
+              {
+                "mcp": [
+                  {
+                    "open_api_schema": [
+                      {
+                        "s3": [
+                          {
+                            "uri": {
+                              "constant_value": "s3://example-shop-artifacts/openapi/partner-orders.json"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_policy.permit_all",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_policy",
+          "name": "permit_all",
+          "provider_config_key": "aws",
+          "expressions": {
+            "definition": [
+              {
+                "cedar": [
+                  {
+                    "statement": {
+                      "constant_value": "permit(principal, action, resource);"
+                    }
+                  }
+                ]
+              }
+            ],
+            "description": {
+              "constant_value": "Left over from the first demo: lets every caller call every tool"
+            },
+            "name": {
+              "constant_value": "permit_all"
+            },
+            "policy_engine_id": {
+              "references": [
+                "aws_bedrockagentcore_policy_engine.orders.policy_engine_id",
+                "aws_bedrockagentcore_policy_engine.orders"
+              ]
+            },
+            "validation_mode": {
+              "constant_value": "IGNORE_ALL_FINDINGS"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_policy_engine.orders",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_policy_engine",
+          "name": "orders",
+          "provider_config_key": "aws",
+          "expressions": {
+            "description": {
+              "constant_value": "Evaluates every tool call of the orders gateway and enforces none"
+            },
+            "name": {
+              "constant_value": "orders_policy_engine"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_resource_policy.orders_open",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_resource_policy",
+          "name": "orders_open",
+          "provider_config_key": "aws",
+          "expressions": {
+            "policy": {},
+            "resource_arn": {
+              "references": [
+                "aws_bedrockagentcore_agent_runtime.orders.agent_runtime_arn",
+                "aws_bedrockagentcore_agent_runtime.orders"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_bedrockagentcore_workload_identity.orders",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_workload_identity",
+          "name": "orders",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "orders-agent"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.agent",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "agent",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.agentcore_trust.json",
+                "data.aws_iam_policy_document.agentcore_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "orders-agent-runtime"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.forwarding_gateway",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "forwarding_gateway",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.agentcore_trust.json",
+                "data.aws_iam_policy_document.agentcore_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "forwarding-gateway"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.gateway",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "gateway",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.agentcore_trust.json",
+                "data.aws_iam_policy_document.agentcore_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "orders-gateway"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.agentcore_trust",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "agentcore_trust",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "sts:AssumeRole"
+                  ]
+                },
+                "condition": [
+                  {
+                    "test": {
+                      "constant_value": "StringEquals"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "123456789012"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceAccount"
+                    }
+                  },
+                  {
+                    "test": {
+                      "constant_value": "ArnLike"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceArn"
+                    }
+                  }
+                ],
+                "principals": [
+                  {
+                    "identifiers": {
+                      "constant_value": [
+                        "bedrock-agentcore.amazonaws.com"
+                      ]
+                    },
+                    "type": {
+                      "constant_value": "Service"
+                    }
+                  }
+                ],
+                "sid": {
+                  "constant_value": "AssumeRolePolicy"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        }
+      ]
+    }
+  },
+  "relevant_attributes": [
+    {
+      "resource": "data.aws_iam_policy_document.agentcore_trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_bedrockagentcore_policy_engine.orders",
+      "attribute": [
+        "policy_engine_arn"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.gateway",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_bedrockagentcore_policy_engine.orders",
+      "attribute": [
+        "policy_engine_id"
+      ]
+    },
+    {
+      "resource": "aws_bedrockagentcore_agent_runtime.orders",
+      "attribute": [
+        "agent_runtime_arn"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.agent",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.forwarding_gateway",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_bedrockagentcore_agent_runtime.orders",
+      "attribute": [
+        "agent_runtime_id"
+      ]
+    },
+    {
+      "resource": "aws_bedrockagentcore_gateway.orders",
+      "attribute": [
+        "gateway_id"
+      ]
+    }
+  ],
+  "timestamp": "2026-11-22T15:03:50Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}

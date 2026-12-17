@@ -1,0 +1,5258 @@
+{
+ "checked": "2026-11-22",
+ "note": "Every candidate of the repository search. `qualifying` lists the repositories that passed the content test, with the commit that was read, the licence GitHub reports and the number of files that matched each pattern; `files` counts are from the content test alone and are not unit counts. `status` is corpus (in manifest.json), excluded (selected, then left out: see manifest.json) or not-drawn (aws-samples repository past the draw). `not_qualifying` lists the candidates in which no file matched.",
+ "qualifying": [
+  {
+   "id": "aws-ia/terraform-aws-agentcore",
+   "commit": "dbb87aecdcfcd4d57679b49b5043d5b46b2a6c03",
+   "license": "Apache-2.0",
+   "stars": 25,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 7,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/AMLAS--sample-ml-engineering-agent-swarm",
+   "commit": "035687d56a6fe2f2f9f9f35399abbfb16e0846c2",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 6
+   },
+   "draw_rank": 83,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/amazon-bedrock-agents-healthcare-lifesciences",
+   "commit": "cc3b333fd54816b2158a9a67cee0efec697641b1",
+   "license": "MIT-0",
+   "stars": 277,
+   "files": {
+    "cloudformation": 6,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 102,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/amazon-vpc-lattice-blueprints",
+   "commit": "f71372728a5570f116924cf6491f7e1e9d359b84",
+   "license": "MIT-0",
+   "stars": 19,
+   "files": {
+    "cloudformation": 5,
+    "terraform": 12,
+    "cdk": 0
+   },
+   "draw_rank": 121,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/anthropic-on-aws",
+   "commit": "e1d8c87b8ccdca75da6b90252ba69f510fc2764d",
+   "license": "MIT-0",
+   "stars": 443,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 302,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/aws-ai-intelligent-document-processing",
+   "commit": "31d671ef54c6694fea6431ee4102e3de85b982c1",
+   "license": "NOASSERTION",
+   "stars": 249,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 240,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/aws-transform-custom-samples",
+   "commit": "e96bc8bf01ad3ab08c0aa6a007dad9ec662fad65",
+   "license": "MIT-0",
+   "stars": 42,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 92,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/data-for-saas-patterns",
+   "commit": "f404e4f4792a180030ff73f1df794fba008dde68",
+   "license": "MIT-0",
+   "stars": 67,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 230,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/educational-course-content-generator-with-qna-bot-using-bedrock",
+   "commit": "8edd049d23df954c699421c71004d2bd372086a2",
+   "license": "MIT-0",
+   "stars": 10,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 86,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/generative-ai-avatar-chat",
+   "commit": "1978e0749358105aae89baf828e66458b08d1c98",
+   "license": "MIT-0",
+   "stars": 34,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 78,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/generative-ai-cdk-constructs-samples",
+   "commit": "10d0620182d004ffd46b02812a079e14259f6022",
+   "license": "Apache-2.0",
+   "stars": 175,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 19,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/generative-ai-use-cases",
+   "commit": "721b3965d4a01073aff84f086d9ccb48bde079c7",
+   "license": "MIT-0",
+   "stars": 1403,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 45,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/kr-tech-blog-sample-code",
+   "commit": "4eb05480dd7ca9611b257e6fb6a17915d1074c9e",
+   "license": "MIT-0",
+   "stars": 16,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 109,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/mcp-mcp",
+   "commit": "0d7f1273030d1cf39bfebedec2e6ebc3e638a407",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 87,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/nonprofit-samples",
+   "commit": "44ce0964a7b7992a3cff243d0ecd7634cade06b0",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 56,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/policy-security-assistant",
+   "commit": "c0b0256f2f644a1568ee6fbaa2414f760862a809",
+   "license": "Apache-2.0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 278,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/psp-reusable-artifacts",
+   "commit": "06388c45603a6410e8310d3a8f967c18253d988f",
+   "license": "NOASSERTION",
+   "stars": 53,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 2,
+    "cdk": 0
+   },
+   "draw_rank": 36,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/review-and-assessment-powered-by-intelligent-documentation",
+   "commit": "adb2e9ddeee09875ee6e1a7e40ab1cd1eaff5fc7",
+   "license": "MIT-0",
+   "stars": 86,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 320,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-AI-Powered-EKS-Migration-Assessment",
+   "commit": "ee1a9aeb343367dc79698bb146a197cee6b088ab",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 6,
+    "cdk": 0
+   },
+   "draw_rank": 137,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ATX-custom-NKI-Agent",
+   "commit": "7c0c365f15949de610e34477397003b228f82be0",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 243,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-AgentCore-Managed-Harness-News",
+   "commit": "b2384fcde17832117e8f11b598f264875178cf5a",
+   "license": "MIT-0",
+   "stars": 15,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 334,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-AgentCore-make-Claude_Agent_SDK-production_ready",
+   "commit": "1d894467753685238ae9d19c8c7b4934bbb676dd",
+   "license": "MIT-0",
+   "stars": 7,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 246,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-FAST-applications",
+   "commit": "ce77dbd46efee628bea2baf763e3be3d61ab7bf0",
+   "license": "Apache-2.0",
+   "stars": 35,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 12,
+    "cdk": 7
+   },
+   "draw_rank": 53,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-Integrating-Amazon-Bedrock-AgentCore-with-Slack",
+   "commit": "732744062cf281080b6060b57ce43137f831145e",
+   "license": "MIT",
+   "stars": 10,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 321,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-Nova-Sonic-AgentCore-Healthcare-Call-Center",
+   "commit": "08bcfbdee77af12b1ac4ef4f74b29908ce4b316b",
+   "license": "MIT",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 142,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-a2a-gateway",
+   "commit": "b3ef67637328be6b8efd9fdb303a78c4f75b1d60",
+   "license": "MIT-0",
+   "stars": 23,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 2,
+    "cdk": 0
+   },
+   "draw_rank": 143,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ac-central",
+   "commit": "7062fd91cdf16859ba020570d170251a50411129",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 171,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ac-e2e-observability",
+   "commit": "1ac550a86d29879755ded28698dd80cf1bb305e5",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 23,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-ac-harness-observability",
+   "commit": "09e0cc80ef07a77d6350227e9e180efb82a6c95f",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 94,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-adlytics-ai",
+   "commit": "e14d85bbc50fc02a05a13f13c4817de9cb4f3270",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 21
+   },
+   "draw_rank": 281,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-advcomp-expert-team-strands-agentcore",
+   "commit": "6e476409d2116a82de32abe8501ee594796e1864",
+   "license": "MIT-0",
+   "stars": 7,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 106,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aerospace-events-agents-digital-thread",
+   "commit": "4d77da810a14e83bf8136ec558e1312280d3598e",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 153,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agent-assisted-sdlc",
+   "commit": "362f2033a64b4ccd8ec1d3e333d34e01a7671e77",
+   "license": "Apache-2.0",
+   "stars": 50,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 21,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-agent-harness-evaluation-starterkit",
+   "commit": "387769e14c5779e83017d8b57098fae31e9b0962",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 144,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agent-health-with-amazon-opensearch-service",
+   "commit": "6506a97c447a86b257b45e293514a41533b37f17",
+   "license": "NOASSERTION",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 35,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agent-interoperability",
+   "commit": "20717f0fd5a874337b8cdc5dafc1a6dd05f8a94f",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 12,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-agent-platform-with-agentcore",
+   "commit": "759b04f536d1bb7b35cb24cffe6805d90d7cbbce",
+   "license": "MIT-0",
+   "stars": 34,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 18,
+    "cdk": 2
+   },
+   "draw_rank": 326,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agent-rca-smartmanuf",
+   "commit": "55b33fa51238c2b7a24b5da0ccffcbd8b83c7d99",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 112,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agent-trace-exporter",
+   "commit": "7ef1dcc5cbfcb580088ad54f073cca554974403b",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 221,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-and-multitenancy-blog",
+   "commit": "b4d2fe1934d4b48e49f9211400c16aa3f52afee1",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 7,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 89,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-behavioral-contract-evaluations",
+   "commit": "321922c73d47308f09e3431bf288e2cccc248092",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 88,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-browser-legacy-automation",
+   "commit": "e012540f6f2724c8e008e4da2c7c78e5f2ea8107",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 3,
+    "cdk": 0
+   },
+   "draw_rank": 146,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-deep-research",
+   "commit": "33bf68e1a96ed3de4dd54d28ab40e0b27ff3c1a7",
+   "license": "MIT-0",
+   "stars": 18,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 314,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-delphi",
+   "commit": "4296f8dcba176071905bff7e82a03e5c2f53679b",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 29,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-enterprise-platform",
+   "commit": "2b688122a0e3aea9de9a996e4c6e13e588783062",
+   "license": "Apache-2.0",
+   "stars": 28,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 9
+   },
+   "draw_rank": 294,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-gateway-fgac",
+   "commit": "3e0d462c679c4cddfdea1bfc9176256628c7d699",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 5,
+    "cdk": 0
+   },
+   "draw_rank": 231,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-gateway-kong-tool-access",
+   "commit": "88c628262810eb9c13e3aa94a6e9701b5d6d4207",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 186,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-gateway-usage-interceptor",
+   "commit": "d79bd57f6d5461b81f862630961b72c49967a4f9",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 28,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-harness-agent-terraform",
+   "commit": "62a5c253e9de713dee5dca27ca6ab324e8acd3b4",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 7,
+    "cdk": 0
+   },
+   "draw_rank": 120,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-harness-agentic-workflows-platform",
+   "commit": "13ec8a45f5b45607cfef3fec1e8afb307e35d39a",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 12
+   },
+   "draw_rank": 132,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-inference-gateway",
+   "commit": "5178c24a97d744ae4eacd4a4b3e61c615c78233a",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 330,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-launchpad",
+   "commit": "a2ae70126863814cfa73e6df014d36642ef7eae9",
+   "license": "MIT-0",
+   "stars": 28,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 84,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-lowcode-nocode",
+   "commit": "4963239a6c7cbaab1f00306ab052205624878093",
+   "license": "MIT-0",
+   "stars": 26,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 7,
+   "status": "excluded"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-maf-dotnet-bobs-used-books",
+   "commit": "c9a341a257efba1c5ae0cb4eb76676008defdc6c",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 293,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-mcp-apps",
+   "commit": "55d1469674cc57a665e5af6541466a6061482b35",
+   "license": "MIT-0",
+   "stars": 13,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 2,
+    "cdk": 1
+   },
+   "draw_rank": 46,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-memory-openclaw",
+   "commit": "0bde0e6edf41bc9840b7fb83726495c44c4f6b51",
+   "license": "MIT-0",
+   "stars": 8,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 58,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-ms-teams",
+   "commit": "7397e5c7c4e3a5baf74ee3d9d5c616e97a043d85",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 62,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-multi-tenant",
+   "commit": "4e90a0409a3d918eddc2054177724d793e59ac13",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 279,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-policy-china-region-solution",
+   "commit": "f519f22fe2cda848a207c29a6d356cfee207a89e",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 2,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 188,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-runtime-interactive-shell-demo",
+   "commit": "337048793c73138122c85ead04fc2955b42f2e4b",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 10,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-s3-files",
+   "commit": "4dd9c2adcc9cc0438ff14228bb379642ce420fce",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 7,
+    "cdk": 0
+   },
+   "draw_rank": 113,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-scverse",
+   "commit": "d364feca07ea485b9a8d887ab039e84ae2caa98e",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 313,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-stripe-machine-payments",
+   "commit": "9d8e11aa7ff40447a314529fdd74bd9e1772cb76",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 255,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-tool-quota-enforcement",
+   "commit": "1b9dd17d5ae00624d032e0d59d927d9678bb5f54",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 145,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-websearch-agent-skill",
+   "commit": "42c896041d476ed0a3dfc4f9a17f8776cd0f9726",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 165,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-with-managed-kb",
+   "commit": "df7c9a6f48924aec6e659de1598f00f7908a2fe4",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 266,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentcore-xrpl-guest-commerce",
+   "commit": "f6162fdffa19316a89047b6371710a5fe4c05b44",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 60,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-acceleration-kr",
+   "commit": "0134599d0654ed30d63d8caeb715dd89367e888e",
+   "license": "MIT-0",
+   "stars": 44,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 6,
+    "cdk": 8
+   },
+   "draw_rank": 162,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-acceleration-patterns",
+   "commit": "bf89bec38f57a7651f79aae6582e4c2997526cb5",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 15
+   },
+   "draw_rank": 180,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-cms",
+   "commit": "92567718695dd7644143106f8eaa96d2e816cfcb",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 5,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-control-plane",
+   "commit": "6b0acaba4c736fdf462909841f41e16f1335ffc8",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 117,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-factory",
+   "commit": "8b93012e09f4066aa391f833de7cadd2cc38b824",
+   "license": "MIT-0",
+   "stars": 20,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 8,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-lifecycle-aws-native",
+   "commit": "a24e0533b18cfe247f47bb9338e1a0adb2bce84e",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 5,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 166,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-lifecycle-iac",
+   "commit": "f7ffbed93f2605eccba6890562fa67c34ce7f4e3",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 10,
+    "cdk": 0
+   },
+   "draw_rank": 236,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-platform-demo",
+   "commit": "a7053081d08522a70780fc56e4192eb9c858866d",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 32
+   },
+   "draw_rank": 79,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-post-trade-exception-triage",
+   "commit": "2be2890cef67d0aa4e73086bc862d8e628bc63e2",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 71,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-powered-complex-data-normalization",
+   "commit": "acf22cd71a3fdc08cd2e4cf32fde2cf34d45478c",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 178,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-process-automation-for-sap",
+   "commit": "172fd3a6a42177207b4c1df2e1e6d3c1f9ef8cf0",
+   "license": "Apache-2.0",
+   "stars": 10,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 7,
+    "cdk": 3
+   },
+   "draw_rank": 44,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-security-operations-using-quick-suite",
+   "commit": "1ffc525f52e7b1c12059640c126ec88dccbe107e",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 105,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-ai-with-claude-agent-sdk-and-amazon-bedrock-agentcore",
+   "commit": "c50fb7daff51cb40fd042b9f2d3451ee631716f9",
+   "license": "MIT-0",
+   "stars": 41,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 11
+   },
+   "draw_rank": 110,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-cae-platform-bedrock-agentcore",
+   "commit": "1c58f029907db17a6064909f445fe0eb108cf139",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 216,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-campaign-manager",
+   "commit": "aa9c9939b5f908680972bc7ad46e3306f5db3671",
+   "license": "MIT",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 76,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-chatbot-accelerator",
+   "commit": "36c28f062d0dfbb8d5dc3597abaa1c675f70e4de",
+   "license": "MIT-0",
+   "stars": 26,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 2,
+    "cdk": 1
+   },
+   "draw_rank": 177,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-cicd-gates",
+   "commit": "3f339e4a26978fa5ef9547ced121a24711224501",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 52,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-connect-experience",
+   "commit": "678c66b870392baaa3e25d32fe5037d17cc6e155",
+   "license": "MIT-0",
+   "stars": 8,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 248,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-cost-optimizer",
+   "commit": "92c5343e755d2f27a730282309aa222c3279f2da",
+   "license": "MIT-0",
+   "stars": 17,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 42,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-data-classification-and-redaction",
+   "commit": "9d8369ec23ebfdc5be3cfd9f73eb68aa54b6b41a",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 107,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-data-ingestion",
+   "commit": "dd1f21117ab68c1ffeef5552fcfd4fbe88975496",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 329,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-database-operations-for-postgresql",
+   "commit": "ae2404961e366c976c6421593394135264dee9ad",
+   "license": "Apache-2.0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 40,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-db-ops-sqlserver",
+   "commit": "b8f60ea53077532ccc78f91d6e1152dd163b95c4",
+   "license": "MIT",
+   "stars": 0,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 167,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-delegation",
+   "commit": "7d1c3e46fa841ffdb6f082fc0f11ea14f6761314",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 20,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-agentic-dependency-remediation",
+   "commit": "de0e8675f0d4915a11b423202823eac809f6d7dd",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 85,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-distributed-testing-with-bedrock-agentcore",
+   "commit": "01acb1aee6c964ba089f2bc2742eaf9bde8fab5a",
+   "license": "MIT-0",
+   "stars": 7,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 224,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-eks-addon-upgrades",
+   "commit": "da9eea6aa50c9514bb7980450139ad3fba774ddc",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 8,
+    "cdk": 0
+   },
+   "draw_rank": 67,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-genai-agentcore",
+   "commit": "56aaf69cc48bcbae558f68f521f5597ce81a3afe",
+   "license": "NOASSERTION",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 5,
+    "cdk": 0
+   },
+   "draw_rank": 68,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-governance-platform",
+   "commit": "665bd07af4615e550d7980154ad34c811aff81ff",
+   "license": "Apache-2.0",
+   "stars": 13,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 4,
+    "cdk": 0
+   },
+   "draw_rank": 55,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-graphrag-capital-markets",
+   "commit": "aced248a3410aa60b61088b2cd8628315e6bb540",
+   "license": "MIT-0",
+   "stars": 9,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 239,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-hybrid-retrieval-aurora-postgresql",
+   "commit": "e7a81e0f685efa0b9ed03b2bd21e1d54657bb5ce",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 226,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-idp-evaluation-framework",
+   "commit": "8aaa758db972c951ce5654622f516598cc03a595",
+   "license": "MIT-0",
+   "stars": 9,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 3,
+    "cdk": 1
+   },
+   "draw_rank": 280,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-insurance-claims-processing-demo",
+   "commit": "0bab9ac348e830b016c3faaa2a31ab6618dbf385",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 48,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-patch-management",
+   "commit": "c0102c65013a011f59bf7154ff45e31739ff8f9a",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 175,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-payment-investigators-aurora-agentcore",
+   "commit": "8735e1bc64aed6a671e2c16f0a49014629b3b960",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 253,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-phishing-detection",
+   "commit": "4f7b1017373e1d4b7cdabf5b9743c093e74c8ab9",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 11
+   },
+   "draw_rank": 206,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-platform",
+   "commit": "d94cc2fe58f530e47a1c51e032fa30f269690198",
+   "license": "MIT-0",
+   "stars": 154,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 4,
+    "cdk": 0
+   },
+   "draw_rank": 223,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-resolution-pipeline",
+   "commit": "a6b93d2cde0aeaf69322acf22b67566f468768ac",
+   "license": "MIT-0",
+   "stars": 7,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 128,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-sdlc-demo1",
+   "commit": "15ee94aa6f0f0a769fc5a31da4f02f8a058822fb",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 298,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-serverless-payments",
+   "commit": "e29ffd8434c26e07db923a07dcddea96028e7bd2",
+   "license": "MIT-0",
+   "stars": 11,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 328,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-shopping-assistant",
+   "commit": "1c3adb03509ed20d3b8d13c1dc0b50d1e90ccf21",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 18
+   },
+   "draw_rank": 308,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-value-accelerator",
+   "commit": "7a0f137c69ba3542203c36e4218c529d5aba2a4e",
+   "license": "Apache-2.0",
+   "stars": 74,
+   "files": {
+    "cloudformation": 5,
+    "terraform": 36,
+    "cdk": 6
+   },
+   "draw_rank": 205,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-agentic-video-operations",
+   "commit": "3cc6b1fbfdbcc109e8956bd169c18e1dae9ffe03",
+   "license": "MIT-0",
+   "stars": 11,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 310,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ai-agent-accelerator",
+   "commit": "e90439a5faf0d91a7778b4a8be26eae7bd8e35e8",
+   "license": "MIT-0",
+   "stars": 30,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 3,
+    "cdk": 0
+   },
+   "draw_rank": 31,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ai-agent-factory",
+   "commit": "76d44c468ecd17e07ff43e4a522fcf3294c5903d",
+   "license": "MIT-0",
+   "stars": 76,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 32
+   },
+   "draw_rank": 95,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ai-assistant-on-agentcore",
+   "commit": "dbc7cc608752e2d0fa8690059edef5bc77d89fa6",
+   "license": "MIT-0",
+   "stars": 22,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 7,
+    "cdk": 0
+   },
+   "draw_rank": 156,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ai-driven-development-lifecycle-platform",
+   "commit": "0b5f65cc8a481e02b77eb6884f9c8b0eff90a2a7",
+   "license": "MIT-0",
+   "stars": 32,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 72,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ai-for-operations",
+   "commit": "39fdb35f2600b82d43fc365be2caec551c5882cc",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 1,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-ai-investigation-demo",
+   "commit": "b82699eeab645043a3de39be8cfa19eb34dc4ccd",
+   "license": "MIT-0",
+   "stars": 20,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 250,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ai-platform-gateway",
+   "commit": "f7d5a254609637c1a6d3f2d00290d5056f666f79",
+   "license": "MIT-0",
+   "stars": 20,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 4,
+    "cdk": 0
+   },
+   "draw_rank": 2,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-ai-qa-test-engine",
+   "commit": "72b0976a00c6ec038b6819270af22df4cff54ae8",
+   "license": "NOASSERTION",
+   "stars": 1,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 202,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ai-sales-roleplay",
+   "commit": "1b9ed36dbb386ccbe1968481097067e1afe3fd38",
+   "license": "MIT-0",
+   "stars": 43,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 307,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aidlc-gp-workshop",
+   "commit": "b099ccb57dc905aaee9872c0bc7f787b4cb77ecd",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 73,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-amazon-bedrock-agentcore-banking-mcp-multi-account",
+   "commit": "9b1a1c2339359623d8674505ba555b9d39a2601e",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 51,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-amazon-bedrock-agentcore-fullstack-webapp",
+   "commit": "7a9e70f3abc879b736f0011657462023746f0c36",
+   "license": "MIT-0",
+   "stars": 77,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 233,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-amazon-bedrock-agentic-rag-with-data-automation",
+   "commit": "4c2fd0701a7ae8131b89894d3e235ac35eabb881",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 254,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-amazon-connect-speed-dial",
+   "commit": "e87f5e2304ab744d0b499bd97bb69e4353067d2a",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 93,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-amazon-quick-nvidia-nemo-agent-toolkit",
+   "commit": "5d67168927c39fe32c47551dd7e86ffececb704f",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 91,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ambient-agents-on-agentcore",
+   "commit": "7119c3a07d3f99cbd8b31a0ad3621c3942bc581f",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 256,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-amr-genomic-agentic-platform",
+   "commit": "cc1170a75056b75b94e68bdc703cd4d0eb67eb85",
+   "license": "Apache-2.0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 38,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-analytics-agent-progressive-disclosure",
+   "commit": "3a91a98169b08f87c0495d346fcbd3ed31d2daac",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 191,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-apj-sup-sa",
+   "commit": "d79cbeb2147b0a435c95fed59963bc5708334944",
+   "license": "MIT-0",
+   "stars": 20,
+   "files": {
+    "cloudformation": 6,
+    "terraform": 0,
+    "cdk": 8
+   },
+   "draw_rank": 257,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-architecture-review-agent",
+   "commit": "dabc44167d608c15ee3b649a86179711a34e5042",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 211,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-authorization-context-with-agentcore",
+   "commit": "db48ed38ce0a45f434b9fa0f5b81116dbcbf3cde",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 124,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-auto-extract-ai-ocr-app",
+   "commit": "fb54d3bb1631b0d8bc806d40dd8d2ced057ae08c",
+   "license": "MIT-0",
+   "stars": 28,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 90,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-autonomous-cloud-coding-agents",
+   "commit": "3a76b672b0617a30c6ee5e387ca1a14394e932f1",
+   "license": "MIT-0",
+   "stars": 212,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 14
+   },
+   "draw_rank": 138,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-autonomous-driving-on-aws",
+   "commit": "010df9816d42f4349e208a3274c91aba380f3126",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 50,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-agentops-fix-first-agent",
+   "commit": "6f1cf409b36b22432deeabbd84085d8c98548f0b",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 335,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-chatgpt-app-hosting",
+   "commit": "5017114e3e001f8dc5d1a0672e8c87342412fdac",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 65,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-devops-agent-ecs-grafana-mcp",
+   "commit": "16b7544a7a53056236218d16c98bb4d308896f3c",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 37,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-genai-ops-demos",
+   "commit": "d7d283a96e8f62e9eabd32b01aef1e13a9e279cc",
+   "license": "MIT-0",
+   "stars": 68,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 3,
+    "cdk": 6
+   },
+   "draw_rank": 299,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-idp-pipeline",
+   "commit": "a03a1cf8e4302b3707a027c3404aedc28f304a39",
+   "license": "NOASSERTION",
+   "stars": 41,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 26,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-resource-graph-cmdb",
+   "commit": "6ab555eded6d07aa5170ad3cb2a4b1965ddb5fa5",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 207,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-semantic-data-access-ai-agents",
+   "commit": "f49669aaccf7cd5a0c2d5d25c44f2c43b0782b8f",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 290,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-techbot",
+   "commit": "27b2c34ebdfcc153f8e4ebb45ce402d8982947bc",
+   "license": "MIT-0",
+   "stars": 10,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 96,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-aws-whats-new-analyzer",
+   "commit": "02c4ec8afd00cfec3b808a6bf0f120d8c0f41a15",
+   "license": "MIT",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 34,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-badgers",
+   "commit": "6f08d3c8ec3e95fb8026b6ecdd4b97757ccd3566",
+   "license": "Apache-2.0",
+   "stars": 18,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 331,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-banking-demo-live-avatar-multiagent-agentcore",
+   "commit": "45d9ac3207a88bcc55681903ec00559fe97d85b7",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 292,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-activity-dashboard",
+   "commit": "371ac8ef1446aa642cbd884bea2620b8b80b3a70",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 269,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-agent-dealership-ai-assistant",
+   "commit": "401bc20b6d1a2517cc620d3e1296bccd65cb4408",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 245,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-agentcore-contract-management",
+   "commit": "beece089cc40e38a3a30f1e94bbb315f761184e6",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 277,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-agentcore-gateway-temporal-policies",
+   "commit": "47613fa108fbb56f270da2ecd5a4145b992edf81",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 125,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-agentcore-gateway-user-federation",
+   "commit": "329f9ea03b4c15766aa3f9cb720e35d316cef59d",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 168,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-agentcore-vespa-ai-sales-assistant",
+   "commit": "56e034de96355aa539108dc2fa2992675a2b5385",
+   "license": "MIT-0",
+   "stars": 9,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 75,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-mantle-tokenomics",
+   "commit": "21883e128257dc9d9b4edfacc61cd612d5f875e7",
+   "license": "Apache-2.0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 195,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-readiness-agent",
+   "commit": "0ae9a350345402141814795aebd9a76bf34ee230",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 176,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-bedrock-server-side-tool-call",
+   "commit": "01feb2ccf472e5a0d7f8dee38ff9a3c2408749b5",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 183,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-best-practices-for-life-science-research-agents",
+   "commit": "de7835993e4d8e2594eaff97074369f23852c2c5",
+   "license": "MIT-0",
+   "stars": 14,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 244,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-biosecurity-screening-policy-on-amazon-bedrock-agentcore-gateway",
+   "commit": "b2b492681650271f866b847977787324844e34db",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 131,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-brand-knowledge-graph-for-retail-and-cpg-ai",
+   "commit": "64e098120121a642c1a38f1a5effe27d3e9a561e",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 54,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-build-autonomous-ai-agents-with-amazon-bedrock-and-spring-ai",
+   "commit": "bbabeed0101f5c82ea904668e03bf12da040270b",
+   "license": "Apache-2.0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 5,
+    "cdk": 0
+   },
+   "draw_rank": 6,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-celonis-bedrock-agentcore-integration",
+   "commit": "ab97abfe2a6a71a62930046bfd5247f010a9fe9f",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 74,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-chat-orchestrator-for-generative-ai-conversations",
+   "commit": "9b3a2d834f3b72d0e5323e8f571d661012b3688c",
+   "license": "MIT-0",
+   "stars": 38,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 289,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-citadel",
+   "commit": "a068b3643f315e99b5aea698550e8109d6aaff67",
+   "license": "MIT-0",
+   "stars": 30,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 6
+   },
+   "draw_rank": 77,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-claude-tag-in-lark",
+   "commit": "84b5034bed7a8b8f3e7b2d9d5fb8b3d56605daf9",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 57,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-cloud-mode",
+   "commit": "d98c355ed98abfdcd6cc66a10bc21d1810673879",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 304,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-cloudfront-mcp-architectures",
+   "commit": "08cf731b8bab192a4e24d6a8320ea73583de28a7",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 123,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-cloudops-agent-amazon-bedrock-agentcore",
+   "commit": "3831ee111dcd222412d60f49666ebdf83092332b",
+   "license": "MIT-0",
+   "stars": 8,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 10
+   },
+   "draw_rank": 64,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-cloudops-multi-agent-system",
+   "commit": "143dbbcdca91ca5ba7dd7c118e384bb0878314c2",
+   "license": "MIT-0",
+   "stars": 15,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 11,
+    "cdk": 0
+   },
+   "draw_rank": 104,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-code-for-composable-agent-ecosystems",
+   "commit": "7357bb7bebbf36e3564b4d823ad5cf7667a673ea",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 8,
+    "cdk": 0
+   },
+   "draw_rank": 271,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-code-for-government-data-platform-with-ai-agents-on-aws",
+   "commit": "4d023f794b42ca48881b542f6a39390e285fb07c",
+   "license": "MIT-0",
+   "stars": 9,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 4,
+    "cdk": 0
+   },
+   "draw_rank": 193,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-code-for-revenue-analyst-agent-on-bedrock-agentcore",
+   "commit": "d388aaf32b97b1f3f79fff2bb62b2a6b73e9770e",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 5,
+    "cdk": 0
+   },
+   "draw_rank": 232,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-code-search-for-quick",
+   "commit": "09d25abb4f07e5cf056aa99b09813cc4299f7b28",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 249,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-collaborative-ai-dlc",
+   "commit": "2f1a6dd63e8474b69685c96dad79db5a8caea73b",
+   "license": "MIT-0",
+   "stars": 129,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 5,
+    "cdk": 0
+   },
+   "draw_rank": 152,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-connect-guidewire-patterns",
+   "commit": "fc9b06cab46ddb1756e4e0d359e69b11052ba0d6",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 225,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-connect-mcp-server-with-bedrock-agentcore-gateway",
+   "commit": "e247940b68595cac6f022f3ac81f3db0390e23fd",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 148,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-connector-for-bedrock",
+   "commit": "fcf64cd048ae506386927d220f29482a20be1005",
+   "license": "MIT-0",
+   "stars": 104,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 282,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-conversational-ai-ivr",
+   "commit": "c090c2d3754c6429d36597ee6710089fbcf70070",
+   "license": "NOASSERTION",
+   "stars": 0,
+   "files": {
+    "cloudformation": 2,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 24,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-conversational-commerce-openclaw-eum",
+   "commit": "8ff3ea91cb49f1cec866e3885d00c5ec7fb2c449",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 209,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-conversational-datasync-migration-agentcore",
+   "commit": "04d91bbd1d54c3e73fcd59549abf2a3f9a92131f",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 129,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-crm-agent-eval",
+   "commit": "f79f79846fecc9b1ef481045dee2f4e816b86064",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 10,
+    "cdk": 0
+   },
+   "draw_rank": 126,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-database-upgrade-assistant",
+   "commit": "2faf9e522bb9c8884d5a2706fae9a9ec33446f33",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 316,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-databricks-mcp",
+   "commit": "391de5d65aad2d87795c95b7a10da433a6b72d39",
+   "license": "NOASSERTION",
+   "stars": 0,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 217,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-deep-research-bedrock-agentcore",
+   "commit": "3eacc831a37914561d81a773a7199cbd42980211",
+   "license": "MIT-0",
+   "stars": 30,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 9,
+    "cdk": 0
+   },
+   "draw_rank": 22,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-defense-in-depth-rai-multi-agent",
+   "commit": "c3601cca118872b73f7b00bf1aaf7d41cdd52e14",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 262,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-devgenius-aws-solution-builder",
+   "commit": "610f5af5e1acb4f5afeb6d1cb37e1152f738d609",
+   "license": "NOASSERTION",
+   "stars": 248,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 66,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-devops-agent-oncall-connect",
+   "commit": "790b1264ce2bc63d1f59997e73ef1e18cde361b0",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 1,
+    "cdk": 0
+   },
+   "draw_rank": 33,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-devops-agent-prtg-mcp",
+   "commit": "0f1827e4764bc9917215eafdb61b52ef32ad6fb7",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 43,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-dfmea-prototype",
+   "commit": "7f76d8cb19b4d27817a003c09835b72379897a26",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 295,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-durable-multi-agent-step-functions-agentcore",
+   "commit": "8a93aa967947309beec03b126d67e6465de4522b",
+   "license": "MIT-0",
+   "stars": 14,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 69,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-dynamic-production-scheduler",
+   "commit": "84d01d34fa1ae0b286514f09692c733f25b41766",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 285,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-eks-node-diagnostics-mcp",
+   "commit": "d1f45ce288fe6120d5468e77dd94a191de79c7a7",
+   "license": "MIT-0",
+   "stars": 14,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 215,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-enterprise-tms-bedrock-agentcore",
+   "commit": "eb3d8186ddccfa5883b9a3038c5c3d4c6edeb7fb",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 59,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-evaluating-agents-on-aws-with-strands-and-agentcore",
+   "commit": "746f60510c3d5b63edabf6a9ce0b4eed7e10adfb",
+   "license": "MIT-0",
+   "stars": 8,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 275,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-expose-agentcore-via-api-gateway",
+   "commit": "aad5bb16bef52e0f486c1c610df85713f70ddc36",
+   "license": "MIT-0",
+   "stars": 8,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 182,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-extending-public-sector-intelligence-with-Agentforce-and-AWS",
+   "commit": "822d2c3a5290a91decac4fc0cc372d5a31383eda",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 136,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-fgac-agentcore-data-agent",
+   "commit": "28370a1f09c755642b41a689c8010d40702d6017",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 122,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-finops-agent",
+   "commit": "e07451f4df7f57f84dbd83c8d8327b6634eb5b88",
+   "license": "MIT-0",
+   "stars": 15,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 4,
+    "cdk": 0
+   },
+   "draw_rank": 312,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-flowamp-ai-agent-governance",
+   "commit": "867d7fd42b88c7acf08acafc204469d7295449b6",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 115,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-for-bedrock-agentcore-strands-agents",
+   "commit": "6a39f14245b3052048b69aabc2a25e1056333025",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 16,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-for-strands-agentcore-connect-cross-account-kb",
+   "commit": "af5e218b0539f8b0bedd9157f1e5ef91ddd39673",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 265,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-frictionless-insurance-advisor",
+   "commit": "36037b5234856a0c8e1bf11a884c904ed56530a6",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 39,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-gen-ai-evaluations-workshop",
+   "commit": "a251c77d93131fc8b025ae023ee3233ae2071f3d",
+   "license": "MIT-0",
+   "stars": 83,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 264,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-genai-strats",
+   "commit": "81071480fd678727f5f09a94cab858b4b5acff24",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 34,
+    "cdk": 0
+   },
+   "draw_rank": 130,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-general-agent-on-agentcore-fullstack",
+   "commit": "559ee41d4c0662bcabc7ee3ef0bc9a2407895f81",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 315,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-generative-engine-optimization",
+   "commit": "10230e6003e22e0951328b47b3041c47b6304ec4",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 116,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-geospatial-code-agent",
+   "commit": "645eee6bf2afa247728f1a5ba914ab3d79d09a30",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 170,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-governed-agentic-companion",
+   "commit": "7a15f88ee84fc95d54e433c5377a02f9c8fb6c20",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 14,
+    "cdk": 0
+   },
+   "draw_rank": 187,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-governed-finops-agent-bedrock-agentcore",
+   "commit": "0ab4cb5c40c4b2eddc05d9e5f9e0fc19625b5ec5",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 6
+   },
+   "draw_rank": 18,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-governed-generative-ai-inference-solution-on-amazon-bedrock",
+   "commit": "3937dc477670ff3d8cca12c826a636f5a22b8a6d",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 2,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 196,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-greengrass-rust-edge-ai-agent",
+   "commit": "a7259ec32de714275adf53bbcf13dde92a8a4fdc",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 228,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-groundwork",
+   "commit": "21578d8f8cbc624a8ffb4b1785ef91a57b804243",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 80,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-healthcare-agents",
+   "commit": "133ae966582a97def0414c5ebaf195a125ffcbd4",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 161,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-healthcare-decision-support-agent",
+   "commit": "3ad584974e7defaf7e600db308991424e69ebf97",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 6,
+    "cdk": 0
+   },
+   "draw_rank": 270,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-hermes-agents-on-agentcore",
+   "commit": "39a9728257511e39ebfbac04dce8f4c91b185883",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 158,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-hospitality-operations-agents",
+   "commit": "6e615ac65dd93acf51d92ba600b059d10d4e8640",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 179,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-host-hermesagent-on-amazon-bedrock-agentcore",
+   "commit": "b9988e3ceaacf57da4305c7f8f32cedc3e3d80ce",
+   "license": "MIT-0",
+   "stars": 46,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 311,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-host-openclaw-on-amazon-bedrock-agentcore",
+   "commit": "07592bf91d5e5ddcb9bf594054a5206e98489b17",
+   "license": "MIT-0",
+   "stars": 178,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 159,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-hyperscale-agent-meta-harness",
+   "commit": "dbd88f51b12295b0f90c8ecb80f896dbae197d86",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 19
+   },
+   "draw_rank": 204,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-indexed-repository-intelligence-system",
+   "commit": "f87417185c51bab7c5841652a7a519aa1daa1e91",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 276,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-industry-accelerators-for-aws-quick",
+   "commit": "f658db936ac340b34b99908e6d5ecf452c4ada4a",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 10
+   },
+   "draw_rank": 263,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-industry-genai",
+   "commit": "db71dd57e5f94dbc2eb6575b04d816ff2cdc7427",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 197,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-intelligent-alarms-agent",
+   "commit": "c4f93bb2119a99c27a3571ab19968c1a34427c87",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 213,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-intelligent-tender-response-generator",
+   "commit": "bc48d7deba2422354fe12ec7d115adb50bcb237d",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 15,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-interview-assistant-serverless",
+   "commit": "eca57f15784ffc4762c783f64cf816b4fb9b2239",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 3,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-kinesis-optimizer-agent",
+   "commit": "43006e6152a7756bbd5720a402c339b3a08061cc",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 319,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-kingfisher",
+   "commit": "b9e8f2d3552c6701792b029222a8553a59fb6ea9",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 147,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-knowledge-packs",
+   "commit": "21c81681394e4436daf5cc7daf061d09c506ec56",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 283,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-lambda-microvm-research-agent",
+   "commit": "320108df336676a0588e0b6fe3f2e1a6a7082c5f",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 184,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-lark-identity-on-agentcore-interceptor",
+   "commit": "f0e1a40c25c1380052f7440f95c65001e677c6e5",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 185,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-lark-identity-on-agentcore-native",
+   "commit": "cbc5a0b8f122bcc750d6f71806624eea9443c6c5",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 127,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-lark-mcp-on-agentcore",
+   "commit": "3e119e5056328a975d259b644f230d88e846f8c1",
+   "license": "MIT-0",
+   "stars": 11,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 219,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-llm-search-citation-analysis-with-amazon-bedrock",
+   "commit": "250e86c73e8d5b98c55d8f232c33e966748bea46",
+   "license": "MIT-0",
+   "stars": 23,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 141,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-logistics-agent-agentcore-runtime",
+   "commit": "125379f2e5203cad30c8de5f5cf36daf1d90fea7",
+   "license": "MIT-0",
+   "stars": 28,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 164,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ma-due-diligence-agentcore",
+   "commit": "3d6191a9c3ac6eae2b31b66dd4f72e11077ee8a2",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 296,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-managed-knowledge-base-patterns",
+   "commit": "5d8030f7945a033b741d97bc7e0c356a79034c75",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 272,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-manufacturing-automotive-ai-toolkit",
+   "commit": "0c2b2d9aeae07c819e078514ed821e7e79e0ca21",
+   "license": "MIT-0",
+   "stars": 19,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 318,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-mao-demo-customer-support",
+   "commit": "9fcc4bfe8c5be5e07d9204a3ea5c630643b58ef1",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 108,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-market-research-agent-pipeline",
+   "commit": "b5e02e03f1ba679c63d371f4d13595d8c36118f8",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 201,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-mcp-connector-for-amazon-quick-and-sp-api",
+   "commit": "a87efee26ba124099509d59d931f0002c708eaaa",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 155,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-mcp-fraud-investigation-agent",
+   "commit": "cbe1b525a4be5dbd042a159d10cf9a58b8f14316",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 288,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-mcp-gateway-rbac-with-bedrock-agentcore",
+   "commit": "a3db96b98ab3d2712203b5c2d9e59794cde81d70",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 61,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-mcp-tool-adapter-for-dotnet",
+   "commit": "4e1cc585944150aa947962272297ef427122244c",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 81,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-mcp-tool-design-patterns",
+   "commit": "6765f14c55d85c1ecf0f4b2c2cd180190cfd7e12",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 210,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-media-agent-harness-on-aws",
+   "commit": "45ba5e5f5b4dd72b41c4ceed8f5ea0bb803032ab",
+   "license": "MIT-0",
+   "stars": 9,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 9
+   },
+   "draw_rank": 203,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-media-video-agent-amazon-bedrock-agentcore",
+   "commit": "444516aceab1cdaa6fdfd0c852e0ae4925207e0e",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 13,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-medical-content-review-agent",
+   "commit": "398889f35d4d77e4e9dfb89403b5f64bfabfd757",
+   "license": "MIT-0",
+   "stars": 11,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 327,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-memory-lifecycle-policies-for-bedrock-agentcore",
+   "commit": "8eefe1d46cc145c24ced4042afebb3a6389aca5f",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 27,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-migration-aurora-dsql-using-ai",
+   "commit": "9ee1187eb3b4e405d5a1877d08706d672670d360",
+   "license": "Apache-2.0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 2,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 273,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-mimir-saga-ai-media-pipelines",
+   "commit": "67ef3e9fef7f1c98467812d5fed58f3baf671df2",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 49,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-mlops-agent",
+   "commit": "fce2f8c8f9a9ed402c3acbec6b9fe0d16682d83e",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 32,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-account-agentic-incident-response",
+   "commit": "eadba8b51669293e628fde9d50dc500eece3eef0",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 212,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-agent-aurora-bedrock-agentcore",
+   "commit": "92f72fa2aa8b48be2a63bf8ddb9b9a962ac752d5",
+   "license": "MIT-0",
+   "stars": 7,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 324,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-agent-financial-health-with-bedrock-agentcore",
+   "commit": "7647ae50d8374fcf791019fd328caf78b82c3512",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 9,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-multi-agent-on-agentcore",
+   "commit": "f8d14a68815db0ad81a7d3bed5b555b47f93eefb",
+   "license": "MIT-0",
+   "stars": 10,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 139,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-agent-orchestration-chat-on-agentcore",
+   "commit": "cfc7c6f457ce3ab2d4dcb0475426c6dfc28a263b",
+   "license": "MIT-0",
+   "stars": 135,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 10
+   },
+   "draw_rank": 247,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-agent-procure-to-pay",
+   "commit": "b526cb351683c434bae33703b409b0bc071bfb0b",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 134,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-agent-workflows-strands",
+   "commit": "9f30e3f8d17540477d2f497f1507177ffba2be02",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 2,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 234,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-tenant-ai-governance-bedrock-agentcore",
+   "commit": "e79c5895b576fc24726003e40f7f14f3aed2bb2f",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 100,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-tenant-openclaw-on-firecracker",
+   "commit": "519b6967cb6b39e494f5f5ea806b82ac33f6e269",
+   "license": "MIT-0",
+   "stars": 31,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 114,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-tenant-travel-assistant",
+   "commit": "060721963a3a28902ad2fc2c25ed7865f328e0c9",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 163,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multi-turn-rl-wordle",
+   "commit": "75349c877581e3c8dec2751d09ba1badc99f5feb",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 218,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multimodal-training-assistant",
+   "commit": "a7c32014d7bf6e79f082291b6714f2098cf9fa4f",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 322,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-multimodal-whatsapp-restaurant-agent",
+   "commit": "18e980f7119aa97f61cae4619e3ab3a42983edbe",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 10
+   },
+   "draw_rank": 99,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-native-guardrails-for-bedrock-agentcore",
+   "commit": "b3bce56ccdcc1b0f43dfef2fd658806a8076f888",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 214,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-neonbyte-observability-demo",
+   "commit": "9d4d0225272ffde5a94bcb028f3866bec0bdeac7",
+   "license": "Apache-2.0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 300,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-notiops",
+   "commit": "8c6e7def823b98f8a274a3691aae8c774d3d3430",
+   "license": "MIT-0",
+   "stars": 9,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 7
+   },
+   "draw_rank": 199,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-nova-sonic-bidi-agent",
+   "commit": "2d10dc5522e79b532a3c02d7171f48453b629599",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 301,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-nova-sonic-drive-thru-demo",
+   "commit": "281bd455dfa65ddfffb2d33515ecd4b0453bad2a",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 70,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-nova-sonic-websocket-agentcore",
+   "commit": "ef6e81b7965fc7922b0999f7c63685f72f92a44c",
+   "license": "MIT-0",
+   "stars": 20,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 151,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-observability-stacks-for-cloudwatch",
+   "commit": "793541c5e6c11b283150cbd5d5f581e59b1b1028",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 208,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-okf-llm-wiki",
+   "commit": "c5564a4e76a7e62079a0680178471849c45881c1",
+   "license": "MIT-0",
+   "stars": 36,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 11,
+    "cdk": 0
+   },
+   "draw_rank": 309,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-open-webui-on-aws-with-bedrock",
+   "commit": "984040421235f4e0501323185398db32e1886cf4",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 14,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-open-weight-inference",
+   "commit": "ce5478d5532b9ece781771924b360efff0606041",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 4,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-opencode-on-amazon-bedrock-agentcore",
+   "commit": "96bbd3ac0f54c651e799fcc1d6d2506dae4d8525",
+   "license": "MIT-0",
+   "stars": 7,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 9
+   },
+   "draw_rank": 291,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-optimizing-cost-latency-and-quality-on-amazon-bedrock",
+   "commit": "40166c99225d7a59534fd32b19868e0d28be9d1b",
+   "license": "MIT-0",
+   "stars": 11,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 160,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-parliament-gpt",
+   "commit": "7c741c0df18c8cf48658e6057ec96879bd5b0125",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 260,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-per-user-governance-for-bedrock-agentcore-gateway",
+   "commit": "7fa065147ec25c2029d1c2471cee775f07668716",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 259,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-personal-aws-customer-assistant",
+   "commit": "24997e5b02ce9e2be00e564e3de3d9fb0ad13b74",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 227,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-pluggable-agentic-ai-framework",
+   "commit": "993306f90a81cac7493f66f7cf96725481ea0694",
+   "license": "MIT-0",
+   "stars": 18,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 305,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-predictive-supply-chain-orchestrator",
+   "commit": "a61e94457b7b58a2b7710c309adb6f2557634201",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 150,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-private-ai-agent-websocket-vpc-origins-opensearch-nextgen",
+   "commit": "5183ef2b3e32b43a15a80c32d3ef35fe3db177f4",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 140,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-quick-migrator-mcp",
+   "commit": "7a2c8c4c6e295d92c4fe418e86eedbe8cdb84d8b",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 274,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-quicksight-chat-assistant",
+   "commit": "9e3627787eef5b9cfb2793e16eebf93eceebae4a",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 258,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-quicksight-spice-capacity-optimiser",
+   "commit": "0c5f12a1549eacba33011d4c9e8ff38fc324fc2e",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 286,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-rapid-agentcore-accelerator",
+   "commit": "8aa0e82a0165062399aa33af80598968e5b9d39b",
+   "license": "NOASSERTION",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 173,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-rds-agentic-well-architected-review",
+   "commit": "039eac6225ddf47bceffd9b0b4ce665d6f806a98",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 229,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-reconciliation-agent",
+   "commit": "e327c080dde248982680379819dd4d59dde9f54c",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 8,
+    "cdk": 0
+   },
+   "draw_rank": 198,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-redlining-assistant-using-strands",
+   "commit": "1d59718d4cfef3e5d146154c54803b62472a6f4e",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 268,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-renewable-planning-agent",
+   "commit": "5be065f8e3dfa80e5fc28efcff28571bdf76542e",
+   "license": "NOASSERTION",
+   "stars": 9,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 41,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-responsible-ai-healthcare",
+   "commit": "001ec557462b8f1ca08edab9f9c2ce4c21dd1bdf",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 9
+   },
+   "draw_rank": 332,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-restaurant-manager-agent",
+   "commit": "1b2e6648121b532df70ea1611309cb16e399e408",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 47,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-restaurant-telephony-ai-host-using-amazon-connect-customer",
+   "commit": "d9c4dc23242567623dbc1b756857282014171ea5",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 169,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-reusable-assets-toolkit",
+   "commit": "254b87ae8346b5fda81bd55dd12082b26e3902bb",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 284,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ros2-with-agentic-control-on-aws",
+   "commit": "f3da091d861fb6778acae6c8499a2c59e9228dff",
+   "license": "NOASSERTION",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 323,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-saas-billling-agent",
+   "commit": "e97ba0596146d8d15e4c25c9cc03ccea5e0e95d4",
+   "license": "NOASSERTION",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 317,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-sagemaker-agentic-analyst",
+   "commit": "d24da4377ff5c92dc869bd64275d254f74ce2177",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 192,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-scatter-gather-agent-viewer-on-aws",
+   "commit": "92183ddae05b4d429299e78a25b920adc3f5b7d6",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 237,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-scientific-tools-on-amazon-bedrock-agentcore-gateway",
+   "commit": "e51ee12aed9b348f497a002b9ac3f5f225d4d5d9",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 238,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-securing-ai-agents-across-your-tool-stack",
+   "commit": "6dc885098d6e043e2207f208b82d193c5fc663c4",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 252,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-semantic-layer-structured",
+   "commit": "a5151f4eff4b5a8e4668f1a275c3addc6be24acb",
+   "license": "MIT-0",
+   "stars": 13,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 7
+   },
+   "draw_rank": 98,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-semantic-layer-using-agents",
+   "commit": "d1f1fb31a657f4a0daf1806897f939e229463782",
+   "license": "MIT-0",
+   "stars": 10,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 306,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-sentinel-harness",
+   "commit": "98bff3c649978f0301eb7674b2350c16f60a7fcb",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 2,
+    "cdk": 12
+   },
+   "draw_rank": 267,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-serverless-image-editing-agent-bedrock-agentcore-harness",
+   "commit": "e32f79e38b4ceb1689746a7e23a1f8eb4af35f75",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 241,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ses-insights-agent",
+   "commit": "1fe94b4414e70cf545f65d4bf42a797fc0a0d9e9",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 325,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-sfc-agentic-control-plane",
+   "commit": "9293c2387f6bd4b3221c378cb259f849f34b7f34",
+   "license": "NOASSERTION",
+   "stars": 9,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 200,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-sgea",
+   "commit": "6ebe5b5c734b367d3bc132cc631ce7b0d00c53f0",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 1,
+    "cdk": 0
+   },
+   "draw_rank": 303,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-social-intelligence-agents",
+   "commit": "ce0f02ac550b4725fc0416874eb1a171a9b44231",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 261,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-spatial-simulation-agentcore",
+   "commit": "9ca817b4ebec56e960769ff0ad481db42e4bf6d9",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 111,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-sports-agentcore-tidb",
+   "commit": "6625428a5ead7362b295bc114badd46f55baf2a7",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 333,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-sql-server-ai-agents-with-amazon-bedrock-agentcore",
+   "commit": "8baa6cdf351d90596daf515914e105ad5f16f867",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 119,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ssm-session-anomaly-detection-bedrock",
+   "commit": "b063dad4eb60af2147552bca6f3f1635697f808f",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 101,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-stateful-agentic-ai-workflows-aurora-mcp-agentcore",
+   "commit": "fef9d65e705711b94fb48a87487308e2ad60c95c",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 13
+   },
+   "draw_rank": 135,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-stepfunctions-agentcore-coding-agent",
+   "commit": "c8f9abc379eb909cd2d773e531d08f8736276de2",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 297,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-store-manager-agent-for-retail-tech",
+   "commit": "acadb234cac0fc9c8443f056838f248e3afcacd1",
+   "license": "MIT-0",
+   "stars": 33,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 133,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-strands-agentcore-starter",
+   "commit": "7f896022ada922abf58cc9aa5917a5f9b9de82a3",
+   "license": "MIT-0",
+   "stars": 42,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 181,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-strands-harnesses",
+   "commit": "b2475e993f1b75a23e5b9e92460965ae0e5c36bc",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": 189,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-strands-visual-builder",
+   "commit": "d9172674d0c4e98c5b0b90de618eff12a2cd0f5f",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 11,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-strands-world-id",
+   "commit": "afe70a7084864a152458b3921a7fb0b31e088dbd",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 190,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-support-agent-with-agentcore",
+   "commit": "49cca1f2cf5de08a4d050564f9b0a79372b4f184",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 172,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-support-mcp-server-on-agentcore",
+   "commit": "d279b3ad60ddd5c8ce317337e327e020a2108e39",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 220,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-target-identification-agent-using-kiro",
+   "commit": "3fa1b89d8b17590392b29b10546bd2383fc6ddf6",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 118,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-telemetry-enablement-for-agentcore-cloudformation",
+   "commit": "7a3440068b793dd7b0558ca3d55d3556e41f4146",
+   "license": "MIT-0",
+   "stars": 13,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 82,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-text2sql-agent",
+   "commit": "a9228e1610c65f044ead6109f871993e4789af4e",
+   "license": "MIT-0",
+   "stars": 8,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 194,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-transform-media-contracts-into-actionable-metadata-with-vision-ai",
+   "commit": "ff1c1d63fecbc9d46d35ece823320b8fd5511335",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 157,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-travel-concierge-with-amazon-bedrock-agentcore-and-nova-sonic",
+   "commit": "41db28fcadbbdf9d3345cad6f8beb4a7dabc51d4",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 251,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-ukg-for-mfg",
+   "commit": "47e8bd3eb05b20f5913a3ac3668064047aba4161",
+   "license": "MIT-0",
+   "stars": 5,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 17,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/sample-unified-media-toolkit-on-aws",
+   "commit": "f0534853e5cc17d56e4bc112d8bb9266b5229464",
+   "license": "MIT-0",
+   "stars": 11,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 287,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-visualizing-access-rights-for-identity-on-aws",
+   "commit": "db966dd84cfc34989fd029ac2f246fb5c72ecb45",
+   "license": "MIT-0",
+   "stars": 50,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 222,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-voice-ai-agent-studio",
+   "commit": "15499bacb435d566f0ce163566383a6a26916c19",
+   "license": "MIT-0",
+   "stars": 129,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 63,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-voice-ai-shopping-with-strands-decider-and-amazon-nova-sonic",
+   "commit": "de0410c1a0a54038ad54a47cfb1c47da9c5efc1f",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 6
+   },
+   "draw_rank": 97,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-voice-and-chat-hotel-assistant",
+   "commit": "933fe2892678b46a7a966a9c0a1829797cabb600",
+   "license": "MIT-0",
+   "stars": 18,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": 235,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-voice-of-customer-datalake",
+   "commit": "56b29908d5ebe81495f843d8725e6bd804d5943d",
+   "license": "MIT-0",
+   "stars": 35,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": 103,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-vonage-serverless-sonic",
+   "commit": "4ccdf83bf4458668d270fc0e0e28184f55e7a046",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 174,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-wealth-advisor-demo-platform",
+   "commit": "2bb391e55909a1e735f0636760c13d5ee7975a36",
+   "license": "NOASSERTION",
+   "stars": 22,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 19
+   },
+   "draw_rank": 154,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-well-architected-generative-ai-solutions",
+   "commit": "1b37a6573c070112cfbc805a31e53383c5eea82f",
+   "license": "MIT-0",
+   "stars": 29,
+   "files": {
+    "cloudformation": 5,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 30,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/sample-xrpl-agentic-payments",
+   "commit": "4e7a42501cba8ffe1f7bcbf0bb7821f2ba0a0667",
+   "license": "NOASSERTION",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": 25,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-samples/serverless-eda-insurance-claims-processing",
+   "commit": "ccabee3ead4b7de7fd815d1b13ed0197d851519e",
+   "license": "MIT-0",
+   "stars": 64,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": 149,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-samples/spark-code-interpreter",
+   "commit": "7de34d02485b2dd9df7e11516e7cd927e15bd4bc",
+   "license": "NOASSERTION",
+   "stars": 4,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": 242,
+   "status": "not-drawn"
+  },
+  {
+   "id": "aws-solutions-library-samples/gudiance-for-farm-management-ai-agent-on-aws",
+   "commit": "27a148c0c605141252c8c976d10fc62f92fc72c9",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-advertising-agents-on-aws",
+   "commit": "919ba060c2f9cc66f7ba172b852805ab0990f6d0",
+   "license": "MIT-0",
+   "stars": 23,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-agentic-ai-operational-foundations-on-aws",
+   "commit": "0166bf1840eaead1d2af18b37f93d1d1934ae66a",
+   "license": "MIT-0",
+   "stars": 28,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 2,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-agentic-ai-research-platform-on-aws",
+   "commit": "fa7c7918f3e201fbdc5e4f2c3e3548f384b16083",
+   "license": "MIT-0",
+   "stars": 7,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-agentic-complaint-management-on-aws",
+   "commit": "47ebf493107a7e35fc44898839e7e4800e0075c7",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-agentic-data-analyst-using-amazon-bedrock-agentcore-on-aws",
+   "commit": "f77600e9cade1b22657012c76dcd7a8f87f31bb6",
+   "license": "MIT-0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-agentic-live-ops-on-aws",
+   "commit": "5186cb592ff4cc5ab2752a3eeddd0cfe8cd1af49",
+   "license": "MIT-0",
+   "stars": 3,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 3
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-agentic-vehicle-experience-on-aws",
+   "commit": "489417a05645ec9b29d4ff104d5e5bd9eb56aa7c",
+   "license": "MIT-0",
+   "stars": 1,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-ai-powered-skincare-analysis-on-aws",
+   "commit": "aaac01a502580245e44a516c188d9058839f5b7e",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 4,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-cost-analysis-and-optimization-with-amazon-bedrock-agentcore",
+   "commit": "6a9934188ee736d425b3e0fac931086d509f7756",
+   "license": "NOASSERTION",
+   "stars": 15,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 6
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-enterprise-agentic-ai-platform-on-aws",
+   "commit": "cbccf913648f15f825def98eaf199dd3e235cd36",
+   "license": "MIT-0",
+   "stars": 7,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-ev-digital-twin-ai-powered-operational-monitoring",
+   "commit": "c634031799873e4d548c0467317952e8a5f4582c",
+   "license": "MIT",
+   "stars": 5,
+   "files": {
+    "cloudformation": 2,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-generating-a-bill-of-material-from-blueprints-on-aws",
+   "commit": "0199354e17d1cf05a0427dc6fa595c22a217d63d",
+   "license": "MIT-0",
+   "stars": 0,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-multi-agent-orchestration-using-bedrock-agentcore-on-aws",
+   "commit": "eb84b71e2fc22a50fa3b173f1220712da75c26ee",
+   "license": "MIT-0",
+   "stars": 51,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-piping-and-instrumentation-diagrams-digitization-on-aws",
+   "commit": "ca7cde6196427d82885527f09ebabb60136485d7",
+   "license": "MIT-0",
+   "stars": 27,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-retail-hyper-personalization-on-aws",
+   "commit": "4accd7e847ba09fad53b6f33c9b851f32dc9674f",
+   "license": "MIT-0",
+   "stars": 2,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-vibe-coding-with-aws-mcp-servers",
+   "commit": "e15e180cbe5ffe2aa2fccd5c00608e6e67e52311",
+   "license": "MIT",
+   "stars": 42,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-video-content-optimization-assistant-on-aws",
+   "commit": "aca3d429cdd5383c1a0b01d2921f7a5a3afd6179",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-voice-agents-on-aws",
+   "commit": "8b7980a6a021df638d0857a49ddeb70a4e44d048",
+   "license": "MIT-0",
+   "stars": 55,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/guidance-for-voice-ai-in-app-ordering-using-amazon-bedrock-agentcore",
+   "commit": "4d69b47d39168907cb833dde8e981e5aaf8e0e2c",
+   "license": "MIT-0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions-library-samples/sample-ai-assisted-call-center-agent-training",
+   "commit": "25de43a2ccf7a26d74525bcfbf4b79c911477dfa",
+   "license": "MIT-0",
+   "stars": 14,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws-solutions/automated-security-response-on-aws",
+   "commit": "60f5fe7b7e9366047fe03cd5179510571d5c9082",
+   "license": "Apache-2.0",
+   "stars": 489,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": null,
+   "status": "excluded"
+  },
+  {
+   "id": "aws-solutions/distributed-load-testing-on-aws",
+   "commit": "873fc42504642d47e28a9846ff398c63988f64d2",
+   "license": "NOASSERTION",
+   "stars": 424,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws/agentcore-cli",
+   "commit": "c2c7af18cd0d20ae7f8cc98c37a16c782b4e71a1",
+   "license": "Apache-2.0",
+   "stars": 337,
+   "files": {
+    "cloudformation": 11,
+    "terraform": 0,
+    "cdk": 64
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "aws/aws-dotnet-ai",
+   "commit": "9edb6217e54d664fdfd50efbf36c9a5db7b5435d",
+   "license": "Apache-2.0",
+   "stars": 12,
+   "files": {
+    "cloudformation": 2,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "excluded"
+  },
+  {
+   "id": "aws/aws-sdk-ruby",
+   "commit": "e507705a72023fb285fe364268347d5ccffa34a8",
+   "license": "Apache-2.0",
+   "stars": 3653,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "excluded"
+  },
+  {
+   "id": "aws/integrations-on-dotnet-aspire-for-aws",
+   "commit": "0b95c3dc429509c012112bd4b9e931cea999c1ab",
+   "license": "MIT-0",
+   "stars": 160,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 9
+   },
+   "draw_rank": null,
+   "status": "excluded"
+  },
+  {
+   "id": "aws/modern-data-architecture-accelerator",
+   "commit": "9c43ef5dc9e970147d6b0a9141e3a4e3d518d2dd",
+   "license": "Apache-2.0",
+   "stars": 91,
+   "files": {
+    "cloudformation": 16,
+    "terraform": 0,
+    "cdk": 31
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/agentcore-rl-toolkit",
+   "commit": "aed8ba9c43f0fdcc633b123926d3c4ebc20f9cfa",
+   "license": "Apache-2.0",
+   "stars": 123,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/agentcore-samples",
+   "commit": "5cca7e89f8109115766b9f7df3f0b7e98ca9eab1",
+   "license": "Apache-2.0",
+   "stars": 3542,
+   "files": {
+    "cloudformation": 18,
+    "terraform": 23,
+    "cdk": 38
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/agentic-data-automation-manager",
+   "commit": "4a620b30b038ae26371724b4a13d6420ccce4862",
+   "license": "Apache-2.0",
+   "stars": 6,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 4
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/ai-eval-studio",
+   "commit": "1329ef06638faf2f22996e06da9462467e7b4af7",
+   "license": "Apache-2.0",
+   "stars": 563,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 5
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/bedrock-agentcore-samples-typescript",
+   "commit": "ba5e17afb99d732ffef1b85816ac0c49018b677e",
+   "license": "Apache-2.0",
+   "stars": 22,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 24
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/fullstack-solution-template-for-agentcore",
+   "commit": "625a320463fe84c066e7a0466561fccadf4d0587",
+   "license": "Apache-2.0",
+   "stars": 608,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 5,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/nx-plugin-for-aws",
+   "commit": "1db6b923750a6bf1637e735eadedc6bf0fec48fa",
+   "license": "Apache-2.0",
+   "stars": 155,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 7
+   },
+   "draw_rank": null,
+   "status": "excluded"
+  },
+  {
+   "id": "awslabs/social-messaging-agent-runtime-toolkit",
+   "commit": "bafe2dd87aa90bad8f28a373b9b5074e670fc8f2",
+   "license": "Apache-2.0",
+   "stars": 11,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 3,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/support-solutions-aws",
+   "commit": "dde193dc752b63c7f264613db4a682d4fa23b7e8",
+   "license": "MIT-0",
+   "stars": 4,
+   "files": {
+    "cloudformation": 1,
+    "terraform": 0,
+    "cdk": 1
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/threat-designer",
+   "commit": "bc067d70594ce975cbccbf54c545a216be02d88c",
+   "license": "Apache-2.0",
+   "stars": 296,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 5,
+    "cdk": 0
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  },
+  {
+   "id": "awslabs/virtual-engineering-workbench",
+   "commit": "882326eb28242a651826bd82fa503197df2737ab",
+   "license": "Apache-2.0",
+   "stars": 41,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": null,
+   "status": "excluded"
+  },
+  {
+   "id": "cdklabs/cdk-appmod-catalog-blueprints",
+   "commit": "5c12efd85bbb33a2786fcc843146b341cb177112",
+   "license": "Apache-2.0",
+   "stars": 15,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": null,
+   "status": "excluded"
+  },
+  {
+   "id": "strands-agents/samples",
+   "commit": "0c1a4c460c5e3aa589bef0d544728314d9d94891",
+   "license": "Apache-2.0",
+   "stars": 944,
+   "files": {
+    "cloudformation": 0,
+    "terraform": 0,
+    "cdk": 2
+   },
+   "draw_rank": null,
+   "status": "corpus"
+  }
+ ],
+ "not_qualifying": [
+  "aws-observability/application-signals-demo",
+  "aws-samples/amazon-ai-samples",
+  "aws-samples/amazon-bedrock-workshop",
+  "aws-samples/amazon-sagemaker-generativeai",
+  "aws-samples/aurora-dsql-samples",
+  "aws-samples/aws-incident-response-playbooks",
+  "aws-samples/bedrock-claude-chatbot",
+  "aws-samples/communication-developer-services-reference-architectures",
+  "aws-samples/crypto-ai-agents-with-amazon-bedrock",
+  "aws-samples/dify-aws-tool",
+  "aws-samples/fis-template-library",
+  "aws-samples/genai-quickstart-pocs",
+  "aws-samples/generative-ai-ml-latam-samples",
+  "aws-samples/intelligent-document-processing-with-amazon-bedrock",
+  "aws-samples/java-on-aws",
+  "aws-samples/jp-contents-hub",
+  "aws-samples/landing-zone-accelerator-on-aws-for-healthcare",
+  "aws-samples/langgraph-agents-with-amazon-bedrock",
+  "aws-samples/sample-AgentCore-BroswerTool-ChromeExtension-demo",
+  "aws-samples/sample-AgentCore-End2End-Solution-with-Visualization",
+  "aws-samples/sample-Agentic-Ai-Data-Operations",
+  "aws-samples/sample-Agentic-Field-Service-Management-Application",
+  "aws-samples/sample-CryptaMap",
+  "aws-samples/sample-EBS-Agentic-AI-Finance",
+  "aws-samples/sample-Gen-AI-best-practices-for-network-operations",
+  "aws-samples/sample-MSP-Ops-Automation-V2",
+  "aws-samples/sample-Msp-Ops-Automation-With-AWS-Devops-Agent",
+  "aws-samples/sample-OpenClaw-on-AWS-with-Bedrock",
+  "aws-samples/sample-TS-Strands-Agents-Tips",
+  "aws-samples/sample-a2a-cross-org-agents",
+  "aws-samples/sample-accelerate-game-design-reviews-genai-agents",
+  "aws-samples/sample-agent-evaluation-framework",
+  "aws-samples/sample-agent-greenhouse",
+  "aws-samples/sample-agent-lineage",
+  "aws-samples/sample-agent-memory-poisoning-defense",
+  "aws-samples/sample-agent-observability-cloudwatch-omni",
+  "aws-samples/sample-agent-omnimesh",
+  "aws-samples/sample-agent-skills-for-builders",
+  "aws-samples/sample-agent-tool-circuit-breaker",
+  "aws-samples/sample-agentcore-agent-examples",
+  "aws-samples/sample-agentcore-china-entra-id",
+  "aws-samples/sample-agentcore-cloudfront-x402-payments",
+  "aws-samples/sample-agentcore-code-interpreter-coding-contest",
+  "aws-samples/sample-agentcore-debugger",
+  "aws-samples/sample-agentcore-demo-platform",
+  "aws-samples/sample-agentcore-for-data-analysis-agent",
+  "aws-samples/sample-agentcore-gateway-alternative-solution",
+  "aws-samples/sample-agentcore-identity-for-gateway",
+  "aws-samples/sample-agentcore-oidc-token-exchange",
+  "aws-samples/sample-agentcore-okta-multihop-delegation-xaa-idjag",
+  "aws-samples/sample-agentcore-optimization-local-langgraph-agent",
+  "aws-samples/sample-agentcore-rai-strands-agents",
+  "aws-samples/sample-agentcore-runtime-agui-stateful-mcp-demo",
+  "aws-samples/sample-agentcore-sqlserver-dbops-agent",
+  "aws-samples/sample-agentfactory-starter-kits",
+  "aws-samples/sample-agentic-ai-platform-on-aws-workshop",
+  "aws-samples/sample-agentic-ai-platform-with-agentcore",
+  "aws-samples/sample-agentic-ai-robot",
+  "aws-samples/sample-agentic-aiops-with-bedrock-agentcore",
+  "aws-samples/sample-agentic-campaign-mgmt",
+  "aws-samples/sample-agentic-code-generation-for-industrial-analytics-and-predictive-maintenance",
+  "aws-samples/sample-agentic-data-platform-with-bedrock-agentcore-and-snowflake-cortex",
+  "aws-samples/sample-agentic-form-filling",
+  "aws-samples/sample-agentic-maintenance-assistant",
+  "aws-samples/sample-agentic-network-operations",
+  "aws-samples/sample-agentic-process-transformation",
+  "aws-samples/sample-agentic-radmapper",
+  "aws-samples/sample-agentic-retail-dynamic-pricing-demo",
+  "aws-samples/sample-agentic-sdlc-demo2",
+  "aws-samples/sample-agentic-secure-software-handoffs",
+  "aws-samples/sample-agentic-tax-calculator",
+  "aws-samples/sample-agenticidptohealthlake",
+  "aws-samples/sample-agents-for-product-teams",
+  "aws-samples/sample-agentstorming",
+  "aws-samples/sample-agui-bedrock-agentcore",
+  "aws-samples/sample-ai-agent-architectures-agentcore",
+  "aws-samples/sample-ai-db-ops",
+  "aws-samples/sample-ai-gateway-blueprints",
+  "aws-samples/sample-ai-generated-face-detection",
+  "aws-samples/sample-ai-hotel-revenue-management-system",
+  "aws-samples/sample-ai-modernization-mam407",
+  "aws-samples/sample-ai-price-promotions-reccomendations",
+  "aws-samples/sample-ai-security-posture-management",
+  "aws-samples/sample-ai-shopping-agent-agentcore-opensearch",
+  "aws-samples/sample-aicc-builder-for-amazon-connect-ai-agent",
+  "aws-samples/sample-aicustomerservice-agentcore-strands",
+  "aws-samples/sample-aidlc-demo",
+  "aws-samples/sample-aiml-security-assessment",
+  "aws-samples/sample-aiops-on-amazon-sagemakerai",
+  "aws-samples/sample-amazon-bedrock-agentcore-coding-agents",
+  "aws-samples/sample-amazon-bedrock-agentcore-memory-mcp-server",
+  "aws-samples/sample-amazon-bedrock-agentcore-onboarding",
+  "aws-samples/sample-amazon-bedrock-agentcore-prototype-to-production",
+  "aws-samples/sample-amazon-bedrock-cricket-indic-translator",
+  "aws-samples/sample-amazon-bedrock-property-inspection-agent",
+  "aws-samples/sample-amazon-cloudwatch-generative-ai-observability",
+  "aws-samples/sample-amazon-connect-acxd-agentcore-memory-cdk",
+  "aws-samples/sample-amazon-connect-agentcore-memory-cdk",
+  "aws-samples/sample-amazon-connect-agentic-ai-demo-setup-finance",
+  "aws-samples/sample-amazon-connect-customer-starter-kit-japan",
+  "aws-samples/sample-amazon-connect-health-telehealth-workflow",
+  "aws-samples/sample-amazon-redshift-agentic-workload-guardrail",
+  "aws-samples/sample-ambient-agent",
+  "aws-samples/sample-api-for-websearch-on-agentcore",
+  "aws-samples/sample-architecture-diagram-mcp-server",
+  "aws-samples/sample-assess-workbench",
+  "aws-samples/sample-autonomous-business-insights-with-ai-agent-and-mcp-servers",
+  "aws-samples/sample-aws-agent-registry-demo",
+  "aws-samples/sample-aws-agentic-ai-workshop",
+  "aws-samples/sample-aws-ai-clinicalcompanion",
+  "aws-samples/sample-aws-bedrock-twilio-voice-ai",
+  "aws-samples/sample-aws-devops-agent-interactive-demo",
+  "aws-samples/sample-aws-marketplace-product-listing",
+  "aws-samples/sample-aws-ops-agentcore-gateway-search",
+  "aws-samples/sample-aws-resource-viewer",
+  "aws-samples/sample-aws-self-hosted-sandbox",
+  "aws-samples/sample-aws-solutions-skills",
+  "aws-samples/sample-aws-stdio-http-proxy-mcp",
+  "aws-samples/sample-awsops",
+  "aws-samples/sample-azure-openai-to-bedrock-migration",
+  "aws-samples/sample-basic-reasoning-agents",
+  "aws-samples/sample-bedrock-agentcore-agent-skill",
+  "aws-samples/sample-bedrock-agentcore-async-stepfunctions",
+  "aws-samples/sample-bedrock-agentcore-evaluations-framework",
+  "aws-samples/sample-bedrock-agentcore-gateway-hub-spoke-inspection",
+  "aws-samples/sample-bedrock-agentcore-governance-graph",
+  "aws-samples/sample-bedrock-agentcore-healthcare-s3vectors",
+  "aws-samples/sample-bedrock-agentcore-identity-obo-token-exchange",
+  "aws-samples/sample-bedrock-agentcore-migration-agent",
+  "aws-samples/sample-bedrock-agentcore-multitenant",
+  "aws-samples/sample-bedrock-agentcore-runtime-cicd",
+  "aws-samples/sample-bedrock-agentcore-twilio-agent-connect-reference",
+  "aws-samples/sample-bedrock-agentcore-waf-patterns",
+  "aws-samples/sample-bedrock-agentcore-with-strands-and-nova",
+  "aws-samples/sample-bedrock-agents-itsm-chat-app",
+  "aws-samples/sample-bedrock-ai-gateway",
+  "aws-samples/sample-bedrock-api-proxy",
+  "aws-samples/sample-bedrock-multi-agent-deployment-assistant",
+  "aws-samples/sample-bedrock-video-understanding",
+  "aws-samples/sample-blockchain-data-agent",
+  "aws-samples/sample-blog-implementing-custom-authentication-using-request-lambda-interceptor",
+  "aws-samples/sample-brave-demos",
+  "aws-samples/sample-browser-automation-with-agentcore-for-insurance-fnol-claims-queue",
+  "aws-samples/sample-browser-order-automation-agentcore",
+  "aws-samples/sample-building-network-ops-agent-with-amazon-bedrock-agentcore",
+  "aws-samples/sample-building-with-strands-course",
+  "aws-samples/sample-building_a_migration_discovery_agent_on_amazon_quick",
+  "aws-samples/sample-cancer-treatment-planning-module",
+  "aws-samples/sample-cfn-guard-security-analyzer",
+  "aws-samples/sample-chatbot-with-confluence-documents",
+  "aws-samples/sample-claude-code-agent-team",
+  "aws-samples/sample-claude-code-plugins-for-startups",
+  "aws-samples/sample-claude-code-vscode-agentcore-runtime",
+  "aws-samples/sample-cloud-native-nanoclaw",
+  "aws-samples/sample-code-for-ai-agent-control-boundaries",
+  "aws-samples/sample-code-for-genai-cost-management-workshop",
+  "aws-samples/sample-code-for-private-vpc-access-using-bedrock-agentcore",
+  "aws-samples/sample-code-for-workspaces-agent-access",
+  "aws-samples/sample-code-qa-on-agentcore",
+  "aws-samples/sample-coding-agents",
+  "aws-samples/sample-computer-use-agents",
+  "aws-samples/sample-cost-analyzer-agent",
+  "aws-samples/sample-cube-core-on-aws",
+  "aws-samples/sample-custom-agents-with-aws-transform-agent-builder-toolkit",
+  "aws-samples/sample-customer-complaint-classification-agent",
+  "aws-samples/sample-customer-support-agent-on-agentcore",
+  "aws-samples/sample-data-agent-on-duckdb",
+  "aws-samples/sample-data-residency-chatbot-with-bedrock-agentcore",
+  "aws-samples/sample-deep-insight",
+  "aws-samples/sample-deploy-ClaudeAgentSDK-based-agents-to-AgentCore-Runtime",
+  "aws-samples/sample-design-space-exploration",
+  "aws-samples/sample-devops-agent-a2a-database-specialists",
+  "aws-samples/sample-devops-agent-orchestrator",
+  "aws-samples/sample-devops-orchestrated-security-investigation",
+  "aws-samples/sample-devopsagent-emr-eks-demo",
+  "aws-samples/sample-document-processing",
+  "aws-samples/sample-ebs-ar-collections-agentic",
+  "aws-samples/sample-efficiency-analytics-assistant-for-kiro",
+  "aws-samples/sample-eks-to-agentcore-mcpserver-skills",
+  "aws-samples/sample-etl-troubleshooting-using-genai",
+  "aws-samples/sample-eval-first-building-enterprise-agents-with-agentcore",
+  "aws-samples/sample-external-agents-telemetry-on-agentcore-observability",
+  "aws-samples/sample-fdep-mcp-server",
+  "aws-samples/sample-for-amazon-bda-agents",
+  "aws-samples/sample-from-prototype-to-production-agentic-ai-evaluation-and-observability-with-aws",
+  "aws-samples/sample-fully-autonomous-incident-response",
+  "aws-samples/sample-game-liveops-ai-agents-workshop",
+  "aws-samples/sample-genai-market-data-analysis",
+  "aws-samples/sample-genai-ops-review-skill",
+  "aws-samples/sample-geospatial-agent-on-aws",
+  "aws-samples/sample-getting-started-with-amazon-agentcore",
+  "aws-samples/sample-getting-started-with-strands-agents-course",
+  "aws-samples/sample-grants-genai-assistant",
+  "aws-samples/sample-healthcare-agent-with-agentcore-on-aws",
+  "aws-samples/sample-healthomics-automation-with-ai-agents",
+  "aws-samples/sample-hospitality-insights",
+  "aws-samples/sample-host-kirocrew-on-amazon-bedrock-agentcore",
+  "aws-samples/sample-hosting-mcp-server-on-agentcore-runtime",
+  "aws-samples/sample-human-in-the-loop-patterns",
+  "aws-samples/sample-hyper-personalized-agentic-ai-media-assistant",
+  "aws-samples/sample-idle-resource-remediator-using-bedrock-agentcore",
+  "aws-samples/sample-infra-ops-agent",
+  "aws-samples/sample-integrate-enterprise-ai-services-via-agentcore",
+  "aws-samples/sample-intelligent-architecture-review",
+  "aws-samples/sample-intelligent-hpc-orchestration",
+  "aws-samples/sample-intelligent-insights-extraction",
+  "aws-samples/sample-isv-databricks",
+  "aws-samples/sample-keyless-openai-access-with-workload-identity-federation",
+  "aws-samples/sample-kiro-cli-prompts-for-product-teams",
+  "aws-samples/sample-kiro-cost-analyzer",
+  "aws-samples/sample-kiro-custom-agent-templates",
+  "aws-samples/sample-kiro-llm-wiki",
+  "aws-samples/sample-lambda-test-event-generator",
+  "aws-samples/sample-langgraph-strands-market-analysis",
+  "aws-samples/sample-lark-cli-mcp-wrapper-on-agentcore-runtime-and-identity",
+  "aws-samples/sample-learning-radiologist-personal-style-preferences",
+  "aws-samples/sample-lg-ai-service-desk",
+  "aws-samples/sample-loan-buddy",
+  "aws-samples/sample-long-running-app-harness",
+  "aws-samples/sample-mass-email-system",
+  "aws-samples/sample-mcp-bridge-agentcore",
+  "aws-samples/sample-mcp-deployment-patterns",
+  "aws-samples/sample-mcp-for-long-runing-tasks-with-amazon-bedrock-agentcore",
+  "aws-samples/sample-mcp-identity-proxy-for-aws",
+  "aws-samples/sample-mcp-proxy-agentcore-runtime",
+  "aws-samples/sample-mcp-proxy-for-agentcore-gateway-3LO",
+  "aws-samples/sample-mcp-workflow-orchestrator-for-agentcore",
+  "aws-samples/sample-memory-augmented-agents",
+  "aws-samples/sample-migrate-agents-to-amazon-bedrock-agentcore",
+  "aws-samples/sample-multi-agent-business-intelligence",
+  "aws-samples/sample-multi-agent-collaboration",
+  "aws-samples/sample-multi-agent-content-reviewer",
+  "aws-samples/sample-multi-agent-customer-service-for-bedrock",
+  "aws-samples/sample-multi-agent-framework-protocol-agentcore-workshop",
+  "aws-samples/sample-multi-agent-strands-agentcore",
+  "aws-samples/sample-multi-agent-systems-with-strands-workshop",
+  "aws-samples/sample-multi_agent-AgentCore-Browser-Strands-Nova_Act",
+  "aws-samples/sample-multiagent-multimodal-hcls",
+  "aws-samples/sample-multiagent-orchestration-on-agentcore-for-education",
+  "aws-samples/sample-multimodal-agent-tutorial",
+  "aws-samples/sample-network-agentic-ai-observability-assistant",
+  "aws-samples/sample-nova-act-fleet-ecs-fargate",
+  "aws-samples/sample-nova-act-synthetic-monitoring",
+  "aws-samples/sample-obo-flow-poc",
+  "aws-samples/sample-observability-agent-bedrock-agentcore",
+  "aws-samples/sample-observer-monitoring-agents",
+  "aws-samples/sample-once-upon-agentic-ai",
+  "aws-samples/sample-once-upon-spring-ai",
+  "aws-samples/sample-one-click-generative-ai-solutions",
+  "aws-samples/sample-open-finance-colombia",
+  "aws-samples/sample-open-weight-models-with-amazon-bedrock",
+  "aws-samples/sample-openclaw-on-aws",
+  "aws-samples/sample-order-reprocessing-agent-bedrock-agentcore",
+  "aws-samples/sample-pcap-analyzer-mcp",
+  "aws-samples/sample-pdf-to-insights-idp-solution",
+  "aws-samples/sample-pellier-agentic-search-apg",
+  "aws-samples/sample-pg-diagnostic-mcp",
+  "aws-samples/sample-playwright-cli-browser-agent-on-bedrock-agentcore",
+  "aws-samples/sample-policy-driven-code-assistant-guardrails",
+  "aws-samples/sample-prechat-ai",
+  "aws-samples/sample-pricing-calculator-for-keyspaces",
+  "aws-samples/sample-prism-d1-velocity",
+  "aws-samples/sample-privacy-preserving-document-ai-bedrock",
+  "aws-samples/sample-product-launch-agent",
+  "aws-samples/sample-production-agent-operations-agentcore-workshop",
+  "aws-samples/sample-qa-studio",
+  "aws-samples/sample-quicksuite-chatagent-insurance-underwriting",
+  "aws-samples/sample-rca-deep-investigations",
+  "aws-samples/sample-reducing-token-costs-and-latency-in-amazon-bedrock-agentcore-json-workloads",
+  "aws-samples/sample-remote-coding-agent",
+  "aws-samples/sample-retail-apis-to-mcp-gateway",
+  "aws-samples/sample-rfq-agent-strands-multi-agent",
+  "aws-samples/sample-saas-agentic-insights",
+  "aws-samples/sample-sap-springai-genai-hub-agentcore",
+  "aws-samples/sample-search-excel-tool-strands-agent-agentcore-runtime",
+  "aws-samples/sample-securing-ai-agents-with-auth0-on-agentcore",
+  "aws-samples/sample-security-review-assistant",
+  "aws-samples/sample-self-governing-agent",
+  "aws-samples/sample-self-improving-physical-AI",
+  "aws-samples/sample-semantic-lakehouse",
+  "aws-samples/sample-simulation-testbed-agents",
+  "aws-samples/sample-slm-finetuning-and-evaluation-platform",
+  "aws-samples/sample-smart-home-assistant-agent-on-agentcore",
+  "aws-samples/sample-spark-paintshop-intelligence",
+  "aws-samples/sample-speech-voice-agents",
+  "aws-samples/sample-stellar-x402-agent",
+  "aws-samples/sample-stepfunctions-agentcore-dynatrace",
+  "aws-samples/sample-stop-ai-agent-hallucinations-workshop",
+  "aws-samples/sample-strands-agents-hands-on-workshop",
+  "aws-samples/sample-strands-code-agent",
+  "aws-samples/sample-support-data-analysis-with-bedrock",
+  "aws-samples/sample-tech-for-trading",
+  "aws-samples/sample-the-physical-ai-toolchain-on-aws",
+  "aws-samples/sample-time-addressable-media-store-inference",
+  "aws-samples/sample-to-create-mermaid-entity-diagrams-from-sql-using-agentic-ai-on-agentcore",
+  "aws-samples/sample-tool-based-agents-servers",
+  "aws-samples/sample-travel-assistant-workshop",
+  "aws-samples/sample-video-demo-generator-system",
+  "aws-samples/sample-voice-agent-on-aws",
+  "aws-samples/sample-wecom-simple-mcp-server-on-agentcore-runtime-and-identity",
+  "aws-samples/sample-why-agents-fail",
+  "aws-samples/sample-workday-aws-integrations",
+  "aws-samples/sample-workflow-orchestration-agent",
+  "aws-samples/sample-zero-trust-procurement-bedrock-agentcore",
+  "aws-samples/serverless-rag-demo",
+  "aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws",
+  "aws-solutions-library-samples/guidance-for-accelerator-optimized-agentic-bidding-on-aws",
+  "aws-solutions-library-samples/guidance-for-agentic-data-exploration-on-aws",
+  "aws-solutions-library-samples/guidance-for-agentic-erp-account-payable-and-receivable-exception-handling-on-aws",
+  "aws-solutions-library-samples/guidance-for-ai-content-monetization-on-aws",
+  "aws-solutions-library-samples/guidance-for-ai-driven-resilience-testing-on-aws",
+  "aws-solutions-library-samples/guidance-for-automotive-retail-operations-using-agentic-ai-on-aws",
+  "aws-solutions-library-samples/guidance-for-cdk-construct-compatability-testing-using-amazon-bedrock-agentcore",
+  "aws-solutions-library-samples/guidance-for-connected-mobility-on-aws",
+  "aws-solutions-library-samples/guidance-for-connecting-automated-inputs-to-contact-centers-on-aws",
+  "aws-solutions-library-samples/guidance-for-game-backend-and-infrastructure-agentic-workflows",
+  "aws-solutions-library-samples/guidance-for-intelligent-legacy-to-saas-application-migration",
+  "aws-solutions-library-samples/guidance-for-no-code-multi-agent-ai-orchestration-on-aws",
+  "aws-solutions-library-samples/guidance-for-restaurant-monitoring-agents-on-aws",
+  "aws-solutions-library-samples/guidance-for-retail-pricing-agent-on-aws",
+  "aws-solutions-library-samples/guidance-for-trade-promotion-deduction-agents-using-amazon-bedrock-agentcore",
+  "aws-solutions/generative-ai-application-builder-on-aws",
+  "aws/agent-toolkit-for-aws",
+  "aws/agentcore-devx-devtools",
+  "aws/bedrock-agentcore-sdk-python",
+  "aws/bedrock-agentcore-sdk-typescript",
+  "aws/bedrock-agentcore-starter-toolkit",
+  "aws/mcp-proxy-for-aws",
+  "aws/n8n-nodes-agentcore",
+  "aws/nova-act",
+  "aws/nova-act-extension",
+  "aws/strands-dynamodb-storage",
+  "awslabs/CLEAR",
+  "awslabs/agent-builder-toolkit-aws-transform",
+  "awslabs/calibrated-agent-evaluation",
+  "awslabs/gen-ai-evaluation-toolkit-on-aws",
+  "awslabs/generative-ai-toolkit",
+  "awslabs/hcls-agent-skills",
+  "awslabs/implement-from-spec",
+  "awslabs/loom",
+  "awslabs/mcp",
+  "awslabs/migration-assistant-for-apache-iceberg",
+  "awslabs/multi-coding-harness-compare",
+  "awslabs/open-agentic-platform",
+  "awslabs/operational-readiness-review-custom-war-lens",
+  "awslabs/run-model-context-protocol-servers-with-aws-lambda",
+  "awslabs/service-onboarding-accelerator-on-aws",
+  "awslabs/startups",
+  "awslabs/uaef"
+ ]
+}

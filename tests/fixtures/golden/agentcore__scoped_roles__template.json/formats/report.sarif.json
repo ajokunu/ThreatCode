@@ -1,0 +1,663 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "ECR_MUTABLE_TAGS",
+              "name": "ECRMutableTags",
+              "shortDescription": {
+                "text": "ECR repository allows image tags to be overwritten"
+              },
+              "fullDescription": {
+                "text": "image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it."
+              },
+              "help": {
+                "text": "Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.",
+                "markdown": "**Mitigation**: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.\n\n**ATT&CK**: [T1525](https://attack.mitre.org/techniques/T1525/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1525"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+              "name": "AgentcoreCodeInterpreterExecutionRole",
+              "shortDescription": {
+                "text": "Execution role attached to an AgentCore code interpreter"
+              },
+              "fullDescription": {
+                "text": "An execution role is attached to the code interpreter. Code that runs in a session reads the role's credentials from the microVM metadata service, in every network mode. So the role belongs to anyone allowed bedrock-agentcore:StartCodeInterpreterSession and InvokeCodeInterpreter on this interpreter, and to anyone whose input ends up as code in a session that an agent starts. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it."
+              },
+              "help": {
+                "text": "Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.",
+                "markdown": "**Mitigation**: Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.\n\n**ATT&CK**: [T1059](https://attack.mitre.org/techniques/T1059/), [T1552.005](https://attack.mitre.org/techniques/T1552/005/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "owasp-agentic-top-10/ASI05",
+                  "mitre/T1059",
+                  "mitre/T1552.005"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SmNoRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful."
+              },
+              "help": {
+                "text": "Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.",
+                "markdown": "**Mitigation**: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_MEMORY_NO_CMK",
+              "name": "AgentcoreMemoryNoCmk",
+              "shortDescription": {
+                "text": "AgentCore memory not encrypted with a customer managed key"
+              },
+              "fullDescription": {
+                "text": "The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key's use."
+              },
+              "help": {
+                "text": "Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.",
+                "markdown": "**Mitigation**: Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI06",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "ECR_NO_SCAN_ON_PUSH",
+              "name": "ECRNoScanOnPush",
+              "shortDescription": {
+                "text": "ECR repository does not scan images on push"
+              },
+              "fullDescription": {
+                "text": "image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show."
+              },
+              "help": {
+                "text": "Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.",
+                "markdown": "**Mitigation**: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SmNoKMSKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read."
+              },
+              "help": {
+                "text": "Set kms_key_id to a customer-managed KMS key.",
+                "markdown": "**Mitigation**: Set kms_key_id to a customer-managed KMS key.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.json/"
+      },
+      "results": [
+        {
+          "ruleId": "ECR_MUTABLE_TAGS",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "ECR repository allows image tags to be overwritten on BillingAgentRepositoryFD0FC6CB"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 12
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingAgentRepositoryFD0FC6CB",
+                  "fullyQualifiedName": "BillingAgentRepositoryFD0FC6CB",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "85af40fa419d45b8"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "5.5",
+            "root_cause": "image-tags-mutable"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Execution role attached to an AgentCore code interpreter on ReportsInterpreterBB854230"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 388,
+                  "endLine": 406
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ReportsInterpreterBB854230",
+                  "fullyQualifiedName": "ReportsInterpreterBB854230",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "ffc576e550a66da1"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_code_interpreter",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "ECR_MUTABLE_TAGS",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "ECR repository allows image tags to be overwritten on SupportAgentRepository8AE66C91"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 13,
+                  "endLine": 21
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportAgentRepository8AE66C91",
+                  "fullyQualifiedName": "SupportAgentRepository8AE66C91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b72e8744a1fa0965"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "5.5",
+            "root_cause": "image-tags-mutable"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on WarehouseCredentials2C08DF26"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 310,
+                  "endLine": 319
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseCredentials2C08DF26",
+                  "fullyQualifiedName": "WarehouseCredentials2C08DF26",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "7908ac739a27c011"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_MEMORY_NO_CMK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore memory not encrypted with a customer managed key on BillingAgentMemory6452B1E3"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 22,
+                  "endLine": 31
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingAgentMemory6452B1E3",
+                  "fullyQualifiedName": "BillingAgentMemory6452B1E3",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "2d29c5d983a26d7a"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_memory",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "ECR_NO_SCAN_ON_PUSH",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "ECR repository does not scan images on push on BillingAgentRepositoryFD0FC6CB"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 12
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingAgentRepositoryFD0FC6CB",
+                  "fullyQualifiedName": "BillingAgentRepositoryFD0FC6CB",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "266e78ffe339bb6e"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "3.0",
+            "root_cause": "image-scanning-not-enabled"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_MEMORY_NO_CMK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore memory not encrypted with a customer managed key on SupportAgentMemory5357D50E"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 32,
+                  "endLine": 41
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportAgentMemory5357D50E",
+                  "fullyQualifiedName": "SupportAgentMemory5357D50E",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "82917cdfd963446d"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_memory",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "ECR_NO_SCAN_ON_PUSH",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "ECR repository does not scan images on push on SupportAgentRepository8AE66C91"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 13,
+                  "endLine": 21
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportAgentRepository8AE66C91",
+                  "fullyQualifiedName": "SupportAgentRepository8AE66C91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b4c52000406827c8"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_ecr_repository",
+            "security-severity": "3.0",
+            "root_cause": "image-scanning-not-enabled"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 5,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on WarehouseCredentials2C08DF26"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 310,
+                  "endLine": 319
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "WarehouseCredentials2C08DF26",
+                  "fullyQualifiedName": "WarehouseCredentials2C08DF26",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b2b30fa64598abfc"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on BillingAgentRuntimeB8EACD0B"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 407,
+                  "endLine": 450
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "BillingAgentRuntimeB8EACD0B",
+                  "fullyQualifiedName": "BillingAgentRuntimeB8EACD0B",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "44f9697200a1fb70"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on SupportAgentRuntime36676EF7"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/scoped_roles/template.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 451,
+                  "endLine": 494
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "SupportAgentRuntime36676EF7",
+                  "fullyQualifiedName": "SupportAgentRuntime36676EF7",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "389364a17c32017a"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

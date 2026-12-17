@@ -1,0 +1,143 @@
+# AgentCore fixture lambda_target_modify, YAML twin.
+# A gateway with IAM inbound auth whose one target is a Lambda function, and an agent
+# whose role may replace that function's code.
+# New code runs with the function's role, which reads a secret, and is served as a tool
+# to every caller of the gateway.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture lambda_target_modify: a gateway whose target is a Lambda function, and an agent role that may replace that function's code. YAML twin, hand-written."
+
+Resources:
+  OrdersSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: shop/orders-database
+      Description: "Login of the orders database, read by the order lookup function"
+
+  OrderLookupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: read-orders-database-login
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadOrdersDatabaseLogin
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref OrdersSecret
+
+  OrderLookupFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: order-lookup
+      Description: "Looks up an order for the tools gateway"
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt OrderLookupRole.Arn
+      Code:
+        S3Bucket: example-shop-artifacts
+        S3Key: order-lookup/handler.zip
+
+  GatewayRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: invoke-order-lookup
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeOrderLookup
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt OrderLookupFunction.Arn
+
+  ToolsGateway:
+    Type: AWS::BedrockAgentCore::Gateway
+    Properties:
+      Name: tools-gateway
+      Description: "Tools for the shop's agents"
+      AuthorizerType: AWS_IAM
+      ProtocolType: MCP
+      RoleArn: !GetAtt GatewayRole.Arn
+
+  OrderLookupTarget:
+    Type: AWS::BedrockAgentCore::GatewayTarget
+    Properties:
+      Name: order-lookup
+      Description: "Looks up an order by its id"
+      GatewayIdentifier: !Ref ToolsGateway
+      CredentialProviderConfigurations:
+        - CredentialProviderType: GATEWAY_IAM_ROLE
+      TargetConfiguration:
+        Mcp:
+          Lambda:
+            LambdaArn: !GetAtt OrderLookupFunction.Arn
+            ToolSchema:
+              InlinePayload:
+                - Name: lookup_order
+                  Description: "Look up an order by its id"
+                  InputSchema:
+                    Type: object
+                    Properties:
+                      order_id:
+                        Type: string
+                        Description: "The id of the order"
+                    Required:
+                      - order_id
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: update-order-lookup
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: UpdateOrderLookupCode
+                Effect: Allow
+                Action: lambda:UpdateFunctionCode
+                Resource: !GetAtt OrderLookupFunction.Arn
+
+  DeployRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: deploy_agent
+      RoleArn: !GetAtt DeployRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/deploy:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC

@@ -1,0 +1,506 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentcorePathSecretsRead",
+              "shortDescription": {
+                "text": "Agent path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "medium",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SmNoRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful."
+              },
+              "help": {
+                "text": "Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.",
+                "markdown": "**Mitigation**: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SmNoKMSKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read."
+              },
+              "help": {
+                "text": "Set kms_key_id to a customer-managed KMS key.",
+                "markdown": "**Mitigation**: Set kms_key_id to a customer-managed KMS key.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/plan.json/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "Agent reaches a resource that may not be its own (secrets.read) on aws_bedrockagentcore_agent_runtime.coordinator. aws_bedrockagentcore_agent_runtime.coordinator is taken to be prompt-injected, so whoever controls it can use secrets.read on aws_secretsmanager_secret.research, which may not be its own (certainty: conditional). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:InvokeAgentRuntimeCommand, secretsmanager:GetSecretValue that allow the ho..."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/harness/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "coordinator",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.coordinator",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "d7dcc1d0b52d4b7b"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "5.5",
+            "entry": "aws_bedrockagentcore_agent_runtime.coordinator",
+            "target": "aws_secretsmanager_secret.research",
+            "capability": "secrets.read",
+            "certainty": "conditional"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: aws_secretsmanager_secret.research"
+              },
+              "logicalLocations": [
+                {
+                  "name": "research",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.research",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/harness/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 230
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.coordinator reaches aws_secretsmanager_secret.research in 2 hops (secrets.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "coordinator",
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.coordinator",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/harness/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 7
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: aws_bedrockagentcore_agent_runtime.coordinator, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "research",
+                            "fullyQualifiedName": "aws_bedrockagentcore_harness.research",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/harness/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 67
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: assume with runtime.exec on aws_bedrockagentcore_harness.research (conditional; allowed by bedrock-agentcore:InvokeAgentRuntimeCommand); it holds when: The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the ARN of that resource, which a plan cannot show. A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted. assumed to be the document of data.aws_iam_policy_document.coordinator, unchanged: the plan..."
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "assume"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.coordinator",
+                        "destination": "aws_bedrockagentcore_harness.research",
+                        "kind": "assume",
+                        "capability": "runtime.exec",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.coordinator",
+                            "policy": "aws_iam_role_policy.coordinator#policy",
+                            "provenance": "recovered_assumed",
+                            "statement_index": 0,
+                            "sid": "RunCommandsInResearchHarness",
+                            "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+                            "resource": "<node:aws_bedrockagentcore_harness.research#arn>",
+                            "assumptions": [
+                              {
+                                "kind": "recovered_document",
+                                "subject": "data.aws_iam_policy_document.coordinator",
+                                "text": "assumed to be the document of data.aws_iam_policy_document.coordinator, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                              },
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_bedrockagentcore_harness.research#arn",
+                                "text": "The value is known only after apply and reads aws_bedrockagentcore_harness.research; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                              },
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.coordinator#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.coordinator#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "command-on-harness-arn",
+                            "text": "A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted."
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "research",
+                            "fullyQualifiedName": "aws_secretsmanager_secret.research",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/harness/plan.json",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 230
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 2: access with secrets.read on aws_secretsmanager_secret.research (conditional; allowed by secretsmanager:GetSecretValue); it holds when: The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the ARN of that resource, which a plan cannot show. The environment variable RESEARCH_HARNESS_ARN of aws_bedrockagentcore_agent_runtime.coordinator holds a value which is not known (known only after apply; the plan JSON records what the expression refers to, not its text), and aws_secretsmanager_secret.research states a name that value could be, so w..."
+                        }
+                      },
+                      "executionOrder": 2,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "aws_bedrockagentcore_harness.research",
+                        "destination": "aws_secretsmanager_secret.research",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.research_harness",
+                            "policy": "aws_iam_role_policy.research_harness#policy",
+                            "provenance": "recovered_assumed",
+                            "statement_index": 1,
+                            "sid": "ReadSearchApiKey",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "<node:aws_secretsmanager_secret.research#arn>",
+                            "assumptions": [
+                              {
+                                "kind": "recovered_document",
+                                "subject": "data.aws_iam_policy_document.research_harness",
+                                "text": "assumed to be the document of data.aws_iam_policy_document.research_harness, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                              },
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_secretsmanager_secret.research#arn",
+                                "text": "The value is known only after apply and reads aws_secretsmanager_secret.research; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                              },
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.research_harness#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.research_harness#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "not_own",
+                            "subject": "aws_secretsmanager_secret.research",
+                            "text": "The environment variable RESEARCH_HARNESS_ARN of aws_bedrockagentcore_agent_runtime.coordinator holds a value which is not known (known only after apply; the plan JSON records what the expression refers to, not its text), and aws_secretsmanager_secret.research states a name that value could be, so whether aws_secretsmanager_secret.research is the agent's own cannot be told, and it is taken not to be."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on aws_secretsmanager_secret.research"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/harness/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 230
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "research",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.research",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "d901ef319d73d797"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on aws_secretsmanager_secret.research"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/harness/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 230
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "research",
+                  "fullyQualifiedName": "aws_secretsmanager_secret.research",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4a615e7ee4fd56a5"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on aws_bedrockagentcore_agent_runtime.coordinator"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/harness/plan.json",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "coordinator",
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.coordinator",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "af0204e44f19c559"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

@@ -50,6 +50,6 @@ The scan prints the verdict, the attack paths and the findings, and exits 1 beca
 - **Honest about what it did not read.**
   A coverage block in every report lists unanalysed modules, fallback renders, unknown values and skipped files, and `--strict` turns any of them into exit 2.
 - **Rules you can read.**
-  256<!-- count:rules --> YAML rules, each with a STRIDE category, ATT&CK techniques, a confidence and a mitigation.
+  282<!-- count:rules --> YAML rules, each with a STRIDE category, ATT&CK techniques, a confidence and a mitigation.
 - **Attack paths for AWS, Kubernetes and MCP agent configs.**
   Azure and GCP resources get rule findings but no topology yet.

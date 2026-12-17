@@ -1,0 +1,46 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "NotesAgentRoleSuppliedPolicy6C90A5F1",
+      "target": "NotesAgentRole04338D8D",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "NotesAgentRuntimeFE4CBE50",
+      "target": "NotesAgentMemory2B904639",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "NotesAgentRuntimeFE4CBE50",
+      "target": "NotesAgentRole04338D8D",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "NotesAgentRuntimeFE4CBE50",
+      "target": "NotesAgentRoleSuppliedPolicy6C90A5F1",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "NotesAgentMemory2B904639": {
+      "category": "database",
+      "zone": "data"
+    },
+    "NotesAgentRole04338D8D": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "NotesAgentRoleSuppliedPolicy6C90A5F1": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "NotesAgentRuntimeFE4CBE50": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "LedgerAgentRole2038EEEA",
+      "target": "LedgerCredentials25B26841",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "LedgerAgentRuntime7D389B8C",
+      "target": "LedgerAgentRole2038EEEA",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "LedgerAgentRuntime7D389B8C",
+      "target": "LedgerCredentials25B26841",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OpsAgentRoleDefaultPolicy5478E692",
+      "target": "LedgerAgentRuntime7D389B8C",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "OpsAgentRoleDefaultPolicy5478E692",
+      "target": "OpsAgentRole123AD4A9",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OpsAgentRuntime344B97ED",
+      "target": "OpsAgentRole123AD4A9",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "OpsAgentRuntime344B97ED",
+      "target": "OpsAgentRoleDefaultPolicy5478E692",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "LedgerAgentRole2038EEEA": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "LedgerAgentRuntime7D389B8C": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "LedgerCredentials25B26841": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "OpsAgentRole123AD4A9": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "OpsAgentRoleDefaultPolicy5478E692": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "OpsAgentRuntime344B97ED": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

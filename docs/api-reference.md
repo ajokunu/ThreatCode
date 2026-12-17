@@ -54,6 +54,8 @@ assert report["coverage"]["errors"] == []
 ```
 
 The settings are the command-line flags under their Python names: `fail_on`, `min_severity`, `strict`, `config_path`, `extra_rule_paths`, `llm` (False unless set), `dry_run`, `ignore_file`, `no_ignore`, `baseline`, `write_baseline`, `ingest`, `stdin_name`, `no_timestamp`, `max_nodes` and `max_edges`.
+`managed_policies` is `--managed-policy KEY=FILE`: a mapping from the key of a customer managed policy that an AgentCore input names by ARN and does not define (its name, `/PATH/NAME`, or its full ARN) to the file of its document; see [A policy the input only names](agentcore.md#a-policy-the-input-only-names).
+A key that matches nothing is an input error, so `scan` raises `ThreatCodeError` for it, and `run_scan` returns the result with the coverage error `agentcore.managed_policy_unmatched`.
 `scan` takes no `output_format`: it returns a dict, and `threatcode.formatters.render(name, analysis)` renders any other format.
 
 A finding never raises, so the exit code contract does not apply to the return value: look at `report["attack_paths"]` and the severities, or use `run_scan` for the exit code.
@@ -87,12 +89,45 @@ else:
 | `coverage` | What was not analysed: errors, gaps, rule errors, files set aside, suppressed and baselined counts. |
 | `llm` | Present only when the model review ran or failed: provider, model, status and counts. |
 | `ingest` | Present only when scanner results were ingested: one record per tool run. |
+| `agent_blast_radius` | Present only when an input holds an AgentCore agent: what each agent can reach, one block per agent. |
+| `not_evaluable` | Present only when the AgentCore analysis could not evaluate a resource or a role in full: one entry each, with its reason. |
 
-A finding has `id`, `title`, `description`, `stride_category`, `severity` (the rule's base severity), `effective_severity` and `severity_reason` (when context changed it), `source` (`rule`, `boundary`, `secret`, `scanner` or `llm`), `resource_type`, `resource_address`, `mitigation`, `rule_id`, `confidence`, `mitre_techniques`, `mitre_tactics`, `location_file`, `location_start_line`, `fingerprint` and `path_ids`.
+A finding has `id`, `title`, `description`, `stride_category`, `severity` (the rule's base severity), `effective_severity` and `severity_reason` (when context changed it), `source` (`rule`, `boundary`, `secret`, `scanner`, `llm` or `agent_path`), `resource_type`, `resource_address`, `mitigation`, `rule_id`, `confidence`, `mitre_techniques`, `mitre_tactics`, `location_file`, `location_start_line`, `fingerprint` and `path_ids`, and a finding of the AgentCore analysis can have `target_address` and `agent_path`.
 Fields that carry their default are left out.
 
 An attack path has `id` (a hash of its node sequence, stable across runs), `entry`, `target`, `severity`, `score`, `rationale`, `techniques`, `tactics`, `alternatives` and `hops`.
 A hop has `node_id`, `resource_type`, `zone`, `edge_type_to_next`, `via`, `enabled_by` and `techniques`.
+
+### Agent paths
+
+An AgentCore input adds what the agent analysis found, described in full in [Amazon Bedrock AgentCore](agentcore.md).
+A finding with `"source": "agent_path"` whose `rule_id` starts with `AGENTCORE_PATH_` carries an `agent_path` object: `entry`, `target`, `capability`, `certainty` (`definite` or `conditional`) and a list of `hops`, each with `source`, `destination`, `kind` (`assume`, `influence` or `access`), `capability`, `certainty`, the `evidence` statements that allow it and the `assumptions` it rests on.
+The findings on a role as a whole, `AGENTCORE_UNSCOPED_*` and `AGENTCORE_ROLE_NOT_EVALUABLE`, also have `"source": "agent_path"`, and they carry no `agent_path` object and no `target_address`.
+Its `confidence` is 1.0 for a definite agent path and 0.6 for a conditional one.
+Agent paths are findings, so they are in `threats` and count against `fail_on`; they are not in `attack_paths`.
+
+- `agent_blast_radius` is a list with one block per agent: `agent`, `kind`, its `roles`, its `reach` rows (`capability`, `target`, `certainty`, `role`, `hops`, `own`, and `threat_id` where the row is an agent path), `aggregated` rows for reach past a limit, `truncated`, and `not_evaluable`.
+  A row whose agent path is not in the report has `left_out`: `suppressed`, `baselined` or `min_severity`.
+- `not_evaluable` lists what could not be evaluated, as `{"address", "kind", "reason", "reason_class", "detail"}` entries.
+  `kind` is `resource` for a resource, `role` for an IAM role, or `resource_kind` for a kind of resource named in words in `address`, such as `S3 buckets`, of which a snapshot does not hold some settings of every resource.
+  `reason_class` is `input_not_analyzed`, which is also a coverage error of the report, or `outside_the_input`, which is also a coverage gap.
+
+<!-- runnable -->
+
+```python
+import threatcode
+
+report = threatcode.scan("tests/fixtures/agentcore/passrole_privesc/template.json", fail_on="none")
+
+for threat in report["threats"]:
+    path = threat.get("agent_path")
+    if path is None:
+        continue
+    print(threat["rule_id"], path["certainty"], path["entry"], "->", path["target"])
+    for hop in path["hops"]:
+        print(" ", hop["kind"], hop["capability"], hop["source"], "->", hop["destination"])
+assert any("agent_path" in threat for threat in report["threats"])
+```
 
 ## `analyze()`
 

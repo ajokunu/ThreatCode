@@ -158,6 +158,25 @@ def _split_template(text: str, i: int, quote: str | None, decode: bool) -> tuple
     return parts, i
 
 
+def _python_string(text: str, i: int) -> tuple[list[Part], int]:
+    """Split the single-quoted string at ``i`` into template parts; returns them and its end.
+
+    HCL has no single-quoted strings: this is how python-hcl2 4.x prints a string inside the
+    value of ``jsonencode(...)``, as the Python repr of the string it would give for it alone,
+    which keeps its HCL escapes. So the repr's own escapes are undone first (an ``\\'`` inside
+    a ``${...}`` is a quote of the expression), and the result is read as the text of a
+    double-quoted HCL string, whose escapes are decoded in turn. 8.x prints ``jsonencode`` as
+    HCL and never reaches this.
+    """
+    j, n = i + 1, len(text)
+    while j < n and text[j] != "'":
+        j += 2 if text[j] == "\\" else 1
+    if j >= n:
+        raise ExpressionError("unterminated string")
+    parts, _ = _split_template(decode_escapes(text[i + 1 : j]), 0, None, True)
+    return parts, j + 1
+
+
 def _lex(text: str) -> list[Token]:
     if len(text) > MAX_EXPRESSION_LENGTH:
         raise ExpressionError("expression too long")
@@ -174,7 +193,10 @@ def _lex(text: str) -> list[Token]:
             end = text.find("*/", i + 2)
             i = n if end == -1 else end + 2
         elif ch in "\"'":
-            parts, end = _split_template(text, i + 1, ch, True)
+            # A single-quoted string is python-hcl2 4.x's (see _python_string)
+            parts, end = (
+                _python_string(text, i) if ch == "'" else _split_template(text, i + 1, ch, True)
+            )
             tokens.append(Token("str", tuple(parts), i))
             i = end
         elif ch in "0123456789":

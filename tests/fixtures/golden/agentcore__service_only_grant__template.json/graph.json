@@ -1,0 +1,36 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "CourierAgentRole4D2C8E61",
+      "target": "ReportsBucketB7E3A915",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CourierAgentRuntime9A5F0B37",
+      "target": "CourierAgentRole4D2C8E61",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CourierAgentRuntime9A5F0B37",
+      "target": "CourierAgentRole4D2C8E61",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "CourierAgentRole4D2C8E61": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "CourierAgentRuntime9A5F0B37": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsBucketB7E3A915": {
+      "category": "storage",
+      "zone": "data"
+    }
+  }
+}

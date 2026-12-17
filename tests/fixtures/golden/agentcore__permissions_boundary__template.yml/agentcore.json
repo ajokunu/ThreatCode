@@ -1,0 +1,424 @@
+{
+  "agent_paths": [
+    {
+      "capability": "memory.read",
+      "certainty": "definite",
+      "entry": "BillingRuntime",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "memory.read",
+          "certainty": "definite",
+          "destination": "SupportMemory",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:GetEvent",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+              "role": "AgentRole",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "kind": "access",
+          "source": "BillingRuntime"
+        }
+      ],
+      "id": "3c32b4ccf992",
+      "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+      "severity": "high",
+      "target": "SupportMemory"
+    },
+    {
+      "capability": "memory.write",
+      "certainty": "definite",
+      "entry": "BillingRuntime",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "memory.write",
+          "certainty": "definite",
+          "destination": "SupportMemory",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:CreateEvent",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+              "role": "AgentRole",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "kind": "influence",
+          "source": "BillingRuntime"
+        }
+      ],
+      "id": "3ea44d6f1f47",
+      "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+      "severity": "high",
+      "target": "SupportMemory"
+    },
+    {
+      "capability": "image.pull",
+      "certainty": "definite",
+      "entry": "BillingRuntime",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "image.pull",
+          "certainty": "definite",
+          "destination": "SupportRepository",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+              "role": "AgentRole",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+              "role": "AgentRole",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AgentRole",
+              "sid": "ECRTokenAccess",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "BillingRuntime"
+        }
+      ],
+      "id": "e2cd0fdc9620",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "medium",
+      "target": "SupportRepository"
+    },
+    {
+      "capability": "memory.read",
+      "certainty": "definite",
+      "entry": "SupportRuntime",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "memory.read",
+          "certainty": "definite",
+          "destination": "BillingMemory",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:GetEvent",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+              "role": "AgentRole",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "kind": "access",
+          "source": "SupportRuntime"
+        }
+      ],
+      "id": "524a195e7f14",
+      "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+      "severity": "high",
+      "target": "BillingMemory"
+    },
+    {
+      "capability": "memory.write",
+      "certainty": "definite",
+      "entry": "SupportRuntime",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "memory.write",
+          "certainty": "definite",
+          "destination": "BillingMemory",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:CreateEvent",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+              "role": "AgentRole",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "kind": "influence",
+          "source": "SupportRuntime"
+        }
+      ],
+      "id": "c519ca1b49d9",
+      "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+      "severity": "high",
+      "target": "BillingMemory"
+    },
+    {
+      "capability": "image.pull",
+      "certainty": "definite",
+      "entry": "SupportRuntime",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "image.pull",
+          "certainty": "definite",
+          "destination": "BillingRepository",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+              "role": "AgentRole",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+              "role": "AgentRole",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRole#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRolePolicy#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AgentRole",
+              "sid": "ECRTokenAccess",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "SupportRuntime"
+        }
+      ],
+      "id": "819854762f2e",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "medium",
+      "target": "BillingRepository"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "BillingRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRole",
+          "target": "BillingRepository",
+          "threat_id": ""
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRole",
+          "target": "SupportRepository",
+          "threat_id": "e2cd0fdc9620"
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRole",
+          "target": "BillingMemory",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRole",
+          "target": "SupportMemory",
+          "threat_id": "3c32b4ccf992"
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRole",
+          "target": "BillingMemory",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRole",
+          "target": "SupportMemory",
+          "threat_id": "3ea44d6f1f47"
+        }
+      ],
+      "roles": [
+        "AgentRole"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "SupportRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRole",
+          "target": "BillingRepository",
+          "threat_id": "819854762f2e"
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRole",
+          "target": "SupportRepository",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRole",
+          "target": "BillingMemory",
+          "threat_id": "524a195e7f14"
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRole",
+          "target": "SupportMemory",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRole",
+          "target": "BillingMemory",
+          "threat_id": "c519ca1b49d9"
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRole",
+          "target": "SupportMemory",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "AgentRole"
+      ],
+      "truncated": false
+    }
+  ]
+}

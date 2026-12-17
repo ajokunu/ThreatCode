@@ -1,0 +1,424 @@
+{
+  "agent_paths": [
+    {
+      "capability": "memory.read",
+      "certainty": "definite",
+      "entry": "BillingAgentRuntimeB8EACD0B",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "memory.read",
+          "certainty": "definite",
+          "destination": "SupportAgentMemory5357D50E",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:GetEvent",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "kind": "access",
+          "source": "BillingAgentRuntimeB8EACD0B"
+        }
+      ],
+      "id": "7d5a223d2e1c",
+      "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+      "severity": "high",
+      "target": "SupportAgentMemory5357D50E"
+    },
+    {
+      "capability": "memory.write",
+      "certainty": "definite",
+      "entry": "BillingAgentRuntimeB8EACD0B",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "memory.write",
+          "certainty": "definite",
+          "destination": "SupportAgentMemory5357D50E",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:CreateEvent",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "kind": "influence",
+          "source": "BillingAgentRuntimeB8EACD0B"
+        }
+      ],
+      "id": "2d3a4ca49e22",
+      "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+      "severity": "high",
+      "target": "SupportAgentMemory5357D50E"
+    },
+    {
+      "capability": "image.pull",
+      "certainty": "definite",
+      "entry": "BillingAgentRuntimeB8EACD0B",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "image.pull",
+          "certainty": "definite",
+          "destination": "SupportAgentRepository8AE66C91",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "ECRTokenAccess",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "BillingAgentRuntimeB8EACD0B"
+        }
+      ],
+      "id": "8194e8ed818c",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "medium",
+      "target": "SupportAgentRepository8AE66C91"
+    },
+    {
+      "capability": "memory.read",
+      "certainty": "definite",
+      "entry": "SupportAgentRuntime36676EF7",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "memory.read",
+          "certainty": "definite",
+          "destination": "BillingAgentMemory6452B1E3",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:GetEvent",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "kind": "access",
+          "source": "SupportAgentRuntime36676EF7"
+        }
+      ],
+      "id": "9201ab1bd66d",
+      "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+      "severity": "high",
+      "target": "BillingAgentMemory6452B1E3"
+    },
+    {
+      "capability": "memory.write",
+      "certainty": "definite",
+      "entry": "SupportAgentRuntime36676EF7",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "memory.write",
+          "certainty": "definite",
+          "destination": "BillingAgentMemory6452B1E3",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:CreateEvent",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "kind": "influence",
+          "source": "SupportAgentRuntime36676EF7"
+        }
+      ],
+      "id": "39f55f36bb89",
+      "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+      "severity": "high",
+      "target": "BillingAgentMemory6452B1E3"
+    },
+    {
+      "capability": "image.pull",
+      "certainty": "definite",
+      "entry": "SupportAgentRuntime36676EF7",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "image.pull",
+          "certainty": "definite",
+          "destination": "BillingAgentRepositoryFD0FC6CB",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "ECRTokenAccess",
+              "statement_index": 1
+            }
+          ],
+          "kind": "access",
+          "source": "SupportAgentRuntime36676EF7"
+        }
+      ],
+      "id": "74e115245d9a",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "medium",
+      "target": "BillingAgentRepositoryFD0FC6CB"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "BillingAgentRuntimeB8EACD0B",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRoleF4A42D6B",
+          "target": "BillingAgentRepositoryFD0FC6CB",
+          "threat_id": ""
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRoleF4A42D6B",
+          "target": "SupportAgentRepository8AE66C91",
+          "threat_id": "8194e8ed818c"
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRoleF4A42D6B",
+          "target": "BillingAgentMemory6452B1E3",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRoleF4A42D6B",
+          "target": "SupportAgentMemory5357D50E",
+          "threat_id": "7d5a223d2e1c"
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRoleF4A42D6B",
+          "target": "BillingAgentMemory6452B1E3",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRoleF4A42D6B",
+          "target": "SupportAgentMemory5357D50E",
+          "threat_id": "2d3a4ca49e22"
+        }
+      ],
+      "roles": [
+        "AgentRoleF4A42D6B"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "SupportAgentRuntime36676EF7",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRoleF4A42D6B",
+          "target": "BillingAgentRepositoryFD0FC6CB",
+          "threat_id": "74e115245d9a"
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRoleF4A42D6B",
+          "target": "SupportAgentRepository8AE66C91",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRoleF4A42D6B",
+          "target": "BillingAgentMemory6452B1E3",
+          "threat_id": "9201ab1bd66d"
+        },
+        {
+          "capability": "memory.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRoleF4A42D6B",
+          "target": "SupportAgentMemory5357D50E",
+          "threat_id": ""
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "AgentRoleF4A42D6B",
+          "target": "BillingAgentMemory6452B1E3",
+          "threat_id": "39f55f36bb89"
+        },
+        {
+          "capability": "memory.write",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "AgentRoleF4A42D6B",
+          "target": "SupportAgentMemory5357D50E",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "AgentRoleF4A42D6B"
+      ],
+      "truncated": false
+    }
+  ]
+}

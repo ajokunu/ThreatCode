@@ -1,0 +1,45 @@
+# A browser in PUBLIC network mode; the fix runs it in VPC mode.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Portal:
+          Type: AWS::BedrockAgentCore::BrowserCustom
+          Properties:
+            Name: portal_tool
+            NetworkConfiguration:
+              NetworkMode: PUBLIC
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Portal:
+          Type: AWS::BedrockAgentCore::BrowserCustom
+          Properties:
+            Name: portal_tool
+            NetworkConfiguration:
+              NetworkMode: VPC
+              NetworkModeConfig:
+                SecurityGroups: [sg-0123456789abcdef0]
+                Subnets: [subnet-0123456789abcdef0]
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_browser" "portal" {
+        name = "portal_tool"
+
+        network_configuration {
+          network_mode = "PUBLIC"
+        }
+      }
+    good: |
+      resource "aws_bedrockagentcore_browser" "portal" {
+        name = "portal_tool"
+
+        network_configuration {
+          network_mode = "VPC"
+          network_mode_config {
+            security_groups = ["sg-0123456789abcdef0"]
+            subnets         = ["subnet-0123456789abcdef0"]
+          }
+        }
+      }

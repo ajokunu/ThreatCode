@@ -50,6 +50,7 @@ from pydantic import (
 from threatcode._paths import is_absolute
 from threatcode.exceptions import ConfigError, UsageError
 from threatcode.models.threat import Severity
+from threatcode.parsers._yaml import MergeBudgetLoader
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +262,14 @@ def discover_config(
     candidates = [d / name for d in directories for name in (".threatcode.yml", ".threatcode.yaml")]
     # Skip the home directory when running in CI
     if not os.environ.get("CI"):
-        candidates.append(Path.home() / ".threatcode.yml")
+        try:
+            home: Path | None = Path.home()
+        except RuntimeError:
+            # No home directory can be determined (on Windows: neither USERPROFILE nor
+            # HOMEDRIVE and HOMEPATH set), so there is no file there to discover
+            home = None
+        if home is not None:
+            candidates.append(home / ".threatcode.yml")
 
     for candidate in candidates:
         if candidate.is_file():
@@ -285,7 +293,7 @@ def load_config(
 
 def _load_from_file(path: Path, *, trusted: bool) -> LoadedConfig:
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = _load_yaml(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         raise ConfigError(f"Failed to load config from {path}: {e}") from e
     if raw is None:
@@ -346,6 +354,20 @@ def _load_from_file(path: Path, *, trusted: bool) -> LoadedConfig:
         ignored=ignored,
         notices=tuple(notices),
     )
+
+
+def _load_yaml(text: str) -> Any:
+    """The one YAML document of a config file, read with ``MergeBudgetLoader``.
+
+    It is a safe loader that resolves merge keys (``<<``) itself under a budget, so a
+    merge means the same on every PyYAML and a file of a few hundred bytes cannot make
+    merges copy millions of pairs.
+    """
+    loader = MergeBudgetLoader(text)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
 
 
 def _yaml_kind(value: object) -> str:

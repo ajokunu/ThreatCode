@@ -1,0 +1,750 @@
+{
+ "format": "threatcode.agentcore.snapshot",
+ "version": 1,
+ "source": {
+  "region": "us-east-1",
+  "partition": "aws",
+  "account": "123456789012",
+  "account_ids": "kept",
+  "threatcode_version": "0.0.0",
+  "botocore_version": "1.44.11",
+  "collected_utc": "2026-11-24T12:00:00Z"
+ },
+ "calls": [
+  {
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {},
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "iam",
+   "operation": "GetAccountAuthorizationDetails",
+   "parameters": {
+    "Filter": [
+     "Role",
+     "LocalManagedPolicy"
+    ]
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "RoleDetailList": [
+        {
+         "RoleName": "agents-shared-runtime",
+         "Arn": "arn:aws:iam::123456789012:role/agents-shared-runtime",
+         "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+           {
+            "Sid": "AssumeRolePolicy",
+            "Effect": "Allow",
+            "Principal": {
+             "Service": "bedrock-agentcore.amazonaws.com"
+            },
+            "Action": "sts:AssumeRole",
+            "Condition": {
+             "StringEquals": {
+              "aws:SourceAccount": "123456789012"
+             },
+             "ArnLike": {
+              "aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+             }
+            }
+           }
+          ]
+         },
+         "RolePolicyList": [
+          {
+           "PolicyName": "agents-shared-access",
+           "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+             {
+              "Action": [
+               "ecr:GetDownloadUrlForLayer",
+               "ecr:BatchGetImage"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "Sid": "ECRImageAccess"
+             },
+             {
+              "Action": "ecr:GetAuthorizationToken",
+              "Effect": "Allow",
+              "Resource": "*",
+              "Sid": "ECRTokenAccess"
+             },
+             {
+              "Action": [
+               "bedrock-agentcore:InvokeAgentRuntimeForUser",
+               "bedrock-agentcore:InvokeAgentRuntime"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*",
+              "Sid": "BedrockAgentCoreRuntime"
+             },
+             {
+              "Action": [
+               "bedrock-agentcore:RetrieveMemoryRecords",
+               "bedrock-agentcore:ListSessions",
+               "bedrock-agentcore:ListMemoryRecords",
+               "bedrock-agentcore:ListEvents",
+               "bedrock-agentcore:ListActors",
+               "bedrock-agentcore:GetMemoryRecord",
+               "bedrock-agentcore:GetMemory",
+               "bedrock-agentcore:GetEvent",
+               "bedrock-agentcore:DeleteMemoryRecord",
+               "bedrock-agentcore:DeleteEvent",
+               "bedrock-agentcore:CreateEvent"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/*",
+              "Sid": "BedrockAgentCoreMemory"
+             },
+             {
+              "Action": [
+               "bedrock-agentcore:StopCodeInterpreterSession",
+               "bedrock-agentcore:StartCodeInterpreterSession",
+               "bedrock-agentcore:ListCodeInterpreters",
+               "bedrock-agentcore:ListCodeInterpreterSessions",
+               "bedrock-agentcore:InvokeCodeInterpreter",
+               "bedrock-agentcore:GetCodeInterpreterSession",
+               "bedrock-agentcore:GetCodeInterpreter",
+               "bedrock-agentcore:DeleteCodeInterpreter",
+               "bedrock-agentcore:CreateCodeInterpreter"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+               "arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/*",
+               "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter/*",
+               "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*"
+              ],
+              "Sid": "BedrockAgentCoreCodeInterpreter"
+             }
+            ]
+           }
+          }
+         ],
+         "AttachedManagedPolicies": []
+        },
+        {
+         "RoleName": "reports-interpreter",
+         "Arn": "arn:aws:iam::123456789012:role/reports-interpreter",
+         "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+           {
+            "Sid": "AssumeRolePolicy",
+            "Effect": "Allow",
+            "Principal": {
+             "Service": "bedrock-agentcore.amazonaws.com"
+            },
+            "Action": "sts:AssumeRole",
+            "Condition": {
+             "StringEquals": {
+              "aws:SourceAccount": "123456789012"
+             },
+             "ArnLike": {
+              "aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+             }
+            }
+           }
+          ]
+         },
+         "RolePolicyList": [
+          {
+           "PolicyName": "read-warehouse-credentials",
+           "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+             {
+              "Sid": "ReadWarehouseCredentials",
+              "Effect": "Allow",
+              "Action": "secretsmanager:GetSecretValue",
+              "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:analytics/warehouse-credentials-Ab12Cd"
+             }
+            ]
+           }
+          }
+         ],
+         "AttachedManagedPolicies": []
+        }
+       ],
+       "Policies": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListMemories",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "memories": [
+        {
+         "arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/billing_memory-AbCdEf1234",
+         "id": "billing_memory-AbCdEf1234",
+         "status": "ACTIVE"
+        },
+        {
+         "arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/support_memory-GhIjKl5678",
+         "id": "support_memory-GhIjKl5678",
+         "status": "ACTIVE"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetMemory",
+   "parameters": {
+    "memoryId": "billing_memory-AbCdEf1234"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "memory": {
+        "arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/billing_memory-AbCdEf1234",
+        "id": "billing_memory-AbCdEf1234",
+        "name": "billing_memory",
+        "status": "ACTIVE"
+       }
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetMemory",
+   "parameters": {
+    "memoryId": "support_memory-GhIjKl5678"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "memory": {
+        "arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/support_memory-GhIjKl5678",
+        "id": "support_memory-GhIjKl5678",
+        "name": "support_memory",
+        "status": "ACTIVE"
+       }
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListAgentRuntimes",
+   "parameters": {},
+   "result": {
+    "outcome": "truncated",
+    "pages": [
+     {
+      "data": {
+       "agentRuntimes": [
+        {
+         "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/billing_agent-Qw12Er34Ty",
+         "agentRuntimeId": "billing_agent-Qw12Er34Ty",
+         "agentRuntimeVersion": "1",
+         "agentRuntimeName": "billing_agent",
+         "status": "READY"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ],
+    "cap": "pages"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListAgentRuntimeEndpoints",
+   "parameters": {
+    "agentRuntimeId": "billing_agent-Qw12Er34Ty"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "runtimeEndpoints": [
+        {
+         "name": "DEFAULT",
+         "liveVersion": "1",
+         "agentRuntimeEndpointArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/billing_agent-Qw12Er34Ty/runtime-endpoint/DEFAULT",
+         "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/billing_agent-Qw12Er34Ty",
+         "status": "READY",
+         "id": "DEFAULT"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetAgentRuntime",
+   "parameters": {
+    "agentRuntimeId": "billing_agent-Qw12Er34Ty",
+    "agentRuntimeVersion": "1"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/billing_agent-Qw12Er34Ty",
+       "agentRuntimeName": "billing_agent",
+       "agentRuntimeId": "billing_agent-Qw12Er34Ty",
+       "agentRuntimeVersion": "1",
+       "roleArn": "arn:aws:iam::123456789012:role/agents-shared-runtime",
+       "networkConfiguration": {
+        "networkMode": "PUBLIC"
+       },
+       "status": "READY",
+       "workloadIdentityDetails": {
+        "workloadIdentityArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/billing_agent"
+       },
+       "agentRuntimeArtifact": {
+        "containerConfiguration": {
+         "containerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/billing:latest"
+        }
+       },
+       "environmentVariables": {
+        "MEMORY_ID": "billing_memory-AbCdEf1234"
+       }
+      },
+      "withheld": [
+       "environmentVariables.API_TOKEN"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/billing_agent-Qw12Er34Ty"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "ResourceNotFoundException"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/billing_agent-Qw12Er34Ty/runtime-endpoint/DEFAULT"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "ResourceNotFoundException"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListAgentRuntimeEndpoints",
+   "parameters": {
+    "agentRuntimeId": "support_agent-Ui56Op78As"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "runtimeEndpoints": [
+        {
+         "name": "DEFAULT",
+         "liveVersion": "1",
+         "agentRuntimeEndpointArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/support_agent-Ui56Op78As/runtime-endpoint/DEFAULT",
+         "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/support_agent-Ui56Op78As",
+         "status": "READY",
+         "id": "DEFAULT"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetAgentRuntime",
+   "parameters": {
+    "agentRuntimeId": "support_agent-Ui56Op78As",
+    "agentRuntimeVersion": "1"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/support_agent-Ui56Op78As",
+       "agentRuntimeName": "support_agent",
+       "agentRuntimeId": "support_agent-Ui56Op78As",
+       "agentRuntimeVersion": "1",
+       "roleArn": "arn:aws:iam::123456789012:role/agents-shared-runtime",
+       "networkConfiguration": {
+        "networkMode": "PUBLIC"
+       },
+       "status": "READY",
+       "workloadIdentityDetails": {
+        "workloadIdentityArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent"
+       },
+       "agentRuntimeArtifact": {
+        "containerConfiguration": {
+         "containerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/support:latest"
+        }
+       },
+       "environmentVariables": {
+        "MEMORY_ID": "support_memory-GhIjKl5678"
+       }
+      },
+      "withheld": [
+       "environmentVariables.API_TOKEN"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/support_agent-Ui56Op78As"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "ResourceNotFoundException"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/support_agent-Ui56Op78As/runtime-endpoint/DEFAULT"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "ResourceNotFoundException"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListCodeInterpreters",
+   "parameters": {
+    "type": "CUSTOM"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "codeInterpreterSummaries": [
+        {
+         "codeInterpreterId": "reports_interpreter-Mn0pQr7St8",
+         "codeInterpreterArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/reports_interpreter-Mn0pQr7St8",
+         "name": "reports_interpreter",
+         "status": "READY"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetCodeInterpreter",
+   "parameters": {
+    "codeInterpreterId": "reports_interpreter-Mn0pQr7St8"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "codeInterpreterId": "reports_interpreter-Mn0pQr7St8",
+       "codeInterpreterArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/reports_interpreter-Mn0pQr7St8",
+       "name": "reports_interpreter",
+       "executionRoleArn": "arn:aws:iam::123456789012:role/reports-interpreter",
+       "networkConfiguration": {
+        "networkMode": "SANDBOX"
+       },
+       "status": "READY"
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "ecr",
+   "operation": "DescribeRepositories",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "repositories": [
+        {
+         "repositoryArn": "arn:aws:ecr:us-east-1:123456789012:repository/agents/billing",
+         "repositoryName": "agents/billing"
+        },
+        {
+         "repositoryArn": "arn:aws:ecr:us-east-1:123456789012:repository/agents/support",
+         "repositoryName": "agents/support"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "ecr",
+   "operation": "GetRepositoryPolicy",
+   "parameters": {
+    "repositoryName": "agents/billing"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "RepositoryPolicyNotFoundException"
+   }
+  },
+  {
+   "service": "ecr",
+   "operation": "GetRepositoryPolicy",
+   "parameters": {
+    "repositoryName": "agents/support"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "RepositoryPolicyNotFoundException"
+   }
+  },
+  {
+   "service": "secretsmanager",
+   "operation": "ListSecrets",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "SecretList": [
+        {
+         "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:analytics/warehouse-credentials-Ab12Cd",
+         "Name": "analytics/warehouse-credentials"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "secretsmanager",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "SecretId": "arn:aws:secretsmanager:us-east-1:123456789012:secret:analytics/warehouse-credentials-Ab12Cd"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:analytics/warehouse-credentials-Ab12Cd"
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListHarnesses",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "harnesses": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListGateways",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "items": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListBrowsers",
+   "parameters": {
+    "type": "CUSTOM"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "browserSummaries": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListPolicyEngines",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "policyEngines": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListWorkloadIdentities",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "workloadIdentities": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListOauth2CredentialProviders",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "credentialProviders": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListApiKeyCredentialProviders",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "credentialProviders": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "ListBuckets",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "Buckets": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "dynamodb",
+   "operation": "ListTables",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "TableNames": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  }
+ ]
+}

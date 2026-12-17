@@ -1,0 +1,70 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.notes",
+      "target": "aws_bedrockagentcore_memory.notes",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.notes",
+      "target": "aws_iam_role.notes",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.notes",
+      "target": "aws_iam_role.notes",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.notes",
+      "target": "aws_iam_role_policy.notes",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.notes",
+      "target": "aws_iam_role_policy.notes",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role_policy.notes",
+      "target": "aws_bedrockagentcore_memory.notes",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.notes",
+      "target": "aws_iam_role.notes",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.notes",
+      "target": "aws_iam_role.notes",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.notes": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_memory.notes": {
+      "category": "database",
+      "zone": "data"
+    },
+    "aws_iam_role.notes": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.notes": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

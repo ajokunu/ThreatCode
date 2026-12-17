@@ -1,0 +1,54 @@
+{
+  "fixture": "aws_documented_role",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "SupportAgentRuntime36676EF7",
+        "target": "PaymentsServiceRepository7A07563C",
+        "hops": [
+          [
+            "SupportAgentRuntime36676EF7",
+            "PaymentsServiceRepository7A07563C",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "SupportRuntime",
+        "target": "PaymentsRepository",
+        "hops": [
+          [
+            "SupportRuntime",
+            "PaymentsRepository",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "aws_bedrockagentcore_agent_runtime.support",
+        "target": "aws_ecr_repository.payments",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.support",
+            "aws_ecr_repository.payments",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ]
+  }
+}
