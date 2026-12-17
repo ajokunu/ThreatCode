@@ -37,8 +37,11 @@ Where the lab performed only part of an entry, the tag covers that part. It call
 ``InvokeAgentRuntime``, ``InvokeAgentRuntimeCommand``, ``ecr:BatchGetImage`` and
 ``ecr:GetDownloadUrlForLayer`` (not ``ecr:GetAuthorizationToken``), and it started a
 session and ran code on a code interpreter, once on the lab's own and once on one it
-created with a passed role. On the vulnerable stack both agents share one role, so a
-run could not tell a gained role from the caller's own, and the gates were not varied.
+created with a passed role. On the vulnerable stack both agents share one role, so for
+``runtime.invoke`` and ``runtime.exec`` a run could not tell a gained role from the caller's
+own (``runtime.exec`` printed an identity and read no credentials); inside a code
+interpreter session the caller was the interpreter's role, and the passed role, which the
+agents' role is not. The gates were not varied.
 
 What the sources leave open
     Where the sources do not settle whether a grant is enough, the catalog

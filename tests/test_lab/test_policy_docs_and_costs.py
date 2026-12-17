@@ -1225,81 +1225,146 @@ def test_the_kit_owns_its_two_directories_and_nothing_else() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _check_the_words_of_a_run_without_memory(runbook: str, page: str) -> str:
-    """The runbook's sentence of ``naming.proof_coverage`` and the cost lines of a run without
-    memory, held to the code that prints them. Takes the texts so that a test can change one.
+def _what_the_words_of_a_run_without_memory_lack(runbook: str, page: str) -> list[str]:
+    """What the runbook and the cost page do not say, or say wrongly, of a run without memory.
 
-    Returns the runbook's section on a run without memory, for the caller to read.
+    The runbook's sentence of ``naming.proof_coverage`` and the cost lines of a run without
+    memory are held to the code that prints them. Takes the texts so that a test can change
+    one. Returns the phrases and figures that are missing or wrong; an empty list means the
+    words are right.
     """
-    section = runbook.split("## Running without memory", 1)[1].split("\n## ", 1)[0]
+    lacking: list[str] = []
+
+    def expect(holds: bool, what: str) -> None:
+        if not holds:
+            lacking.append(what)
+
+    parts = runbook.split("## Running without memory", 1)
+    section = parts[1].split("\n## ", 1)[0] if len(parts) == 2 else ""
+    expect(len(parts) == 2, "the runbook's section on a run without memory")
     # The coverage sentence, as every summary prints it
-    assert f"`{naming.proof_coverage(False)}`" in section
+    expect(
+        f"`{naming.proof_coverage(False)}`" in section,
+        "the coverage sentence of a run without memory",
+    )
     five = naming.PROOF_COUNT - len(naming.MEMORY_PROOFS)
-    assert naming.proof_coverage(False).startswith(f"{five} of {naming.PROOF_COUNT} proofs")
-    assert naming.proof_coverage(True) == f"All {naming.PROOF_COUNT} proofs can run in this run."
+    expect(
+        naming.proof_coverage(False).startswith(f"{five} of {naming.PROOF_COUNT} proofs"),
+        "the code's coverage sentence of a run without memory",
+    )
+    expect(
+        naming.proof_coverage(True) == f"All {naming.PROOF_COUNT} proofs can run in this run.",
+        "the code's coverage sentence of a run with memory",
+    )
     # The cost lines of the runbook and of the cost page, from the code that prices them
     typical, ceiling = (
         f"${costs.proof_run_usd_typical(memory=False):.3f}",
         f"${costs.proof_run_usd_ceiling(memory=False):.2f}",
     )
-    assert (typical, ceiling) == ("$0.004", "$0.22")
+    expect((typical, ceiling) == ("$0.004", "$0.22"), "the code's figures of a run without memory")
     words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
-    assert (
+    expect(
         f"A run deployed without memory runs the {words[five]} proofs that need none: "
-        f"about {typical}, and at most about {ceiling}." in runbook
+        f"about {typical}, and at most about {ceiling}." in runbook,
+        "the runbook's cost sentence",
     )
     sessions = costs.proof_sessions(memory=False)
-    assert sessions == 18 and costs.MEMORY_PROOF_SESSIONS == 8
-    assert f"does not start the {costs.MEMORY_PROOF_SESSIONS} sessions of the two memory" in page
-    assert (
+    expect(
+        sessions == 18 and costs.MEMORY_PROOF_SESSIONS == 8,
+        "the code's session counts of a run without memory",
+    )
+    expect(
+        f"does not start the {costs.MEMORY_PROOF_SESSIONS} sessions of the two memory" in page,
+        "the cost page's sentence on the sessions it does not start",
+    )
+    expect(
         f"Its {sessions} sessions cost about {typical} in the typical case and {ceiling} at "
-        "the ceiling." in page
+        "the ceiling." in page,
+        "the cost page's sentence on the sessions and their cost",
     )
     # What the deploy prints says the same
     printed = costs.render_cost(memory=False)
-    assert f"about {typical}, and at most about {ceiling}" in printed
-    return section
+    expect(
+        f"about {typical}, and at most about {ceiling}" in printed,
+        "the cost the deploy prints",
+    )
+    return lacking
 
 
 def test_the_docs_of_a_run_without_memory_state_what_the_code_prints() -> None:
     runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
     page = (LAB_DIR / "COSTS.md").read_text(encoding="utf-8")
-    section = _check_the_words_of_a_run_without_memory(runbook, page)
-    # The helper holds the figures to the code; the section it returns carries the sentence
-    # every summary prints, which names the two proofs this run does not perform
-    assert all(proof in section for proof in naming.MEMORY_PROOFS)
+
+    assert _what_the_words_of_a_run_without_memory_lack(runbook, page) == []
 
 
 @pytest.mark.parametrize(
-    ("which", "old", "new"),
+    ("which", "old", "new", "reported"),
     [
-        ("runbook", "5 of 7 proofs can run in this run", "6 of 7 proofs can run in this run"),
-        ("runbook", "are not run: this run has no memory.", "are not run."),
+        (
+            "runbook",
+            "5 of 7 proofs can run in this run",
+            "6 of 7 proofs can run in this run",
+            "the coverage sentence of a run without memory",
+        ),
+        (
+            "runbook",
+            "are not run: this run has no memory.",
+            "are not run.",
+            "the coverage sentence of a run without memory",
+        ),
         (
             "runbook",
             "about $0.004, and at most about $0.22",
             "about $0.004, and at most about $0.2",
+            "the runbook's cost sentence",
         ),
-        ("runbook", "about $0.004, and at most", "about $0.04, and at most"),
-        ("page", "Its 18 sessions cost about $0.004", "Its 18 sessions cost about $0.005"),
-        ("page", "$0.22 at the ceiling", "$0.31 at the ceiling"),
-        ("page", "Its 18 sessions", "Its 26 sessions"),
-        ("page", "does not start the 8 sessions", "does not start the 6 sessions"),
+        (
+            "runbook",
+            "about $0.004, and at most",
+            "about $0.04, and at most",
+            "the runbook's cost sentence",
+        ),
+        (
+            "page",
+            "Its 18 sessions cost about $0.004",
+            "Its 18 sessions cost about $0.005",
+            "the cost page's sentence on the sessions and their cost",
+        ),
+        (
+            "page",
+            "$0.22 at the ceiling",
+            "$0.31 at the ceiling",
+            "the cost page's sentence on the sessions and their cost",
+        ),
+        (
+            "page",
+            "Its 18 sessions",
+            "Its 26 sessions",
+            "the cost page's sentence on the sessions and their cost",
+        ),
+        (
+            "page",
+            "does not start the 8 sessions",
+            "does not start the 6 sessions",
+            "the cost page's sentence on the sessions it does not start",
+        ),
     ],
 )
-def test_the_docs_check_of_a_run_without_memory_fails_when_a_sentence_or_figure_changes(
-    which: str, old: str, new: str
+def test_the_docs_check_of_a_run_without_memory_reports_a_changed_sentence_or_figure(
+    which: str, old: str, new: str, reported: str
 ) -> None:
     runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
     page = (LAB_DIR / "COSTS.md").read_text(encoding="utf-8")
     target = runbook if which == "runbook" else page
     assert target.count(old) == 1, old
     changed = target.replace(old, new)
-    with pytest.raises(AssertionError):
-        if which == "runbook":
-            _check_the_words_of_a_run_without_memory(changed, page)
-        else:
-            _check_the_words_of_a_run_without_memory(runbook, changed)
+
+    lacking = _what_the_words_of_a_run_without_memory_lack(
+        changed if which == "runbook" else runbook, changed if which == "page" else page
+    )
+
+    assert reported in lacking
 
 
 # Run r2a, 2026-12-08: the stack's two runtimes were refused on
@@ -1698,10 +1763,15 @@ README_SENTENCES = (
     ),
     (
         "Both runtimes were then refused on `bedrock-agentcore:TagResource`, evaluated on "
-        "the ARN of the runtime's workload identity with its real name: AgentCore gave each "
-        "runtime of `r2b` to `r2e` a workload identity, named after the runtime with a "
-        "hyphen and ten characters that the service adds, and the check of its tagging came "
-        "while the runtime was being created."
+        "the ARN of the runtime's workload identity with its real name: in `r2b` the "
+        "refusal named the ARN of a workload identity for each runtime it tried to create, "
+        "named after the runtime with a hyphen and ten characters that the service adds, "
+        "and the check of its tagging came while the runtime was being created."
+    ),
+    (
+        "The runs that created their runtimes had one workload identity per runtime: the "
+        "inventory of `r2d` and the collector's recording of `r2e` list one for each of the "
+        "two runtimes."
     ),
     (
         "The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` was "
@@ -1949,6 +2019,12 @@ RUNBOOK_RESULT_LINES = (
         "recording passed."
     ),
     (
+        "`r2d` and `r2e` did exactly that: the recording made 29 calls and exited 0 (in "
+        "`r2e`, with no problem listed in `index.json`), the snapshot made 33 calls and "
+        "exited 2 with four gap lines, one for the AWS managed policy of each of four "
+        "service-linked roles of the account, none of them the lab's."
+    ),
+    (
         "The policy that `threatcode agentcore policy` prints allows `iam:GetPolicy` "
         "and `iam:GetPolicyVersion` on every resource, among the other reads of the "
         "snapshot, so an identity that holds it may read those documents; no run has "
@@ -1957,6 +2033,13 @@ RUNBOOK_RESULT_LINES = (
 )
 
 README_RESULT_LINES = (
+    (
+        "The recording and the snapshot of the collector ran as the lab operator, and "
+        "the snapshot ended incomplete with four gaps, each a denied `iam:GetPolicy` of "
+        "an AWS managed policy of a service-linked role of the account that is no part "
+        "of the lab; the policies of this directory do not allow that read, and the lab "
+        "does not need it."
+    ),
     (
         "The policy that `threatcode agentcore policy` prints allows `iam:GetPolicy` "
         "and `iam:GetPolicyVersion` on every resource, among the other reads of the "
@@ -1988,8 +2071,9 @@ AGENTCORE_PAGE_LINES = (
     ),
     (
         "A finding about the family `iam.pass_role_create` says `docs-derived` in "
-        "`metadata.provenance` unless every member is `live-proven`, and lists the "
-        "members that are in `metadata.live_proven_ways`."
+        "`metadata.provenance` unless every member is `live-proven`, and "
+        "`metadata.live_proven_ways` lists the members of the family that are, "
+        "whichever of the ways the role of the finding holds."
     ),
     (
         "Both snapshots ended incomplete, with exit code 2 and four gaps, each a "
@@ -2013,8 +2097,11 @@ AGENTCORE_PAGE_LINES = (
     ),
     (
         "The tag covers the part the lab performed: on the vulnerable stack both "
-        "agents share one role, so the run could not tell a gained role from the "
-        "caller's own, and it varied no gate."
+        "agents share one role, so for `runtime.invoke` and `runtime.exec` the run "
+        "could not tell a gained role from the caller's own (`runtime.exec` printed "
+        "an identity and read no credentials); inside a code interpreter session the "
+        "caller was the interpreter's role, and the passed role, which the agents' "
+        "role is not; and it varied no gate."
     ),
 )
 

@@ -366,6 +366,14 @@ def test_an_endpoint_under_a_found_runtime_is_not_taken_for_a_neighbour_of_the_s
             ),
         ),
         (
+            "the default endpoint path below a found repository",
+            lambda world: f"{world['repositories'][0]['repositoryArn']}/runtime-endpoint/DEFAULT",
+        ),
+        (
+            "the default endpoint path below a found role",
+            lambda world: f"{world['roles'][0]['Arn']}/runtime-endpoint/DEFAULT",
+        ),
+        (
             "an item below a found repository",
             lambda world: f"{world['repositories'][0]['repositoryArn']}/child",
         ),

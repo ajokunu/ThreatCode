@@ -407,6 +407,43 @@ class TestTheProvenanceOfAFamily:
         assert "live_proven_ways" not in proven
         assert "live_proven_ways" not in unproven
 
+    def test_the_proven_members_are_the_familys_whichever_way_the_finding_rests_on(self) -> None:
+        """``live_proven_ways`` lists the family's proven members, not the finding's own ways.
+
+        The grants below hold only the browser way, and the finding still lists the code
+        interpreter member, which the role holds no action of.
+        """
+        browser = [
+            "bedrock-agentcore:CreateBrowser",
+            "bedrock-agentcore:StartBrowserSession",
+            "bedrock-agentcore:ConnectBrowserAutomationStream",
+        ]
+        stack = {
+            "Vault": SECRET,
+            "Pipeline": role(READS_SECRET),
+            "Intake": role(
+                allow(
+                    "iam:PassRole",
+                    {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*"},
+                ),
+                allow(browser, "*"),
+            ),
+            "Runtime": runtime("Intake"),
+        }
+
+        findings = [
+            threat
+            for threat in scan(stack).threats
+            if threat.rule_id == "AGENTCORE_UNSCOPED_IAM_PASS_ROLE_CREATE"
+        ]
+
+        assert len(findings) == 1
+        evidence = findings[0].description
+        assert "bedrock-agentcore:CreateBrowser on" in evidence
+        assert "bedrock-agentcore:CreateCodeInterpreter on" not in evidence
+        assert findings[0].metadata["provenance"] == "docs-derived"
+        assert findings[0].metadata["live_proven_ways"] == ["iam.pass_role_create.code_interpreter"]
+
 
 class TestAnEntryTheShapeCannotCarry:
     def replaced(self, monkeypatch: pytest.MonkeyPatch, capability_id: str, **changes: Any) -> None:

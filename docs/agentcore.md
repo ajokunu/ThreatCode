@@ -244,7 +244,7 @@ A capability is tagged `docs-derived` when it rests on AWS documentation and pub
 The lab performed five against one live account in run `r2e`: `runtime.invoke`, `image.pull`, `interpreter.invoke`, `runtime.exec` and `iam.pass_role_create.code_interpreter`, the one of the four members of `iam.pass_role_create` that creates a code interpreter.
 `live-proven` means that the attack call was allowed for an agent's execution role on the lab's vulnerable stack and denied on its fixed stack, in one account, one Region and one day, and nothing more: not every alternative action, not every gate, and not the caveats, which stay listed.
 The other capabilities, and the other three members of the pass-role family, are still `docs-derived`.
-A finding about the family `iam.pass_role_create` says `docs-derived` in `metadata.provenance` unless every member is `live-proven`, and lists the members that are in `metadata.live_proven_ways`.
+A finding about the family `iam.pass_role_create` says `docs-derived` in `metadata.provenance` unless every member is `live-proven`, and `metadata.live_proven_ways` lists the members of the family that are, whichever of the ways the role of the finding holds.
 
 **Allowed by.**
 Every hop lists the statements of the policy documents that allow it: the role, the policy, the index of the statement, the action and the resource pattern.
@@ -1135,7 +1135,7 @@ Some come from static analysis in general, and some from what has not been built
 
 - Every capability is derived from AWS documentation and published research.
   Five of them, `runtime.invoke`, `image.pull`, `interpreter.invoke`, `runtime.exec` and `iam.pass_role_create.code_interpreter`, were performed against one live account by the proof lab in run `r2e`, on 2026-12-16, and are tagged `live-proven`; the others have not been proven against a live account.
-  The tag covers the part the lab performed: on the vulnerable stack both agents share one role, so the run could not tell a gained role from the caller's own, and it varied no gate.
+  The tag covers the part the lab performed: on the vulnerable stack both agents share one role, so for `runtime.invoke` and `runtime.exec` the run could not tell a gained role from the caller's own (`runtime.exec` printed an identity and read no credentials); inside a code interpreter session the caller was the interpreter's role, and the passed role, which the agents' role is not; and it varied no gate.
   A role may succeed with fewer actions than the catalog asks for, and a secret encrypted with a customer managed key also needs `kms:Decrypt`, which the catalog does not ask for.
   Each capability lists its own caveats in `metadata.caveats` of the finding.
 - An action that lists no resource type in the AWS service reference applies, by AWS's own rule, to `*` only.
