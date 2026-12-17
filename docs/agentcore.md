@@ -815,7 +815,7 @@ Scanner at commit `02b0075c`.
 The precision is the true findings divided by the true and the false ones.
 With the one undecided finding counted as false, the last row is 0.994, interval 0.971 to 1.000.
 All four families weighted by their size: 0.951, interval 0.917 to 0.984.
-The interval of a family is the cluster bootstrap over repositories alone, which is what `corpus/agentcore/LABELLING.md` gives a stratum drawn whole.
+The interval of a family is the cluster bootstrap over repositories alone, which is what `corpus/agentcore/LABELLING.md` gives a stratum whose every finding was labelled.
 Because every finding was labelled, the uncertainty that is left is about other repositories, not about a sample.
 Outside the four families and outside every figure are 15 notes that a role could not be evaluated, which claim no defect, and the findings of older features of the scanner, which this work does not assess.
 

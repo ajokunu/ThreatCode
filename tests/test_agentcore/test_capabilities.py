@@ -174,6 +174,13 @@ class TestTheCatalogIsSound:
         }
         assert {member.value for member in Provenance} == {"live-proven", "docs-derived"}
 
+    def test_the_module_docstring_says_whose_role_the_live_runs_printed(self) -> None:
+        described = " ".join((capabilities.__doc__ or "").split())
+        assert (
+            "inside a code interpreter session the identity printed was the interpreter's role, "
+            "and in the pass-role proof the passed role, and neither is the agents' role."
+        ) in described
+
     def test_the_other_members_of_the_pass_role_family_stay_docs_derived(self) -> None:
         by_id = {item.id: item.provenance for item in capabilities.members("iam.pass_role_create")}
 
