@@ -93,8 +93,9 @@ Where the two disagree, both labels and the agreed final label are kept, and the
 - The population of a stratum is every finding of that stratum in the scan results of one `corpus_run.py` run over the whole manifest.
 - Each finding has a key: `<owner>/<name>@<first 12 characters of the commit>:<unit id>:<input>:<finding id>`.
 - In each stratum the findings are put in the order of the SHA-256 of `<seed>:<key>`, as lowercase hexadecimal, ascending.
-- The sample of a stratum is the first 50 findings in that order, or all of them when the stratum has 50 or fewer.
-- When a stratum has 50 or fewer findings, every finding of it is drawn: that is a census of the stratum, and the output says "all N" for it, with N its population.
+- The sample of a stratum is the first `--size` findings in that order, 50 by default, or all of them when the stratum has at most that many.
+- When a stratum has at most `--size` findings, every finding of it is drawn: that is a census of the stratum, and the output says "all N" for it, with N its population.
+  A size at least as large as the largest stratum makes every stratum a census.
 - The seed is `20261122`.
 - At most four times the size per stratum: 200 at the default size of 50, and `--size` changes both.
 - The draw is not capped per repository; the clustering of findings by repository is taken into account by the interval instead (see below).
@@ -162,7 +163,7 @@ For one stratum, let `T` be the number of findings labelled `true`, `F` the numb
 - The number of repositories behind each stratum is reported, and a stratum whose decided findings come from fewer than 8 repositories gets a warning that its interval says little about samples beyond them.
   The warning counts the repositories of the decided findings, because the precision is computed from those; `cannot_tell` findings from other repositories do not count.
   A stratum with no decided finding has only the conservative figure, and the warning then counts the repositories of all its labelled findings.
-- When the sample is the whole stratum (a census: 50 or fewer findings), `p` is the exact share among the decided labels on this corpus, and there is no interval from sampling, because nothing was sampled.
+- When the sample is the whole stratum (a census: the stratum has at most `--size` findings, so every finding of it was labelled), `p` is the exact share among the decided labels on this corpus, and there is no interval from sampling, because nothing was sampled.
   The Wilson interval is then not given.
   The clustering by repository still applies, because findings of one repository are often copies of each other: the interval reported is the cluster bootstrap alone, the number of repositories is reported, and the warning for few repositories is kept.
   The printed estimate says "all N findings were labelled" for such a stratum.

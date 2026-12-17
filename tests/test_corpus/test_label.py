@@ -662,6 +662,26 @@ class TestCensus:
             assert entry["precision"]["value"] == pytest.approx(0.8)
             assert ("all 50 findings were labelled" in label.render_estimate(result)) is census
 
+    def test_a_stratum_of_more_than_fifty_findings_is_a_census_at_a_size_at_least_as_large(
+        self,
+    ) -> None:
+        population = self.spread(60, repositories=10)
+        for size, census in ((60, True), (80, True), (59, False)):
+            meta, sample = label.draw(population, seed="s", size=size)
+            assert meta["strata"]["role"]["sampled"] == min(60, size)
+            done = labelled(sample, ["true"] * (len(sample) - 12) + ["false"] * 12)
+            result = label.estimate(meta, done, population)
+            entry = result["strata"]["role"]
+            assert entry["census"] is census
+            for figure in ("precision", "conservative"):
+                assert ("wilson_95" in entry[figure]) is (not census)
+                assert "cluster_bootstrap_95" in entry[figure]
+            if census:
+                assert entry["precision"]["value"] == pytest.approx(48 / 60)
+                assert "all 60 findings were labelled" in label.render_estimate(result)
+                for figure in ("precision", "conservative"):
+                    assert entry[figure]["interval_95"] == entry[figure]["cluster_bootstrap_95"]
+
     def test_the_overall_figure_uses_the_interval_of_a_census_stratum_as_it_is(self) -> None:
         small = self.spread(20, repositories=5)
         large = [
@@ -986,7 +1006,9 @@ class TestRubric:
 
     def test_the_rubric_states_the_method_the_script_uses(self) -> None:
         assert f"The seed is `{label.DEFAULT_SEED}`." in self.text
-        assert f"first {label.DEFAULT_SIZE} findings" in self.text
+        assert (
+            f"first `--size` findings in that order, {label.DEFAULT_SIZE} by default" in self.text
+        )
         for name in (*label.LABELS, *label.STRATA):
             assert f"`{name}`" in self.text
         assert "Wilson score interval" in self.text
@@ -1026,6 +1048,14 @@ class TestRubric:
             "every finding whose `source` is `path`",
         ):
             assert old not in self.text
+
+    def test_rubric_and_readme_state_the_census_rule_the_code_has(self) -> None:
+        rubric = (CORPUS_DIR / "LABELLING.md").read_text(encoding="utf-8")
+        readme = (CORPUS_DIR / "README.md").read_text(encoding="utf-8")
+        assert "at most `--size` findings" in rubric
+        assert "at most that many findings is drawn whole" in readme
+        assert "50 or fewer" not in rubric
+        assert "50 or fewer" not in readme
 
     def test_the_readme_names_the_four_strata_and_what_lies_outside(self) -> None:
         readme = (CORPUS_DIR / "README.md").read_text(encoding="utf-8")
