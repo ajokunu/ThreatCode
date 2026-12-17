@@ -1364,7 +1364,7 @@ def test_the_docs_check_of_a_run_without_memory_reports_a_changed_sentence_or_fi
         changed if which == "runbook" else runbook, changed if which == "page" else page
     )
 
-    assert reported in lacking
+    assert lacking == [reported]
 
 
 # Run r2a, 2026-12-08: the stack's two runtimes were refused on
@@ -2100,8 +2100,8 @@ AGENTCORE_PAGE_LINES = (
         "agents share one role, so for `runtime.invoke` and `runtime.exec` the run "
         "could not tell a gained role from the caller's own (`runtime.exec` printed "
         "an identity and read no credentials); inside a code interpreter session the "
-        "caller was the interpreter's role, and the passed role, which the agents' "
-        "role is not; and it varied no gate."
+        "identity printed was the interpreter's role, and in the pass-role proof the "
+        "passed role, and neither is the agents' role; and it varied no gate."
     ),
 )
 
@@ -2127,6 +2127,20 @@ def test_the_page_of_agent_paths_says_what_the_lab_performed_and_what_the_snapsh
     sentences = _sentences(REPO_DIR / "docs" / "agentcore.md")
     for line in AGENTCORE_PAGE_LINES:
         assert line in sentences, line
+
+
+CHANGELOG_LIVE_PROVEN_LINE = (
+    "Members of a family may differ in provenance: a finding about `iam.pass_role_create` "
+    "says `docs-derived` unless every member is `live-proven`, and the new "
+    "`metadata.live_proven_ways` lists the members of the family that are, whichever of "
+    "the ways the role of the finding holds."
+)
+
+
+def test_the_changelog_says_what_live_proven_ways_lists() -> None:
+    """The changelog says the same of ``metadata.live_proven_ways`` as the page does."""
+    sentences = _sentences(REPO_DIR / "CHANGELOG.md")
+    assert CHANGELOG_LIVE_PROVEN_LINE in sentences
 
 
 def test_the_policy_the_collector_prints_allows_the_two_reads_the_documents_say_it_allows() -> None:

@@ -815,7 +815,7 @@ Scanner at commit `02b0075c`.
 The precision is the true findings divided by the true and the false ones.
 With the one undecided finding counted as false, the last row is 0.994, interval 0.971 to 1.000.
 All four families weighted by their size: 0.951, interval 0.917 to 0.984.
-The interval of a family spans a Wilson interval and a bootstrap over repositories, as `corpus/agentcore/LABELLING.md` describes.
+The interval of a family is the cluster bootstrap over repositories alone, which is what `corpus/agentcore/LABELLING.md` gives a stratum drawn whole.
 Because every finding was labelled, the uncertainty that is left is about other repositories, not about a sample.
 Outside the four families and outside every figure are 15 notes that a role could not be evaluated, which claim no defect, and the findings of older features of the scanner, which this work does not assess.
 
@@ -1135,7 +1135,7 @@ Some come from static analysis in general, and some from what has not been built
 
 - Every capability is derived from AWS documentation and published research.
   Five of them, `runtime.invoke`, `image.pull`, `interpreter.invoke`, `runtime.exec` and `iam.pass_role_create.code_interpreter`, were performed against one live account by the proof lab in run `r2e`, on 2026-12-16, and are tagged `live-proven`; the others have not been proven against a live account.
-  The tag covers the part the lab performed: on the vulnerable stack both agents share one role, so for `runtime.invoke` and `runtime.exec` the run could not tell a gained role from the caller's own (`runtime.exec` printed an identity and read no credentials); inside a code interpreter session the caller was the interpreter's role, and the passed role, which the agents' role is not; and it varied no gate.
+  The tag covers the part the lab performed: on the vulnerable stack both agents share one role, so for `runtime.invoke` and `runtime.exec` the run could not tell a gained role from the caller's own (`runtime.exec` printed an identity and read no credentials); inside a code interpreter session the identity printed was the interpreter's role, and in the pass-role proof the passed role, and neither is the agents' role; and it varied no gate.
   A role may succeed with fewer actions than the catalog asks for, and a secret encrypted with a customer managed key also needs `kms:Decrypt`, which the catalog does not ask for.
   Each capability lists its own caveats in `metadata.caveats` of the finding.
 - An action that lists no resource type in the AWS service reference applies, by AWS's own rule, to `*` only.

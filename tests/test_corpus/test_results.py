@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from tests.test_corpus.loading import CORPUS_DIR
+from tests.test_corpus.loading import CORPUS_DIR, load_corpus_script
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "docs" / "agentcore.md"
@@ -408,6 +408,34 @@ class TestThePageStatesTheFile:
         assert _stated(
             r"is the first one: (\d\.\d{3}) for attack paths and (\d\.\d{3}) for wildcard grants"
         ) == (_ratio(first["attack_paths"]["precision"]), _ratio(first["unscoped"]["precision"]))
+
+    def test_the_interval_of_a_family_is_the_bootstrap_alone(self) -> None:
+        text = PAGE.read_text(encoding="utf-8")
+        sentence = (
+            "The interval of a family is the cluster bootstrap over repositories alone, "
+            "which is what `corpus/agentcore/LABELLING.md` gives a stratum drawn whole."
+        )
+        assert sentence in text.splitlines()
+        assert "Wilson" not in text
+
+    def test_the_interval_reported_is_not_a_span_of_wilson_and_the_bootstrap(self) -> None:
+        """Why the page may not say that the interval "spans" a Wilson interval.
+
+        Every finding of the first scan was labelled, so the reported interval of the
+        wildcard-grant family is the bootstrap alone: its lower end lies above the lower
+        end of the Wilson interval of the same counts, which a span of the two would cover.
+        """
+        label = load_corpus_script("corpus_label")
+        family = _results()["first_scan"]["families"]["unscoped"]
+        wilson_low, wilson_high = label.wilson_interval(
+            family["true"], family["true"] + family["false"]
+        )
+        low, high = family["interval"]
+
+        assert wilson_low < low
+        assert not (low <= wilson_low and wilson_high <= high)
+        assert round(wilson_low, 3) == 0.899
+        assert low == 0.917
 
     def test_the_sentences_of_the_later_scans(self) -> None:
         data = _results()
