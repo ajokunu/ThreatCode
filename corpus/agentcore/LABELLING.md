@@ -104,7 +104,7 @@ Where the two disagree, both labels and the agreed final label are kept, and the
 - A new scanner version can change finding ids; then the sample is drawn again and labelled again, and the old labels file is kept with the old results.
 - Since the port onto ThreatCode 1.0.0, `IAM_WILDCARD_ACTION` and `IAM_OVERPERMISSIVE_ROLE` are 1.0.0's rules, which keep their ids but read a role in their own way: a label given to one of their findings before the port is not carried over, and the finding is labelled again.
 
-50 findings are drawn per stratum; how many of them are decided is known only after labelling, because `cannot_tell` findings are not decided.
+At the default size, up to 50 findings are drawn per stratum; how many of them are decided is known only after labelling, because `cannot_tell` findings are not decided.
 If all 50 are decided and independent, the Wilson interval is at most about 14 percentage points to either side.
 That is enough to tell a precision near 0.9 from one near 0.7, and not enough to tell 0.9 from 0.85.
 Fewer decided findings, or findings that are alike within a repository, make the interval wider.

@@ -1054,6 +1054,20 @@ class TestRubric:
         readme = (CORPUS_DIR / "README.md").read_text(encoding="utf-8")
         assert "at most `--size` findings" in rubric
         assert "at most that many findings is drawn whole" in readme
+        rubric_lines = rubric.splitlines()
+        assert (
+            "  A size at least as large as the largest stratum makes every stratum a census."
+            in rubric_lines
+        )
+        assert (
+            "(a census: the stratum has at most `--size` findings,"
+            " so every finding of it was labelled)"
+        ) in rubric
+        assert (
+            "At the default size, up to 50 findings are drawn per stratum;"
+            " how many of them are decided is known only after labelling,"
+            " because `cannot_tell` findings are not decided."
+        ) in rubric_lines
         assert "50 or fewer" not in rubric
         assert "50 or fewer" not in readme
 
