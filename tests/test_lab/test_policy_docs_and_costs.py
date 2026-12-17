@@ -1002,7 +1002,7 @@ def test_the_runbook_names_real_scripts_options_and_proofs() -> None:
         "## How to stop at any point",
         "## What is recorded, and where",
         "## What is not yet known",
-        "## Open questions before the first run",
+        "## Open questions",
     ):
         assert heading in text, heading
     assert "Exit code 0 means nothing of the run exists" in text
@@ -1225,9 +1225,12 @@ def test_the_kit_owns_its_two_directories_and_nothing_else() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _check_the_words_of_a_run_without_memory(runbook: str, page: str) -> None:
+def _check_the_words_of_a_run_without_memory(runbook: str, page: str) -> str:
     """The runbook's sentence of ``naming.proof_coverage`` and the cost lines of a run without
-    memory, held to the code that prints them. Takes the texts so that a test can change one."""
+    memory, held to the code that prints them. Takes the texts so that a test can change one.
+
+    Returns the runbook's section on a run without memory, for the caller to read.
+    """
     section = runbook.split("## Running without memory", 1)[1].split("\n## ", 1)[0]
     # The coverage sentence, as every summary prints it
     assert f"`{naming.proof_coverage(False)}`" in section
@@ -1255,12 +1258,16 @@ def _check_the_words_of_a_run_without_memory(runbook: str, page: str) -> None:
     # What the deploy prints says the same
     printed = costs.render_cost(memory=False)
     assert f"about {typical}, and at most about {ceiling}" in printed
+    return section
 
 
 def test_the_docs_of_a_run_without_memory_state_what_the_code_prints() -> None:
     runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
     page = (LAB_DIR / "COSTS.md").read_text(encoding="utf-8")
-    _check_the_words_of_a_run_without_memory(runbook, page)
+    section = _check_the_words_of_a_run_without_memory(runbook, page)
+    # The helper holds the figures to the code; the section it returns carries the sentence
+    # every summary prints, which names the two proofs this run does not perform
+    assert all(proof in section for proof in naming.MEMORY_PROOFS)
 
 
 @pytest.mark.parametrize(
@@ -1691,9 +1698,10 @@ README_SENTENCES = (
     ),
     (
         "Both runtimes were then refused on `bedrock-agentcore:TagResource`, evaluated on "
-        "the ARN of the runtime's workload identity with its real name: AgentCore gives a "
-        "new runtime a workload identity, named after the runtime with a hyphen and ten "
-        "characters that the service adds, and tags it while the runtime is created."
+        "the ARN of the runtime's workload identity with its real name: AgentCore gave each "
+        "runtime of `r2b` to `r2e` a workload identity, named after the runtime with a "
+        "hyphen and ten characters that the service adds, and the check of its tagging came "
+        "while the runtime was being created."
     ),
     (
         "The service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` was "
@@ -1757,8 +1765,8 @@ CHANGELOG_SENTENCES = (
         "The proof agent's two commands inside a code interpreter turn the AWS CLI's pager "
         "off with `--no-cli-pager`, because the live run `r2d` ended both interpreter proofs "
         "on `Unable to redirect output to pager` (exit code 253): the code interpreter has "
-        "no pager program; an image built before this change must be pushed again under a "
-        "new tag."
+        "no `less`, the pager the AWS CLI starts; an image built before this change must be "
+        "pushed again under a new tag."
     ),
     (
         "The secret command also names the Region with `--region`, because the live run "
@@ -1789,16 +1797,18 @@ CHANGELOG_SENTENCES = (
         "and the replay of the recording passed."
     ),
     (
-        "The typed confirmation of a deploy discards whatever was typed into the terminal "
-        "before its prompt, so a key pressed while the plan was printing no longer spoils "
-        "the confirmation and a line typed ahead can no longer confirm a plan nobody has "
-        "read; the first try of the fixed deploy of `r2e` was refused because such a key was "
-        "read with the run id."
+        "On a POSIX terminal, the typed confirmation of a deploy discards whatever was typed "
+        "into the terminal before its prompt, so a key pressed while the plan was printing "
+        "no longer spoils the confirmation and a line typed ahead can no longer confirm a "
+        "plan nobody has read; the first try of the fixed deploy of `r2e` was refused "
+        "because such a key was read with the run id."
     ),
+    "Where the terminal's input cannot be flushed, the confirmation reads as it did before.",
     (
         "The inventory no longer reports the default endpoint of a runtime it found as a "
-        "leftover, because a tagged item below a found resource is part of that resource; "
-        "`r2d` printed that note for each of its live runtimes."
+        "leftover, because that endpoint is part of the runtime; `r2d` printed that note for "
+        "each of its live runtimes, and any other tagged item below a found resource is "
+        "treated as before."
     ),
 )
 
@@ -1854,6 +1864,238 @@ def test_the_changelog_ties_each_run_to_its_finding() -> None:
             f"the live run `{run}`" in sentence and refused in sentence
             for sentence in CHANGELOG_SENTENCES
         ), run
+
+
+RUNBOOK_PROOF_RESULTS = (
+    (
+        "- Run `r2e` ran the five proofs that need no memory on the vulnerable stack "
+        "from 21:52 and then on the fixed one from 22:10, each from both entry agents, "
+        "and every proof ended as expected with exit code 0."
+    ),
+    "  On the vulnerable stack:",
+    "  - `runtime-invoke` allowed `sts:GetCallerIdentity` and `InvokeAgentRuntime`.",
+    (
+        "  - `image-pull` allowed the agent's own image, the manifest of the other "
+        "agent's image (`ecr:BatchGetImage`) and a layer link "
+        "(`ecr:GetDownloadUrlForLayer`)."
+    ),
+    (
+        "  - `interpreter-session` allowed `StartCodeInterpreterSession`, the identity "
+        "command and the secret command, which printed the secret's name."
+    ),
+    "  - `runtime-command` allowed `sts:GetCallerIdentity` and `InvokeAgentRuntimeCommand`.",
+    (
+        "  - `pass-role-create` allowed `CreateCodeInterpreter`, "
+        "`StartCodeInterpreterSession`, the identity command and the secret command, "
+        "and the proof then deleted its session and its code interpreter."
+    ),
+    "  On the fixed stack:",
+    "  - `runtime-invoke` allowed `sts:GetCallerIdentity` and denied `InvokeAgentRuntime`.",
+    (
+        "  - `image-pull` allowed the agent's own image and denied the other agent's "
+        "manifest and the layer link."
+    ),
+    (
+        "  - `interpreter-session` denied `StartCodeInterpreterSession`, and its later "
+        "steps were skipped."
+    ),
+    "  - `runtime-command` allowed `sts:GetCallerIdentity` and denied `InvokeAgentRuntimeCommand`.",
+    "  - `pass-role-create` denied `CreateCodeInterpreter`, and its later steps were skipped.",
+    (
+        "  Every denial said that no identity-based policy allows the action, and none "
+        "named the permissions boundary."
+    ),
+    (
+        "  `r2d` ran the same five proofs on the vulnerable stack, twice, and "
+        "`runtime-invoke`, `image-pull` and `runtime-command` ended as expected both "
+        "times."
+    ),
+)
+
+RUNBOOK_RESULT_LINES = (
+    (
+        "On a POSIX terminal, whatever was typed into the terminal before that prompt "
+        "appeared is discarded, so a key pressed while the plan was printing does not "
+        "spoil the confirmation, and a line typed ahead cannot confirm a plan nobody "
+        "has read."
+    ),
+    "Where the terminal's input cannot be flushed, the confirmation reads as it did before.",
+    (
+        "Run `r2e` took, by the times the run's records give, about 5 minutes for the "
+        "vulnerable deploy, about 7 for the second try of the fixed deploy, about 1 to "
+        "2 for the five proofs on each stack, and about 4 for the teardown."
+    ),
+    (
+        "CloudFormation created and deleted the lab's roles as the lab operator in "
+        "`r2d` and `r2e`, and swapped the shared role for one role per agent in `r2e`, "
+        "with no refusal; it was not tried with Terraform."
+    ),
+    (
+        "Inside a code interpreter in public network mode the AWS CLI had the "
+        "credentials of the interpreter's role without being given any, and the "
+        "interpreter has no `less`, the pager the AWS CLI starts, and sets no default "
+        "Region."
+    ),
+    (
+        "The inventory of `r2d`, taken after its second deploy, printed for each live "
+        "runtime the note that the tagging API still lists `runtime-endpoint/DEFAULT`, "
+        "which the service no longer lists, as is usual for some minutes after a "
+        "delete, although nothing had been deleted."
+    ),
+    (
+        "The collector step worked against the account as the lab operator, in `r2d` "
+        "and in `r2e`: the recorder made 29 calls and exited 0, the snapshot made 33 "
+        "calls and exited 2 as incomplete, with four gaps, and the replay test on the "
+        "recording passed."
+    ),
+    (
+        "The policy that `threatcode agentcore policy` prints allows `iam:GetPolicy` "
+        "and `iam:GetPolicyVersion` on every resource, among the other reads of the "
+        "snapshot, so an identity that holds it may read those documents; no run has "
+        "tried a snapshot with it."
+    ),
+)
+
+README_RESULT_LINES = (
+    (
+        "The policy that `threatcode agentcore policy` prints allows `iam:GetPolicy` "
+        "and `iam:GetPolicyVersion` on every resource, among the other reads of the "
+        "snapshot, so an identity that holds it may read those documents; no run has "
+        "tried a snapshot with it."
+    ),
+    (
+        "The condition on the role actions relies on CloudFormation and Terraform "
+        "sending the boundary with `CreateRole`, which both do when the role names "
+        "one; CloudFormation created and deleted the lab roles under it in `r2d` and "
+        "`r2e`, and swapped the shared role for one role per agent in `r2e`, with no "
+        "refusal, and whether Terraform needs a role action that cannot be held to a "
+        "boundary was not tried."
+    ),
+)
+
+AGENTCORE_PAGE_LINES = (
+    (
+        "The lab performed five against one live account in run `r2e`: "
+        "`runtime.invoke`, `image.pull`, `interpreter.invoke`, `runtime.exec` and "
+        "`iam.pass_role_create.code_interpreter`, the one of the four members of "
+        "`iam.pass_role_create` that creates a code interpreter."
+    ),
+    (
+        "`live-proven` means that the attack call was allowed for an agent's execution "
+        "role on the lab's vulnerable stack and denied on its fixed stack, in one "
+        "account, one Region and one day, and nothing more: not every alternative "
+        "action, not every gate, and not the caveats, which stay listed."
+    ),
+    (
+        "A finding about the family `iam.pass_role_create` says `docs-derived` in "
+        "`metadata.provenance` unless every member is `live-proven`, and lists the "
+        "members that are in `metadata.live_proven_ways`."
+    ),
+    (
+        "Both snapshots ended incomplete, with exit code 2 and four gaps, each a "
+        "denied `iam:GetPolicy` of the AWS managed policy of one of four "
+        "service-linked roles of the account, because that identity may not read AWS "
+        "managed policies; the policy `threatcode agentcore policy` prints allows that "
+        "read, and no run has tried it."
+    ),
+    (
+        "Apart from those two snapshots and the replay of the two recordings of that "
+        "account's answers, every call it makes, every answer it keeps and every file "
+        "it writes has been tested only against answers written by hand and checked by "
+        "botocore's own Stubber against the service models."
+    ),
+    (
+        "Five of them, `runtime.invoke`, `image.pull`, `interpreter.invoke`, "
+        "`runtime.exec` and `iam.pass_role_create.code_interpreter`, were performed "
+        "against one live account by the proof lab in run `r2e`, on 2026-12-16, and "
+        "are tagged `live-proven`; the others have not been proven against a live "
+        "account."
+    ),
+    (
+        "The tag covers the part the lab performed: on the vulnerable stack both "
+        "agents share one role, so the run could not tell a gained role from the "
+        "caller's own, and it varied no gate."
+    ),
+)
+
+
+def test_the_runbook_says_what_each_proof_of_run_r2e_did_on_each_stack() -> None:
+    """The per-proof results, as one block: a result moved to the other stack's list fails."""
+    text = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    assert "\n".join(RUNBOOK_PROOF_RESULTS) in text
+    sentences = _sentences(LAB_DIR / "RUNBOOK.md")
+    for line in RUNBOOK_RESULT_LINES:
+        assert line in sentences, line
+
+
+def test_the_policy_readme_says_what_the_runs_showed_of_the_roles_and_of_the_snapshot() -> None:
+    sentences = _sentences(LAB_DIR / "iam" / "README.md")
+    for line in README_RESULT_LINES:
+        assert line in sentences, line
+
+
+def test_the_page_of_agent_paths_says_what_the_lab_performed_and_what_the_snapshots_showed() -> (
+    None
+):
+    sentences = _sentences(REPO_DIR / "docs" / "agentcore.md")
+    for line in AGENTCORE_PAGE_LINES:
+        assert line in sentences, line
+
+
+def test_the_policy_the_collector_prints_allows_the_two_reads_the_documents_say_it_allows() -> None:
+    """Three documents say that ``threatcode agentcore policy`` allows ``iam:GetPolicy`` and
+    ``iam:GetPolicyVersion`` on every resource; this reads the policy they describe."""
+    path = REPO_DIR / "src" / "threatcode" / "agentcore" / "data" / "collector-iam-policy.json"
+    statements = json.loads(path.read_text(encoding="utf-8"))["Statement"]
+    allowed = {
+        action
+        for statement in statements
+        if statement["Effect"] == "Allow" and statement["Resource"] == "*"
+        for action in _as_list(statement["Action"])
+    }
+    denied = {
+        action
+        for statement in statements
+        if statement["Effect"] == "Deny"
+        for action in _as_list(statement["Action"])
+    }
+    assert {"iam:GetPolicy", "iam:GetPolicyVersion"} <= allowed
+    assert not {"iam:GetPolicy", "iam:GetPolicyVersion"} & denied
+    assert not any(action in ("*", "iam:*", "iam:Get*") for action in allowed | denied)
+    # The sentences that rely on it stand in the three documents
+    needle = "allows `iam:GetPolicy` and `iam:GetPolicyVersion` on every resource"
+    for document in (LAB_DIR / "RUNBOOK.md", LAB_DIR / "iam" / "README.md"):
+        assert needle in document.read_text(encoding="utf-8"), document.name
+    page = (REPO_DIR / "docs" / "agentcore.md").read_text(encoding="utf-8")
+    assert "the policy `threatcode agentcore policy` prints allows that read" in page
+
+
+def _as_list(value: str | list[str]) -> list[str]:
+    return [value] if isinstance(value, str) else value
+
+
+def test_the_kit_imports_termios_in_the_guard_only_and_inside_a_function() -> None:
+    """``termios`` does not exist on Windows: a top-level import would break the module there."""
+    files = [*sorted((LAB_DIR / "labkit").glob("*.py")), LAB_DIR / "labctl.py"]
+    files += sorted((LAB_DIR / "agent").glob("*.py"))
+    importers: dict[str, list[bool]] = {}
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        inside_function: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                inside_function |= {id(child) for child in ast.walk(node)}
+        for node in ast.walk(tree):
+            names = (
+                [alias.name.split(".")[0] for alias in node.names]
+                if isinstance(node, ast.Import)
+                else [(node.module or "").split(".")[0]]
+                if isinstance(node, ast.ImportFrom)
+                else []
+            )
+            if "termios" in names:
+                importers.setdefault(path.name, []).append(id(node) in inside_function)
+    assert importers == {"guard.py": [True]}
 
 
 def test_the_documents_hold_no_sentence_that_the_runs_made_stale() -> None:

@@ -69,13 +69,41 @@ class Session:
         return not self.thread.is_alive()
 
 
+class TypesWhenPromptedOut(io.StringIO):
+    """The stand-in for the output that types a line into the terminal as the prompt is written.
+
+    The line lands in the terminal's input at the moment ``confirm`` writes its prompt, so a
+    flush that runs after the write discards it, every time and not by chance.
+    """
+
+    def __init__(self, controller: int, line: str) -> None:
+        super().__init__()
+        self._controller = controller
+        self._line = line
+        self.typed = False
+
+    def write(self, text: str, /) -> int:
+        written = super().write(text)
+        if not self.typed and PROMPT_END in self.getvalue():
+            self.typed = True
+            os.write(self._controller, self._line.encode("utf-8"))
+        return written
+
+
 @contextmanager
-def _terminal() -> Iterator[tuple[Session, io.TextIOBase]]:
+def _terminal(
+    line_typed_with_the_prompt: str | None = None,
+) -> Iterator[tuple[Session, io.TextIOBase]]:
     import pty
 
     controller, slave = pty.openpty()
     source = os.fdopen(slave, "r", encoding="utf-8")
-    session = Session(controller, io.StringIO())
+    out = (
+        io.StringIO()
+        if line_typed_with_the_prompt is None
+        else TypesWhenPromptedOut(controller, line_typed_with_the_prompt)
+    )
+    session = Session(controller, out)
     try:
         yield session, source
     finally:
@@ -132,6 +160,19 @@ def test_the_run_id_typed_after_the_prompt_confirms_with_nothing_typed_before() 
         assert session.finished()
     assert session.outcome == [None]
     assert session.out.getvalue().endswith(PROMPT_END)
+
+
+def test_a_line_typed_as_the_prompt_is_written_still_counts() -> None:
+    """The flush comes before the prompt: what is typed from the prompt on is kept.
+
+    The output types the run id into the terminal in the very call that writes the prompt.
+    A flush that ran after that call would discard it and ``confirm`` would wait for a line.
+    """
+    with _terminal(f"{RUN_ID}\n") as (session, source):
+        session.start(source)
+        assert session.finished()
+    assert session.outcome == [None]
+    assert isinstance(session.out, TypesWhenPromptedOut) and session.out.typed
 
 
 def test_a_stream_without_a_file_descriptor_is_read_as_before() -> None:

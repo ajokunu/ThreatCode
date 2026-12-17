@@ -256,7 +256,8 @@ def run_script_at_a_terminal(
 
     The line is typed once the confirmation's prompt has appeared on standard error: the
     prompt discards what was typed before it. A script that ends without prompting gets
-    nothing typed.
+    nothing typed, and a script that waits for input without printing the prompt gets nothing
+    typed either, so the test ends at the deadline (300 seconds) with ``TimeoutExpired``.
 
     Standard output and standard error are pipes, so the test sees every byte the
     script and its child processes write, whoever wrote it.

@@ -9,6 +9,7 @@ everything that was not of the run must be untouched.
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -349,6 +350,47 @@ def test_an_endpoint_under_a_found_runtime_is_not_taken_for_a_neighbour_of_the_s
     done = run_script(INVENTORY, *BASE_ARGUMENTS)
     assert done.returncode == 3, done.stdout + done.stderr
     assert "the tagging API still lists" in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("kind", "arn_of"),
+    [
+        (
+            "another endpoint of a found runtime",
+            lambda world: f"{world['runtimes'][0]['agentRuntimeArn']}/runtime-endpoint/other",
+        ),
+        (
+            "the default endpoint of a found runtime with something after it",
+            lambda world: (
+                f"{world['runtimes'][0]['agentRuntimeArn']}/runtime-endpoint/DEFAULT/deeper"
+            ),
+        ),
+        (
+            "an item below a found repository",
+            lambda world: f"{world['repositories'][0]['repositoryArn']}/child",
+        ),
+        (
+            "an item below a found role",
+            lambda world: f"{world['roles'][0]['Arn']}/child",
+        ),
+    ],
+)
+def test_only_the_default_endpoint_of_a_found_runtime_is_part_of_it(
+    kind: str, arn_of: Callable[[dict[str, Any]], str], tools: Tools
+) -> None:
+    """Every other tagged item below a found resource is treated as before: a note.
+
+    The rule was written for what run r2d showed, the default endpoint of a runtime, and
+    reaches no further: an item that is another child, or below a repository or a role, still
+    says that the tagging API lists what the service does not.
+    """
+    _deploy_with_stack(tools)
+    tools.change(tagged=[arn_of(tools.world)])
+    done = run_script(INVENTORY, *BASE_ARGUMENTS)
+    assert done.returncode == 3, (kind, done.stdout + done.stderr)  # the resources are found
+    assert "the tagging API still lists" in done.stdout, kind
+    assert "which the service itself no longer lists" in done.stdout, kind
+    assert "tagged-resource" not in done.stdout, kind
 
 
 def test_a_secret_scheduled_for_deletion_still_counts(tools: Tools) -> None:

@@ -87,6 +87,32 @@ SERIAL: tuple[tuple[str, str], ...] = (
         "cpu_growth of the enrichment at two sizes",
     ),
     (
+        "tests/test_lab/test_typed_confirmation.py::test_a_key_pressed_before_the_prompt_does_not_spoil_the_confirmation",
+        "waits on threads and a pseudo-terminal against a 10 second ceiling (WAIT): a worker that "
+        "is starved for that long fails it, which is the machine and not the code",
+    ),
+    (
+        "tests/test_lab/test_typed_confirmation.py"
+        "::test_a_line_typed_ahead_does_not_confirm_and_a_wrong_line_afterwards_is_refused",
+        "waits on threads and a pseudo-terminal against a 10 second ceiling, and asserts that "
+        "the confirmation has not finished 0.5 seconds after the prompt",
+    ),
+    (
+        "tests/test_lab/test_typed_confirmation.py"
+        "::test_a_line_typed_ahead_followed_by_the_run_id_at_the_prompt_confirms",
+        "waits on threads and a pseudo-terminal against a 10 second ceiling (WAIT)",
+    ),
+    (
+        "tests/test_lab/test_typed_confirmation.py"
+        "::test_the_run_id_typed_after_the_prompt_confirms_with_nothing_typed_before",
+        "waits on threads and a pseudo-terminal against a 10 second ceiling (WAIT)",
+    ),
+    (
+        "tests/test_lab/test_typed_confirmation.py"
+        "::test_a_line_typed_as_the_prompt_is_written_still_counts",
+        "waits on a thread and a pseudo-terminal against a 10 second ceiling (WAIT)",
+    ),
+    (
         "tests/test_meta.py::test_no_test_carries_a_pending_marker",
         "collects the whole suite in a child process under a 300 second limit: 15 seconds alone, "
         "over 300 when a worker has an eighth of the machine",
@@ -319,6 +345,13 @@ HELPERS_NOT_MEASURING: tuple[tuple[str, str, str], ...] = (
         "tests/helpers/work.py",
         "clock_step",
         "the step of the CPU clock, a property of the machine; no test asserts on it",
+    ),
+    (
+        "tests/test_lab/conftest.py",
+        "run_script_at_a_terminal",
+        "reads the clock only to bound its wait for the script's prompt and for the script to end "
+        "(300 seconds, a ceiling against a hang); no test asserts on a duration, so the roughly "
+        "130 tests that call it stay in the parallel pass",
     ),
     (
         "tests/helpers/cli.py",

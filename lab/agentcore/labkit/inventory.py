@@ -72,6 +72,8 @@ _LISTED_BY_NAME: Final = (
 )
 # What the shared role of the vulnerable stack reaches in the whole account and Region
 REACHED_BY_THE_SHARED_ROLE: Final = (RUNTIME, MEMORY, INTERPRETER, REPOSITORY)
+# What follows the ARN of a runtime in the ARN of the default endpoint AgentCore makes with it
+DEFAULT_ENDPOINT_SUFFIX: Final = "/runtime-endpoint/DEFAULT"
 # What a service appends to a name to make an id
 _SERVICE_SUFFIX: Final = r"-[A-Za-z0-9_-]{1,64}"
 
@@ -452,13 +454,16 @@ class Collector:
                 inventory.problems.append(f"could not list {kind}: {exc.shown_code}")
                 continue
             known = {_bare(item.arn) for item in inventory.found if item.arn}
+            runtimes = {
+                _bare(item.arn) for item in inventory.found if item.arn and item.kind == RUNTIME
+            }
             for item in items:
                 if kind != TAGGED:
                     inventory.found.append(item)
                 elif _bare(item.arn) in known:
                     continue  # already found by name
-                elif any(_bare(item.arn).startswith(f"{parent}/") for parent in known):
-                    continue  # part of a resource found by name, as a runtime's default endpoint
+                elif _bare(item.arn) in {f"{arn}{DEFAULT_ENDPOINT_SUFFIX}" for arn in runtimes}:
+                    continue  # the default endpoint of a runtime found by name, part of the runtime
                 elif (listed := self._listed_interpreter(item)) is not None:
                     # A code interpreter AgentCore still lists, carrying the run's tags under a
                     # name the lab does not create

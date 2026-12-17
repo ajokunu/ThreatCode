@@ -15,7 +15,8 @@ Read "Decide before the first run" and "What is not yet known" before a run of y
 - A deploy refuses an account that holds AgentCore runtimes, memories, custom code interpreters or ECR repositories that are not the lab's, unless `--i-accept-that-this-account-holds-other-resources` is given as well.
 - A deploy refuses to start unless the permissions boundary `tc_aclab_permissions_boundary` exists in the account and is the one this kit ships.
 - A deploy prints its plan, its estimated cost and the time the run is to be torn down by, and then waits for the run id typed at a terminal; input from a pipe is refused, and the prompt does not show what to type.
-- Whatever was typed into the terminal before that prompt appeared is discarded, so a key pressed while the plan was printing does not spoil the confirmation, and a line typed ahead cannot confirm a plan nobody has read.
+- On a POSIX terminal, whatever was typed into the terminal before that prompt appeared is discarded, so a key pressed while the plan was printing does not spoil the confirmation, and a line typed ahead cannot confirm a plan nobody has read.
+  Where the terminal's input cannot be flushed, the confirmation reads as it did before.
 - A deploy writes a run record before it changes anything, and every later script for that run id refuses a Region or an account other than the recorded one.
 - A deploy refuses a run id whose resources already exist unless this machine holds a run record of that run that says it is deployed; it never adopts resources it has no record of.
 - A delete is only ever issued for a resource that has a name the lab creates and carries both tags of the run; a stack is deleted only if it carries the tags too.
@@ -119,7 +120,7 @@ These are estimates, except the last line, which comes from the logs of one run.
 - Recording for the collector, the snapshot and the replay: about 3 minutes.
 - Teardown: 5 to 15 minutes.
 - The whole verification, both stacks in both dialects: half a day with reading the results.
-- Run `r2e` took, by the times in its logs, about 5 minutes for the vulnerable deploy, about 7 for the second try of the fixed deploy, about 1 to 2 for the five proofs on each stack, and about 4 for the teardown.
+- Run `r2e` took, by the times the run's records give, about 5 minutes for the vulnerable deploy, about 7 for the second try of the fixed deploy, about 1 to 2 for the five proofs on each stack, and about 4 for the teardown.
 
 ## The run record, the expiry and the reminder
 
@@ -596,7 +597,6 @@ What it confirmed:
 - Both memories failed with an access denied error of `CreateMemory` that said "Contact customer support for assistance"; the administrator of the account got the same answer, so it was the account, which was too new, and not the kit.
 - A changed managed policy took about a minute to reach the service.
 - A failed `aws cloudformation deploy` prints only "Failed to create/update the stack"; the reason was in the stack's events, which the deploy script now prints itself.
-
 - Runs `r2d` and `r2e`, on 2026-12-16, were deployed with `--without-memory` into one dedicated account, in `us-east-1`, with CloudFormation, and the AgentCore operator policy installed for both was the kit's file as it was at commit `bfa7b577`, installed as that policy's fifth version before `r2d` and read back identical to the file.
   Neither run was refused at a create-time check of a runtime: the three statements for the checks of a create (`TagLabAgentCoreResourcesAsTheyAreCreated`, `CreateTheDefaultEndpointOfARuntimeAsItIsCreated` and `TagTheWorkloadIdentityOfALabRuntimeAsItIsCreated`) were enough for both runtimes, which CloudFormation created with the tags `Project` and `RunId` and which reached `READY`.
   The runs do not say which checks AWS made for a create, or in what order, beyond the refusals of the earlier runs.
@@ -604,7 +604,7 @@ What it confirmed:
   The deploy of the fixed stack in `r2e` updated the stack in place with no refusal, and the shared role gave way to one role per agent.
   Under the operator policy and the boundary as installed, no update of the runtimes, no replacement of the roles and no delete of the teardown was refused.
   The runs do not say which checks AWS evaluated for an update and for a delete, and no refusal named `PassCapacityProvider`, `UpdateWorkloadIdentity` or `UntagResource`.
-  CloudFormation created, replaced and deleted the lab's roles as the lab operator with no refusal; it was not tried with Terraform.
+  CloudFormation created and deleted the lab's roles as the lab operator in `r2d` and `r2e`, and swapped the shared role for one role per agent in `r2e`, with no refusal; it was not tried with Terraform.
 - The typed confirmation refused the first try of the fixed deploy of `r2e` with the words "not confirmed: that is not the run id of this run".
   A key had been pressed while the preflight was still printing, the terminal kept it, and the line the prompt read was that key followed by the run id typed at the prompt.
   Nothing was changed, and the second try, at about 22:03, deployed the fixed stack.
@@ -630,13 +630,13 @@ What it confirmed:
 - The agent's role created a code interpreter in `pass-role-create` under the boundary of the vulnerable stack, with the tags `Project` and `RunId`, and passed it a role.
   The create was allowed in `r2d` and `r2e`, so AgentCore presented the request tags to the boundary's statements `CreateCodeInterpretersTaggedForTheRun` and `TagLabCodeInterpretersForTheRun`, and `${aws:PrincipalTag/RunId}` held the run id of the role; a create without the tags was not tried.
   The proof then deleted the session and the code interpreter as the lab operator, with its tags read first, and every delete went through: AgentCore evaluated `aws:ResourceTag/Project` for the statement `TaggedInterpreters`.
-- Inside a code interpreter in public network mode the AWS CLI had the credentials of the interpreter's role without being given any, and the interpreter has no pager program and sets no default Region.
+- Inside a code interpreter in public network mode the AWS CLI had the credentials of the interpreter's role without being given any, and the interpreter has no `less`, the pager the AWS CLI starts, and sets no default Region.
   In `r2d` and `r2e` the identity command printed an assumed-role ARN of the interpreter's role in `interpreter-session` and of the pass-role target role in `pass-role-create`, and in `r2e` the secret command read the secret of that role and printed its name.
   In `r2d` the first attempts cost two fixes, and each ended both interpreter proofs with exit code 4.
   The identity command ended with exit code 253 on "Unable to redirect output to pager", because there is no `less`; `--no-cli-pager` (commit `b12e63c6`) fixed that, and a new image tag, `v2`, carried the fix into the runtimes.
   The secret command then ended with exit code 253 on "You must specify a region"; `--region` on that command (commit `10dc9cfc`) fixed that, and `r2e` ran with it.
-- The inventory of `r2d`, taken after each of its two deploys, printed for each live runtime the note that the tagging API still lists `runtime-endpoint/DEFAULT`, which the service no longer lists, as is usual for some minutes after a delete, although nothing had been deleted.
-  The inventory now treats a tagged item below a runtime it found as part of that runtime, and prints the note only for an item whose runtime it did not find.
+- The inventory of `r2d`, taken after its second deploy, printed for each live runtime the note that the tagging API still lists `runtime-endpoint/DEFAULT`, which the service no longer lists, as is usual for some minutes after a delete, although nothing had been deleted.
+  The inventory now treats the default endpoint of a runtime it found as part of that runtime, and prints the note for every other tagged item of a kind it lists by name that it did not find.
 - The collector step worked against the account as the lab operator, in `r2d` and in `r2e`: the recorder made 29 calls and exited 0, the snapshot made 33 calls and exited 2 as incomplete, with four gaps, and the replay test on the recording passed.
   The four gaps were each `iam GetPolicy` denied (`AccessDenied`), for the AWS managed policy of one of four service-linked roles of the account that are no part of the lab; the lab operator's policies do not allow reading AWS managed policies and the lab does not need them, so no policy was changed for them.
   The scan of the snapshot of `r2e` ended with exit code 2, with "4 roles not evaluable" for those four roles; step 4 says what counts as a pass.
@@ -699,7 +699,7 @@ These remain with the kit as it is; each comes with what to do about it.
   The boundary admits no code interpreter without them, so one without the tags means that the boundary in the account is not the one this kit ships, or that somebody else made it; the deploy checks the boundary, but only at deploy time.
 - The image of the proof agent installs exactly the packages and files `requirements.txt` names, by hash, on a base image pinned by digest; what the base image itself holds, `pip` included, is pinned by that digest only.
 
-## Open questions before the first run
+## Open questions
 
 1. The decisions listed under "Decide before the first run", and approval to create the billable resources listed above.
 2. The scanner and the permissions boundary: see the section of that name.
