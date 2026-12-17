@@ -24,7 +24,21 @@ For each capability the catalog states:
 
 Every capability is ``docs-derived`` until the live lab has performed it: the
 action sets come from AWS's service reference, AWS's documentation and the
-published write-ups, and none has been run against an account by this project.
+published write-ups. Five have been performed (``Provenance.LIVE_PROVEN``):
+``runtime.invoke``, ``image.pull``, ``interpreter.invoke``, ``runtime.exec`` and
+the family member ``iam.pass_role_create.code_interpreter``. The tag means that the
+lab performed the capability at least once against a real account, that its attack
+call was allowed for an agent's execution role on the lab's vulnerable stack and
+denied on the fixed one, and nothing more: not every alternative action of the
+capability, not every gate, and not the caveats, which stay listed. It holds for one
+account, one Region and one day (run r2e, 2026-12-16). The other capabilities, the
+other three members of the pass-role family included, are still ``docs-derived``.
+Where the lab performed only part of an entry, the tag covers that part. It called
+``InvokeAgentRuntime``, ``InvokeAgentRuntimeCommand``, ``ecr:BatchGetImage`` and
+``ecr:GetDownloadUrlForLayer`` (not ``ecr:GetAuthorizationToken``), and it started a
+session and ran code on a code interpreter, once on the lab's own and once on one it
+created with a passed role. On the vulnerable stack both agents share one role, so a
+run could not tell a gained role from the caller's own, and the gates were not varied.
 
 What the sources leave open
     Where the sources do not settle whether a grant is enough, the catalog
@@ -104,7 +118,11 @@ class Gains(str, Enum):
 
 class Provenance(str, Enum):
     LIVE_PROVEN = "live-proven"
-    """Performed against a real account by this project's lab."""
+    """Performed at least once against a real account by this project's lab: the attack
+    call was allowed for an agent's execution role on the lab's vulnerable stack and
+    denied on the fixed one. It says nothing more: not every alternative action, not
+    every gate, not the caveats, which stay listed, and it holds for one account, one
+    Region and one day."""
     DOCS_DERIVED = "docs-derived"
     """Derived from the service reference, the documentation and published write-ups."""
 
@@ -1274,7 +1292,11 @@ PASS_ROLE_CREATE = "iam.pass_role_create"  # noqa: S105 - a capability id
 
 
 def _pass_role(
-    suffix: str, what: str, needs: tuple[Requirement, ...], caveats: tuple[str, ...] = ()
+    suffix: str,
+    what: str,
+    needs: tuple[Requirement, ...],
+    caveats: tuple[str, ...] = (),
+    provenance: Provenance = Provenance.DOCS_DERIVED,
 ) -> Capability:
     return Capability(
         id=f"{PASS_ROLE_CREATE}.{suffix}",
@@ -1292,6 +1314,7 @@ def _pass_role(
         owasp_agentic=("ASI03",),
         attack=("T1548.005", "T1098.003"),
         facts=_PASS_ROLE_FACTS,
+        provenance=provenance,
         caveats=(_PASS_ROLE_CAVEAT, _CREATE_CAVEAT, *caveats),
     )
 
@@ -1365,6 +1388,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         severity=Severity.MEDIUM,
         owasp_agentic=("ASI07", "ASI03"),
         attack=("T1078.004",),
+        provenance=Provenance.LIVE_PROVEN,
         facts=(
             "iam.agentcore.runtime-invoke",
             "aws.runtime.endpoint-authorization",
@@ -1393,6 +1417,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         severity=Severity.HIGH,
         owasp_agentic=("ASI05", "ASI03"),
         attack=("T1651", "T1552.005"),
+        provenance=Provenance.LIVE_PROVEN,
         facts=(
             "iam.agentcore.runtime-exec",
             "aws.runtime.command-exec",
@@ -1427,6 +1452,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         severity=Severity.HIGH,
         owasp_agentic=("ASI05", "ASI03"),
         attack=("T1059", "T1552.005"),
+        provenance=Provenance.LIVE_PROVEN,
         facts=(
             "iam.agentcore.code-interpreter",
             "iam.agentcore.operation-actions",
@@ -1530,6 +1556,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         severity=Severity.MEDIUM,
         owasp_agentic=("ASI04", "ASI03"),
         attack=("T1530",),
+        provenance=Provenance.LIVE_PROVEN,
         facts=(
             "iam.ecr.pull",
             "aws.execution-role.documented",
@@ -1654,6 +1681,7 @@ CAPABILITIES: tuple[Capability, ...] = (
             _new((f"{_AC}:code-interpreter-custom",), "StartCodeInterpreterSession"),
             _new((f"{_AC}:code-interpreter-custom",), "InvokeCodeInterpreter"),
         ),
+        provenance=Provenance.LIVE_PROVEN,
     ),
     _pass_role(
         "browser",

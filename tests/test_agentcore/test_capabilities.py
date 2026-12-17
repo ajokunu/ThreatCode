@@ -156,9 +156,33 @@ class TestTheCatalogIsSound:
             "lambda.modify",
         }
 
-    def test_everything_is_docs_derived_until_the_live_lab_has_run(self) -> None:
-        assert {item.provenance for item in CAPABILITIES} == {Provenance.DOCS_DERIVED}
+    def test_only_what_the_live_lab_performed_is_live_proven(self) -> None:
+        """Run r2e performed these five and no other capability; each of them is written
+        here from the transcripts, not read from the catalog."""
+        performed = {
+            "runtime.invoke",
+            "image.pull",
+            "interpreter.invoke",
+            "runtime.exec",
+            "iam.pass_role_create.code_interpreter",
+        }
+
+        proven = {item.id for item in CAPABILITIES if item.provenance is Provenance.LIVE_PROVEN}
+        assert proven == performed
+        assert {item.provenance for item in CAPABILITIES if item.id not in performed} == {
+            Provenance.DOCS_DERIVED
+        }
         assert {member.value for member in Provenance} == {"live-proven", "docs-derived"}
+
+    def test_the_other_members_of_the_pass_role_family_stay_docs_derived(self) -> None:
+        by_id = {item.id: item.provenance for item in capabilities.members("iam.pass_role_create")}
+
+        assert by_id == {
+            "iam.pass_role_create.runtime": Provenance.DOCS_DERIVED,
+            "iam.pass_role_create.harness": Provenance.DOCS_DERIVED,
+            "iam.pass_role_create.code_interpreter": Provenance.LIVE_PROVEN,
+            "iam.pass_role_create.browser": Provenance.DOCS_DERIVED,
+        }
 
     def test_lookups(self) -> None:
         assert capabilities.capability("runtime.exec").id == "runtime.exec"

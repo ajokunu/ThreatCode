@@ -3,7 +3,7 @@
 List prices in US dollars for US East (N. Virginia), read from the public AWS pricing pages on 2026-11-21.
 Prices differ by Region and change; read the pages again before a run.
 The same numbers are in `labkit/costs.py`, which is what the deploy scripts print, and `tests/test_lab` holds the two together.
-Nothing here was measured: the lab has not been run.
+Nothing here was measured: the lab has run since, but no bill was read.
 
 ## Prices used
 

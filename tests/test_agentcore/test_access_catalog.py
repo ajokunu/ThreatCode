@@ -325,6 +325,89 @@ class TestALiteralArn:
         )
 
 
+class TestTheProvenanceOfAFamily:
+    """A family is live-proven only when every member is; the members that are come second."""
+
+    @pytest.fixture(autouse=True)
+    def fresh(self) -> Any:
+        yield
+        access_catalog.adapted.cache_clear()
+
+    def mark(self, monkeypatch: pytest.MonkeyPatch, provenance: dict[str, Any]) -> None:
+        entries = tuple(
+            dataclasses.replace(item, provenance=provenance[item.id])
+            if item.id in provenance
+            else item
+            for item in capabilities.CAPABILITIES
+        )
+        monkeypatch.setattr(capabilities, "CAPABILITIES", entries)
+        access_catalog.adapted.cache_clear()
+
+    def family_metadata(self) -> Any:
+        return access_catalog.adapted().get(capabilities.PASS_ROLE_CREATE).metadata  # type: ignore[union-attr]
+
+    def test_a_family_with_one_live_proven_member_is_docs_derived_and_names_it(self) -> None:
+        metadata = BY_ID[capabilities.PASS_ROLE_CREATE].metadata
+
+        assert metadata["provenance"] == "docs-derived"
+        assert metadata["live_proven_ways"] == ["iam.pass_role_create.code_interpreter"]
+        assert metadata["ways"] == [
+            item.id for item in capabilities.members("iam.pass_role_create")
+        ]
+
+    def test_a_family_whose_members_are_all_docs_derived_has_no_such_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        docs = capabilities.Provenance.DOCS_DERIVED
+        self.mark(monkeypatch, {"iam.pass_role_create.code_interpreter": docs})
+
+        metadata = self.family_metadata()
+
+        assert metadata["provenance"] == "docs-derived"
+        assert "live_proven_ways" not in metadata
+
+    def test_a_family_whose_members_are_all_live_proven_is_live_proven_and_has_no_such_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        live = capabilities.Provenance.LIVE_PROVEN
+        self.mark(
+            monkeypatch,
+            {item.id: live for item in capabilities.members("iam.pass_role_create")},
+        )
+
+        metadata = self.family_metadata()
+
+        assert metadata["provenance"] == "live-proven"
+        assert "live_proven_ways" not in metadata
+
+    def test_the_live_proven_members_are_listed_in_catalog_order(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        live = capabilities.Provenance.LIVE_PROVEN
+        self.mark(
+            monkeypatch,
+            {"iam.pass_role_create.browser": live, "iam.pass_role_create.runtime": live},
+        )
+
+        metadata = self.family_metadata()
+
+        assert metadata["provenance"] == "docs-derived"
+        assert metadata["live_proven_ways"] == [
+            "iam.pass_role_create.runtime",
+            "iam.pass_role_create.code_interpreter",
+            "iam.pass_role_create.browser",
+        ]
+
+    def test_a_capability_that_is_no_family_keeps_its_own_value_and_gets_no_new_key(self) -> None:
+        proven = BY_ID["runtime.invoke"].metadata
+        unproven = BY_ID["memory.read"].metadata
+
+        assert proven["provenance"] == "live-proven"
+        assert unproven["provenance"] == "docs-derived"
+        assert "live_proven_ways" not in proven
+        assert "live_proven_ways" not in unproven
+
+
 class TestAnEntryTheShapeCannotCarry:
     def replaced(self, monkeypatch: pytest.MonkeyPatch, capability_id: str, **changes: Any) -> None:
         entries = tuple(

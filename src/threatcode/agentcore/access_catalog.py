@@ -285,14 +285,24 @@ def _metadata(capability_id: str, members: Sequence[catalog.Capability]) -> Mapp
         "owasp": {"agentic_top_10": _unique([i for m in members for i in m.owasp_agentic])},
         "mitre": {"techniques": _unique([t for m in members for t in m.attack])},
         "facts": _unique([fact for m in members for fact in m.facts]),
-        "provenance": first.provenance.value,
+        "provenance": _provenance(members),
     }
     caveats = _unique([caveat for m in members for caveat in m.caveats])
     if caveats:
         data["caveats"] = caveats
     if len(members) > 1:
         data["ways"] = [member.id for member in members]
+        proven = [m.id for m in members if m.provenance is catalog.Provenance.LIVE_PROVEN]
+        if proven and len(proven) < len(members):
+            data["live_proven_ways"] = proven
     return MappingProxyType(data)
+
+
+def _provenance(members: Sequence[catalog.Capability]) -> str:
+    """``live-proven`` only when every member is; members of a family may differ."""
+    if all(member.provenance is catalog.Provenance.LIVE_PROVEN for member in members):
+        return catalog.Provenance.LIVE_PROVEN.value
+    return catalog.Provenance.DOCS_DERIVED.value
 
 
 # What a family as a whole lets its holder do; a member says it of the one thing it creates
@@ -324,7 +334,6 @@ def _capability(capability_id: str, members: Sequence[catalog.Capability]) -> Ca
         _same(members, "their targets", lambda item: item.targets)
         _same(members, "their gates", lambda item: item.gates)
         _same(members, "their severity", lambda item: item.severity)
-        _same(members, "their provenance", lambda item: item.provenance)
         _same(
             members,
             "what they need on the target",
