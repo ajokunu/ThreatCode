@@ -64,7 +64,7 @@ These inputs are input errors too, with the report written and exit 2:
 - A YAML file with a `%TAG` prefix of more than 64 characters.
 - A JSON file that a parser claims, such as a template, a plan or a `.tf.json` file, and that holds a lone surrogate, which only an escape such as `\ud800` can write.
   A JSON file that no parser claims is passed over.
-- A JSON file nested deeper than 800 levels, with the message `nesting is too deep (more than 800 levels)`, alike on every Python; 1.0.0 read such a file on some Python versions.
+- A JSON file nested deeper than 800 levels, with the message `nesting is too deep (more than 800 levels)`, alike on every Python.
   A comment in a VS Code `mcp.json` neither causes the refusal nor hides the depth.
   A walked file that reads like a template and nests that deep once its comments are removed is refused too, with the same message.
 - An Amazon Bedrock AgentCore resource or role that the input holds and that could not be analyzed, such as a role whose trust policy is not valid JSON.

@@ -1219,7 +1219,7 @@ Some come from static analysis in general, and some from what has not been built
 - A Terraform module that a variable default switches off, and whose only file fails to parse, is not known to hold an agent, so no agent of it is analyzed, judged by a rule or listed as not evaluated.
   Where the rest of the input holds an AgentCore resource, the file that fails to parse is a `parse.failed` error and the scan exits with code 2.
   Otherwise a scan of the root module's file, such as `threatcode scan main.tf`, stays silent about it and exits 0, as ThreatCode's own reading of the source does.
-  A scan of the directory, such as `threatcode scan .`, also reads the module's file as an input of its own, so it exits with code 2 and the error `parse.failed` for that file (`m/main.tf`), as on 1.0.0.
+  A scan of the directory, such as `threatcode scan .`, also reads the module's file as an input of its own, so it exits with code 2 and the error `parse.failed` for that file (`m/main.tf`), as before this work.
 - Terraform state is not an input yet.
   Scan the plan JSON.
 - A pattern such as `secret:name-*` can name other secrets and is reported as a wildcard.
@@ -1245,7 +1245,7 @@ Some come from static analysis in general, and some from what has not been built
 
 - The walk builds every path of an entry before it cuts at the limits above, so its time grows with the number of entries times the reach of each.
 - An input without an AgentCore resource that holds IAM roles is checked for an AgentCore execution role (see [The single-resource rules](#the-single-resource-rules)) by reading the trust policies of its roles alone, with the same output, which loads the IAM evaluator and nothing else of the analysis.
-  In CPU time (medians of 15 interleaved runs on a loaded machine), such an input takes 1.05 to 1.09 times as long as on 1.0.0 at 2,000 resources and 400 roles, and 1.14 to 1.15 times as long (about 0.03 to 0.04 seconds more) when small; an input without IAM roles takes 1.02 to 1.06 times as long.
+  In CPU time (medians of 15 interleaved runs on a loaded machine), such an input takes 1.05 to 1.09 times as long as before this work at 2,000 resources and 400 roles, and 1.14 to 1.15 times as long (about 0.03 to 0.04 seconds more) when small; an input without IAM roles takes 1.02 to 1.06 times as long.
   Between runs these ratios moved by about 0.05.
 - A snapshot is bounded in bytes (256 MiB) and not in memory: it is parsed whole before anything is checked, so a snapshot of many small values needs many times its size in memory.
 
