@@ -1208,28 +1208,28 @@ class TestClaimsAreProven:
 
 
 class TestChangelog:
-    """The Unreleased section records every behavior change made by the rework."""
+    """The 1.0.0 section records every behavior change made by the rework."""
 
     @staticmethod
-    def unreleased() -> str:
+    def release_section() -> str:
         text = _text(CHANGELOG)
-        start = text.index("## [Unreleased]")
+        start = text.index("## [1.0.0] - ")
         return text[start : text.index("\n## [", start + 1)]
 
     def test_the_sections_come_in_the_documented_order(self) -> None:
-        headings = re.findall(r"^### (.+)$", self.unreleased(), re.MULTILINE)
+        headings = re.findall(r"^### (.+)$", self.release_section(), re.MULTILINE)
         order = ["Added", "Changed", "Removed", "Fixed", "Security"]
         assert [h for h in headings if h in order] == order
 
     def test_every_removed_rule_id_is_recorded(self) -> None:
         from threatcode.engine.rules.loader import deprecated_rule_ids
 
-        removed = self.unreleased().split("### Removed", 1)[1].split("### Fixed", 1)[0]
+        removed = self.release_section().split("### Removed", 1)[1].split("### Fixed", 1)[0]
         missing = sorted(i for i in deprecated_rule_ids() if f"`{i}`" not in removed)
         assert not missing, f"removed rule ids missing from the changelog: {missing}"
 
     def test_the_headline_behavior_changes_are_recorded(self) -> None:
-        text = self.unreleased()
+        text = self.release_section()
         for phrase in (
             "default `--fail-on` is `high`",
             "Errors exit 2",
@@ -1248,7 +1248,7 @@ class TestChangelog:
 
     def test_no_changelog_text_names_a_work_package_or_a_fragment_file(self) -> None:
         """Work-package ids are planning vocabulary: a reader of the changelog never sees them."""
-        found = re.findall(r"\bWP-\d-\d+\b|changelog\.d/", self.unreleased())
+        found = re.findall(r"\bWP-\d-\d+\b|changelog\.d/", self.release_section())
         assert not found, found
 
 
@@ -1274,10 +1274,8 @@ class TestStyle:
         ]
         assert not crowded, "\n".join(crowded[:10])
 
-    def test_the_unreleased_changelog_has_one_sentence_per_line(self) -> None:
-        text = _text(CHANGELOG)
-        unreleased = text.split("\n## [", 2)
-        section = unreleased[1] if len(unreleased) > 1 else text
+    def test_the_release_changelog_has_one_sentence_per_line(self) -> None:
+        section = TestChangelog.release_section()
         crowded = [
             f"CHANGELOG.md: {line.strip()[:90]}"
             for _n, line in prose_lines(section)

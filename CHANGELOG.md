@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-20
+
 This release reworks ThreatCode around one idea: show how an attacker gets from the internet to your data.
 It builds one graph from everything it is given, finds attack paths over directed reachability edges, and joins the results of the scanners you already run instead of competing with them.
 The CLI has two commands and the `agentcore` group of an optional collector, the exit codes mean something stricter, and the LLM is opt-in.
