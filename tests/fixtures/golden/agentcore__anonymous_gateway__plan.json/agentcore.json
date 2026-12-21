@@ -1,0 +1,59 @@
+{
+  "agent_paths": [
+    {
+      "capability": "gateway.invoke",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_gateway.tools",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_bedrockagentcore_gateway.tools#id",
+              "text": "The value is known only after apply and reads aws_bedrockagentcore_gateway.tools; it is taken to be exactly the id of that resource, which a plan cannot show."
+            }
+          ],
+          "capability": "gateway.invoke",
+          "certainty": "conditional",
+          "destination": "aws_bedrockagentcore_gateway_target.partner_tools",
+          "evidence": [],
+          "kind": "influence",
+          "open_access": {
+            "fact": "inbound_auth",
+            "resource": "aws_bedrockagentcore_gateway.tools",
+            "text": "aws_bedrockagentcore_gateway.tools has no inbound auth: it forwards the request of anyone to its targets, and no credentials are needed.",
+            "value": "none"
+          },
+          "source": "aws_bedrockagentcore_gateway.tools"
+        }
+      ],
+      "id": "83d181e016ec",
+      "rule_id": "AGENTCORE_PATH_GATEWAY_INVOKE",
+      "severity": "low",
+      "target": "aws_bedrockagentcore_gateway_target.partner_tools"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_gateway.tools",
+      "aggregated": [],
+      "kind": "gateway",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "gateway.invoke",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "",
+          "target": "aws_bedrockagentcore_gateway_target.partner_tools",
+          "threat_id": "83d181e016ec"
+        }
+      ],
+      "roles": [
+        "aws_iam_role.gateway"
+      ],
+      "truncated": false
+    }
+  ]
+}

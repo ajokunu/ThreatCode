@@ -1,0 +1,552 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.2",
+  "variables": {
+    "kms_key_id": {
+      "value": null
+    },
+    "passing": {
+      "value": "from-an-ephemeral-variable"
+    },
+    "token": {
+      "value": "from-a-variable"
+    }
+  },
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_secretsmanager_secret.app",
+          "mode": "managed",
+          "type": "aws_secretsmanager_secret",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "description": null,
+            "force_overwrite_replica_secret": false,
+            "kms_key_id": null,
+            "name": "write-only-app",
+            "recovery_window_in_days": 30,
+            "region": "us-east-1",
+            "replica": [],
+            "tags": null,
+            "type": null
+          },
+          "sensitive_values": {
+            "replica": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "arn": null
+          }
+        },
+        {
+          "address": "aws_secretsmanager_secret_version.constant",
+          "mode": "managed",
+          "type": "aws_secretsmanager_secret_version",
+          "name": "constant",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "region": "us-east-1",
+            "secret_binary": null,
+            "secret_string": null,
+            "secret_string_wo": null,
+            "secret_string_wo_version": 1
+          },
+          "sensitive_values": {
+            "secret_binary": true,
+            "secret_string": true,
+            "secret_string_wo": true,
+            "version_stages": []
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "region": null,
+            "secret_id": null,
+            "version_id": null
+          }
+        },
+        {
+          "address": "aws_ssm_parameter.ephemeral",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "ephemeral",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "allowed_pattern": null,
+            "description": null,
+            "name": "/write-only/ephemeral",
+            "overwrite": null,
+            "region": "us-east-1",
+            "tags": null,
+            "type": "SecureString",
+            "value_wo": null,
+            "value_wo_version": 1
+          },
+          "sensitive_values": {
+            "tags_all": {},
+            "value": true,
+            "value_wo": true
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "region": null
+          }
+        },
+        {
+          "address": "aws_ssm_parameter.ordinary",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "ordinary",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "allowed_pattern": null,
+            "description": null,
+            "name": "/write-only/ordinary",
+            "overwrite": null,
+            "region": "us-east-1",
+            "tags": null,
+            "type": "String",
+            "value": "plain",
+            "value_wo": null,
+            "value_wo_version": null
+          },
+          "sensitive_values": {
+            "tags_all": {},
+            "value": true,
+            "value_wo": true
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "region": null
+          }
+        },
+        {
+          "address": "aws_ssm_parameter.variable",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "variable",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "allowed_pattern": null,
+            "description": null,
+            "name": "/write-only/variable",
+            "overwrite": null,
+            "region": "us-east-1",
+            "tags": null,
+            "type": "SecureString",
+            "value_wo": null,
+            "value_wo_version": 1
+          },
+          "sensitive_values": {
+            "tags_all": {},
+            "value": true,
+            "value_wo": true
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "region": null
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_secretsmanager_secret.app",
+      "mode": "managed",
+      "type": "aws_secretsmanager_secret",
+      "name": "app",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "description": null,
+          "force_overwrite_replica_secret": false,
+          "kms_key_id": null,
+          "name": "write-only-app",
+          "recovery_window_in_days": 30,
+          "region": "us-east-1",
+          "replica": [],
+          "tags": null,
+          "type": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "replica": [],
+          "tags_all": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "replica": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "arn": null
+        }
+      }
+    },
+    {
+      "address": "aws_secretsmanager_secret_version.constant",
+      "mode": "managed",
+      "type": "aws_secretsmanager_secret_version",
+      "name": "constant",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "region": "us-east-1",
+          "secret_binary": null,
+          "secret_string": null,
+          "secret_string_wo": null,
+          "secret_string_wo_version": 1
+        },
+        "after_unknown": {
+          "arn": true,
+          "has_secret_string_wo": true,
+          "id": true,
+          "secret_arn": true,
+          "secret_id": true,
+          "version_id": true,
+          "version_stages": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "secret_binary": true,
+          "secret_string": true,
+          "secret_string_wo": true,
+          "version_stages": []
+        },
+        "after_identity": {
+          "account_id": null,
+          "region": null,
+          "secret_id": null,
+          "version_id": null
+        }
+      }
+    },
+    {
+      "address": "aws_ssm_parameter.ephemeral",
+      "mode": "managed",
+      "type": "aws_ssm_parameter",
+      "name": "ephemeral",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "allowed_pattern": null,
+          "description": null,
+          "name": "/write-only/ephemeral",
+          "overwrite": null,
+          "region": "us-east-1",
+          "tags": null,
+          "type": "SecureString",
+          "value_wo": null,
+          "value_wo_version": 1
+        },
+        "after_unknown": {
+          "arn": true,
+          "data_type": true,
+          "has_value_wo": true,
+          "id": true,
+          "insecure_value": true,
+          "key_id": true,
+          "tags_all": true,
+          "tier": true,
+          "value": true,
+          "version": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {},
+          "value": true,
+          "value_wo": true
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "aws_ssm_parameter.ordinary",
+      "mode": "managed",
+      "type": "aws_ssm_parameter",
+      "name": "ordinary",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "allowed_pattern": null,
+          "description": null,
+          "name": "/write-only/ordinary",
+          "overwrite": null,
+          "region": "us-east-1",
+          "tags": null,
+          "type": "String",
+          "value": "plain",
+          "value_wo": null,
+          "value_wo_version": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "data_type": true,
+          "has_value_wo": true,
+          "id": true,
+          "insecure_value": true,
+          "key_id": true,
+          "tags_all": true,
+          "tier": true,
+          "version": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {},
+          "value": true,
+          "value_wo": true
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "aws_ssm_parameter.variable",
+      "mode": "managed",
+      "type": "aws_ssm_parameter",
+      "name": "variable",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "allowed_pattern": null,
+          "description": null,
+          "name": "/write-only/variable",
+          "overwrite": null,
+          "region": "us-east-1",
+          "tags": null,
+          "type": "SecureString",
+          "value_wo": null,
+          "value_wo_version": 1
+        },
+        "after_unknown": {
+          "arn": true,
+          "data_type": true,
+          "has_value_wo": true,
+          "id": true,
+          "insecure_value": true,
+          "key_id": true,
+          "tags_all": true,
+          "tier": true,
+          "value": true,
+          "version": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {},
+          "value": true,
+          "value_wo": true
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "region": null
+        }
+      }
+    }
+  ],
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "6.73.0",
+        "expressions": {
+          "region": {
+            "constant_value": "us-east-1"
+          },
+          "skip_credentials_validation": {
+            "constant_value": true
+          },
+          "skip_metadata_api_check": {
+            "constant_value": true
+          },
+          "skip_region_validation": {
+            "constant_value": true
+          },
+          "skip_requesting_account_id": {
+            "constant_value": true
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_secretsmanager_secret.app",
+          "mode": "managed",
+          "type": "aws_secretsmanager_secret",
+          "name": "app",
+          "provider_config_key": "aws",
+          "expressions": {
+            "kms_key_id": {
+              "references": [
+                "var.kms_key_id"
+              ]
+            },
+            "name": {
+              "constant_value": "write-only-app"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_secretsmanager_secret_version.constant",
+          "mode": "managed",
+          "type": "aws_secretsmanager_secret_version",
+          "name": "constant",
+          "provider_config_key": "aws",
+          "expressions": {
+            "secret_id": {
+              "references": [
+                "aws_secretsmanager_secret.app.id",
+                "aws_secretsmanager_secret.app"
+              ]
+            },
+            "secret_string_wo": {
+              "constant_value": "from-a-constant"
+            },
+            "secret_string_wo_version": {
+              "constant_value": 1
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_ssm_parameter.ephemeral",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "ephemeral",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "/write-only/ephemeral"
+            },
+            "type": {
+              "constant_value": "SecureString"
+            },
+            "value_wo": {
+              "references": [
+                "var.passing"
+              ]
+            },
+            "value_wo_version": {
+              "constant_value": 1
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_ssm_parameter.ordinary",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "ordinary",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "/write-only/ordinary"
+            },
+            "type": {
+              "constant_value": "String"
+            },
+            "value": {
+              "constant_value": "plain"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_ssm_parameter.variable",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "variable",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "/write-only/variable"
+            },
+            "type": {
+              "constant_value": "SecureString"
+            },
+            "value_wo": {
+              "references": [
+                "var.token"
+              ]
+            },
+            "value_wo_version": {
+              "constant_value": 1
+            }
+          },
+          "schema_version": 0
+        }
+      ],
+      "variables": {
+        "kms_key_id": {
+          "default": null
+        },
+        "passing": {
+          "default": "from-an-ephemeral-variable"
+        },
+        "token": {
+          "default": "from-a-variable"
+        }
+      }
+    }
+  },
+  "relevant_attributes": [
+    {
+      "resource": "aws_secretsmanager_secret.app",
+      "attribute": [
+        "id"
+      ]
+    }
+  ],
+  "timestamp": "2026-11-21T12:00:48Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}

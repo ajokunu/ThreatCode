@@ -1,0 +1,1791 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.2",
+  "variables": {
+    "prefix": {
+      "value": "reports"
+    }
+  },
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_policy.merged",
+          "mode": "managed",
+          "type": "aws_iam_policy",
+          "name": "merged",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "delay_after_policy_creation_in_ms": null,
+            "description": null,
+            "name": "merged",
+            "path": "/",
+            "tags": null
+          },
+          "sensitive_values": {
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "arn": null
+          }
+        },
+        {
+          "address": "aws_iam_role.app",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ecs-tasks.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "app",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role.delegate",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "delegate",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "delegate",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.constant",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "constant",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "constant",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":\"logs:PutLogEvents\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:logs:us-east-1:123456789012:log-group:/app/*\"}]}"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.encoded",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "encoded",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "encoded"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.read",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "read",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "read"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.through_local",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "through_local",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "through-local"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        },
+        {
+          "address": "aws_kms_key.data",
+          "mode": "managed",
+          "type": "aws_kms_key",
+          "name": "data",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "bypass_policy_lockout_safety_check": false,
+            "custom_key_store_id": null,
+            "customer_master_key_spec": "SYMMETRIC_DEFAULT",
+            "deletion_window_in_days": null,
+            "description": "data key",
+            "enable_key_rotation": true,
+            "is_enabled": true,
+            "key_usage": "ENCRYPT_DECRYPT",
+            "region": "us-east-1",
+            "tags": null,
+            "timeouts": null,
+            "xks_key_id": null
+          },
+          "sensitive_values": {
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "id": null,
+            "region": null
+          }
+        },
+        {
+          "address": "aws_s3_bucket.data",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "data",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "bucket": "example-refs-data",
+            "force_destroy": false,
+            "region": "us-east-1",
+            "tags": null,
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "cors_rule": [],
+            "grant": [],
+            "lifecycle_rule": [],
+            "logging": [],
+            "object_lock_configuration": [],
+            "replication_configuration": [],
+            "server_side_encryption_configuration": [],
+            "tags_all": {},
+            "versioning": [],
+            "website": []
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "bucket": null,
+            "region": null
+          }
+        },
+        {
+          "address": "aws_sqs_queue.jobs",
+          "mode": "managed",
+          "type": "aws_sqs_queue",
+          "name": "jobs",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "content_based_deduplication": false,
+            "delay_seconds": 0,
+            "fifo_queue": false,
+            "kms_master_key_id": null,
+            "max_message_size": 262144,
+            "message_retention_seconds": 345600,
+            "name": "jobs",
+            "receive_wait_time_seconds": 0,
+            "region": "us-east-1",
+            "tags": null,
+            "timeouts": null,
+            "visibility_timeout_seconds": 30
+          },
+          "sensitive_values": {
+            "tags_all": {}
+          },
+          "identity_schema_version": 1,
+          "identity": {
+            "url": null
+          }
+        },
+        {
+          "address": "data.aws_iam_policy_document.delegate_trust",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "delegate_trust",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "override_json": null,
+            "override_policy_documents": null,
+            "policy_id": null,
+            "source_json": null,
+            "source_policy_documents": null,
+            "statement": [
+              {
+                "actions": [
+                  "sts:AssumeRole"
+                ],
+                "condition": [],
+                "effect": null,
+                "not_actions": null,
+                "not_principals": [],
+                "not_resources": null,
+                "principals": [
+                  {
+                    "identifiers": [
+                      "lambda.amazonaws.com"
+                    ],
+                    "type": "Service"
+                  },
+                  {
+                    "identifiers": [
+                      null
+                    ],
+                    "type": "AWS"
+                  }
+                ],
+                "resources": null,
+                "sid": null
+              }
+            ],
+            "version": null
+          },
+          "sensitive_values": {
+            "statement": [
+              {
+                "actions": [
+                  false
+                ],
+                "condition": [],
+                "not_principals": [],
+                "principals": [
+                  {
+                    "identifiers": [
+                      false
+                    ]
+                  },
+                  {
+                    "identifiers": [
+                      false
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "data.aws_iam_policy_document.merged",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "merged",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "override_json": null,
+            "override_policy_documents": null,
+            "policy_id": null,
+            "source_json": null,
+            "source_policy_documents": [
+              null
+            ],
+            "statement": [
+              {
+                "actions": [
+                  "sqs:ReceiveMessage"
+                ],
+                "condition": [],
+                "effect": null,
+                "not_actions": null,
+                "not_principals": [],
+                "not_resources": null,
+                "principals": [],
+                "resources": [
+                  null
+                ],
+                "sid": null
+              }
+            ],
+            "version": null
+          },
+          "sensitive_values": {
+            "source_policy_documents": [
+              false
+            ],
+            "statement": [
+              {
+                "actions": [
+                  false
+                ],
+                "condition": [],
+                "not_principals": [],
+                "principals": [],
+                "resources": [
+                  false
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "data.aws_iam_policy_document.read",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "read",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "override_json": null,
+            "override_policy_documents": null,
+            "policy_id": null,
+            "source_json": null,
+            "source_policy_documents": null,
+            "statement": [
+              {
+                "actions": [
+                  "s3:GetObject",
+                  "s3:ListBucket"
+                ],
+                "condition": [],
+                "effect": null,
+                "not_actions": null,
+                "not_principals": [],
+                "not_resources": null,
+                "principals": [],
+                "resources": [
+                  "arn:aws:s3:::example-fixed-bucket",
+                  null,
+                  null
+                ],
+                "sid": "ReadObjects"
+              },
+              {
+                "actions": [
+                  "kms:Decrypt"
+                ],
+                "condition": [
+                  {
+                    "test": "ArnNotEquals",
+                    "values": [
+                      null
+                    ],
+                    "variable": "kms:ResourceArn"
+                  },
+                  {
+                    "test": "StringEquals",
+                    "values": [
+                      "us-east-1"
+                    ],
+                    "variable": "aws:RequestedRegion"
+                  }
+                ],
+                "effect": "Deny",
+                "not_actions": null,
+                "not_principals": [],
+                "not_resources": null,
+                "principals": [],
+                "resources": [
+                  "*"
+                ],
+                "sid": "DenyOtherKeys"
+              }
+            ],
+            "version": null
+          },
+          "sensitive_values": {
+            "statement": [
+              {
+                "actions": [
+                  false,
+                  false
+                ],
+                "condition": [],
+                "not_principals": [],
+                "principals": [],
+                "resources": [
+                  false,
+                  false,
+                  false
+                ]
+              },
+              {
+                "actions": [
+                  false
+                ],
+                "condition": [
+                  {
+                    "values": [
+                      false
+                    ]
+                  },
+                  {
+                    "values": [
+                      false
+                    ]
+                  }
+                ],
+                "not_principals": [],
+                "principals": [],
+                "resources": [
+                  false
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "data.aws_iam_policy_document.delegate_trust",
+      "mode": "data",
+      "type": "aws_iam_policy_document",
+      "name": "delegate_trust",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "override_json": null,
+          "override_policy_documents": null,
+          "policy_id": null,
+          "source_json": null,
+          "source_policy_documents": null,
+          "statement": [
+            {
+              "actions": [
+                "sts:AssumeRole"
+              ],
+              "condition": [],
+              "effect": null,
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [
+                {
+                  "identifiers": [
+                    "lambda.amazonaws.com"
+                  ],
+                  "type": "Service"
+                },
+                {
+                  "identifiers": [
+                    null
+                  ],
+                  "type": "AWS"
+                }
+              ],
+              "resources": null,
+              "sid": null
+            }
+          ],
+          "version": null
+        },
+        "after_unknown": {
+          "id": true,
+          "json": true,
+          "minified_json": true,
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [
+                {
+                  "identifiers": [
+                    false
+                  ]
+                },
+                {
+                  "identifiers": [
+                    true
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [
+                {
+                  "identifiers": [
+                    false
+                  ]
+                },
+                {
+                  "identifiers": [
+                    false
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "action_reason": "read_because_config_unknown"
+    },
+    {
+      "address": "data.aws_iam_policy_document.merged",
+      "mode": "data",
+      "type": "aws_iam_policy_document",
+      "name": "merged",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "override_json": null,
+          "override_policy_documents": null,
+          "policy_id": null,
+          "source_json": null,
+          "source_policy_documents": [
+            null
+          ],
+          "statement": [
+            {
+              "actions": [
+                "sqs:ReceiveMessage"
+              ],
+              "condition": [],
+              "effect": null,
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [],
+              "resources": [
+                null
+              ],
+              "sid": null
+            }
+          ],
+          "version": null
+        },
+        "after_unknown": {
+          "id": true,
+          "json": true,
+          "minified_json": true,
+          "source_policy_documents": [
+            true
+          ],
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                true
+              ]
+            }
+          ]
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "source_policy_documents": [
+            false
+          ],
+          "statement": [
+            {
+              "actions": [
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false
+              ]
+            }
+          ]
+        }
+      },
+      "action_reason": "read_because_config_unknown"
+    },
+    {
+      "address": "data.aws_iam_policy_document.read",
+      "mode": "data",
+      "type": "aws_iam_policy_document",
+      "name": "read",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "override_json": null,
+          "override_policy_documents": null,
+          "policy_id": null,
+          "source_json": null,
+          "source_policy_documents": null,
+          "statement": [
+            {
+              "actions": [
+                "s3:GetObject",
+                "s3:ListBucket"
+              ],
+              "condition": [],
+              "effect": null,
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [],
+              "resources": [
+                "arn:aws:s3:::example-fixed-bucket",
+                null,
+                null
+              ],
+              "sid": "ReadObjects"
+            },
+            {
+              "actions": [
+                "kms:Decrypt"
+              ],
+              "condition": [
+                {
+                  "test": "ArnNotEquals",
+                  "values": [
+                    null
+                  ],
+                  "variable": "kms:ResourceArn"
+                },
+                {
+                  "test": "StringEquals",
+                  "values": [
+                    "us-east-1"
+                  ],
+                  "variable": "aws:RequestedRegion"
+                }
+              ],
+              "effect": "Deny",
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [],
+              "resources": [
+                "*"
+              ],
+              "sid": "DenyOtherKeys"
+            }
+          ],
+          "version": null
+        },
+        "after_unknown": {
+          "id": true,
+          "json": true,
+          "minified_json": true,
+          "statement": [
+            {
+              "actions": [
+                false,
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false,
+                true,
+                true
+              ]
+            },
+            {
+              "actions": [
+                false
+              ],
+              "condition": [
+                {
+                  "values": [
+                    true
+                  ]
+                },
+                {
+                  "values": [
+                    false
+                  ]
+                }
+              ],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false
+              ]
+            }
+          ]
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "statement": [
+            {
+              "actions": [
+                false,
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false,
+                false,
+                false
+              ]
+            },
+            {
+              "actions": [
+                false
+              ],
+              "condition": [
+                {
+                  "values": [
+                    false
+                  ]
+                },
+                {
+                  "values": [
+                    false
+                  ]
+                }
+              ],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false
+              ]
+            }
+          ]
+        }
+      },
+      "action_reason": "read_because_config_unknown"
+    },
+    {
+      "address": "aws_iam_policy.merged",
+      "mode": "managed",
+      "type": "aws_iam_policy",
+      "name": "merged",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "delay_after_policy_creation_in_ms": null,
+          "description": null,
+          "name": "merged",
+          "path": "/",
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "attachment_count": true,
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "policy_id": true,
+          "tags_all": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {}
+        },
+        "after_identity": {
+          "arn": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.app",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "app",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ecs-tasks.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "app",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.delegate",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "delegate",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "delegate",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "assume_role_policy": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.constant",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "constant",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "constant",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":\"logs:PutLogEvents\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:logs:us-east-1:123456789012:log-group:/app/*\"}]}"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.encoded",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "encoded",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "encoded"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.read",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "read",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "read"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.through_local",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "through_local",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "through-local"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "aws_kms_key.data",
+      "mode": "managed",
+      "type": "aws_kms_key",
+      "name": "data",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "bypass_policy_lockout_safety_check": false,
+          "custom_key_store_id": null,
+          "customer_master_key_spec": "SYMMETRIC_DEFAULT",
+          "deletion_window_in_days": null,
+          "description": "data key",
+          "enable_key_rotation": true,
+          "is_enabled": true,
+          "key_usage": "ENCRYPT_DECRYPT",
+          "region": "us-east-1",
+          "tags": null,
+          "timeouts": null,
+          "xks_key_id": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "id": true,
+          "key_id": true,
+          "multi_region": true,
+          "policy": true,
+          "rotation_period_in_days": true,
+          "tags_all": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "id": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "aws_s3_bucket.data",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "data",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "bucket": "example-refs-data",
+          "force_destroy": false,
+          "region": "us-east-1",
+          "tags": null,
+          "timeouts": null
+        },
+        "after_unknown": {
+          "acceleration_status": true,
+          "acl": true,
+          "arn": true,
+          "bucket_domain_name": true,
+          "bucket_namespace": true,
+          "bucket_prefix": true,
+          "bucket_region": true,
+          "bucket_regional_domain_name": true,
+          "cors_rule": true,
+          "grant": true,
+          "hosted_zone_id": true,
+          "id": true,
+          "lifecycle_rule": true,
+          "logging": true,
+          "object_lock_configuration": true,
+          "object_lock_enabled": true,
+          "policy": true,
+          "replication_configuration": true,
+          "request_payer": true,
+          "server_side_encryption_configuration": true,
+          "tags_all": true,
+          "versioning": true,
+          "website": true,
+          "website_domain": true,
+          "website_endpoint": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "cors_rule": [],
+          "grant": [],
+          "lifecycle_rule": [],
+          "logging": [],
+          "object_lock_configuration": [],
+          "replication_configuration": [],
+          "server_side_encryption_configuration": [],
+          "tags_all": {},
+          "versioning": [],
+          "website": []
+        },
+        "after_identity": {
+          "account_id": null,
+          "bucket": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "aws_sqs_queue.jobs",
+      "mode": "managed",
+      "type": "aws_sqs_queue",
+      "name": "jobs",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "content_based_deduplication": false,
+          "delay_seconds": 0,
+          "fifo_queue": false,
+          "kms_master_key_id": null,
+          "max_message_size": 262144,
+          "message_retention_seconds": 345600,
+          "name": "jobs",
+          "receive_wait_time_seconds": 0,
+          "region": "us-east-1",
+          "tags": null,
+          "timeouts": null,
+          "visibility_timeout_seconds": 30
+        },
+        "after_unknown": {
+          "arn": true,
+          "deduplication_scope": true,
+          "fifo_throughput_limit": true,
+          "id": true,
+          "kms_data_key_reuse_period_seconds": true,
+          "name_prefix": true,
+          "policy": true,
+          "redrive_allow_policy": true,
+          "redrive_policy": true,
+          "sqs_managed_sse_enabled": true,
+          "tags_all": true,
+          "url": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {}
+        },
+        "after_identity": {
+          "url": null
+        }
+      }
+    }
+  ],
+  "prior_state": {
+    "format_version": "1.0",
+    "terraform_version": "1.17.2",
+    "values": {
+      "root_module": {
+        "resources": [
+          {
+            "address": "data.aws_iam_policy_document.trust",
+            "mode": "data",
+            "type": "aws_iam_policy_document",
+            "name": "trust",
+            "provider_name": "registry.terraform.io/hashicorp/aws",
+            "schema_version": 0,
+            "values": {
+              "id": "2209544643",
+              "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRole\",\n      \"Principal\": {\n        \"Service\": \"ecs-tasks.amazonaws.com\"\n      },\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"123456789012\"\n        }\n      }\n    }\n  ]\n}",
+              "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ecs-tasks.amazonaws.com\"},\"Condition\":{\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}}}]}",
+              "override_json": null,
+              "override_policy_documents": null,
+              "policy_id": null,
+              "source_json": null,
+              "source_policy_documents": null,
+              "statement": [
+                {
+                  "actions": [
+                    "sts:AssumeRole"
+                  ],
+                  "condition": [
+                    {
+                      "test": "StringEquals",
+                      "values": [
+                        "123456789012"
+                      ],
+                      "variable": "aws:SourceAccount"
+                    }
+                  ],
+                  "effect": "Allow",
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        "ecs-tasks.amazonaws.com"
+                      ],
+                      "type": "Service"
+                    }
+                  ],
+                  "resources": [],
+                  "sid": ""
+                }
+              ],
+              "version": "2012-10-17"
+            },
+            "sensitive_values": {
+              "statement": [
+                {
+                  "actions": [
+                    false
+                  ],
+                  "condition": [
+                    {
+                      "values": [
+                        false
+                      ]
+                    }
+                  ],
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        false
+                      ]
+                    }
+                  ],
+                  "resources": []
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "6.73.0",
+        "expressions": {
+          "region": {
+            "constant_value": "us-east-1"
+          },
+          "skip_credentials_validation": {
+            "constant_value": true
+          },
+          "skip_metadata_api_check": {
+            "constant_value": true
+          },
+          "skip_region_validation": {
+            "constant_value": true
+          },
+          "skip_requesting_account_id": {
+            "constant_value": true
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_policy.merged",
+          "mode": "managed",
+          "type": "aws_iam_policy",
+          "name": "merged",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "merged"
+            },
+            "policy": {
+              "references": [
+                "data.aws_iam_policy_document.merged.json",
+                "data.aws_iam_policy_document.merged"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.app",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "app",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.trust.json",
+                "data.aws_iam_policy_document.trust"
+              ]
+            },
+            "name": {
+              "constant_value": "app"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.delegate",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "delegate",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.delegate_trust.json",
+                "data.aws_iam_policy_document.delegate_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "delegate"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.constant",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "constant",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "constant"
+            },
+            "policy": {},
+            "role": {
+              "references": [
+                "aws_iam_role.app.id",
+                "aws_iam_role.app"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.encoded",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "encoded",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "encoded"
+            },
+            "policy": {
+              "references": [
+                "aws_kms_key.data.arn",
+                "aws_kms_key.data"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.app.id",
+                "aws_iam_role.app"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.read",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "read",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "read"
+            },
+            "policy": {
+              "references": [
+                "data.aws_iam_policy_document.read.json",
+                "data.aws_iam_policy_document.read"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.app.id",
+                "aws_iam_role.app"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.through_local",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "through_local",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "through-local"
+            },
+            "policy": {
+              "references": [
+                "local.queue_arn"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.app.id",
+                "aws_iam_role.app"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_kms_key.data",
+          "mode": "managed",
+          "type": "aws_kms_key",
+          "name": "data",
+          "provider_config_key": "aws",
+          "expressions": {
+            "description": {
+              "constant_value": "data key"
+            },
+            "enable_key_rotation": {
+              "constant_value": true
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_s3_bucket.data",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "data",
+          "provider_config_key": "aws",
+          "expressions": {
+            "bucket": {
+              "constant_value": "example-refs-data"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_sqs_queue.jobs",
+          "mode": "managed",
+          "type": "aws_sqs_queue",
+          "name": "jobs",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "jobs"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.delegate_trust",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "delegate_trust",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "sts:AssumeRole"
+                  ]
+                },
+                "principals": [
+                  {
+                    "identifiers": {
+                      "constant_value": [
+                        "lambda.amazonaws.com"
+                      ]
+                    },
+                    "type": {
+                      "constant_value": "Service"
+                    }
+                  },
+                  {
+                    "identifiers": {
+                      "references": [
+                        "aws_iam_role.app.arn",
+                        "aws_iam_role.app"
+                      ]
+                    },
+                    "type": {
+                      "constant_value": "AWS"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.merged",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "merged",
+          "provider_config_key": "aws",
+          "expressions": {
+            "source_policy_documents": {
+              "references": [
+                "data.aws_iam_policy_document.read.json",
+                "data.aws_iam_policy_document.read"
+              ]
+            },
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "sqs:ReceiveMessage"
+                  ]
+                },
+                "resources": {
+                  "references": [
+                    "aws_sqs_queue.jobs.arn",
+                    "aws_sqs_queue.jobs"
+                  ]
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.read",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "read",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "s3:GetObject",
+                    "s3:ListBucket"
+                  ]
+                },
+                "resources": {
+                  "references": [
+                    "aws_s3_bucket.data.arn",
+                    "aws_s3_bucket.data",
+                    "aws_s3_bucket.data.arn",
+                    "aws_s3_bucket.data",
+                    "var.prefix"
+                  ]
+                },
+                "sid": {
+                  "constant_value": "ReadObjects"
+                }
+              },
+              {
+                "actions": {
+                  "constant_value": [
+                    "kms:Decrypt"
+                  ]
+                },
+                "condition": [
+                  {
+                    "test": {
+                      "constant_value": "ArnNotEquals"
+                    },
+                    "values": {
+                      "references": [
+                        "aws_kms_key.data.arn",
+                        "aws_kms_key.data"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "kms:ResourceArn"
+                    }
+                  },
+                  {
+                    "test": {
+                      "constant_value": "StringEquals"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "us-east-1"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:RequestedRegion"
+                    }
+                  }
+                ],
+                "effect": {
+                  "constant_value": "Deny"
+                },
+                "resources": {
+                  "constant_value": [
+                    "*"
+                  ]
+                },
+                "sid": {
+                  "constant_value": "DenyOtherKeys"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.trust",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "trust",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "sts:AssumeRole"
+                  ]
+                },
+                "condition": [
+                  {
+                    "test": {
+                      "constant_value": "StringEquals"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "123456789012"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceAccount"
+                    }
+                  }
+                ],
+                "principals": [
+                  {
+                    "identifiers": {
+                      "constant_value": [
+                        "ecs-tasks.amazonaws.com"
+                      ]
+                    },
+                    "type": {
+                      "constant_value": "Service"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "schema_version": 0
+        }
+      ],
+      "variables": {
+        "prefix": {
+          "default": "reports"
+        }
+      }
+    }
+  },
+  "relevant_attributes": [
+    {
+      "resource": "data.aws_iam_policy_document.read",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_kms_key.data",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_s3_bucket.data",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.delegate_trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.app",
+      "attribute": [
+        "id"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.merged",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.app",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_sqs_queue.jobs",
+      "attribute": [
+        "arn"
+      ]
+    }
+  ],
+  "timestamp": "2026-11-20T01:00:53Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}

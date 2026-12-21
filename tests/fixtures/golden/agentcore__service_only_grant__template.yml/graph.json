@@ -1,0 +1,36 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "CourierRole",
+      "target": "ReportsBucket",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CourierRuntime",
+      "target": "CourierRole",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "CourierRuntime",
+      "target": "CourierRole",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "CourierRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "CourierRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsBucket": {
+      "category": "storage",
+      "zone": "data"
+    }
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "_provenance": "Hand-written minimal plan JSON for known-defect 2 (IAM_WILDCARD_ACTION and IAM_OVERPERMISSIVE_ROLE misses on Terraform). Not produced by terraform show -json. The two *_control resources use the one shape the rules match today; every other resource states the same wildcard in a shape the rules miss.",
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_policy.minified_control",
+          "mode": "managed",
+          "type": "aws_iam_policy",
+          "name": "minified_control",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "minified-control",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_policy.list_form_action",
+          "mode": "managed",
+          "type": "aws_iam_policy",
+          "name": "list_form_action",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "list-form-action",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"*\"],\"Resource\":\"*\"}]}"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_policy.pretty_printed",
+          "mode": "managed",
+          "type": "aws_iam_policy",
+          "name": "pretty_printed",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "pretty-printed",
+            "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": \"*\",\n      \"Resource\": \"*\"\n    }\n  ]\n}\n"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_role.minified_control",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "minified_control",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "minified-control",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"sts:AssumeRole\"}]}"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_role.pretty_printed_trust",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "pretty_printed_trust",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "pretty-printed-trust",
+            "assume_role_policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": \"*\",\n      \"Action\": \"sts:AssumeRole\"\n    }\n  ]\n}\n"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_role.inline_block",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "inline_block",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "inline-block",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}",
+            "inline_policy": [
+              {
+                "name": "admin",
+                "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
+              }
+            ]
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_role.inline_resource",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "inline_resource",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "inline-resource",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_role_policy.inline_resource",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "inline_resource",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "admin",
+            "role": "inline-resource",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
+          },
+          "sensitive_values": {}
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role_policy.inline_resource",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "inline_resource",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "admin"
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.inline_resource.name",
+                "aws_iam_role.inline_resource"
+              ]
+            }
+          },
+          "schema_version": 0
+        }
+      ]
+    }
+  }
+}

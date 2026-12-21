@@ -1,0 +1,54 @@
+# A Cedar policy that permits every call; the fix permits one tool.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Orders:
+          Type: AWS::BedrockAgentCore::Policy
+          Properties:
+            Name: orders_lookup
+            PolicyEngineId: tools_engine-AbCdEf1234
+            EnforcementMode: ACTIVE
+            ValidationMode: FAIL_ON_ANY_FINDINGS
+            Definition:
+              Cedar:
+                Statement: 'permit(principal, action, resource);'
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Orders:
+          Type: AWS::BedrockAgentCore::Policy
+          Properties:
+            Name: orders_lookup
+            PolicyEngineId: tools_engine-AbCdEf1234
+            EnforcementMode: ACTIVE
+            ValidationMode: FAIL_ON_ANY_FINDINGS
+            Definition:
+              Cedar:
+                Statement: 'permit(principal, action == AgentCore::Action::"orders___lookup_order", resource);'
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_policy" "orders" {
+        name             = "orders_lookup"
+        policy_engine_id = "tools_engine-AbCdEf1234"
+        validation_mode  = "FAIL_ON_ANY_FINDINGS"
+
+        definition {
+          cedar {
+            statement = "permit(principal, action, resource);"
+          }
+        }
+      }
+    good: |
+      resource "aws_bedrockagentcore_policy" "orders" {
+        name             = "orders_lookup"
+        policy_engine_id = "tools_engine-AbCdEf1234"
+        validation_mode  = "FAIL_ON_ANY_FINDINGS"
+
+        definition {
+          cedar {
+            statement = "permit(principal, action == AgentCore::Action::\"orders___lookup_order\", resource);"
+          }
+        }
+      }

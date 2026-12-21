@@ -1,0 +1,105 @@
+# AgentCore fixture deployed_stack, YAML twin.
+# The stack of runtime_exec: the operations agent may run commands in the ledger agent's
+# runtime, which it names by reference with its endpoints.
+# The ledger runtime declares no JWT authorizer, so it takes calls signed with IAM
+# credentials: a command there runs with the ledger agent's role, which reads a secret.
+# The ledger agent's resource policy lets every principal invoke it, with no condition.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture deployed_stack: the stack of runtime_exec with the ledger agent's resource policy open to every principal. YAML twin, hand-written."
+
+Resources:
+  LedgerSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: finance/ledger-credentials
+      Description: "Login of the finance ledger, read by the ledger agent"
+
+  LedgerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: read-ledger-credentials
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadLedgerCredentials
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref LedgerSecret
+
+  LedgerRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: ledger_agent
+      RoleArn: !GetAtt LedgerRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/ledger:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        LEDGER_SECRET_ARN: !Ref LedgerSecret
+
+  OpsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+
+  OpsRolePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: ops-diagnostics
+      Roles:
+        - !Ref OpsRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: RunCommandsInLedgerAgent
+            Effect: Allow
+            Action: bedrock-agentcore:InvokeAgentRuntimeCommand
+            Resource:
+              - !GetAtt LedgerRuntime.AgentRuntimeArn
+              - !Sub "${LedgerRuntime.AgentRuntimeArn}/runtime-endpoint/*"
+
+  OpsRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    DependsOn: OpsRolePolicy
+    Properties:
+      AgentRuntimeName: ops_agent
+      RoleArn: !GetAtt OpsRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/ops:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+
+  LedgerRuntimePolicy:
+    Type: AWS::BedrockAgentCore::ResourcePolicy
+    Properties:
+      ResourceArn: !GetAtt LedgerRuntime.AgentRuntimeArn
+      Policy: '{"Version":"2012-10-17","Statement":[{"Sid":"AnyoneInvokes","Effect":"Allow","Principal":"*","Action":"bedrock-agentcore:InvokeAgentRuntime","Resource":"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*"}]}'

@@ -1,0 +1,119 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "definite",
+      "entry": "aws_bedrockagentcore_agent_runtime.ops",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "runtime.exec",
+          "certainty": "definite",
+          "destination": "aws_bedrockagentcore_agent_runtime.ledger",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+              "assumptions": [],
+              "policy": "aws_iam_role_policy.ops#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P",
+              "role": "aws_iam_role.ops",
+              "sid": "RunCommandsInLedgerAgent",
+              "statement_index": 0
+            },
+            {
+              "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+              "assumptions": [],
+              "policy": "aws_iam_role_policy.ops#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/*",
+              "role": "aws_iam_role.ops",
+              "sid": "RunCommandsInLedgerAgent",
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "aws_bedrockagentcore_agent_runtime.ops"
+        },
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "destination": "aws_secretsmanager_secret.ledger",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [],
+              "policy": "aws_iam_role_policy.ledger#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm",
+              "role": "aws_iam_role.ledger",
+              "sid": "ReadLedgerCredentials",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "aws_bedrockagentcore_agent_runtime.ledger"
+        }
+      ],
+      "id": "fbd73af6d102",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "high",
+      "target": "aws_secretsmanager_secret.ledger"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.ledger",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.ledger",
+          "target": "aws_secretsmanager_secret.ledger",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.ledger"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.ops",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "runtime.exec",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.ops",
+          "target": "aws_bedrockagentcore_agent_runtime.ledger",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 2,
+          "own": false,
+          "role": "aws_iam_role.ledger",
+          "target": "aws_secretsmanager_secret.ledger",
+          "threat_id": "fbd73af6d102"
+        }
+      ],
+      "roles": [
+        "aws_iam_role.ops",
+        "aws_iam_role.ledger"
+      ],
+      "truncated": false
+    }
+  ]
+}

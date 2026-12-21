@@ -1,0 +1,213 @@
+# AgentCore fixture resource_policy_deny, YAML twin.
+# Two agents whose roles may read any secret, any object, any table and any image.
+# Each resource but one bucket carries a resource policy that takes some of it away:
+# a Deny for everyone, a Deny for one of the two roles and a Deny under a condition.
+# The repository's policy only allows, which takes nothing away.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture resource_policy_deny: resource policies that deny: a secret no one may read, a secret one of two agents may not read, a bucket that denies requests from outside one VPC endpoint and a table no one may read, beside a repository whose policy only allows and a bucket without a policy. YAML twin, hand-written."
+
+Resources:
+  SealedSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: "finance/sealed-credentials"
+      Description: "Break-glass login that no workload may read"
+
+  SealedSecretPolicy:
+    Type: AWS::SecretsManager::ResourcePolicy
+    Properties:
+      SecretId: !Ref SealedSecret
+      ResourcePolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: "DenyEveryone"
+            Effect: "Deny"
+            Principal: "*"
+            Action: "secretsmanager:*"
+            Resource: "*"
+
+  PayrollSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: "finance/payroll-credentials"
+      Description: "Login of the payroll system, read by the reporter agent"
+
+  PayrollSecretPolicy:
+    Type: AWS::SecretsManager::ResourcePolicy
+    Properties:
+      SecretId: !Ref PayrollSecret
+      ResourcePolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: "DenyTheAnalystAgent"
+            Effect: "Deny"
+            Principal:
+              AWS: !GetAtt AnalystRole.Arn
+            Action: "secretsmanager:GetSecretValue"
+            Resource: "*"
+
+  ArchiveBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: "agentcore-fixture-archive"
+
+  ArchiveBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArchiveBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: "DenyOutsideTheEndpoint"
+            Effect: "Deny"
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ArchiveBucket.Arn
+              - !Sub "${ArchiveBucket.Arn}/*"
+            Condition:
+              StringNotEquals:
+                aws:SourceVpce: "vpce-0a1b2c3d4e5f60718"
+
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: "agentcore-fixture-reports"
+
+  ImagesRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: "shared/base-images"
+      RepositoryPolicyText:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: "PullForTheAccount"
+            Effect: "Allow"
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action:
+              - "ecr:BatchGetImage"
+              - "ecr:GetDownloadUrlForLayer"
+
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: "orders"
+      BillingMode: "PAY_PER_REQUEST"
+      AttributeDefinitions:
+        - AttributeName: "order_id"
+          AttributeType: "S"
+      KeySchema:
+        - AttributeName: "order_id"
+          KeyType: "HASH"
+      ResourcePolicy:
+        PolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Sid: "DenyEveryone"
+              Effect: "Deny"
+              Principal: "*"
+              Action: "dynamodb:*"
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/orders"
+
+  AnalystRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: "analyst-agent"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: "AssumeRolePolicy"
+            Effect: "Allow"
+            Principal:
+              Service: "bedrock-agentcore.amazonaws.com"
+            Action: "sts:AssumeRole"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: "analyst-data-access"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: "ReadAnySecret"
+                Effect: "Allow"
+                Action: "secretsmanager:GetSecretValue"
+                Resource: "*"
+              - Sid: "ReadAnyData"
+                Effect: "Allow"
+                Action:
+                  - "s3:GetObject"
+                  - "dynamodb:GetItem"
+                Resource: "*"
+              - Sid: "PullAnyImage"
+                Effect: "Allow"
+                Action:
+                  - "ecr:BatchGetImage"
+                  - "ecr:GetDownloadUrlForLayer"
+                  - "ecr:GetAuthorizationToken"
+                Resource: "*"
+
+  ReporterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: "reporter-agent"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: "AssumeRolePolicy"
+            Effect: "Allow"
+            Principal:
+              Service: "bedrock-agentcore.amazonaws.com"
+            Action: "sts:AssumeRole"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: "reporter-data-access"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: "ReadAnySecret"
+                Effect: "Allow"
+                Action: "secretsmanager:GetSecretValue"
+                Resource: "*"
+              - Sid: "ReadAnyData"
+                Effect: "Allow"
+                Action:
+                  - "s3:GetObject"
+                  - "dynamodb:GetItem"
+                Resource: "*"
+              - Sid: "PullAnyImage"
+                Effect: "Allow"
+                Action:
+                  - "ecr:BatchGetImage"
+                  - "ecr:GetDownloadUrlForLayer"
+                  - "ecr:GetAuthorizationToken"
+                Resource: "*"
+
+  AnalystRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: "analyst_agent"
+      RoleArn: !GetAtt AnalystRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/analyst:latest"
+      NetworkConfiguration:
+        NetworkMode: "PUBLIC"
+
+  ReporterRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: "reporter_agent"
+      RoleArn: !GetAtt ReporterRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/reporter:latest"
+      NetworkConfiguration:
+        NetworkMode: "PUBLIC"

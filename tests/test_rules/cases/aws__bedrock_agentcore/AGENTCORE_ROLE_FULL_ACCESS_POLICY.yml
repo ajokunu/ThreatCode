@@ -1,0 +1,69 @@
+# An execution role with the AgentCore full access policy; the fix writes a policy of its own. The role pass reads the role from a template here; raw HCL left its policies unread on the branch.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        AgentRole:
+          Type: AWS::IAM::Role
+          Properties:
+            AssumeRolePolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Principal: {Service: bedrock-agentcore.amazonaws.com}
+                  Action: sts:AssumeRole
+                  Condition:
+                    StringEquals: {"aws:SourceAccount": "123456789012"}
+                    ArnLike: {"aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"}
+            ManagedPolicyArns:
+              - arn:aws:iam::aws:policy/BedrockAgentCoreFullAccess
+        Orders:
+          Type: AWS::BedrockAgentCore::Runtime
+          Properties:
+            AgentRuntimeName: orders_agent
+            RoleArn: !GetAtt AgentRole.Arn
+            AgentRuntimeArtifact:
+              ContainerConfiguration:
+                ContainerUri: 123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:1
+            NetworkConfiguration:
+              NetworkMode: VPC
+              NetworkModeConfig:
+                SecurityGroups: [sg-0123456789abcdef0]
+                Subnets: [subnet-0123456789abcdef0]
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        AgentRole:
+          Type: AWS::IAM::Role
+          Properties:
+            AssumeRolePolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Principal: {Service: bedrock-agentcore.amazonaws.com}
+                  Action: sts:AssumeRole
+                  Condition:
+                    StringEquals: {"aws:SourceAccount": "123456789012"}
+                    ArnLike: {"aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"}
+            Policies:
+              - PolicyName: agent
+                PolicyDocument:
+                  Version: "2012-10-17"
+                  Statement:
+                    - Effect: Allow
+                      Action: [bedrock-agentcore:CreateEvent, bedrock-agentcore:ListEvents]
+                      Resource: "*"
+        Orders:
+          Type: AWS::BedrockAgentCore::Runtime
+          Properties:
+            AgentRuntimeName: orders_agent
+            RoleArn: !GetAtt AgentRole.Arn
+            AgentRuntimeArtifact:
+              ContainerConfiguration:
+                ContainerUri: 123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:1
+            NetworkConfiguration:
+              NetworkMode: VPC
+              NetworkModeConfig:
+                SecurityGroups: [sg-0123456789abcdef0]
+                Subnets: [subnet-0123456789abcdef0]

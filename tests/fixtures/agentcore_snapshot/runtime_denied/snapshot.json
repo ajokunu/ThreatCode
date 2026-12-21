@@ -1,0 +1,571 @@
+{
+ "format": "threatcode.agentcore.snapshot",
+ "version": 1,
+ "source": {
+  "region": "us-east-1",
+  "partition": "aws",
+  "account": "123456789012",
+  "account_ids": "kept",
+  "threatcode_version": "0.0.0",
+  "botocore_version": "1.44.11",
+  "collected_utc": "2026-11-24T12:00:00Z"
+ },
+ "calls": [
+  {
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {},
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "iam",
+   "operation": "GetAccountAuthorizationDetails",
+   "parameters": {
+    "Filter": [
+     "Role",
+     "LocalManagedPolicy"
+    ]
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "RoleDetailList": [
+        {
+         "RoleName": "ledger-agent-runtime",
+         "Arn": "arn:aws:iam::123456789012:role/ledger-agent-runtime",
+         "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+           {
+            "Sid": "AssumeRolePolicy",
+            "Effect": "Allow",
+            "Principal": {
+             "Service": "bedrock-agentcore.amazonaws.com"
+            },
+            "Action": "sts:AssumeRole",
+            "Condition": {
+             "StringEquals": {
+              "aws:SourceAccount": "123456789012"
+             },
+             "ArnLike": {
+              "aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+             }
+            }
+           }
+          ]
+         },
+         "RolePolicyList": [
+          {
+           "PolicyName": "read-ledger-credentials",
+           "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+             {
+              "Sid": "ReadLedgerCredentials",
+              "Effect": "Allow",
+              "Action": "secretsmanager:GetSecretValue",
+              "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm"
+             }
+            ]
+           }
+          }
+         ],
+         "AttachedManagedPolicies": []
+        },
+        {
+         "RoleName": "ops-agent-runtime",
+         "Arn": "arn:aws:iam::123456789012:role/ops-agent-runtime",
+         "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+           {
+            "Sid": "AssumeRolePolicy",
+            "Effect": "Allow",
+            "Principal": {
+             "Service": "bedrock-agentcore.amazonaws.com"
+            },
+            "Action": "sts:AssumeRole",
+            "Condition": {
+             "StringEquals": {
+              "aws:SourceAccount": "123456789012"
+             },
+             "ArnLike": {
+              "aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+             }
+            }
+           }
+          ]
+         },
+         "RolePolicyList": [
+          {
+           "PolicyName": "ops-diagnostics",
+           "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+             {
+              "Sid": "RunCommandsInLedgerAgent",
+              "Effect": "Allow",
+              "Action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+              "Resource": [
+               "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P",
+               "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/*"
+              ]
+             }
+            ]
+           }
+          }
+         ],
+         "AttachedManagedPolicies": []
+        }
+       ],
+       "Policies": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListAgentRuntimes",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "agentRuntimes": [
+        {
+         "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P",
+         "agentRuntimeId": "ledger_agent-Xq7Rz2Lm9P",
+         "agentRuntimeVersion": "1",
+         "agentRuntimeName": "ledger_agent",
+         "status": "READY"
+        },
+        {
+         "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ops_agent-Lp3Kj8Hg2F",
+         "agentRuntimeId": "ops_agent-Lp3Kj8Hg2F",
+         "agentRuntimeVersion": "1",
+         "agentRuntimeName": "ops_agent",
+         "status": "READY"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListAgentRuntimeEndpoints",
+   "parameters": {
+    "agentRuntimeId": "ledger_agent-Xq7Rz2Lm9P"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "runtimeEndpoints": [
+        {
+         "name": "DEFAULT",
+         "liveVersion": "1",
+         "agentRuntimeEndpointArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/DEFAULT",
+         "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P",
+         "status": "READY",
+         "id": "DEFAULT"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetAgentRuntime",
+   "parameters": {
+    "agentRuntimeId": "ledger_agent-Xq7Rz2Lm9P",
+    "agentRuntimeVersion": "1"
+   },
+   "result": {
+    "outcome": "denied",
+    "code": "AccessDeniedException"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+         {
+          "Sid": "AnyoneInvokes",
+          "Effect": "Allow",
+          "Principal": "*",
+          "Action": "bedrock-agentcore:InvokeAgentRuntime",
+          "Resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*"
+         }
+        ]
+       }
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/DEFAULT"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "ResourceNotFoundException"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListAgentRuntimeEndpoints",
+   "parameters": {
+    "agentRuntimeId": "ops_agent-Lp3Kj8Hg2F"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "runtimeEndpoints": [
+        {
+         "name": "DEFAULT",
+         "liveVersion": "1",
+         "agentRuntimeEndpointArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ops_agent-Lp3Kj8Hg2F/runtime-endpoint/DEFAULT",
+         "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ops_agent-Lp3Kj8Hg2F",
+         "status": "READY",
+         "id": "DEFAULT"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetAgentRuntime",
+   "parameters": {
+    "agentRuntimeId": "ops_agent-Lp3Kj8Hg2F",
+    "agentRuntimeVersion": "1"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "agentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ops_agent-Lp3Kj8Hg2F",
+       "agentRuntimeName": "ops_agent",
+       "agentRuntimeId": "ops_agent-Lp3Kj8Hg2F",
+       "agentRuntimeVersion": "1",
+       "roleArn": "arn:aws:iam::123456789012:role/ops-agent-runtime",
+       "networkConfiguration": {
+        "networkMode": "PUBLIC"
+       },
+       "status": "READY",
+       "workloadIdentityDetails": {
+        "workloadIdentityArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/ops_agent"
+       },
+       "agentRuntimeArtifact": {
+        "containerConfiguration": {
+         "containerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/ops:latest"
+        }
+       },
+       "environmentVariables": {}
+      },
+      "withheld": [
+       "environmentVariables.API_TOKEN"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ops_agent-Lp3Kj8Hg2F"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "ResourceNotFoundException"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ops_agent-Lp3Kj8Hg2F/runtime-endpoint/DEFAULT"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "ResourceNotFoundException"
+   }
+  },
+  {
+   "service": "secretsmanager",
+   "operation": "ListSecrets",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "SecretList": [
+        {
+         "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm",
+         "Name": "finance/ledger-credentials"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "secretsmanager",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "SecretId": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm"
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListHarnesses",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "harnesses": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListGateways",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "items": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListCodeInterpreters",
+   "parameters": {
+    "type": "CUSTOM"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "codeInterpreterSummaries": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListBrowsers",
+   "parameters": {
+    "type": "CUSTOM"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "browserSummaries": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListMemories",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "memories": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListPolicyEngines",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "policyEngines": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListWorkloadIdentities",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "workloadIdentities": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListOauth2CredentialProviders",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "credentialProviders": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListApiKeyCredentialProviders",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "credentialProviders": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "ecr",
+   "operation": "DescribeRepositories",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "repositories": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "ListBuckets",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "Buckets": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "dynamodb",
+   "operation": "ListTables",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "TableNames": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  }
+ ]
+}

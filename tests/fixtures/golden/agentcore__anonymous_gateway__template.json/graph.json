@@ -1,0 +1,30 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "ToolsGateway8B0F5FDE",
+      "target": "ToolsGatewayRole270CAD48",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "ToolsGatewayPartnerToolsA2B7624E",
+      "target": "ToolsGateway8B0F5FDE",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "ToolsGateway8B0F5FDE": {
+      "category": "network",
+      "zone": "internet"
+    },
+    "ToolsGatewayPartnerToolsA2B7624E": {
+      "category": "network",
+      "zone": "internet"
+    },
+    "ToolsGatewayRole270CAD48": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

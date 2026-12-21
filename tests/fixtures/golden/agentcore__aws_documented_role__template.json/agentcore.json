@@ -1,0 +1,109 @@
+{
+  "agent_paths": [
+    {
+      "capability": "image.pull",
+      "certainty": "conditional",
+      "entry": "SupportAgentRuntime36676EF7",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "destination": "PaymentsServiceRepository7A07563C",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::Region",
+                  "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::AccountId",
+                  "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                }
+              ],
+              "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "SupportAgentRole7C2DC47A",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::Region",
+                  "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::AccountId",
+                  "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                }
+              ],
+              "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "SupportAgentRole7C2DC47A",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [],
+              "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "SupportAgentRole7C2DC47A",
+              "sid": "ECRTokenAccess",
+              "statement_index": 5
+            }
+          ],
+          "kind": "access",
+          "source": "SupportAgentRuntime36676EF7"
+        }
+      ],
+      "id": "7a3b4cbd0980",
+      "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+      "severity": "low",
+      "target": "PaymentsServiceRepository7A07563C"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "SupportAgentRuntime36676EF7",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "SupportAgentRole7C2DC47A",
+          "target": "PaymentsServiceRepository7A07563C",
+          "threat_id": "7a3b4cbd0980"
+        },
+        {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "SupportAgentRole7C2DC47A",
+          "target": "SupportAgentRepository8AE66C91",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "SupportAgentRole7C2DC47A"
+      ],
+      "truncated": false
+    }
+  ]
+}

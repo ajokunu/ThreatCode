@@ -1,0 +1,67 @@
+# A runtime in PUBLIC network mode; the fix runs it in VPC mode.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Orders:
+          Type: AWS::BedrockAgentCore::Runtime
+          Properties:
+            AgentRuntimeName: orders_agent
+            RoleArn: arn:aws:iam::123456789012:role/agent
+            AgentRuntimeArtifact:
+              ContainerConfiguration:
+                ContainerUri: 123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:1
+            NetworkConfiguration:
+              NetworkMode: PUBLIC
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Orders:
+          Type: AWS::BedrockAgentCore::Runtime
+          Properties:
+            AgentRuntimeName: orders_agent
+            RoleArn: arn:aws:iam::123456789012:role/agent
+            AgentRuntimeArtifact:
+              ContainerConfiguration:
+                ContainerUri: 123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:1
+            NetworkConfiguration:
+              NetworkMode: VPC
+              NetworkModeConfig:
+                SecurityGroups: [sg-0123456789abcdef0]
+                Subnets: [subnet-0123456789abcdef0]
+  - format: hcl
+    bad: |
+      resource "aws_bedrockagentcore_agent_runtime" "orders" {
+        agent_runtime_name = "orders_agent"
+        role_arn           = "arn:aws:iam::123456789012:role/agent"
+
+        agent_runtime_artifact {
+          container_configuration {
+            container_uri = "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:1"
+          }
+        }
+
+        network_configuration {
+          network_mode = "PUBLIC"
+        }
+      }
+    good: |
+      resource "aws_bedrockagentcore_agent_runtime" "orders" {
+        agent_runtime_name = "orders_agent"
+        role_arn           = "arn:aws:iam::123456789012:role/agent"
+
+        agent_runtime_artifact {
+          container_configuration {
+            container_uri = "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:1"
+          }
+        }
+
+        network_configuration {
+          network_mode = "VPC"
+          network_mode_config {
+            security_groups = ["sg-0123456789abcdef0"]
+            subnets         = ["subnet-0123456789abcdef0"]
+          }
+        }
+      }

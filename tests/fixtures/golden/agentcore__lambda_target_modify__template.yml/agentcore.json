@@ -1,0 +1,88 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "definite",
+      "entry": "DeployRuntime",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "lambda.modify",
+          "certainty": "definite",
+          "destination": "OrderLookupFunction",
+          "evidence": [
+            {
+              "action": "lambda:UpdateFunctionCode",
+              "assumptions": [],
+              "policy": "DeployRole#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:OrderLookupFunction#arn>",
+              "role": "DeployRole",
+              "sid": "UpdateOrderLookupCode",
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "DeployRuntime"
+        },
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "destination": "OrdersSecret",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [],
+              "policy": "OrderLookupRole#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "<node:OrdersSecret#arn>",
+              "role": "OrderLookupRole",
+              "sid": "ReadOrdersDatabaseLogin",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "OrderLookupFunction"
+        }
+      ],
+      "id": "d604dfea7d18",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "high",
+      "target": "OrdersSecret"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "DeployRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "lambda.modify",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "DeployRole",
+          "target": "OrderLookupFunction",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "hops": 2,
+          "own": false,
+          "role": "OrderLookupRole",
+          "target": "OrdersSecret",
+          "threat_id": "d604dfea7d18"
+        }
+      ],
+      "roles": [
+        "DeployRole",
+        "OrderLookupRole"
+      ],
+      "truncated": false
+    }
+  ]
+}

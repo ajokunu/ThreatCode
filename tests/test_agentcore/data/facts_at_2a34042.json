@@ -1,0 +1,2742 @@
+{
+ "about": [
+  "The derived facts under _tc of every resource of every AgentCore fixture input, as the parsers wrote them at 2a34042, the branch before the port onto ThreatCode 1.0.0.",
+  "Recorded by parsing each input with that commit in its own environment; a fact that was unknown reads \"unknown\". tests/test_agentcore/test_fact_parity.py compares the port with it."
+ ],
+ "commit": "2a34042",
+ "inputs": {
+  "anonymous_gateway/main.tf": {
+   "aws_bedrockagentcore_gateway.tools": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "unknown",
+     "inbound_auth": "none",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "aws_bedrockagentcore_gateway_target.partner_tools": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "unknown",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   }
+  },
+  "anonymous_gateway/plan.json": {
+   "aws_bedrockagentcore_gateway.tools": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "aws_iam_role.gateway",
+     "inbound_auth": "none",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "aws_bedrockagentcore_gateway_target.partner_tools": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "aws_bedrockagentcore_gateway.tools",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   }
+  },
+  "anonymous_gateway/template.json": {
+   "ToolsGateway8B0F5FDE": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "ToolsGatewayRole270CAD48",
+     "inbound_auth": "none",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "ToolsGatewayPartnerToolsA2B7624E": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "ToolsGateway8B0F5FDE",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   }
+  },
+  "anonymous_gateway/template.yml": {
+   "PartnerToolsTarget": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "ToolsGateway",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   },
+   "ToolsGateway": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "GatewayRole",
+     "inbound_auth": "none",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   }
+  },
+  "aws_documented_role/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "aws_documented_role/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "aws_iam_role.support",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "aws_documented_role/template.json": {
+   "SupportAgentRuntime36676EF7": {
+    "facts": {
+     "execution_role": "SupportAgentRole7C2DC47A",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "aws_documented_role/template.yml": {
+   "SupportRuntime": {
+    "facts": {
+     "execution_role": "SupportRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "browser_role/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.assistant": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_browser.portal": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": "unknown",
+     "kind": "browser",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_browser"
+   },
+   "aws_bedrockagentcore_browser.research": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": false,
+     "kind": "browser",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_browser"
+   }
+  },
+  "browser_role/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.assistant": {
+    "facts": {
+     "execution_role": "aws_iam_role.assistant",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_browser.portal": {
+    "facts": {
+     "execution_role": "aws_iam_role.portal_browser",
+     "has_execution_role": true,
+     "kind": "browser",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_browser"
+   },
+   "aws_bedrockagentcore_browser.research": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": false,
+     "kind": "browser",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_browser"
+   }
+  },
+  "browser_role/template.json": {
+   "AssistantAgentRuntime4242007E": {
+    "facts": {
+     "execution_role": "AssistantAgentRole4DFCDA71",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "PortalBrowser1330F04B": {
+    "facts": {
+     "execution_role": "PortalBrowserRole127AED48",
+     "has_execution_role": true,
+     "kind": "browser",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_browser"
+   },
+   "ResearchBrowser3B5A360B": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": false,
+     "kind": "browser",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_browser"
+   }
+  },
+  "browser_role/template.yml": {
+   "AssistantRuntime": {
+    "facts": {
+     "execution_role": "AssistantRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "PortalBrowser": {
+    "facts": {
+     "execution_role": "PortalBrowserRole",
+     "has_execution_role": true,
+     "kind": "browser",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_browser"
+   },
+   "ResearchBrowser": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": false,
+     "kind": "browser",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_browser"
+   }
+  },
+  "computed_policy/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.notes": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_memory.notes": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "computed_policy/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.notes": {
+    "facts": {
+     "execution_role": "aws_iam_role.notes",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_memory.notes": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "computed_policy/template.json": {
+   "NotesAgentMemory2B904639": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "NotesAgentRuntimeFE4CBE50": {
+    "facts": {
+     "execution_role": "NotesAgentRole04338D8D",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "computed_policy/template.yml": {
+   "NotesMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "NotesRuntime": {
+    "facts": {
+     "execution_role": "NotesRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "conditional_allow/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": "unknown",
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "conditional_allow/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "aws_iam_role.reports_interpreter",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "conditional_allow/template.json": {
+   "BillingAgentMemory6452B1E3": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingAgentRuntimeB8EACD0B": {
+    "facts": {
+     "execution_role": "AgentRoleF4A42D6B",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreterBB854230": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole1BD71753",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportAgentMemory5357D50E": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportAgentRuntime36676EF7": {
+    "facts": {
+     "execution_role": "AgentRoleF4A42D6B",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "conditional_allow/template.yml": {
+   "BillingMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingRuntime": {
+    "facts": {
+     "execution_role": "AgentRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreter": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportRuntime": {
+    "facts": {
+     "execution_role": "AgentRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "deployed_gateway/plan.deployed.json": {
+   "aws_bedrockagentcore_gateway.tools": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "aws_iam_role.gateway",
+     "inbound_auth": "none",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "aws_bedrockagentcore_gateway_target.partner_tools": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "aws_bedrockagentcore_gateway.tools",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   }
+  },
+  "deployed_stack/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.ledger": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.ops": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_resource_policy.ledger_open": {
+    "facts": {
+     "allows_any_principal": "unknown",
+     "attached_to": "unknown",
+     "attached_to_inbound_auth": "unknown",
+     "kind": "resource_policy"
+    },
+    "type": "aws_bedrockagentcore_resource_policy"
+   }
+  },
+  "deployed_stack/plan.create.json": {
+   "aws_bedrockagentcore_agent_runtime.ledger": {
+    "facts": {
+     "execution_role": "aws_iam_role.ledger",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.ops": {
+    "facts": {
+     "execution_role": "aws_iam_role.ops",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_resource_policy.ledger_open": {
+    "facts": {
+     "allows_any_principal": true,
+     "attached_to": "aws_bedrockagentcore_agent_runtime.ledger",
+     "attached_to_inbound_auth": "aws_iam",
+     "kind": "resource_policy"
+    },
+    "type": "aws_bedrockagentcore_resource_policy"
+   }
+  },
+  "deployed_stack/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.ledger": {
+    "facts": {
+     "execution_role": "aws_iam_role.ledger",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.ops": {
+    "facts": {
+     "execution_role": "aws_iam_role.ops",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_resource_policy.ledger_open": {
+    "facts": {
+     "allows_any_principal": true,
+     "attached_to": "aws_bedrockagentcore_agent_runtime.ledger",
+     "attached_to_inbound_auth": "aws_iam",
+     "kind": "resource_policy"
+    },
+    "type": "aws_bedrockagentcore_resource_policy"
+   }
+  },
+  "deployed_stack/template.json": {
+   "LedgerAgentRuntime7D389B8C": {
+    "facts": {
+     "execution_role": "LedgerAgentRole2038EEEA",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "LedgerAgentRuntimePolicy1C6F3A92": {
+    "facts": {
+     "allows_any_principal": true,
+     "attached_to": "LedgerAgentRuntime7D389B8C",
+     "attached_to_inbound_auth": "aws_iam",
+     "kind": "resource_policy"
+    },
+    "type": "aws_bedrockagentcore_resource_policy"
+   },
+   "OpsAgentRuntime344B97ED": {
+    "facts": {
+     "execution_role": "OpsAgentRole123AD4A9",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "deployed_stack/template.yml": {
+   "LedgerRuntime": {
+    "facts": {
+     "execution_role": "LedgerRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "LedgerRuntimePolicy": {
+    "facts": {
+     "allows_any_principal": true,
+     "attached_to": "LedgerRuntime",
+     "attached_to_inbound_auth": "aws_iam",
+     "kind": "resource_policy"
+    },
+    "type": "aws_bedrockagentcore_resource_policy"
+   },
+   "OpsRuntime": {
+    "facts": {
+     "execution_role": "OpsRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "explicit_deny/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": "unknown",
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "explicit_deny/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "aws_iam_role.reports_interpreter",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "explicit_deny/template.json": {
+   "BillingAgentMemory6452B1E3": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingAgentRuntimeB8EACD0B": {
+    "facts": {
+     "execution_role": "AgentRoleF4A42D6B",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreterBB854230": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole1BD71753",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportAgentMemory5357D50E": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportAgentRuntime36676EF7": {
+    "facts": {
+     "execution_role": "AgentRoleF4A42D6B",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "explicit_deny/template.yml": {
+   "BillingMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingRuntime": {
+    "facts": {
+     "execution_role": "AgentRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreter": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportRuntime": {
+    "facts": {
+     "execution_role": "AgentRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "for_each_roles/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.agent": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_memory.agent": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "for_each_roles/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.agent[\"billing\"]": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent[\"billing\"]",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.agent[\"support\"]": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent[\"support\"]",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_memory.agent[\"billing\"]": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.agent[\"support\"]": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "for_each_roles/template.json": {
+   "BillingMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingRuntime": {
+    "facts": {
+     "execution_role": "BillingRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "SupportMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportRuntime": {
+    "facts": {
+     "execution_role": "SupportRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "for_each_roles/template.yml": {
+   "BillingMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingRuntime": {
+    "facts": {
+     "execution_role": "BillingRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "SupportMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportRuntime": {
+    "facts": {
+     "execution_role": "SupportRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "hardened_gateway/main.tf": {
+   "aws_bedrockagentcore_gateway.tools": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "unknown",
+     "inbound_auth": "custom_jwt",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "enforce",
+     "uses_customer_managed_key": "unknown"
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "aws_bedrockagentcore_gateway_target.partner_tools": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "unknown",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   },
+   "aws_bedrockagentcore_policy.allow_order_lookup": {
+    "facts": {
+     "enforcement_mode": "unknown",
+     "ignores_validation_findings": false,
+     "kind": "policy",
+     "permits_everything": "unknown",
+     "policy_engine": "unknown"
+    },
+    "type": "aws_bedrockagentcore_policy"
+   },
+   "aws_bedrockagentcore_policy_engine.tools": {
+    "facts": {
+     "kind": "policy_engine",
+     "uses_customer_managed_key": "unknown"
+    },
+    "type": "aws_bedrockagentcore_policy_engine"
+   }
+  },
+  "hardened_gateway/plan.json": {
+   "aws_bedrockagentcore_gateway.tools": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "aws_iam_role.gateway",
+     "inbound_auth": "custom_jwt",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "aws_bedrockagentcore_policy_engine.tools",
+     "policy_engine_mode": "enforce",
+     "uses_customer_managed_key": true
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "aws_bedrockagentcore_gateway_target.partner_tools": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "aws_bedrockagentcore_gateway.tools",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   },
+   "aws_bedrockagentcore_policy.allow_order_lookup": {
+    "facts": {
+     "enforcement_mode": "unknown",
+     "ignores_validation_findings": false,
+     "kind": "policy",
+     "permits_everything": "unknown",
+     "policy_engine": "aws_bedrockagentcore_policy_engine.tools"
+    },
+    "type": "aws_bedrockagentcore_policy"
+   },
+   "aws_bedrockagentcore_policy_engine.tools": {
+    "facts": {
+     "kind": "policy_engine",
+     "uses_customer_managed_key": true
+    },
+    "type": "aws_bedrockagentcore_policy_engine"
+   }
+  },
+  "hardened_gateway/template.json": {
+   "ToolsGateway8B0F5FDE": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "ToolsGatewayRole270CAD48",
+     "inbound_auth": "custom_jwt",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "ToolsPolicyEngine6ACE8802",
+     "policy_engine_mode": "enforce",
+     "uses_customer_managed_key": true
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "ToolsGatewayPartnerToolsA2B7624E": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "ToolsGateway8B0F5FDE",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   },
+   "ToolsPolicyEngine6ACE8802": {
+    "facts": {
+     "kind": "policy_engine",
+     "uses_customer_managed_key": true
+    },
+    "type": "aws_bedrockagentcore_policy_engine"
+   },
+   "ToolsPolicyEngineAllowOrderLookup41BE346A": {
+    "facts": {
+     "enforcement_mode": "active",
+     "ignores_validation_findings": false,
+     "kind": "policy",
+     "permits_everything": "unknown",
+     "policy_engine": "ToolsPolicyEngine6ACE8802"
+    },
+    "type": "aws_bedrockagentcore_policy"
+   }
+  },
+  "hardened_gateway/template.yml": {
+   "AllowOrderLookup": {
+    "facts": {
+     "enforcement_mode": "active",
+     "ignores_validation_findings": false,
+     "kind": "policy",
+     "permits_everything": "unknown",
+     "policy_engine": "ToolsPolicyEngine"
+    },
+    "type": "aws_bedrockagentcore_policy"
+   },
+   "PartnerToolsTarget": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "ToolsGateway",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_server"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   },
+   "ToolsGateway": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "GatewayRole",
+     "inbound_auth": "custom_jwt",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "ToolsPolicyEngine",
+     "policy_engine_mode": "enforce",
+     "uses_customer_managed_key": true
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "ToolsPolicyEngine": {
+    "facts": {
+     "kind": "policy_engine",
+     "uses_customer_managed_key": true
+    },
+    "type": "aws_bedrockagentcore_policy_engine"
+   }
+  },
+  "harness/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.coordinator": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_harness.research": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "harness",
+     "network_mode": "unknown"
+    },
+    "type": "aws_bedrockagentcore_harness"
+   }
+  },
+  "harness/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.coordinator": {
+    "facts": {
+     "execution_role": "aws_iam_role.coordinator",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_harness.research": {
+    "facts": {
+     "execution_role": "aws_iam_role.research_harness",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "harness",
+     "network_mode": "unknown"
+    },
+    "type": "aws_bedrockagentcore_harness"
+   }
+  },
+  "harness/template.json": {
+   "CoordinatorAgentRuntime299F3FD0": {
+    "facts": {
+     "execution_role": "CoordinatorAgentRole972DAA17",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ResearchHarness13395DD3": {
+    "facts": {
+     "execution_role": "ResearchHarnessRoleC1A4002D",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "harness",
+     "network_mode": "unknown"
+    },
+    "type": "aws_bedrockagentcore_harness"
+   }
+  },
+  "harness/template.yml": {
+   "CoordinatorRuntime": {
+    "facts": {
+     "execution_role": "CoordinatorRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ResearchHarness": {
+    "facts": {
+     "execution_role": "ResearchHarnessRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "harness",
+     "network_mode": "unknown"
+    },
+    "type": "aws_bedrockagentcore_harness"
+   }
+  },
+  "interpreter_role/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.analyst": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.scratch": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": false,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_code_interpreter.warehouse": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": "unknown",
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   }
+  },
+  "interpreter_role/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.analyst": {
+    "facts": {
+     "execution_role": "aws_iam_role.analyst",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.scratch": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": false,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_code_interpreter.warehouse": {
+    "facts": {
+     "execution_role": "aws_iam_role.warehouse_interpreter",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   }
+  },
+  "interpreter_role/template.json": {
+   "AnalystAgentRuntime39057D25": {
+    "facts": {
+     "execution_role": "AnalystAgentRole85A8FD92",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ScratchInterpreter12966D98": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": false,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "WarehouseInterpreter1BCF0702": {
+    "facts": {
+     "execution_role": "WarehouseInterpreterRole6CB89783",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   }
+  },
+  "interpreter_role/template.yml": {
+   "AnalystRuntime": {
+    "facts": {
+     "execution_role": "AnalystRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ScratchInterpreter": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": false,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "WarehouseInterpreter": {
+    "facts": {
+     "execution_role": "WarehouseInterpreterRole",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   }
+  },
+  "jwt_runtime/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.ledger": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "custom_jwt",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.ops": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "jwt_runtime/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.ledger": {
+    "facts": {
+     "execution_role": "aws_iam_role.ledger",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "custom_jwt",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.ops": {
+    "facts": {
+     "execution_role": "aws_iam_role.ops",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "jwt_runtime/template.json": {
+   "LedgerAgentRuntime7D389B8C": {
+    "facts": {
+     "execution_role": "LedgerAgentRole2038EEEA",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "custom_jwt",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "OpsAgentRuntime344B97ED": {
+    "facts": {
+     "execution_role": "OpsAgentRole123AD4A9",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "jwt_runtime/template.yml": {
+   "LedgerRuntime": {
+    "facts": {
+     "execution_role": "LedgerRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "custom_jwt",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "OpsRuntime": {
+    "facts": {
+     "execution_role": "OpsRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "lambda_target_modify/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.deploy": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_gateway.tools": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "aws_bedrockagentcore_gateway_target.order_lookup": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "unknown",
+     "kind": "gateway_target",
+     "lambda_function": "unknown",
+     "runtime": "unknown",
+     "target_kind": "mcp_lambda"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   }
+  },
+  "lambda_target_modify/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.deploy": {
+    "facts": {
+     "execution_role": "aws_iam_role.deploy",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_gateway.tools": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "aws_iam_role.gateway",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "aws_bedrockagentcore_gateway_target.order_lookup": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "aws_bedrockagentcore_gateway.tools",
+     "kind": "gateway_target",
+     "lambda_function": "aws_lambda_function.order_lookup",
+     "runtime": "unknown",
+     "target_kind": "mcp_lambda"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   }
+  },
+  "lambda_target_modify/template.json": {
+   "DeployAgentRuntime97913C60": {
+    "facts": {
+     "execution_role": "DeployAgentRole10C9930B",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ToolsGateway8B0F5FDE": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "ToolsGatewayRole270CAD48",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   },
+   "ToolsGatewayOrderLookup12C01D58": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "ToolsGateway8B0F5FDE",
+     "kind": "gateway_target",
+     "lambda_function": "OrderLookupEAB8344F",
+     "runtime": "unknown",
+     "target_kind": "mcp_lambda"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   }
+  },
+  "lambda_target_modify/template.yml": {
+   "DeployRuntime": {
+    "facts": {
+     "execution_role": "DeployRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "OrderLookupTarget": {
+    "facts": {
+     "credential_provider_type": "gateway_iam_role",
+     "gateway": "ToolsGateway",
+     "kind": "gateway_target",
+     "lambda_function": "OrderLookupFunction",
+     "runtime": "unknown",
+     "target_kind": "mcp_lambda"
+    },
+    "type": "aws_bedrockagentcore_gateway_target"
+   },
+   "ToolsGateway": {
+    "facts": {
+     "debug_exceptions": false,
+     "execution_role": "GatewayRole",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "gateway",
+     "policy_engine": "unknown",
+     "policy_engine_mode": "none",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_gateway"
+   }
+  },
+  "nested_module/main.tf": {},
+  "nested_module/plan.json": {
+   "module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this": {
+    "facts": {
+     "execution_role": "module.agent[\"billing\"].module.role.aws_iam_role.this",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "module.agent[\"billing\"].aws_bedrockagentcore_memory.this": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": true
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this": {
+    "facts": {
+     "execution_role": "module.agent[\"support\"].module.role.aws_iam_role.this",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "module.agent[\"support\"].aws_bedrockagentcore_memory.this": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": true
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "own_by_name/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.concierge": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_memory.concierge": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "own_by_name/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.concierge": {
+    "facts": {
+     "execution_role": "aws_iam_role.concierge",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_memory.concierge": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "own_by_name/template.json": {
+   "ConciergeAgentMemory5D2E8B41": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "ConciergeAgentRuntime7E1F3A95": {
+    "facts": {
+     "execution_role": "ConciergeAgentRole0A6B4C2D",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "own_by_name/template.yml": {
+   "ConciergeMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "ConciergeRuntime": {
+    "facts": {
+     "execution_role": "ConciergeRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "passrole_privesc/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.intake": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "passrole_privesc/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.intake": {
+    "facts": {
+     "execution_role": "aws_iam_role.intake",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "passrole_privesc/template.json": {
+   "IntakeAgentRuntime1DE91EDD": {
+    "facts": {
+     "execution_role": "IntakeAgentRoleBEC156DD",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "passrole_privesc/template.yml": {
+   "IntakeRuntime": {
+    "facts": {
+     "execution_role": "IntakeRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "permissions_boundary/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": "unknown",
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "permissions_boundary/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "aws_iam_role.reports_interpreter",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "permissions_boundary/template.json": {
+   "BillingAgentMemory6452B1E3": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingAgentRuntimeB8EACD0B": {
+    "facts": {
+     "execution_role": "AgentRoleF4A42D6B",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreterBB854230": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole1BD71753",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportAgentMemory5357D50E": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportAgentRuntime36676EF7": {
+    "facts": {
+     "execution_role": "AgentRoleF4A42D6B",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "permissions_boundary/template.yml": {
+   "BillingMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingRuntime": {
+    "facts": {
+     "execution_role": "AgentRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreter": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportRuntime": {
+    "facts": {
+     "execution_role": "AgentRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "resource_policy_deny/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.analyst": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.reporter": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "resource_policy_deny/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.analyst": {
+    "facts": {
+     "execution_role": "aws_iam_role.analyst",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.reporter": {
+    "facts": {
+     "execution_role": "aws_iam_role.reporter",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "resource_policy_deny/template.json": {
+   "AnalystAgentRuntime2A7C5E91": {
+    "facts": {
+     "execution_role": "AnalystAgentRole4C2E9A17",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReporterAgentRuntime6E3B0D48": {
+    "facts": {
+     "execution_role": "ReporterAgentRole8B1D3F60",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "resource_policy_deny/template.yml": {
+   "AnalystRuntime": {
+    "facts": {
+     "execution_role": "AnalystRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReporterRuntime": {
+    "facts": {
+     "execution_role": "ReporterRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "runtime_exec/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.ledger": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.ops": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "runtime_exec/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.ledger": {
+    "facts": {
+     "execution_role": "aws_iam_role.ledger",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.ops": {
+    "facts": {
+     "execution_role": "aws_iam_role.ops",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "runtime_exec/template.json": {
+   "LedgerAgentRuntime7D389B8C": {
+    "facts": {
+     "execution_role": "LedgerAgentRole2038EEEA",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "OpsAgentRuntime344B97ED": {
+    "facts": {
+     "execution_role": "OpsAgentRole123AD4A9",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "runtime_exec/template.yml": {
+   "LedgerRuntime": {
+    "facts": {
+     "execution_role": "LedgerRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "OpsRuntime": {
+    "facts": {
+     "execution_role": "OpsRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "scoped_roles/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": "unknown",
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "scoped_roles/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "aws_iam_role.billing",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "aws_iam_role.support",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "aws_iam_role.reports_interpreter",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "scoped_roles/template.json": {
+   "BillingAgentMemory6452B1E3": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingAgentRuntimeB8EACD0B": {
+    "facts": {
+     "execution_role": "BillingAgentRole79152EAB",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreterBB854230": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole1BD71753",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportAgentMemory5357D50E": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportAgentRuntime36676EF7": {
+    "facts": {
+     "execution_role": "SupportAgentRole7C2DC47A",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "scoped_roles/template.yml": {
+   "BillingMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingRuntime": {
+    "facts": {
+     "execution_role": "BillingRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreter": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportRuntime": {
+    "facts": {
+     "execution_role": "SupportRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "service_only_grant/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.courier": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "service_only_grant/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.courier": {
+    "facts": {
+     "execution_role": "aws_iam_role.courier",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "service_only_grant/template.json": {
+   "CourierAgentRuntime9A5F0B37": {
+    "facts": {
+     "execution_role": "CourierAgentRole4D2C8E61",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "service_only_grant/template.yml": {
+   "CourierRuntime": {
+    "facts": {
+     "execution_role": "CourierRole",
+     "has_literal_secret_env": false,
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "shared_wildcard_role/main.tf": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "unknown",
+     "has_execution_role": "unknown",
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "shared_wildcard_role/plan.json": {
+   "aws_bedrockagentcore_agent_runtime.billing": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_agent_runtime.support": {
+    "facts": {
+     "execution_role": "aws_iam_role.agent",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "aws_bedrockagentcore_code_interpreter.reports": {
+    "facts": {
+     "execution_role": "aws_iam_role.reports_interpreter",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "aws_bedrockagentcore_memory.billing": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "aws_bedrockagentcore_memory.support": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   }
+  },
+  "shared_wildcard_role/template.json": {
+   "BillingAgentMemory6452B1E3": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingAgentRuntimeB8EACD0B": {
+    "facts": {
+     "execution_role": "AgentRoleF4A42D6B",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreterBB854230": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole1BD71753",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportAgentMemory5357D50E": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportAgentRuntime36676EF7": {
+    "facts": {
+     "execution_role": "AgentRoleF4A42D6B",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  },
+  "shared_wildcard_role/template.yml": {
+   "BillingMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "BillingRuntime": {
+    "facts": {
+     "execution_role": "AgentRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   },
+   "ReportsInterpreter": {
+    "facts": {
+     "execution_role": "ReportsInterpreterRole",
+     "has_execution_role": true,
+     "kind": "code_interpreter",
+     "network_mode": "sandbox"
+    },
+    "type": "aws_bedrockagentcore_code_interpreter"
+   },
+   "SupportMemory": {
+    "facts": {
+     "execution_role": "unknown",
+     "kind": "memory",
+     "uses_customer_managed_key": false
+    },
+    "type": "aws_bedrockagentcore_memory"
+   },
+   "SupportRuntime": {
+    "facts": {
+     "execution_role": "AgentRole",
+     "has_literal_secret_env": "unknown",
+     "inbound_auth": "aws_iam",
+     "jwt_issuer_only": false,
+     "kind": "runtime",
+     "network_mode": "public"
+    },
+    "type": "aws_bedrockagentcore_agent_runtime"
+   }
+  }
+ }
+}

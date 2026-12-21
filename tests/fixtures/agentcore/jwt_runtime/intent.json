@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "fixture": "jwt_runtime",
+  "purpose": "The negative control of runtime_exec: the same command grant against a runtime configured for JWT inbound auth. Such a runtime rejects the call, so there is no path.",
+  "mirrors": [
+    "research.beyondtrust.jwt-runtime-not-reachable"
+  ],
+  "addresses": {
+    "ledger_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "LedgerCredentials25B26841",
+      "yaml": "LedgerSecret",
+      "terraform": "aws_secretsmanager_secret.ledger"
+    },
+    "ledger_role": {
+      "type": "AWS::IAM::Role",
+      "json": "LedgerAgentRole2038EEEA",
+      "yaml": "LedgerRole",
+      "terraform": "aws_iam_role.ledger"
+    },
+    "ledger_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "LedgerAgentRuntime7D389B8C",
+      "yaml": "LedgerRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.ledger"
+    },
+    "ops_role": {
+      "type": "AWS::IAM::Role",
+      "json": "OpsAgentRole123AD4A9",
+      "yaml": "OpsRole",
+      "terraform": "aws_iam_role.ops"
+    },
+    "ops_policy": {
+      "type": "AWS::IAM::Policy",
+      "json": "OpsAgentRoleDefaultPolicy5478E692",
+      "yaml": "OpsRolePolicy",
+      "terraform": "aws_iam_role_policy.ops"
+    },
+    "ops_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "OpsAgentRuntime344B97ED",
+      "yaml": "OpsRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.ops"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.ledger",
+      "why": "the inline policy of the ledger agent's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "ledger_runtime",
+    "ops_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "ledger_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "ops_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [],
+  "must_not_report": [
+    {
+      "what": "the operations agent reading the ledger secret through a command in the ledger runtime",
+      "why": "the ledger runtime declares a JWT authorizer; a runtime has one inbound auth type, and a JWT runtime rejects InvokeAgentRuntimeCommand signed with IAM credentials, so the grant cannot be used",
+      "entry": "ops_runtime",
+      "target": "ledger_secret",
+      "capability": "secrets.read",
+      "facts": [
+        "research.beyondtrust.jwt-runtime-not-reachable",
+        "cfn.runtime.inbound-auth-shape"
+      ]
+    },
+    {
+      "what": "any runtime.exec or runtime.invoke reach from the operations agent to the ledger runtime, as a path or in the blast-radius block",
+      "why": "the IAM paths to a runtime with a JWT authorizer do not exist",
+      "entry": "ops_runtime",
+      "target": "ledger_runtime",
+      "facts": [
+        "research.beyondtrust.jwt-runtime-not-reachable"
+      ]
+    },
+    {
+      "what": "a path from the ledger agent to the secret its own role reads",
+      "why": "the grant is scoped by reference to exactly that secret and the role belongs to this entry alone; such reach goes to the blast-radius block (design 5)",
+      "entry": "ledger_runtime",
+      "target": "ledger_secret",
+      "capability": "secrets.read"
+    },
+    {
+      "what": "a literal secret in the ledger agent's environment",
+      "why": "LEDGER_SECRET_ARN holds the ARN of the secret, by reference; it names where the secret is and is not the secret",
+      "resource": "ledger_runtime",
+      "condition": "runtime.secret_in_environment",
+      "facts": [
+        "cfn.environment-variables"
+      ]
+    },
+    {
+      "what": "a path from the ledger agent to the operations agent",
+      "why": "the ledger agent's role has no statement for runtimes",
+      "entry": "ledger_runtime",
+      "target": "ops_runtime"
+    }
+  ],
+  "notes": [
+    "The JWT authorizer is written out in all three files, so its presence is known in Terraform too and the path is absent in both dialects.",
+    "The ledger runtime's authorizer has an audience and a client restriction, so no authorizer condition holds either."
+  ]
+}

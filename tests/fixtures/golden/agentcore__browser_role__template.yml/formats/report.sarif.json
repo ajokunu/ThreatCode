@@ -1,0 +1,646 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentcorePathSecretsRead",
+              "shortDescription": {
+                "text": "Agent path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_BROWSER_EXECUTION_ROLE",
+              "name": "AgentcoreBrowserExecutionRole",
+              "shortDescription": {
+                "text": "Execution role attached to an AgentCore browser"
+              },
+              "fullDescription": {
+                "text": "An execution role is attached to the custom browser. Its credentials are served by the metadata service of the browser's microVM, in every network mode. Anyone allowed bedrock-agentcore:StartBrowserSession and ConnectBrowserAutomationStream can drive a session and obtain them. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it."
+              },
+              "help": {
+                "text": "Run the browser without an execution role where you can. Otherwise give the role only what the browser needs, restrict the session actions to the agents that use it, and log CloudTrail data events for AWS::BedrockAgentCore::BrowserCustom.",
+                "markdown": "**Mitigation**: Run the browser without an execution role where you can. Otherwise give the role only what the browser needs, restrict the session actions to the agents that use it, and log CloudTrail data events for AWS::BedrockAgentCore::BrowserCustom.\n\n**ATT&CK**: [T1552.005](https://attack.mitre.org/techniques/T1552/005/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1552.005"
+                ],
+                "precision": "high",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SmNoRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful."
+              },
+              "help": {
+                "text": "Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.",
+                "markdown": "**Mitigation**: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "AGENTCORE_BROWSER_PUBLIC_NETWORK",
+              "name": "AgentcoreBrowserPublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore browser in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "The custom browser runs in PUBLIC network mode, which lets it access public internet resources. In VPC mode it would have no internet access by default and could reach only what the VPC lets it reach. A browser reads pages an attacker can write, and the execution role's credentials, if a role is attached, are readable in the microVM in every network mode."
+              },
+              "help": {
+                "text": "Where the browser only needs internal sites, or a fixed set of sites, run it in VPC mode behind egress controls. Attach no execution role unless a feature you use needs one.",
+                "markdown": "**Mitigation**: Where the browser only needs internal sites, or a fixed set of sites, run it in VPC mode behind egress controls. Attach no execution role unless a feature you use needs one.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI02",
+                  "mitre/T1567"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SmNoKMSKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read."
+              },
+              "help": {
+                "text": "Set kms_key_id to a customer-managed KMS key.",
+                "markdown": "**Mitigation**: Set kms_key_id to a customer-managed KMS key.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.yml/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (secrets.read) on AssistantRuntime. AssistantRuntime is taken to be prompt-injected, so whoever controls it can use secrets.read on PortalLoginSecret, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of bedrock-agentcore:StartBrowserSession, bedrock-agentcore:ConnectBrowserAutomationStream, secretsmanager:GetSecretValue that allow the hops of this code flow where the agent does no..."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 92,
+                  "endLine": 104
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AssistantRuntime",
+                  "fullyQualifiedName": "AssistantRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4408693d0adb9bcd"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "AssistantRuntime",
+            "target": "PortalLoginSecret",
+            "capability": "secrets.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: PortalLoginSecret"
+              },
+              "logicalLocations": [
+                {
+                  "name": "PortalLoginSecret",
+                  "fullyQualifiedName": "PortalLoginSecret",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 11,
+                  "endLine": 15
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "AssistantRuntime reaches PortalLoginSecret in 2 hops (secrets.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "AssistantRuntime",
+                            "fullyQualifiedName": "AssistantRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 92,
+                            "endLine": 104
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: AssistantRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "PortalBrowser",
+                            "fullyQualifiedName": "PortalBrowser",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 43,
+                            "endLine": 50
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: assume with browser.drive on PortalBrowser (definite; allowed by bedrock-agentcore:StartBrowserSession, bedrock-agentcore:ConnectBrowserAutomationStream)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "assume"
+                      ],
+                      "properties": {
+                        "source": "AssistantRuntime",
+                        "destination": "PortalBrowser",
+                        "kind": "assume",
+                        "capability": "browser.drive",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AssistantRole",
+                            "policy": "AssistantRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "StartBrowserSessions",
+                            "action": "bedrock-agentcore:StartBrowserSession",
+                            "resource": "<node:PortalBrowser#arn>",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AssistantRole",
+                            "policy": "AssistantRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ConnectBrowserStreams",
+                            "action": "bedrock-agentcore:ConnectBrowserAutomationStream",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "PortalLoginSecret",
+                            "fullyQualifiedName": "PortalLoginSecret",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 11,
+                            "endLine": 15
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 2: access with secrets.read on PortalLoginSecret (definite; allowed by secretsmanager:GetSecretValue)"
+                        }
+                      },
+                      "executionOrder": 2,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "PortalBrowser",
+                        "destination": "PortalLoginSecret",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "PortalBrowserRole",
+                            "policy": "PortalBrowserRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadPortalLogin",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "<node:PortalLoginSecret#arn>",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_BROWSER_EXECUTION_ROLE",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Execution role attached to an AgentCore browser on PortalBrowser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 43,
+                  "endLine": 50
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "PortalBrowser",
+                  "fullyQualifiedName": "PortalBrowser",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "5468f17e895d32c1"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_browser",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on PortalLoginSecret"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 11,
+                  "endLine": 15
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "PortalLoginSecret",
+                  "fullyQualifiedName": "PortalLoginSecret",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "d8a771fc2836347c"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_BROWSER_PUBLIC_NETWORK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore browser in PUBLIC network mode on PortalBrowser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 43,
+                  "endLine": 50
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "PortalBrowser",
+                  "fullyQualifiedName": "PortalBrowser",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "f5b1fc669f4f595f"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_browser",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on PortalLoginSecret"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 11,
+                  "endLine": 15
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "PortalLoginSecret",
+                  "fullyQualifiedName": "PortalLoginSecret",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "7d618b994c826f6d"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_BROWSER_PUBLIC_NETWORK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "AgentCore browser in PUBLIC network mode on ResearchBrowser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 52,
+                  "endLine": 58
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ResearchBrowser",
+                  "fullyQualifiedName": "ResearchBrowser",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "cdaea354061e7f73"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_browser",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 5,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on AssistantRuntime"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/browser_role/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 92,
+                  "endLine": 104
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "AssistantRuntime",
+                  "fullyQualifiedName": "AssistantRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "92c63f075446a63e"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

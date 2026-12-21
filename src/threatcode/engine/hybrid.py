@@ -8,7 +8,10 @@ later work fills a module instead of editing this file:
 3. boundaries: ``engine.boundaries.analyze(graph)``
 4. severity: ``engine.severity.apply(report, graph)``
 5. paths: ``engine.paths.find(graph, threats)``
-6. LLM: ``engine.llm.phase.run_llm_phase(graph, threats, client, config)``
+6. agent paths: ``agentcore.access_phase.run(graph, report)``, the AgentCore access
+   analysis of each input that holds an AgentCore resource, imported only for a graph
+   that holds one (``_agent_paths``)
+7. LLM: ``engine.llm.phase.run_llm_phase(graph, threats, client, config)``
 
 The signatures of the phase functions are contracts.
 """
@@ -28,7 +31,12 @@ from threatcode.engine.rules.loader import Rule, load_all_rules, load_rules_from
 from threatcode.engine.rules.matcher import matches_rule
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
-from threatcode.models.report import ThreatReport
+from threatcode.models.report import (
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
+    ThreatReport,
+)
 from threatcode.models.threat import Severity, Threat, ThreatSource, hash_id
 
 if TYPE_CHECKING:
@@ -41,6 +49,38 @@ logger = logging.getLogger(__name__)
 
 STRICT_RULES_ENV = "THREATCODE_STRICT_RULES"
 """When set to ``1``, an exception in a built-in rule propagates instead of being recorded."""
+
+
+# What a failure to load the access phase names, as the phase names a failure of an input
+_WHOLE_INPUT = "(every agent of the input)"
+_DETAIL_LENGTH = 200
+
+
+def _agent_paths(graph: InfraGraph, report: ThreatReport) -> list[Threat]:
+    """Phase 6: the AgentCore access analysis, for a graph that holds an AgentCore input.
+
+    A graph without one (``InfraGraph.access_scopes`` empty) is left as it is, and the
+    phase's modules are not imported. Where the graph holds one and the phase cannot be
+    loaded, every such input is listed as not analyzed (``ANALYSIS_ERROR``, which makes
+    the scan incomplete and exit 2) with the error, never read as analyzed.
+    """
+    if not graph.access_scopes:
+        return []
+    try:
+        from threatcode.agentcore import access_phase
+    except Exception as error:  # noqa: BLE001 - a scan that holds an agent must not pass
+        logger.error("The AgentCore access phase could not be loaded: %r", error)
+        detail = f"the access phase could not be loaded: {type(error).__name__}: {error}"
+        if len(detail) > _DETAIL_LENGTH:
+            detail = detail[: _DETAIL_LENGTH - 3] + "..."
+        gap = NotEvaluable(
+            _WHOLE_INPUT, NotEvaluableKind.ROLE, NotEvaluableReason.ANALYSIS_ERROR, detail
+        )
+        for scope in graph.access_scopes:
+            scope.not_evaluable = (gap,)
+        report.not_evaluable = [*report.not_evaluable, gap]
+        return []
+    return access_phase.run(graph, report)
 
 
 class HybridEngine:
@@ -108,7 +148,11 @@ class HybridEngine:
         # Phase 5: attack paths
         report.attack_paths = paths.find(graph, report.threats)
 
-        # Phase 6: LLM-augmented analysis
+        # Phase 6: the AgentCore access analysis, after the passes above so that none of
+        # them rescales its severities or tags its findings as enabling an attack path
+        agent_threats = _agent_paths(graph, report)
+
+        # Phase 7: LLM-augmented analysis
         llm_threats, llm_status = run_llm_phase(
             graph, list(report.threats), self._llm_client, self._config
         )
@@ -117,11 +161,13 @@ class HybridEngine:
         report.llm = llm_status
 
         logger.info(
-            "Analysis complete: total_threats=%d (rule=%d, context=%d, boundary=%d, llm=%d)",
+            "Analysis complete: total_threats=%d (rule=%d, context=%d, boundary=%d, "
+            "agent path=%d, llm=%d)",
             len(report.threats),
             len(rule_threats),
             len(context_threats),
             len(boundary_threats),
+            len(agent_threats),
             len(llm_threats),
         )
 

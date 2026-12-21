@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1004 1032" width="1004" height="1032" role="img" aria-labelledby="tc28179434-title tc28179434-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tc28179434-title">ThreatCode threat model of plan.json</title><desc id="tc28179434-desc">Data flow diagram of 7 resources in 4 trust zones with 2 threats (2 low) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tc28179434-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tc28179434-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1004" height="1032"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tc28179434-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tc28179434-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tc28179434-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc28179434-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tc28179434-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tc28179434-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc28179434-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tc28179434-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tc28179434-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="1004" height="1032" fill="#ffffff"/>
+<rect x="0" y="0" width="1004" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="988" y="27" fill="#94a3b8" font-size="11" text-anchor="end">7 resources · 2 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="1004" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="1004" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="48" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#2563eb"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">2 Low</text>
+<text x="988" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 2 threats across 2 STRIDE categories</text>
+</g>
+<g class="zone-internet"><rect x="0" y="96" width="1004" height="134" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/><text x="12" y="120" fill="#b91c1c" font-size="10" font-weight="600" letter-spacing="0.5">INTERNET</text></g>
+<g class="zone-dmz"><rect x="0" y="230" width="1004" height="134" fill="#fff7ed" stroke="#fdba74" stroke-width="1"/><text x="12" y="254" fill="#c2410c" font-size="10" font-weight="600" letter-spacing="0.5">DMZ</text></g>
+<g class="zone-data"><rect x="0" y="364" width="1004" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="388" fill="#15803d" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="498" width="1004" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="522" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M174.0,324.0 L174.0,331.0 Q174.0,337.0 180.0,337.0 L198.0,337.0 Q204.0,337.0 204.0,343.0 L204.0,404.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_gateway.tools → aws_kms_key.gateway
+Dependency: encrypts with</title>
+</g>
+<g class="edge-group">
+<path d="M214.0,324.0 L214.0,341.0 Q214.0,347.0 220.0,347.0 L400.0,347.0 Q406.0,347.0 406.0,353.0 L406.0,538.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_gateway.tools → aws_bedrockagentcore_policy_engine.tools
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M234.0,324.0 L234.0,331.0 Q234.0,337.0 240.0,337.0 L622.0,337.0 Q628.0,337.0 628.0,343.0 L628.0,538.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_bedrockagentcore_gateway.tools → aws_iam_role.gateway
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M204.0,190.0 L204.0,270.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_gateway_target.partner_tools → aws_bedrockagentcore_gateway.tools
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M214.0,538.0 L214.0,520.0 Q214.0,514.0 220.0,514.0 L304.0,514.0 Q310.0,514.0 310.0,508.0 L310.0,391.0 Q310.0,385.0 304.0,385.0 L200.0,385.0 Q194.0,385.0 194.0,379.0 L194.0,324.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_policy.allow_order_lookup → aws_bedrockagentcore_gateway.tools
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M292.0,565.0 L328.0,565.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_policy.allow_order_lookup → aws_bedrockagentcore_policy_engine.tools
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M426.0,538.0 L426.0,482.0 Q426.0,476.0 420.0,476.0 L210.0,476.0 Q204.0,476.0 204.0,470.0 L204.0,458.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_policy_engine.tools → aws_kms_key.gateway
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M752.0,575.0 L716.0,575.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role_policy.gateway → aws_iam_role.gateway
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M716.0,555.0 L752.0,555.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc28179434-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.gateway → aws_iam_role_policy.gateway
+IAM Binding: has policy</title>
+</g>
+<g class="node" id="tc28179434-node-aws_bedrockagentcore_gateway_target_part-d444a5" data-id="aws_bedrockagentcore_gateway_target.partner_tools" filter="url(#tc28179434-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...e_gateway_target</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">partner_tools</text>
+<title>aws_bedrockagentcore_gateway_target.partner_tools
+Zone: INTERNET | Category: network
+
+2 threats:
+  LOW - AgentCore gateway target uses the gateway&#x27;s execution role (Elevation of Privilege)
+  LOW - AgentCore gateway target is a remote MCP server (Tampering)</title>
+<circle cx="282" cy="132" r="7" fill="#2563eb"/><text x="282" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc28179434-node-aws_bedrockagentcore_gateway_tools-9939c7" data-id="aws_bedrockagentcore_gateway.tools" filter="url(#tc28179434-shadow)">
+<rect x="116" y="270" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_gateway</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">bedrockage...gateway.tools</text>
+<title>aws_bedrockagentcore_gateway.tools
+Zone: DMZ | Category: network</title>
+</g>
+<g class="node" id="tc28179434-node-aws_kms_key_gateway-a348b9" data-id="aws_kms_key.gateway" filter="url(#tc28179434-shadow)">
+<rect x="116" y="410" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="410" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="452" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_kms_key</text>
+<text x="204" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">kms_key.gateway</text>
+<title>aws_kms_key.gateway
+Zone: DATA | Category: secret</title>
+</g>
+<g class="node" id="tc28179434-node-aws_bedrockagentcore_policy_allow_order_-8b2f8b" data-id="aws_bedrockagentcore_policy.allow_order_lookup" filter="url(#tc28179434-shadow)">
+<rect x="116" y="538" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="541" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="559" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_policy</text>
+<text x="204" y="575" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">allow_order_lookup</text>
+<title>aws_bedrockagentcore_policy.allow_order_lookup
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tc28179434-node-aws_bedrockagentcore_policy_engine_tools-be477b" data-id="aws_bedrockagentcore_policy_engine.tools" filter="url(#tc28179434-shadow)">
+<rect x="328" y="538" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="331" y="541" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="416" y="559" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_policy_engine</text>
+<text x="416" y="575" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">policy_engine.tools</text>
+<title>aws_bedrockagentcore_policy_engine.tools
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tc28179434-node-aws_iam_role_gateway-3f833d" data-id="aws_iam_role.gateway" filter="url(#tc28179434-shadow)">
+<rect x="540" y="538" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="543" y="541" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="628" y="559" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="628" y="575" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role.gateway</text>
+<title>aws_iam_role.gateway
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tc28179434-node-aws_iam_role_policy_gateway-54a6fc" data-id="aws_iam_role_policy.gateway" filter="url(#tc28179434-shadow)">
+<rect x="752" y="538" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="755" y="541" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="840" y="559" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role_policy</text>
+<text x="840" y="575" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role_policy.gateway</text>
+<title>aws_iam_role_policy.gateway
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="attack-paths">
+<text x="16" y="650" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="672" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="687" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="threat-table">
+<text x="16" y="730" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (2)</text>
+<rect x="16" y="740" width="972" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="758" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="758" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="222" y="758" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="373" y="758" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="548" y="758" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="692" y="758" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="816" y="758" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="934" y="758" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="768" width="972" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="780" r="3" fill="#2563eb"/>
+<text x="36" y="782" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="781.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_</tspan><tspan x="90" dy="11">gateway_target.</tspan><tspan x="90" dy="11">partner_tools</tspan></text>
+<text x="222" y="781.5" fill="#1e293b" font-size="9"><tspan x="222" dy="0">AgentCore gateway target</tspan><tspan x="222" dy="11">uses the gateway&#x27;s</tspan><tspan x="222" dy="11">execution role</tspan></text>
+<text x="373" y="781.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="373" dy="0">The target is called with the</tspan><tspan x="373" dy="10">gateway&#x27;s execution role</tspan><tspan x="373" dy="10">(GATEWAY_IAM_ROLE), although a</tspan><tspan x="373" dy="10">target of its type can be calle...</tspan></text>
+<text x="548" y="781.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="548" dy="0">T1078.004: Valid Accounts:</tspan><tspan x="548" dy="10">Cloud Accounts</tspan></text>
+<text x="692" y="781.5" fill="#64748b" font-size="9"><tspan x="692" dy="0">Elevation of</tspan><tspan x="692" dy="11">Privilege</tspan></text>
+<text x="816" y="781.5" fill="#64748b" font-size="9">plan.json:80</text>
+<text x="934" y="781.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore gateway target uses the gateway&#x27;s execution role: The target is called with the gateway&#x27;s execution role (GATEWAY_IAM_ROLE), although a target of its type can be called with the caller&#x27;s own identity. That one role is shared by every target configured this way, and its permissions are the upper bound of what any caller the gateway lets in can do through it, whoever the caller is. The rule fires on an AgentCore runtime, an MCP server and an OpenAPI target. It does not fire on a Lambda function, which takes no other credential, nor on a target type for which AWS lists no mode that carries the caller.
+
+Mitigation: Forward the caller&#x27;s identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="818" width="972" height="42.0" fill="#f8fafc"/>
+<circle cx="28" cy="830" r="3" fill="#2563eb"/>
+<text x="36" y="832" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="831.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_</tspan><tspan x="90" dy="11">gateway_target.</tspan><tspan x="90" dy="11">partner_tools</tspan></text>
+<text x="222" y="831.5" fill="#1e293b" font-size="9"><tspan x="222" dy="0">AgentCore gateway target</tspan><tspan x="222" dy="11">is a remote MCP server</tspan></text>
+<text x="373" y="831.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="373" dy="0">The target is an MCP server</tspan><tspan x="373" dy="10">reached at an endpoint URL.</tspan></text>
+<text x="548" y="831.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="548" dy="0">T1199: Trusted Relationship,</tspan><tspan x="548" dy="10">T1195.002: Supply Chain</tspan><tspan x="548" dy="10">Compromise: Compromise...</tspan></text>
+<text x="692" y="831.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="816" y="831.5" fill="#64748b" font-size="9">plan.json:80</text>
+<text x="934" y="831.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore gateway target is a remote MCP server: The target is an MCP server reached at an endpoint URL. The gateway fetches the tools from that server with tools/list, when the target is created, updated or synchronized, or at invocation in DYNAMIC listing mode, and every tool result comes from it. So whoever operates or compromises the server decides what the agent reads as tool descriptions and tool output. A static tool schema on the target pins the descriptions; the results still come from the server.
+
+Mitigation: Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="872" width="1004" height="140" fill="#f8fafc"/>
+<line x1="0" y1="872" x2="1004" y2="872" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="892" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="909" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="913" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="930" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="930" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="938" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="931" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="945" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="949" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="963" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="965" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="967" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="981" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="985" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="892" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="915" x2="290" y2="915" stroke="#94a3b8" stroke-width="1"/><polygon points="290,912 296,915 290,918" fill="#94a3b8"/>
+<text x="302" y="913" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="933" x2="290" y2="933" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,930 296,933 290,936" fill="#3b82f6"/>
+<text x="302" y="931" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="951" x2="290" y2="951" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,948 296,951 290,954" fill="#f97316"/>
+<text x="302" y="949" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="969" x2="290" y2="969" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,966 296,969 290,972" fill="#22c55e"/>
+<text x="302" y="967" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="892" fill="#1e293b" font-size="10" font-weight="600">Attack Paths</text>
+<line x1="496" y1="915" x2="526" y2="915" stroke="#dc2626" stroke-width="2.6" filter="url(#tc28179434-glow)"/><polygon points="526,912 533,915 526,918" fill="#dc2626"/>
+<text x="538" y="913" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="927" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="937" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="931" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="945" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="955" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="949" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<text x="732" y="892" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="915" r="6" fill="#dc2626"/>
+<text x="756" y="918" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="933" r="6" fill="#f97316"/>
+<text x="756" y="936" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="951" r="6" fill="#eab308"/>
+<text x="756" y="954" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="969" r="6" fill="#2563eb"/>
+<text x="756" y="972" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="990" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="988" y="1004" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

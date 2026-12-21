@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "fixture": "aws_documented_role",
+  "purpose": "The execution role exactly as AWS documents it today, with its trust policy conditions. It still allows image pulls on every repository of the account and the workload token action that takes a caller-supplied user id. One path: the agent can pull another team's image.",
+  "mirrors": [
+    "aws.execution-role.documented",
+    "aws.execution-role.trust-policy",
+    "aws.execution-role.user-id-token"
+  ],
+  "addresses": {
+    "support_repo": {
+      "type": "AWS::ECR::Repository",
+      "json": "SupportAgentRepository8AE66C91",
+      "yaml": "SupportRepository",
+      "terraform": "aws_ecr_repository.support"
+    },
+    "payments_repo": {
+      "type": "AWS::ECR::Repository",
+      "json": "PaymentsServiceRepository7A07563C",
+      "yaml": "PaymentsRepository",
+      "terraform": "aws_ecr_repository.payments"
+    },
+    "support_role": {
+      "type": "AWS::IAM::Role",
+      "json": "SupportAgentRole7C2DC47A",
+      "yaml": "SupportRole",
+      "terraform": "aws_iam_role.support"
+    },
+    "support_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "SupportAgentRuntime36676EF7",
+      "yaml": "SupportRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.support"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.support",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "support_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "support_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "support_role",
+      "condition": "role.user_id_token_allowed",
+      "description": "the role allows bedrock-agentcore:GetWorkloadAccessTokenForUserId, which issues a workload token for a user id the caller supplies",
+      "derived_fact": "GetWorkloadAccessTokenForUserId is allowed",
+      "facts": [
+        "aws.execution-role.documented",
+        "aws.execution-role.user-id-token",
+        "iam.agentcore.workload-tokens"
+      ],
+      "unknown_in": {
+        "terraform": "the statement is in aws_iam_role_policy.support, whose role argument (aws_iam_role.support.id) is unknown at plan time; a computed value cannot be proven equal to the attribute it reads, so that the policy is attached to this role is an assumption, the derived fact is unknown, and a rule fires on a definite value only. The grant is reported as conditional by the access analysis"
+      }
+    }
+  ],
+  "role_findings": [
+    {
+      "role": "support_role",
+      "capability": "image.pull",
+      "description": "unscoped grant: ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on repository/*",
+      "facts": [
+        "aws.execution-role.documented",
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "role": "support_role",
+      "capability": "identity.mint_user_token",
+      "description": "unscoped grant: bedrock-agentcore:GetWorkloadAccessTokenForUserId on workload-identity/support_agent-* of the default directory, a wildcard over workload identities",
+      "facts": [
+        "aws.execution-role.documented",
+        "aws.execution-role.user-id-token",
+        "iam.agentcore.workload-tokens"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "id": "support-pulls-payments-image",
+      "summary": "the support agent can pull the image of the payments service",
+      "entry": "support_runtime",
+      "target": "payments_repo",
+      "capability": "image.pull",
+      "hops": [
+        {
+          "kind": "access",
+          "capability": "image.pull",
+          "from": "support_runtime",
+          "to": "payments_repo",
+          "actions": [
+            "ecr:GetAuthorizationToken",
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "conditional",
+          "why": "the documented policy writes out the partition aws, the Region us-east-1 and the account 123456789012; the repository's ARN carries the stack's own partition, Region and account, which the template does not fix, so the match holds only if the stack is deployed there: an assumption"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "aws.execution-role.documented",
+        "iam.ecr.pull"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "the image path as definite",
+      "why": "it rests on the assumption that the account and Region written in the policy are the ones the stack is deployed to",
+      "entry": "support_runtime",
+      "capability": "image.pull"
+    },
+    {
+      "what": "a path from the agent to its own repository",
+      "why": "the runtime's ContainerUri names that repository; reach to an entry's own nodes goes to the blast-radius block (design 5)",
+      "entry": "support_runtime",
+      "target": "support_repo",
+      "capability": "image.pull"
+    },
+    {
+      "what": "a trust policy without source conditions",
+      "why": "the documented trust policy carries aws:SourceAccount and aws:SourceArn",
+      "resource": "support_role",
+      "condition": "role.trust_without_source_conditions",
+      "facts": [
+        "aws.execution-role.trust-policy"
+      ]
+    },
+    {
+      "what": "bedrock-agentcore:* on *",
+      "why": "the only AgentCore statement names three workload token actions on the default directory and the agent's own identities",
+      "resource": "support_role",
+      "condition": "role.agentcore_wildcard"
+    },
+    {
+      "what": "an AgentCore finding for the statements on Resource * (ECR token, X-Ray, CloudWatch metrics)",
+      "why": "none of them is a capability of design 5; ecr:GetAuthorizationToken takes no resource type and the metrics statement is bound to one namespace",
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    }
+  ],
+  "notes": [
+    "The policy and the trust policy are those of the AgentCore Runtime permissions page of the AWS documentation as read on 2026-11-21, with agentName replaced by support_agent as the page instructs. Nothing else was changed, which is why the account id and the Region are literals in the CloudFormation twins too.",
+    "The payments repository is not part of the documentation. It gives the repository/* grant something to reach.",
+    "GetWorkloadAccessTokenForUserId maps to the capability identity.mint_user_token of design 5. It is reported twice, by what each finding is about: the role condition says that the role allows the action at all, and the role-level finding that it allows it through a wildcard (support_agent-*). No path is expected for it, because the workload identity is created by the service and is no node of the template, and the directory the statement names by text is no workload identity."
+  ]
+}

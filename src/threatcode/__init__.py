@@ -146,7 +146,8 @@ def scan(
             ``extra_rule_paths``, ``llm`` (False unless set), ``dry_run``, ``ignore_file``,
             ``no_ignore``, ``baseline``, ``write_baseline``, ``ingest``, ``stdin_name``,
             ``no_timestamp``, ``max_nodes`` and ``max_edges``, each as the CLI flag of the same
-            name.
+            name, and ``managed_policies``, a mapping of a managed policy key to the file of
+            its document, as ``--managed-policy KEY=FILE``.
 
     Raises:
         ThreatCodeError: An input could not be analysed, or a setting is invalid.

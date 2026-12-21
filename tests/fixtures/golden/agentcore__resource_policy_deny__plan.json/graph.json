@@ -1,0 +1,266 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.analyst",
+      "target": "aws_iam_role.analyst",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.analyst",
+      "target": "aws_iam_role.analyst",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.analyst",
+      "target": "aws_iam_role_policy.analyst",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.reporter",
+      "target": "aws_iam_role.reporter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.reporter",
+      "target": "aws_iam_role.reporter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.reporter",
+      "target": "aws_iam_role_policy.reporter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_dynamodb_resource_policy.orders",
+      "target": "aws_dynamodb_table.orders",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_ecr_repository_policy.images",
+      "target": "aws_ecr_repository.images",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.analyst",
+      "target": "aws_dynamodb_table.orders",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.analyst",
+      "target": "aws_ecr_repository.images",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.analyst",
+      "target": "aws_iam_role_policy.analyst",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.analyst",
+      "target": "aws_s3_bucket.archive",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.analyst",
+      "target": "aws_s3_bucket.reports",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.analyst",
+      "target": "aws_secretsmanager_secret.payroll",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.analyst",
+      "target": "aws_secretsmanager_secret.sealed",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.reporter",
+      "target": "aws_dynamodb_table.orders",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.reporter",
+      "target": "aws_ecr_repository.images",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.reporter",
+      "target": "aws_iam_role_policy.reporter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.reporter",
+      "target": "aws_s3_bucket.archive",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.reporter",
+      "target": "aws_s3_bucket.reports",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.reporter",
+      "target": "aws_secretsmanager_secret.payroll",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.reporter",
+      "target": "aws_secretsmanager_secret.sealed",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.analyst",
+      "target": "aws_iam_role.analyst",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.analyst",
+      "target": "aws_iam_role.analyst",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.reporter",
+      "target": "aws_iam_role.reporter",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.reporter",
+      "target": "aws_iam_role.reporter",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_s3_bucket_policy.archive",
+      "target": "aws_s3_bucket.archive",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_s3_bucket_policy.archive",
+      "target": "aws_s3_bucket.archive",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_secretsmanager_secret_policy.payroll",
+      "target": "aws_secretsmanager_secret.payroll",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_secretsmanager_secret_policy.payroll",
+      "target": "aws_secretsmanager_secret.payroll",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_secretsmanager_secret_policy.sealed",
+      "target": "aws_secretsmanager_secret.sealed",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_secretsmanager_secret_policy.sealed",
+      "target": "aws_secretsmanager_secret.sealed",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.analyst": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_agent_runtime.reporter": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_dynamodb_resource_policy.orders": {
+      "category": "database",
+      "zone": "data"
+    },
+    "aws_dynamodb_table.orders": {
+      "category": "database",
+      "zone": "data"
+    },
+    "aws_ecr_repository.images": {
+      "category": "container",
+      "zone": "private"
+    },
+    "aws_ecr_repository_policy.images": {
+      "category": "container",
+      "zone": "private"
+    },
+    "aws_iam_role.analyst": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.reporter": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.analyst": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.reporter": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_s3_bucket.archive": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "aws_s3_bucket.reports": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "aws_s3_bucket_policy.archive": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "aws_secretsmanager_secret.payroll": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "aws_secretsmanager_secret.sealed": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "aws_secretsmanager_secret_policy.payroll": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "aws_secretsmanager_secret_policy.sealed": {
+      "category": "secret",
+      "zone": "data"
+    }
+  }
+}

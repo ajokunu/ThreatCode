@@ -1,0 +1,520 @@
+{
+ "Description": "ThreatCode AgentCore fixture resource_policy_deny: resource policies that deny: a secret no one may read, a secret one of two agents may not read, a bucket that denies requests from outside one VPC endpoint and a table no one may read, beside a repository whose policy only allows and a bucket without a policy. JSON twin, in the shape cdk synth writes.",
+ "Resources": {
+  "SealedCredentials9D4A2B71": {
+   "Type": "AWS::SecretsManager::Secret",
+   "Properties": {
+    "Name": "finance/sealed-credentials",
+    "Description": "Break-glass login that no workload may read"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SealedCredentials/Resource"
+   }
+  },
+  "SealedCredentialsPolicy3F8E6C05": {
+   "Type": "AWS::SecretsManager::ResourcePolicy",
+   "Properties": {
+    "SecretId": {
+     "Ref": "SealedCredentials9D4A2B71"
+    },
+    "ResourcePolicy": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "DenyEveryone",
+       "Effect": "Deny",
+       "Principal": "*",
+       "Action": "secretsmanager:*",
+       "Resource": "*"
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SealedCredentials/Policy/Resource"
+   }
+  },
+  "PayrollCredentials7B2F4D19": {
+   "Type": "AWS::SecretsManager::Secret",
+   "Properties": {
+    "Name": "finance/payroll-credentials",
+    "Description": "Login of the payroll system, read by the reporter agent"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/PayrollCredentials/Resource"
+   }
+  },
+  "PayrollCredentialsPolicy1E6A8C33": {
+   "Type": "AWS::SecretsManager::ResourcePolicy",
+   "Properties": {
+    "SecretId": {
+     "Ref": "PayrollCredentials7B2F4D19"
+    },
+    "ResourcePolicy": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "DenyTheAnalystAgent",
+       "Effect": "Deny",
+       "Principal": {
+        "AWS": {
+         "Fn::GetAtt": [
+          "AnalystAgentRole4C2E9A17",
+          "Arn"
+         ]
+        }
+       },
+       "Action": "secretsmanager:GetSecretValue",
+       "Resource": "*"
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/PayrollCredentials/Policy/Resource"
+   }
+  },
+  "ArchiveBucket5C9D1E27": {
+   "Type": "AWS::S3::Bucket",
+   "Properties": {
+    "BucketName": "agentcore-fixture-archive"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ArchiveBucket/Resource"
+   }
+  },
+  "ArchiveBucketPolicy0A4F7B62": {
+   "Type": "AWS::S3::BucketPolicy",
+   "Properties": {
+    "Bucket": {
+     "Ref": "ArchiveBucket5C9D1E27"
+    },
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "DenyOutsideTheEndpoint",
+       "Effect": "Deny",
+       "Principal": "*",
+       "Action": "s3:*",
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "ArchiveBucket5C9D1E27",
+          "Arn"
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           {
+            "Fn::GetAtt": [
+             "ArchiveBucket5C9D1E27",
+             "Arn"
+            ]
+           },
+           "/*"
+          ]
+         ]
+        }
+       ],
+       "Condition": {
+        "StringNotEquals": {
+         "aws:SourceVpce": "vpce-0a1b2c3d4e5f60718"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ArchiveBucket/Policy/Resource"
+   }
+  },
+  "ReportsBucketE2B8C4D6": {
+   "Type": "AWS::S3::Bucket",
+   "Properties": {
+    "BucketName": "agentcore-fixture-reports"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ReportsBucket/Resource"
+   }
+  },
+  "SharedImagesRepository4D7E1A93": {
+   "Type": "AWS::ECR::Repository",
+   "Properties": {
+    "RepositoryName": "shared/base-images",
+    "RepositoryPolicyText": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "PullForTheAccount",
+       "Effect": "Allow",
+       "Principal": {
+        "AWS": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":iam::",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":root"
+          ]
+         ]
+        }
+       },
+       "Action": [
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer"
+       ]
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/SharedImages/Repository/Resource"
+   }
+  },
+  "OrdersTable8C3B5F20": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "TableName": "orders",
+    "BillingMode": "PAY_PER_REQUEST",
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "order_id",
+      "AttributeType": "S"
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "order_id",
+      "KeyType": "HASH"
+     }
+    ],
+    "ResourcePolicy": {
+     "PolicyDocument": {
+      "Version": "2012-10-17",
+      "Statement": [
+       {
+        "Sid": "DenyEveryone",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "dynamodb:*",
+        "Resource": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":dynamodb:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":table/orders"
+          ]
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/OrdersTable/Resource"
+   }
+  },
+  "AnalystAgentRole4C2E9A17": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "RoleName": "analyst-agent",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "analyst-data-access",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "ReadAnySecret",
+         "Effect": "Allow",
+         "Action": "secretsmanager:GetSecretValue",
+         "Resource": "*"
+        },
+        {
+         "Sid": "ReadAnyData",
+         "Effect": "Allow",
+         "Action": [
+          "s3:GetObject",
+          "dynamodb:GetItem"
+         ],
+         "Resource": "*"
+        },
+        {
+         "Sid": "PullAnyImage",
+         "Effect": "Allow",
+         "Action": [
+          "ecr:BatchGetImage",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:GetAuthorizationToken"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/AnalystAgent/Role/Resource"
+   }
+  },
+  "ReporterAgentRole8B1D3F60": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "RoleName": "reporter-agent",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "reporter-data-access",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "ReadAnySecret",
+         "Effect": "Allow",
+         "Action": "secretsmanager:GetSecretValue",
+         "Resource": "*"
+        },
+        {
+         "Sid": "ReadAnyData",
+         "Effect": "Allow",
+         "Action": [
+          "s3:GetObject",
+          "dynamodb:GetItem"
+         ],
+         "Resource": "*"
+        },
+        {
+         "Sid": "PullAnyImage",
+         "Effect": "Allow",
+         "Action": [
+          "ecr:BatchGetImage",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:GetAuthorizationToken"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ReporterAgent/Role/Resource"
+   }
+  },
+  "AnalystAgentRuntime2A7C5E91": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "analyst_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "AnalystAgentRole4C2E9A17",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Ref": "AWS::AccountId"
+         },
+         ".dkr.ecr.",
+         {
+          "Ref": "AWS::Region"
+         },
+         ".amazonaws.com/agents/analyst:latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/AnalystAgent/Runtime/Resource"
+   }
+  },
+  "ReporterAgentRuntime6E3B0D48": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "reporter_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "ReporterAgentRole8B1D3F60",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Ref": "AWS::AccountId"
+         },
+         ".dkr.ecr.",
+         {
+          "Ref": "AWS::Region"
+         },
+         ".amazonaws.com/agents/reporter:latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ReporterAgent/Runtime/Resource"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

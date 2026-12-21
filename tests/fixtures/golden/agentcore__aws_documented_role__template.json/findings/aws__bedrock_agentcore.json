@@ -1,0 +1,20 @@
+[
+  {
+    "resource_address": "SupportAgentRole7C2DC47A",
+    "rule_id": "AGENTCORE_ROLE_USER_ID_TOKEN",
+    "severity": "medium",
+    "stride": "spoofing",
+    "techniques": [
+      "T1606"
+    ]
+  },
+  {
+    "resource_address": "SupportAgentRuntime36676EF7",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

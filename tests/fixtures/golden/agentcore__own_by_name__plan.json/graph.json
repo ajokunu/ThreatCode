@@ -1,0 +1,68 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.concierge",
+      "target": "aws_iam_role.concierge",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.concierge",
+      "target": "aws_iam_role.concierge",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.concierge",
+      "target": "aws_iam_role_policy.concierge",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.concierge",
+      "target": "aws_ecr_repository.concierge",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.concierge",
+      "target": "aws_iam_role_policy.concierge",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.concierge",
+      "target": "aws_iam_role.concierge",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.concierge",
+      "target": "aws_iam_role.concierge",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.concierge": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_memory.concierge": {
+      "category": "database",
+      "zone": "data"
+    },
+    "aws_ecr_repository.concierge": {
+      "category": "container",
+      "zone": "private"
+    },
+    "aws_iam_role.concierge": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.concierge": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

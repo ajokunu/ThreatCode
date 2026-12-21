@@ -1,0 +1,70 @@
+# AgentCore fixture own_by_name, YAML twin.
+# One agent whose configuration names its own resources by text, not by reference: the
+# container URI names the repository its image is in, and MEMORY_NAME holds the name of
+# its memory. Its role reaches both through wildcards.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture own_by_name: one agent whose configuration names its own repository and memory by text, reached through wildcards. YAML twin, hand-written."
+
+Resources:
+  ConciergeRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: agents/concierge
+
+  ConciergeMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: concierge_notes
+      EventExpiryDuration: 30
+
+  ConciergeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: concierge-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PullImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*"
+              - Sid: EcrToken
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: ReadConversations
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:GetEvent
+                  - bedrock-agentcore:ListEvents
+                Resource: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:memory/*"
+
+  ConciergeRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    DependsOn: ConciergeRole
+    Properties:
+      AgentRuntimeName: concierge_agent
+      RoleArn: !GetAtt ConciergeRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/agents/concierge:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        MEMORY_NAME: concierge_notes

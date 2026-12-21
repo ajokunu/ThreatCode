@@ -1,0 +1,424 @@
+{
+ "format": "threatcode.agentcore.snapshot",
+ "version": 1,
+ "source": {
+  "region": "us-east-1",
+  "partition": "aws",
+  "account": "123456789012",
+  "account_ids": "kept",
+  "threatcode_version": "0.0.0",
+  "botocore_version": "1.44.11",
+  "collected_utc": "2026-11-24T12:00:00Z"
+ },
+ "calls": [
+  {
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {},
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "iam",
+   "operation": "GetAccountAuthorizationDetails",
+   "parameters": {
+    "Filter": [
+     "Role",
+     "LocalManagedPolicy"
+    ]
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "RoleDetailList": [
+        {
+         "RoleName": "tools-gateway",
+         "Arn": "arn:aws:iam::123456789012:role/tools-gateway",
+         "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+           {
+            "Sid": "AssumeRolePolicy",
+            "Effect": "Allow",
+            "Principal": {
+             "Service": "bedrock-agentcore.amazonaws.com"
+            },
+            "Action": "sts:AssumeRole",
+            "Condition": {
+             "StringEquals": {
+              "aws:SourceAccount": "123456789012"
+             },
+             "ArnLike": {
+              "aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+             }
+            }
+           }
+          ]
+         },
+         "RolePolicyList": [
+          {
+           "PolicyName": "call-partner-tools",
+           "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+             {
+              "Sid": "InvokePartnerApi",
+              "Effect": "Allow",
+              "Action": "execute-api:Invoke",
+              "Resource": "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp"
+             }
+            ]
+           }
+          }
+         ],
+         "AttachedManagedPolicies": []
+        }
+       ],
+       "Policies": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListGateways",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "items": [
+        {
+         "gatewayId": "tools-gateway-0a1b2c3d4e",
+         "name": "tools-gateway",
+         "status": "READY",
+         "authorizerType": "NONE",
+         "protocolType": "MCP"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetGateway",
+   "parameters": {
+    "gatewayIdentifier": "tools-gateway-0a1b2c3d4e"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "gatewayArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/tools-gateway-0a1b2c3d4e",
+       "gatewayId": "tools-gateway-0a1b2c3d4e",
+       "name": "tools-gateway",
+       "status": "READY",
+       "roleArn": "arn:aws:iam::123456789012:role/tools-gateway",
+       "protocolType": "MCP",
+       "authorizerType": "NONE"
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetResourcePolicy",
+   "parameters": {
+    "resourceArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/tools-gateway-0a1b2c3d4e"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "ResourceNotFoundException"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListGatewayTargets",
+   "parameters": {
+    "gatewayIdentifier": "tools-gateway-0a1b2c3d4e"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "items": [
+        {
+         "targetId": "PRTNR12345",
+         "status": "READY"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "GetGatewayTarget",
+   "parameters": {
+    "gatewayIdentifier": "tools-gateway-0a1b2c3d4e",
+    "targetId": "PRTNR12345"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "gatewayArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/tools-gateway-0a1b2c3d4e",
+       "targetId": "PRTNR12345",
+       "status": "READY",
+       "targetConfiguration": {
+        "mcp": {
+         "mcpServer": true
+        }
+       },
+       "credentialProviderConfigurations": [
+        {
+         "credentialProviderType": "GATEWAY_IAM_ROLE",
+         "credentialProvider": {
+          "iamCredentialProvider": {
+           "service": "execute-api"
+          }
+         }
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListAgentRuntimes",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "agentRuntimes": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListHarnesses",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "harnesses": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListCodeInterpreters",
+   "parameters": {
+    "type": "CUSTOM"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "codeInterpreterSummaries": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListBrowsers",
+   "parameters": {
+    "type": "CUSTOM"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "browserSummaries": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListMemories",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "memories": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListPolicyEngines",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "policyEngines": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListWorkloadIdentities",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "workloadIdentities": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListOauth2CredentialProviders",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "credentialProviders": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListApiKeyCredentialProviders",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "credentialProviders": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "secretsmanager",
+   "operation": "ListSecrets",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "SecretList": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "ecr",
+   "operation": "DescribeRepositories",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "repositories": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "ListBuckets",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "Buckets": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "dynamodb",
+   "operation": "ListTables",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "TableNames": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  }
+ ]
+}

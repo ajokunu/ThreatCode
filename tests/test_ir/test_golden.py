@@ -46,6 +46,7 @@ from typing import Any
 
 import pytest
 
+from tests.helpers.git_checkout import needs_a_git_checkout
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.engine.rules.loader import load_builtin_rules
 from threatcode.ir.edges import EdgeType
@@ -952,10 +953,8 @@ class TestCheckGoldenScope:
         assert "a/graph.json" in bad.stderr
 
 
-@needs_git
+@needs_a_git_checkout(REPO_ROOT)
 def test_the_real_golden_directory_passes_a_scope_that_covers_it() -> None:
-    if not (REPO_ROOT / ".git").exists():
-        pytest.skip("not a git checkout")
     script = REPO_ROOT / "scripts" / "check_golden_scope.py"
     result = subprocess.run(
         [sys.executable, str(script), "--repo", str(REPO_ROOT), "--allow", ALL],

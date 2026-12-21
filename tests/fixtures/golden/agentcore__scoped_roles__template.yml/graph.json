@@ -1,0 +1,146 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRole",
+      "target": "BillingMemory",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRole",
+      "target": "BillingRepository",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRole",
+      "target": "BillingRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRole",
+      "target": "SupportRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRuntime",
+      "target": "BillingMemory",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "BillingRuntime",
+      "target": "BillingRepository",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "BillingRuntime",
+      "target": "BillingRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReportsInterpreter",
+      "target": "ReportsInterpreterRole",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReportsInterpreterRole",
+      "target": "WarehouseSecret",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRole",
+      "target": "BillingRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRole",
+      "target": "SupportMemory",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRole",
+      "target": "SupportRepository",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRole",
+      "target": "SupportRepository",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRuntime",
+      "target": "SupportMemory",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SupportRuntime",
+      "target": "SupportRepository",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "SupportRuntime",
+      "target": "SupportRole",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "BillingMemory": {
+      "category": "database",
+      "zone": "data"
+    },
+    "BillingRepository": {
+      "category": "container",
+      "zone": "private"
+    },
+    "BillingRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "BillingRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsInterpreter": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsInterpreterRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "SupportMemory": {
+      "category": "database",
+      "zone": "data"
+    },
+    "SupportRepository": {
+      "category": "container",
+      "zone": "private"
+    },
+    "SupportRole": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "SupportRuntime": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "WarehouseSecret": {
+      "category": "secret",
+      "zone": "data"
+    }
+  }
+}

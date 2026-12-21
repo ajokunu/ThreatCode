@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import settings
 
+from tests import serial_timing
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
 from threatcode.parsers.base import ParsedOutput
@@ -21,8 +23,37 @@ from threatcode.parsers.base import ParsedOutput
 # conftest files and never edit this one.
 pytest_plugins = ["pytester", "tests.helpers.pending"]
 
+# Hypothesis fails an example that takes over 200 ms by default, which is a wall-clock assertion
+# about the machine and not about the code: on a busy runner, or on a worker beside nine others,
+# a correct property fails with DeadlineExceeded or Flaky. The properties assert on values, and
+# the runtime of one example is bounded by the work limits that other tests count.
+settings.register_profile("threatcode", deadline=None)
+settings.load_profile("threatcode")
+
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 TERRAFORM_FIXTURES = FIXTURES_DIR / "terraform"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark the tests of ``tests/serial_timing.py``: CI runs them alone, after the parallel pass."""
+    for item in items:
+        if serial_timing.is_serial(item.nodeid):
+            item.add_marker(pytest.mark.wall_clock)
+
+
+@pytest.fixture(autouse=True)
+def report_width(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test lays the text report out for 100 columns, whatever process runs it.
+
+    The report takes its width from ``COLUMNS`` before anything else (``terminal_width`` in
+    ``formatters/text.py``), and a Linux runner has one of its own. The probable cause (not
+    confirmed) is that pytest imports ``readline`` (``_pytest/capture.py``) and the GNU readline
+    of a runner's Python writes ``COLUMNS=80`` into the environment when there is no terminal
+    to measure. A header that fits one line in
+    100 columns then wraps and elides its input. A test that wants another width, or none, sets
+    or removes ``COLUMNS`` itself.
+    """
+    monkeypatch.setenv("COLUMNS", "100")
 
 
 @pytest.fixture

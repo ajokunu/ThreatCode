@@ -1,0 +1,662 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentcorePathSecretsRead",
+              "shortDescription": {
+                "text": "Agent path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/agent_path",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1555.006"
+                ],
+                "precision": "high",
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SmNoRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful."
+              },
+              "help": {
+                "text": "Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.",
+                "markdown": "**Mitigation**: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "LAMBDA_NO_VPC",
+              "name": "LambdaNoVPC",
+              "shortDescription": {
+                "text": "Lambda function runs outside a VPC"
+              },
+              "fullDescription": {
+                "text": "The function has no vpc_config, so its network traffic is not subject to the security groups, network ACLs, flow logs and endpoint policies of a VPC. A function that handles sensitive data can then send it to any host on the internet. Many functions do not need a VPC, and attaching one has a cost, so this is a heuristic."
+              },
+              "help": {
+                "text": "Attach the function to private subnets with a security group that allows only the egress it needs, and use VPC endpoints for AWS services.",
+                "markdown": "**Mitigation**: Attach the function to private subnets with a security group that allows only the egress it needs, and use VPC endpoints for AWS services."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule"
+                ],
+                "precision": "medium",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SmNoKMSKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret not encrypted with a customer-managed KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read."
+              },
+              "help": {
+                "text": "Set kms_key_id to a customer-managed KMS key.",
+                "markdown": "**Mitigation**: Set kms_key_id to a customer-managed KMS key.\n\n**ATT&CK**: [T1555.006](https://attack.mitre.org/techniques/T1555/006/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1555.006"
+                ],
+                "precision": "low",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_GATEWAY_NO_CMK",
+              "name": "AgentcoreGatewayNoCmk",
+              "shortDescription": {
+                "text": "AgentCore gateway not encrypted with a customer managed key"
+              },
+              "fullDescription": {
+                "text": "The gateway names no KMS key, so its data at rest is encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot control who may use the key, rotate it on its own schedule, disable it, or audit its use."
+              },
+              "help": {
+                "text": "Set the gateway's KMS key ARN to a customer managed key whose key policy allows the gateway service role.",
+                "markdown": "**Mitigation**: Set the gateway's KMS key ARN to a customer managed key whose key policy allows the gateway service role.\n\n**ATT&CK**: [T1530](https://attack.mitre.org/techniques/T1530/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI03",
+                  "mitre/T1530"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+              "name": "AgentcoreGatewayNoPolicyEngine",
+              "shortDescription": {
+                "text": "AgentCore gateway without a policy engine"
+              },
+              "fullDescription": {
+                "text": "No policy engine is attached to the gateway. A policy engine is where the gateway itself decides per tool call who may call which tool with which input. Without one, every caller the gateway lets in can call every tool of every target unless an interceptor Lambda function or the target decides otherwise; this rule does not look at interceptors. On a gateway that offloads authorization (NONE or AUTHENTICATE_ONLY) a policy engine is one of the three places AWS names for enforcing it."
+              },
+              "help": {
+                "text": "Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted.",
+                "markdown": "**Mitigation**: Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted.\n\n**ATT&CK**: [T1548](https://attack.mitre.org/techniques/T1548/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI02",
+                  "mitre/T1548"
+                ],
+                "precision": "high",
+                "security-severity": "3.0"
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimePublicNetwork",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n\n**ATT&CK**: [T1567](https://attack.mitre.org/techniques/T1567/)"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "owasp-agentic-top-10/ASI01",
+                  "mitre/T1567"
+                ],
+                "precision": "high"
+              }
+            }
+          ],
+          "semanticVersion": "0.0.0-golden"
+        }
+      },
+      "automationDetails": {
+        "id": "threatcode/template.yml/"
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Agent reaches a resource that is not its own (secrets.read) on DeployRuntime. DeployRuntime is taken to be prompt-injected, so whoever controls it can use secrets.read on OrdersSecret, which is not its own (certainty: definite). Mitigation: Scope the grants of the role to the resources the agent needs, named by reference and not by a wildcard, give each agent a role of its own, and remove the grants of lambda:UpdateFunctionCode, secretsmanager:GetSecretValue that allow the hops of this code flow where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 134,
+                  "endLine": 143
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "DeployRuntime",
+                  "fullyQualifiedName": "DeployRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "758372a62906f50f"
+          },
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "agent_path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "security-severity": "8.0",
+            "entry": "DeployRuntime",
+            "target": "OrdersSecret",
+            "capability": "secrets.read",
+            "certainty": "definite"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "Target of the flow: OrdersSecret"
+              },
+              "logicalLocations": [
+                {
+                  "name": "OrdersSecret",
+                  "fullyQualifiedName": "OrdersSecret",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 10,
+                  "endLine": 14
+                }
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "message": {
+                "text": "DeployRuntime reaches OrdersSecret in 2 hops (secrets.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "DeployRuntime",
+                            "fullyQualifiedName": "DeployRuntime",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 134,
+                            "endLine": 143
+                          }
+                        },
+                        "message": {
+                          "text": "Entry: DeployRuntime, taken to be prompt-injected"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "OrderLookupFunction",
+                            "fullyQualifiedName": "OrderLookupFunction",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 36,
+                            "endLine": 46
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 1: assume with lambda.modify on OrderLookupFunction (definite; allowed by lambda:UpdateFunctionCode)"
+                        }
+                      },
+                      "executionOrder": 1,
+                      "kinds": [
+                        "assume"
+                      ],
+                      "properties": {
+                        "source": "DeployRuntime",
+                        "destination": "OrderLookupFunction",
+                        "kind": "assume",
+                        "capability": "lambda.modify",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "DeployRole",
+                            "policy": "DeployRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "UpdateOrderLookupCode",
+                            "action": "lambda:UpdateFunctionCode",
+                            "resource": "<node:OrderLookupFunction#arn>",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "name": "OrdersSecret",
+                            "fullyQualifiedName": "OrdersSecret",
+                            "kind": "resource"
+                          }
+                        ],
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                            "uriBaseId": "%SRCROOT%"
+                          },
+                          "region": {
+                            "startLine": 10,
+                            "endLine": 14
+                          }
+                        },
+                        "message": {
+                          "text": "Hop 2: access with secrets.read on OrdersSecret (definite; allowed by secretsmanager:GetSecretValue)"
+                        }
+                      },
+                      "executionOrder": 2,
+                      "kinds": [
+                        "access"
+                      ],
+                      "properties": {
+                        "source": "OrderLookupFunction",
+                        "destination": "OrdersSecret",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "OrderLookupRole",
+                            "policy": "OrderLookupRole#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadOrdersDatabaseLogin",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "<node:OrdersSecret#arn>",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Secrets Manager secret without rotation on OrdersSecret"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 10,
+                  "endLine": 14
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "OrdersSecret",
+                  "fullyQualifiedName": "OrdersSecret",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "9ec24a9f2d7f673b"
+          },
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "5.5"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_VPC",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "Lambda function runs outside a VPC on OrderLookupFunction"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 36,
+                  "endLine": 46
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "OrderLookupFunction",
+                  "fullyQualifiedName": "OrderLookupFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "a33103bf9c0aa606"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.7,
+            "resource_type": "aws_lambda_function",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "Secrets Manager secret not encrypted with a customer-managed KMS key on OrdersSecret"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 10,
+                  "endLine": 14
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "OrdersSecret",
+                  "fullyQualifiedName": "OrdersSecret",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "723e22ae64d3e845"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 0.5,
+            "resource_type": "aws_secretsmanager_secret",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_CMK",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "AgentCore gateway not encrypted with a customer managed key on ToolsGateway"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 74,
+                  "endLine": 81
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGateway",
+                  "fullyQualifiedName": "ToolsGateway",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "4f0a0cfe7dd54dd4"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+          "ruleIndex": 5,
+          "level": "note",
+          "message": {
+            "text": "AgentCore gateway without a policy engine on ToolsGateway"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 74,
+                  "endLine": 81
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ToolsGateway",
+                  "fullyQualifiedName": "ToolsGateway",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "d00c2d750be6f843"
+          },
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway",
+            "security-severity": "3.0"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "AgentCore runtime in PUBLIC network mode on DeployRuntime"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agentcore/lambda_target_modify/template.yml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 134,
+                  "endLine": 143
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "DeployRuntime",
+                  "fullyQualifiedName": "DeployRuntime",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "threatcode/v1": "b0e6e60876e4f383"
+          },
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

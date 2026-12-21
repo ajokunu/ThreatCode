@@ -1,0 +1,80 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_ecr_repository.support",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_iam_role.support",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_iam_role.support",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "target": "aws_iam_role_policy.support",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.support",
+      "target": "aws_ecr_repository.payments",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role.support",
+      "target": "aws_ecr_repository.support",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.support",
+      "target": "aws_iam_role_policy.support",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.support",
+      "target": "aws_iam_role.support",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.support",
+      "target": "aws_iam_role.support",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.support": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_ecr_repository.payments": {
+      "category": "container",
+      "zone": "private"
+    },
+    "aws_ecr_repository.support": {
+      "category": "container",
+      "zone": "private"
+    },
+    "aws_iam_role.support": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.support": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

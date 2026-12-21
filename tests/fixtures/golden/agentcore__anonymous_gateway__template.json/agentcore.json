@@ -1,0 +1,53 @@
+{
+  "agent_paths": [
+    {
+      "capability": "gateway.invoke",
+      "certainty": "definite",
+      "entry": "ToolsGateway8B0F5FDE",
+      "hops": [
+        {
+          "assumptions": [],
+          "capability": "gateway.invoke",
+          "certainty": "definite",
+          "destination": "ToolsGatewayPartnerToolsA2B7624E",
+          "evidence": [],
+          "kind": "influence",
+          "open_access": {
+            "fact": "inbound_auth",
+            "resource": "ToolsGateway8B0F5FDE",
+            "text": "ToolsGateway8B0F5FDE has no inbound auth: it forwards the request of anyone to its targets, and no credentials are needed.",
+            "value": "none"
+          },
+          "source": "ToolsGateway8B0F5FDE"
+        }
+      ],
+      "id": "6784b3ab7daa",
+      "rule_id": "AGENTCORE_PATH_GATEWAY_INVOKE",
+      "severity": "medium",
+      "target": "ToolsGatewayPartnerToolsA2B7624E"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "ToolsGateway8B0F5FDE",
+      "aggregated": [],
+      "kind": "gateway",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "gateway.invoke",
+          "certainty": "definite",
+          "hops": 1,
+          "own": false,
+          "role": "",
+          "target": "ToolsGatewayPartnerToolsA2B7624E",
+          "threat_id": "6784b3ab7daa"
+        }
+      ],
+      "roles": [
+        "ToolsGatewayRole270CAD48"
+      ],
+      "truncated": false
+    }
+  ]
+}

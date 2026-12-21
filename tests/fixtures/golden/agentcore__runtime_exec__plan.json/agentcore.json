@@ -1,0 +1,46 @@
+{
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.ledger",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.ledger",
+          "target": "aws_secretsmanager_secret.ledger",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.ledger"
+      ],
+      "truncated": false
+    },
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.ops",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "runtime.exec",
+          "certainty": "unknown",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.ops",
+          "target": "aws_bedrockagentcore_agent_runtime.ledger",
+          "threat_id": ""
+        }
+      ],
+      "roles": [
+        "aws_iam_role.ops"
+      ],
+      "truncated": false
+    }
+  ]
+}

@@ -1,0 +1,298 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 968 1219" width="968" height="1219" role="img" aria-labelledby="tc430f183b-title tc430f183b-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tc430f183b-title">ThreatCode threat model of template.yml</title><desc id="tc430f183b-desc">Data flow diagram of 4 resources in 2 trust zones with 9 threats (1 high, 4 medium, 3 low, 1 info) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tc430f183b-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tc430f183b-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="968" height="1219"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tc430f183b-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tc430f183b-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tc430f183b-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc430f183b-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tc430f183b-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tc430f183b-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc430f183b-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tc430f183b-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tc430f183b-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="968" height="1219" fill="#ffffff"/>
+<rect x="0" y="0" width="968" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="952" y="27" fill="#94a3b8" font-size="11" text-anchor="end">4 resources · 9 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="968" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="968" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#f97316"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">1 High</text>
+<rect x="79" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="89" cy="63" r="3" fill="#eab308"/>
+<text x="96" y="67" fill="#1e293b" font-size="10" font-weight="600">4 Medium</text>
+<rect x="155" y="54" width="48" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="165" cy="63" r="3" fill="#2563eb"/>
+<text x="172" y="67" fill="#1e293b" font-size="10" font-weight="600">3 Low</text>
+<rect x="212" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
+<circle cx="222" cy="63" r="3" fill="#94a3b8"/>
+<text x="228" y="67" fill="#1e293b" font-size="10" font-weight="600">1 Info</text>
+<text x="952" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 9 threats across 4 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="968" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#1d4ed8" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-management"><rect x="0" y="230" width="968" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="254" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M618.0,190.0 L618.0,207.0 Q618.0,213.0 612.0,213.0 L220.0,213.0 Q214.0,213.0 214.0,207.0 L214.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc430f183b-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>SupportRuntime → SupportRepository
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M638.0,190.0 L638.0,245.0 Q638.0,251.0 632.0,251.0 L230.0,251.0 Q224.0,251.0 224.0,257.0 L224.0,270.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc430f183b-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>SupportRuntime → SupportRole
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M204.0,270.0 L204.0,209.0 Q204.0,203.0 210.0,203.0 L410.0,203.0 Q416.0,203.0 416.0,197.0 L416.0,190.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc430f183b-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>SupportRole → PaymentsRepository
+IAM Binding: can read</title>
+</g>
+<g class="edge-group">
+<path d="M184.0,270.0 L184.0,256.0 Q184.0,251.0 189.0,251.0 L189.0,251.0 Q194.0,251.0 194.0,246.0 L194.0,190.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc430f183b-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>SupportRole → SupportRepository
+IAM Binding: can read</title>
+</g>
+<g class="node" id="tc430f183b-node-SupportRepository-1f9242" data-id="SupportRepository" filter="url(#tc430f183b-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_ecr_repository</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">SupportRepository</text>
+<title>SupportRepository
+Zone: PRIVATE | Category: container
+
+2 threats:
+  MEDIUM - ECR repository allows image tags to be overwritten (Tampering)
+  LOW - ECR repository does not scan images on push (Tampering)</title>
+<circle cx="282" cy="132" r="7" fill="#eab308"/><text x="282" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc430f183b-node-PaymentsRepository-30c87a" data-id="PaymentsRepository" filter="url(#tc430f183b-shadow)">
+<rect x="328" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_ecr_repository</text>
+<text x="416" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">PaymentsRepository</text>
+<title>PaymentsRepository
+Zone: PRIVATE | Category: container
+
+2 threats:
+  MEDIUM - ECR repository allows image tags to be overwritten (Tampering)
+  LOW - ECR repository does not scan images on push (Tampering)</title>
+<circle cx="494" cy="132" r="7" fill="#eab308"/><text x="494" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc430f183b-node-SupportRuntime-f357f2" data-id="SupportRuntime" filter="url(#tc430f183b-shadow)">
+<rect x="540" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="628" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="628" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">SupportRuntime</text>
+<title>SupportRuntime
+Zone: PRIVATE | Category: serverless
+
+2 threats:
+  LOW - Agent reaches a resource that is not its own (image.pull) (Info Disclosure)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="706" cy="132" r="7" fill="#2563eb"/><text x="706" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc430f183b-node-SupportRole-c64d5f" data-id="SupportRole" filter="url(#tc430f183b-shadow)">
+<rect x="116" y="270" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="273" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">SupportRole</text>
+<title>SupportRole
+Zone: MANAGEMENT | Category: iam
+
+3 threats:
+  HIGH - Role of an agent holds a grant on a wildcard (identity.mint_user_token) (Elevation of Privilege)
+  MEDIUM - AgentCore execution role may mint workload tokens for any user id (Spoofing)
+  MEDIUM - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)</title>
+<circle cx="282" cy="266" r="7" fill="#f97316"/><text x="282" y="270" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">3</text>
+</g>
+<g class="attack-paths">
+<text x="16" y="382" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="404" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="419" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="agent-paths">
+<text x="16" y="462" fill="#1e293b" font-size="12" font-weight="600">Agent Paths</text>
+<text x="16" y="478.0" fill="#64748b" font-size="9">The first box of each path is an agent taken to be prompt-injected (or a gateway anyone can call); the path is what it reaches that is not its own.</text>
+<g class="agent-path" data-severity="low" data-threat="4c089ea60179">
+<text x="20" y="503" fill="#1d4ed8" font-size="10" font-weight="600">Agent Path A1 (Low, conditional): image.pull</text>
+<g class="agent-path-stop" data-id="SupportRuntime"><title>SupportRuntime
+Entry: taken to be prompt-injected</title><rect x="45" y="517" width="132" height="28" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><text x="111" y="534.0" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">SupportRuntime</text><text x="111" y="558" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="531" x2="289" y2="531" stroke="#2563eb" stroke-width="1.5" marker-end="url(#tc430f183b-arrow-path-low)"/><text x="233" y="526" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">image.pull</text>
+<g class="agent-path-stop" data-id="PaymentsRepository"><title>PaymentsRepository
+Hop 1: access with image.pull (conditional)
+Allowed by: ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken</title><rect x="289" y="517" width="132" height="28" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><text x="355" y="534.0" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">PaymentsRepository</text><text x="355" y="558" fill="#475569" font-size="9" text-anchor="middle">access, conditional</text></g>
+</g>
+</g>
+<g class="threat-table">
+<text x="16" y="610" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (9)</text>
+<rect x="16" y="620" width="936" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="638" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="638" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="215" y="638" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="356" y="638" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="520" y="638" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="656" y="638" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="780" y="638" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="898" y="638" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="648" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="660" r="3" fill="#f97316"/>
+<text x="36" y="662" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="661.5" fill="#475569" font-size="9">SupportRole</text>
+<text x="215" y="661.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Role of an agent holds a</tspan><tspan x="215" dy="11">grant on a wildcard</tspan><tspan x="215" dy="11">(identity.mint_user_...</tspan></text>
+<text x="356" y="661.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The role SupportRole holds</tspan><tspan x="356" dy="10">identity.mint_user_token through</tspan><tspan x="356" dy="10">a grant that is not confined to</tspan><tspan x="356" dy="10">named resources:...</tspan></text>
+<text x="520" y="661.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1606: Forge Web</tspan><tspan x="520" dy="10">Credentials</tspan></text>
+<text x="656" y="661.5" fill="#64748b" font-size="9"><tspan x="656" dy="0">Elevation of</tspan><tspan x="656" dy="11">Privilege</tspan></text>
+<text x="780" y="661.5" fill="#64748b" font-size="9">template.yml:20</text>
+<text x="898" y="661.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (identity.mint_user_token): The role SupportRole holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* (statement 8 of SupportRole#Policies.0.PolicyDocument); bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default (statement 8 of SupportRole#Policies.0.PolicyDocument). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. SupportRuntime runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="698" width="936" height="42.0" fill="#f8fafc"/>
+<circle cx="28" cy="710" r="3" fill="#eab308"/>
+<text x="36" y="712" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="711.5" fill="#475569" font-size="9">PaymentsRepository</text>
+<text x="215" y="711.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">ECR repository allows</tspan><tspan x="215" dy="11">image tags to be</tspan><tspan x="215" dy="11">overwritten</tspan></text>
+<text x="356" y="711.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">image_tag_mutability is MUTABLE,</tspan><tspan x="356" dy="10">which is also the default.</tspan></text>
+<text x="520" y="711.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1525: Implant Internal</tspan><tspan x="520" dy="10">Image</tspan></text>
+<text x="656" y="711.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="780" y="711.5" fill="#64748b" font-size="9">template.yml:15</text>
+<text x="898" y="711.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository allows image tags to be overwritten: image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it.
+
+Mitigation: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="740" width="936" height="42.0" fill="#ffffff"/>
+<circle cx="28" cy="752" r="3" fill="#eab308"/>
+<text x="36" y="754" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="753.5" fill="#475569" font-size="9">SupportRepository</text>
+<text x="215" y="753.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">ECR repository allows</tspan><tspan x="215" dy="11">image tags to be</tspan><tspan x="215" dy="11">overwritten</tspan></text>
+<text x="356" y="753.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">image_tag_mutability is MUTABLE,</tspan><tspan x="356" dy="10">which is also the default.</tspan></text>
+<text x="520" y="753.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1525: Implant Internal</tspan><tspan x="520" dy="10">Image</tspan></text>
+<text x="656" y="753.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="780" y="753.5" fill="#64748b" font-size="9">template.yml:10</text>
+<text x="898" y="753.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository allows image tags to be overwritten: image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it.
+
+Mitigation: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="782" width="936" height="42.0" fill="#f8fafc"/>
+<circle cx="28" cy="794" r="3" fill="#eab308"/>
+<text x="36" y="796" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="795.5" fill="#475569" font-size="9">SupportRole</text>
+<text x="215" y="795.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore execution role</tspan><tspan x="215" dy="11">may mint workload tokens</tspan><tspan x="215" dy="11">for any user id</tspan></text>
+<text x="356" y="795.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The role is allowed</tspan><tspan x="356" dy="10">bedrock-agentcore:</tspan><tspan x="356" dy="10">GetWorkloadAccessTokenForUserId.</tspan></text>
+<text x="520" y="795.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1606: Forge Web</tspan><tspan x="520" dy="10">Credentials</tspan></text>
+<text x="656" y="795.5" fill="#64748b" font-size="9">Spoofing</text>
+<text x="780" y="795.5" fill="#64748b" font-size="9">template.yml:20</text>
+<text x="898" y="795.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore execution role may mint workload tokens for any user id: The role is allowed bedrock-agentcore:GetWorkloadAccessTokenForUserId. The action issues a workload access token for a user id that the caller supplies, with no identity provider verifying it, so an agent that runs as the role can act as any user of the workload. AWS&#x27;s documented execution role grants the action and AWS says to deny it in production where JWTs are available.
+
+Mitigation: Remove the action, or add an explicit Deny for it, and obtain user tokens with GetWorkloadAccessTokenForJWT. Where it is needed, limit it with the bedrock-agentcore:userid condition key.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="824" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="836" r="3" fill="#eab308"/>
+<text x="36" y="838" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="837.5" fill="#475569" font-size="9">SupportRole</text>
+<text x="215" y="837.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Role of an agent holds a</tspan><tspan x="215" dy="11">grant on a wildcard</tspan><tspan x="215" dy="11">(image.pull)</tspan></text>
+<text x="356" y="837.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">The role SupportRole holds</tspan><tspan x="356" dy="10">image.pull through a grant that</tspan><tspan x="356" dy="10">is not confined to named</tspan><tspan x="356" dy="10">resources: ecr:BatchGetImage...</tspan></text>
+<text x="520" y="837.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1530: Data from Cloud</tspan><tspan x="520" dy="10">Storage</tspan></text>
+<text x="656" y="837.5" fill="#64748b" font-size="9"><tspan x="656" dy="0">Elevation of</tspan><tspan x="656" dy="11">Privilege</tspan></text>
+<text x="780" y="837.5" fill="#64748b" font-size="9">template.yml:20</text>
+<text x="898" y="837.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (image.pull): The role SupportRole holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportRole#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportRole#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 5 of SupportRole#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. SupportRuntime runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="874" width="936" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="886" r="3" fill="#2563eb"/>
+<text x="36" y="888" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="887.5" fill="#475569" font-size="9">PaymentsRepository</text>
+<text x="215" y="887.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">ECR repository does not</tspan><tspan x="215" dy="11">scan images on push</tspan></text>
+<text x="356" y="887.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">image_scanning_configuration.</tspan><tspan x="356" dy="10">scan_on_push is not true (it is</tspan><tspan x="356" dy="10">false by default), so images are</tspan><tspan x="356" dy="10">not checked for known...</tspan></text>
+<text x="520" y="887.5" fill="#6d28d9" font-size="8" class="threat-mitre">-</text>
+<text x="656" y="887.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="780" y="887.5" fill="#64748b" font-size="9">template.yml:15</text>
+<text x="898" y="887.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository does not scan images on push: image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show.
+
+Mitigation: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="924" width="936" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="936" r="3" fill="#2563eb"/>
+<text x="36" y="938" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="937.5" fill="#475569" font-size="9">SupportRepository</text>
+<text x="215" y="937.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">ECR repository does not</tspan><tspan x="215" dy="11">scan images on push</tspan></text>
+<text x="356" y="937.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">image_scanning_configuration.</tspan><tspan x="356" dy="10">scan_on_push is not true (it is</tspan><tspan x="356" dy="10">false by default), so images are</tspan><tspan x="356" dy="10">not checked for known...</tspan></text>
+<text x="520" y="937.5" fill="#6d28d9" font-size="8" class="threat-mitre">-</text>
+<text x="656" y="937.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="780" y="937.5" fill="#64748b" font-size="9">template.yml:10</text>
+<text x="898" y="937.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository does not scan images on push: image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show.
+
+Mitigation: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="974" width="936" height="42.0" fill="#f8fafc"/>
+<circle cx="28" cy="986" r="3" fill="#2563eb"/>
+<text x="36" y="988" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="987.5" fill="#475569" font-size="9">SupportRuntime</text>
+<text x="215" y="987.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">Agent reaches a resource</tspan><tspan x="215" dy="11">that is not its own</tspan><tspan x="215" dy="11">(image.pull)</tspan></text>
+<text x="356" y="987.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="356" dy="0">SupportRuntime is an agent and</tspan><tspan x="356" dy="10">is taken to be prompt-injected.</tspan></text>
+<text x="520" y="987.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1530: Data from Cloud</tspan><tspan x="520" dy="10">Storage</tspan></text>
+<text x="656" y="987.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="987.5" fill="#64748b" font-size="9">template.yml:107</text>
+<text x="898" y="987.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (image.pull): SupportRuntime is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on PaymentsRepository, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. SupportRuntime -&gt; PaymentsRepository: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportRole#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportRole#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 5 of SupportRole#Policies.0.PolicyDocument). It holds if: The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1016" width="936" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1028" r="3" fill="#94a3b8"/>
+<text x="36" y="1030" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="1029.5" fill="#475569" font-size="9">SupportRuntime</text>
+<text x="215" y="1029.5" fill="#1e293b" font-size="9"><tspan x="215" dy="0">AgentCore runtime in</tspan><tspan x="215" dy="11">PUBLIC network mode</tspan></text>
+<text x="356" y="1029.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="520" y="1029.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="520" dy="0">T1567: Exfiltration Over</tspan><tspan x="520" dy="10">Web Service</tspan></text>
+<text x="656" y="1029.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="780" y="1029.5" fill="#64748b" font-size="9">template.yml:107</text>
+<text x="898" y="1029.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="1059" width="968" height="140" fill="#f8fafc"/>
+<line x1="0" y1="1059" x2="968" y2="1059" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="1079" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="1096" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="1100" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="1117" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="1117" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="1125" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="1118" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="1132" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="1136" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="1150" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="1152" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="1154" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="1168" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="1172" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="1079" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="1102" x2="290" y2="1102" stroke="#94a3b8" stroke-width="1"/><polygon points="290,1099 296,1102 290,1105" fill="#94a3b8"/>
+<text x="302" y="1100" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="1120" x2="290" y2="1120" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,1117 296,1120 290,1123" fill="#3b82f6"/>
+<text x="302" y="1118" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="1138" x2="290" y2="1138" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,1135 296,1138 290,1141" fill="#f97316"/>
+<text x="302" y="1136" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="1156" x2="290" y2="1156" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,1153 296,1156 290,1159" fill="#22c55e"/>
+<text x="302" y="1154" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="1079" fill="#1e293b" font-size="10" font-weight="600">Attack and Agent Paths</text>
+<line x1="496" y1="1102" x2="526" y2="1102" stroke="#dc2626" stroke-width="2.6" filter="url(#tc430f183b-glow)"/><polygon points="526,1098 533,1102 526,1106" fill="#dc2626"/>
+<text x="538" y="1100" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="1114" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="1124" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="1118" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="1132" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="1142" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="1136" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<rect x="496" y="1150" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><rect x="514" y="1150" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+<text x="538" y="1154" fill="#64748b" font-size="9">Agent path box (dashed: not in input)</text>
+<text x="513" y="1174" fill="#b91c1c" font-size="10" font-weight="600" text-anchor="middle">A1</text>
+<text x="538" y="1172" fill="#64748b" font-size="9">Agent path number (listed below)</text>
+<text x="732" y="1079" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="1102" r="6" fill="#dc2626"/>
+<text x="756" y="1105" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="1120" r="6" fill="#f97316"/>
+<text x="756" y="1123" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="1138" r="6" fill="#eab308"/>
+<text x="756" y="1141" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="1156" r="6" fill="#2563eb"/>
+<text x="756" y="1159" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="1177" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="952" y="1191" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

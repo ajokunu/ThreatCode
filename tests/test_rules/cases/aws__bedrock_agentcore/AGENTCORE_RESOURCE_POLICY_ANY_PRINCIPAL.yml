@@ -1,0 +1,45 @@
+# A resource policy open to every principal on a runtime with IAM inbound auth; the fix names the account. Raw HCL never resolves which resource a policy is attached to, so the rule needs a template or a plan.
+cases:
+  - format: cfn
+    bad: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Orders:
+          Type: AWS::BedrockAgentCore::Runtime
+          Properties:
+            AgentRuntimeName: orders_agent
+            RoleArn: arn:aws:iam::123456789012:role/agent
+            AgentRuntimeArtifact:
+              ContainerConfiguration:
+                ContainerUri: 123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:1
+            NetworkConfiguration:
+              NetworkMode: VPC
+              NetworkModeConfig:
+                SecurityGroups: [sg-0123456789abcdef0]
+                Subnets: [subnet-0123456789abcdef0]
+        OrdersPolicy:
+          Type: AWS::BedrockAgentCore::ResourcePolicy
+          Properties:
+            ResourceArn: !GetAtt Orders.AgentRuntimeArn
+            Policy: '{"Version":"2012-10-17","Statement":[{"Sid":"Invoke","Effect":"Allow","Principal":"*","Action":"bedrock-agentcore:InvokeAgentRuntime","Resource":"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*"}]}'
+    good: |
+      AWSTemplateFormatVersion: "2010-09-09"
+      Resources:
+        Orders:
+          Type: AWS::BedrockAgentCore::Runtime
+          Properties:
+            AgentRuntimeName: orders_agent
+            RoleArn: arn:aws:iam::123456789012:role/agent
+            AgentRuntimeArtifact:
+              ContainerConfiguration:
+                ContainerUri: 123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:1
+            NetworkConfiguration:
+              NetworkMode: VPC
+              NetworkModeConfig:
+                SecurityGroups: [sg-0123456789abcdef0]
+                Subnets: [subnet-0123456789abcdef0]
+        OrdersPolicy:
+          Type: AWS::BedrockAgentCore::ResourcePolicy
+          Properties:
+            ResourceArn: !GetAtt Orders.AgentRuntimeArn
+            Policy: '{"Version":"2012-10-17","Statement":[{"Sid":"Invoke","Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:root"},"Action":"bedrock-agentcore:InvokeAgentRuntime","Resource":"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*"}]}'

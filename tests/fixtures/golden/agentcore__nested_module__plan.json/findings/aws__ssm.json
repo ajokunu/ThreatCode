@@ -1,0 +1,44 @@
+[
+  {
+    "resource_address": "aws_ssm_parameter.billing_role_arn",
+    "rule_id": "SSM_NO_ALLOWED_PATTERN",
+    "severity": "low",
+    "stride": "tampering",
+    "techniques": []
+  },
+  {
+    "resource_address": "aws_ssm_parameter.runtime_arn[\"billing\"]",
+    "rule_id": "SSM_NO_ALLOWED_PATTERN",
+    "severity": "low",
+    "stride": "tampering",
+    "techniques": []
+  },
+  {
+    "resource_address": "aws_ssm_parameter.runtime_arn[\"support\"]",
+    "rule_id": "SSM_NO_ALLOWED_PATTERN",
+    "severity": "low",
+    "stride": "tampering",
+    "techniques": []
+  },
+  {
+    "resource_address": "aws_ssm_parameter.billing_role_arn",
+    "rule_id": "SSM_NO_DESCRIPTION",
+    "severity": "low",
+    "stride": "repudiation",
+    "techniques": []
+  },
+  {
+    "resource_address": "aws_ssm_parameter.runtime_arn[\"billing\"]",
+    "rule_id": "SSM_NO_DESCRIPTION",
+    "severity": "low",
+    "stride": "repudiation",
+    "techniques": []
+  },
+  {
+    "resource_address": "aws_ssm_parameter.runtime_arn[\"support\"]",
+    "rule_id": "SSM_NO_DESCRIPTION",
+    "severity": "low",
+    "stride": "repudiation",
+    "techniques": []
+  }
+]

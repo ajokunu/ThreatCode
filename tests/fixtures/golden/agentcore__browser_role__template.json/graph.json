@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "AssistantAgentRole4DFCDA71",
+      "target": "PortalBrowser1330F04B",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AssistantAgentRole4DFCDA71",
+      "target": "ResearchBrowser3B5A360B",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AssistantAgentRuntime4242007E",
+      "target": "AssistantAgentRole4DFCDA71",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AssistantAgentRuntime4242007E",
+      "target": "PortalBrowser1330F04B",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "AssistantAgentRuntime4242007E",
+      "target": "ResearchBrowser3B5A360B",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "PortalBrowser1330F04B",
+      "target": "PortalBrowserRole127AED48",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "PortalBrowserRole127AED48",
+      "target": "PortalLoginF62010B2",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "AssistantAgentRole4DFCDA71": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AssistantAgentRuntime4242007E": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "PortalBrowser1330F04B": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "PortalBrowserRole127AED48": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "PortalLoginF62010B2": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "ResearchBrowser3B5A360B": {
+      "category": "serverless",
+      "zone": "private"
+    }
+  }
+}

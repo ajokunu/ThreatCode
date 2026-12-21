@@ -1,0 +1,20 @@
+[
+  {
+    "resource_address": "PipelineRole",
+    "rule_id": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+    "severity": "medium",
+    "stride": "spoofing",
+    "techniques": [
+      "T1078.004"
+    ]
+  },
+  {
+    "resource_address": "IntakeRuntime",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

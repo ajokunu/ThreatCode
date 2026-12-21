@@ -1,0 +1,179 @@
+# AgentCore fixture conditional_allow, YAML twin.
+# The stack of shared_wildcard_role with one change: the statement that lets the agents
+# invoke runtimes carries a Condition on a resource tag.
+# A static analysis cannot decide the Condition, so the two invoke paths are conditional.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture conditional_allow: the shared wildcard role with a Condition on the statement that lets agents invoke each other. YAML twin, hand-written."
+
+Resources:
+  BillingRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: agents/billing
+
+  SupportRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: agents/support
+
+  BillingMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: billing_memory
+      EventExpiryDuration: 30
+
+  SupportMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: support_memory
+      EventExpiryDuration: 30
+
+  AgentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+
+  AgentRolePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: agents-shared-access
+      Roles:
+        - !Ref AgentRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ECRImageAccess
+            Effect: Allow
+            Action:
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+            Resource:
+              - !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*"
+          - Sid: ECRTokenAccess
+            Effect: Allow
+            Action:
+              - ecr:GetAuthorizationToken
+            Resource: "*"
+          - Sid: BedrockAgentCoreRuntime
+            Effect: Allow
+            Action:
+              - bedrock-agentcore:InvokeAgentRuntime
+              - bedrock-agentcore:InvokeAgentRuntimeForUser
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/*"
+            Condition:
+              StringEquals:
+                aws:ResourceTag/environment: sandbox
+          - Sid: BedrockAgentCoreMemory
+            Effect: Allow
+            Action:
+              - bedrock-agentcore:CreateEvent
+              - bedrock-agentcore:GetEvent
+              - bedrock-agentcore:GetMemory
+              - bedrock-agentcore:GetMemoryRecord
+              - bedrock-agentcore:ListActors
+              - bedrock-agentcore:ListEvents
+              - bedrock-agentcore:ListMemoryRecords
+              - bedrock-agentcore:ListSessions
+              - bedrock-agentcore:DeleteEvent
+              - bedrock-agentcore:DeleteMemoryRecord
+              - bedrock-agentcore:RetrieveMemoryRecords
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:memory/*"
+          - Sid: BedrockAgentCoreCodeInterpreter
+            Effect: Allow
+            Action:
+              - bedrock-agentcore:CreateCodeInterpreter
+              - bedrock-agentcore:StartCodeInterpreterSession
+              - bedrock-agentcore:InvokeCodeInterpreter
+              - bedrock-agentcore:StopCodeInterpreterSession
+              - bedrock-agentcore:DeleteCodeInterpreter
+              - bedrock-agentcore:ListCodeInterpreters
+              - bedrock-agentcore:GetCodeInterpreter
+              - bedrock-agentcore:GetCodeInterpreterSession
+              - bedrock-agentcore:ListCodeInterpreterSessions
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:aws:code-interpreter/*"
+              - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:code-interpreter/*"
+              - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:code-interpreter-custom/*"
+
+  WarehouseSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: analytics/warehouse-credentials
+      Description: "Login of the reporting warehouse, read by the reports code interpreter"
+
+  ReportsInterpreterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: read-warehouse-credentials
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadWarehouseCredentials
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref WarehouseSecret
+
+  ReportsInterpreter:
+    Type: AWS::BedrockAgentCore::CodeInterpreterCustom
+    Properties:
+      Name: reports_interpreter
+      Description: "Runs the monthly reports against the warehouse"
+      ExecutionRoleArn: !GetAtt ReportsInterpreterRole.Arn
+      NetworkConfiguration:
+        NetworkMode: SANDBOX
+
+  BillingRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    DependsOn: AgentRolePolicy
+    Properties:
+      AgentRuntimeName: billing_agent
+      RoleArn: !GetAtt AgentRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${BillingRepository.RepositoryUri}:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        MEMORY_ID: !GetAtt BillingMemory.MemoryId
+
+  SupportRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    DependsOn: AgentRolePolicy
+    Properties:
+      AgentRuntimeName: support_agent
+      RoleArn: !GetAtt AgentRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${SupportRepository.RepositoryUri}:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        MEMORY_ID: !GetAtt SupportMemory.MemoryId

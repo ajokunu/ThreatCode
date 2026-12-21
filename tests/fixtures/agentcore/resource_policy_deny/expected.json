@@ -1,0 +1,348 @@
+{
+  "fixture": "resource_policy_deny",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "AnalystAgentRuntime2A7C5E91",
+        "target": "ArchiveBucket5C9D1E27",
+        "hops": [
+          [
+            "AnalystAgentRuntime2A7C5E91",
+            "ArchiveBucket5C9D1E27",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "AnalystAgentRuntime2A7C5E91",
+        "target": "ReportsBucketE2B8C4D6",
+        "hops": [
+          [
+            "AnalystAgentRuntime2A7C5E91",
+            "ReportsBucketE2B8C4D6",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "AnalystAgentRuntime2A7C5E91",
+        "target": "SharedImagesRepository4D7E1A93",
+        "hops": [
+          [
+            "AnalystAgentRuntime2A7C5E91",
+            "SharedImagesRepository4D7E1A93",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "ReporterAgentRuntime6E3B0D48",
+        "target": "ArchiveBucket5C9D1E27",
+        "hops": [
+          [
+            "ReporterAgentRuntime6E3B0D48",
+            "ArchiveBucket5C9D1E27",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "ReporterAgentRuntime6E3B0D48",
+        "target": "PayrollCredentials7B2F4D19",
+        "hops": [
+          [
+            "ReporterAgentRuntime6E3B0D48",
+            "PayrollCredentials7B2F4D19",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "ReporterAgentRuntime6E3B0D48",
+        "target": "ReportsBucketE2B8C4D6",
+        "hops": [
+          [
+            "ReporterAgentRuntime6E3B0D48",
+            "ReportsBucketE2B8C4D6",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "ReporterAgentRuntime6E3B0D48",
+        "target": "SharedImagesRepository4D7E1A93",
+        "hops": [
+          [
+            "ReporterAgentRuntime6E3B0D48",
+            "SharedImagesRepository4D7E1A93",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "AnalystRuntime",
+        "target": "ArchiveBucket",
+        "hops": [
+          [
+            "AnalystRuntime",
+            "ArchiveBucket",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "AnalystRuntime",
+        "target": "ImagesRepository",
+        "hops": [
+          [
+            "AnalystRuntime",
+            "ImagesRepository",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "AnalystRuntime",
+        "target": "ReportsBucket",
+        "hops": [
+          [
+            "AnalystRuntime",
+            "ReportsBucket",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "ReporterRuntime",
+        "target": "ArchiveBucket",
+        "hops": [
+          [
+            "ReporterRuntime",
+            "ArchiveBucket",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "ReporterRuntime",
+        "target": "ImagesRepository",
+        "hops": [
+          [
+            "ReporterRuntime",
+            "ImagesRepository",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "ReporterRuntime",
+        "target": "PayrollSecret",
+        "hops": [
+          [
+            "ReporterRuntime",
+            "PayrollSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "ReporterRuntime",
+        "target": "ReportsBucket",
+        "hops": [
+          [
+            "ReporterRuntime",
+            "ReportsBucket",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+        "target": "aws_dynamodb_table.orders",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.analyst",
+            "aws_dynamodb_table.orders",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+        "target": "aws_ecr_repository.images",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.analyst",
+            "aws_ecr_repository.images",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+        "target": "aws_s3_bucket.archive",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.analyst",
+            "aws_s3_bucket.archive",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+        "target": "aws_s3_bucket.reports",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.analyst",
+            "aws_s3_bucket.reports",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.analyst",
+        "target": "aws_secretsmanager_secret.payroll",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.analyst",
+            "aws_secretsmanager_secret.payroll",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+        "target": "aws_dynamodb_table.orders",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.reporter",
+            "aws_dynamodb_table.orders",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+        "target": "aws_ecr_repository.images",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.reporter",
+            "aws_ecr_repository.images",
+            "access",
+            "image.pull"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+        "target": "aws_s3_bucket.archive",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.reporter",
+            "aws_s3_bucket.archive",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+        "target": "aws_s3_bucket.reports",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.reporter",
+            "aws_s3_bucket.reports",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.reporter",
+        "target": "aws_secretsmanager_secret.payroll",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.reporter",
+            "aws_secretsmanager_secret.payroll",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ]
+  }
+}

@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/threatcode/threatcode/corpus/agentcore/manifest.schema.json",
+  "title": "AgentCore sample corpus manifest",
+  "description": "Public repositories that hold Amazon Bedrock AgentCore infrastructure as code, each pinned to one commit, and the units of IaC inside them. Links, commit ids and paths only: no third-party code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "checked", "search", "repositories", "excluded"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "checked": { "$ref": "#/$defs/date" },
+    "search": { "$ref": "#/$defs/search" },
+    "repositories": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/repository" }
+    },
+    "excluded": {
+      "description": "Repositories that were selected and then left out after their files were read, each with the reason.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/excluded" }
+    }
+  },
+  "$defs": {
+    "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "repository_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$" },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "text": { "type": "string", "minLength": 1 },
+    "search": {
+      "description": "How the repositories were found, so that the list can be reproduced.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "api",
+        "query",
+        "organizations",
+        "candidates",
+        "content_test",
+        "qualifying",
+        "selection",
+        "population_file"
+      ],
+      "properties": {
+        "method": { "$ref": "#/$defs/text" },
+        "api": { "type": "string", "pattern": "^https://api\\.github\\.com/" },
+        "query": { "$ref": "#/$defs/text" },
+        "organizations": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$" }
+        },
+        "candidates": { "type": "integer", "minimum": 1 },
+        "content_test": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["description", "patterns"],
+          "properties": {
+            "description": { "$ref": "#/$defs/text" },
+            "patterns": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/text" }
+            }
+          }
+        },
+        "qualifying": { "type": "integer", "minimum": 1 },
+        "selection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rule", "seed", "drawn", "drawn_from"],
+          "properties": {
+            "rule": { "$ref": "#/$defs/text" },
+            "seed": { "$ref": "#/$defs/text" },
+            "drawn": { "type": "integer", "minimum": 0 },
+            "drawn_from": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "population_file": { "$ref": "#/$defs/text" }
+      }
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "url", "commit", "commit_date", "license", "checked", "selected_by", "submodules", "units"],
+      "properties": {
+        "id": { "$ref": "#/$defs/repository_id" },
+        "url": { "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$" },
+        "commit": { "$ref": "#/$defs/commit" },
+        "commit_date": { "$ref": "#/$defs/text" },
+        "license": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["spdx", "file"],
+          "properties": {
+            "spdx": { "$ref": "#/$defs/text" },
+            "file": { "description": "The licence file at the root of the repository at the pin, empty when there is none.", "type": "string" },
+            "note": { "type": "string" }
+          }
+        },
+        "checked": { "$ref": "#/$defs/date" },
+        "selected_by": { "enum": ["organization", "random-draw"] },
+        "submodules": {
+          "description": "Submodules to fetch, each pinned. Empty: no submodule is ever fetched.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "url", "commit"],
+            "properties": {
+              "path": { "$ref": "#/$defs/text" },
+              "url": { "$ref": "#/$defs/text" },
+              "commit": { "$ref": "#/$defs/commit" }
+            }
+          }
+        },
+        "units": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/unit" }
+        }
+      }
+    },
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "kind", "input", "checkout", "agentcore"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$", "maxLength": 140 },
+        "path": {
+          "description": "The template file, the CDK app directory (where cdk.json is) or the Terraform root module directory, relative to the repository root.",
+          "$ref": "#/$defs/text"
+        },
+        "kind": { "enum": ["cloudformation-template", "sam-template", "cdk-app", "terraform-root-module"] },
+        "input": {
+          "description": "How the unit becomes scanner input.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["method"],
+          "properties": {
+            "method": { "enum": ["as-is", "cdk-synth", "terraform-plan"] },
+            "language": { "enum": ["typescript", "javascript", "python", "java", "csharp", "go"] }
+          }
+        },
+        "checkout": {
+          "description": "The paths of the repository this unit needs on disk; \".\" is the whole repository.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/text" }
+        },
+        "agentcore": {
+          "description": "What in the source says this unit declares AgentCore resources: the names found by the content test.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/text" }
+        },
+        "note": { "type": "string" },
+        "outcome": { "$ref": "#/$defs/outcome" }
+      }
+    },
+    "outcome": {
+      "description": "The one state a unit ended in when it was turned into scanner input.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "date", "inputs"],
+      "properties": {
+        "state": { "enum": ["as_is", "synthesized", "skipped", "failed"] },
+        "date": { "$ref": "#/$defs/date" },
+        "inputs": {
+          "description": "The scanner input files: relative to the repository for as_is, relative to the unit's output directory for synthesized, empty otherwise.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/text" }
+        },
+        "reason": { "description": "Why a unit was skipped.", "type": "string" },
+        "error": { "description": "The error text of a failed unit, shortened.", "type": "string", "maxLength": 2000 },
+        "notes": {
+          "description": "What was supplied or changed to make synthesis possible, for example placeholder variables.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/text" }
+        },
+        "tools": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "excluded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "url", "commit", "reason"],
+      "properties": {
+        "id": { "$ref": "#/$defs/repository_id" },
+        "url": { "type": "string", "pattern": "^https://github\\.com/" },
+        "commit": { "$ref": "#/$defs/commit" },
+        "reason": { "$ref": "#/$defs/text" }
+      }
+    }
+  }
+}

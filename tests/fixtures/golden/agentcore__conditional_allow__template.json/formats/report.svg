@@ -1,0 +1,707 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 2358" width="1216" height="2358" role="img" aria-labelledby="tc4516bbf8-title tc4516bbf8-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tc4516bbf8-title">ThreatCode threat model of template.json</title><desc id="tc4516bbf8-desc">Data flow diagram of 11 resources in 3 trust zones with 27 threats (9 high, 8 medium, 8 low, 2 info) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tc4516bbf8-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tc4516bbf8-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1216" height="2358"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tc4516bbf8-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tc4516bbf8-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tc4516bbf8-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc4516bbf8-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tc4516bbf8-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tc4516bbf8-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tc4516bbf8-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tc4516bbf8-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tc4516bbf8-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="1216" height="2358" fill="#ffffff"/>
+<rect x="0" y="0" width="1216" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="1200" y="27" fill="#94a3b8" font-size="11" text-anchor="end">11 resources · 27 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="1216" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="1216" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#f97316"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">9 High</text>
+<rect x="79" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="89" cy="63" r="3" fill="#eab308"/>
+<text x="96" y="67" fill="#1e293b" font-size="10" font-weight="600">8 Medium</text>
+<rect x="155" y="54" width="48" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="165" cy="63" r="3" fill="#2563eb"/>
+<text x="172" y="67" fill="#1e293b" font-size="10" font-weight="600">8 Low</text>
+<rect x="212" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
+<circle cx="222" cy="63" r="3" fill="#94a3b8"/>
+<text x="228" y="67" fill="#1e293b" font-size="10" font-weight="600">2 Info</text>
+<text x="1200" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 27 threats across 3 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="1216" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#1d4ed8" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="230" width="1216" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="254" fill="#15803d" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="364" width="1216" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="388" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M328.0,431.0 L292.0,431.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>AgentRoleDefaultPolicy1027F5D2 → AgentRoleF4A42D6B
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M618.0,404.0 L618.0,389.0 Q618.0,384.0 623.0,384.0 L623.0,384.0 Q628.0,384.0 628.0,379.0 L628.0,324.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>ReportsInterpreterRole1BD71753 → WarehouseCredentials2C08DF26
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M628.0,190.0 L628.0,250.0 Q628.0,256.0 634.0,256.0 L728.0,256.0 Q734.0,256.0 734.0,262.0 L734.0,384.0 Q734.0,390.0 728.0,390.0 L644.0,390.0 Q638.0,390.0 638.0,396.0 L638.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>ReportsInterpreterBB854230 → ReportsInterpreterRole1BD71753
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M870.0,190.0 L870.0,338.0 Q870.0,344.0 864.0,344.0 L412.0,344.0 Q406.0,344.0 406.0,350.0 L406.0,404.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>BillingAgentRuntimeB8EACD0B → AgentRoleDefaultPolicy1027F5D2
+Dependency: depends on</title>
+</g>
+<g class="edge-group">
+<path d="M810.0,190.0 L810.0,194.0 Q810.0,198.0 806.0,198.0 L208.0,198.0 Q204.0,198.0 204.0,194.0 L204.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>BillingAgentRuntimeB8EACD0B → BillingAgentRepositoryFD0FC6CB
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M850.0,190.0 L850.0,199.5 Q850.0,205.5 844.0,205.5 L220.0,205.5 Q214.0,205.5 214.0,211.5 L214.0,270.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>BillingAgentRuntimeB8EACD0B → BillingAgentMemory6452B1E3
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M830.0,190.0 L830.0,326.0 Q830.0,332.0 824.0,332.0 L200.0,332.0 Q194.0,332.0 194.0,338.0 L194.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>BillingAgentRuntimeB8EACD0B → AgentRoleF4A42D6B
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M1062.0,190.0 L1062.0,344.0 Q1062.0,350.0 1056.0,350.0 L432.0,350.0 Q426.0,350.0 426.0,356.0 L426.0,404.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>SupportAgentRuntime36676EF7 → AgentRoleDefaultPolicy1027F5D2
+Dependency: depends on</title>
+</g>
+<g class="edge-group">
+<path d="M1022.0,190.0 L1022.0,207.0 Q1022.0,213.0 1016.0,213.0 L422.0,213.0 Q416.0,213.0 416.0,207.0 L416.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>SupportAgentRuntime36676EF7 → SupportAgentRepository8AE66C91
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M1082.0,190.0 L1082.0,242.5 Q1082.0,248.5 1076.0,248.5 L432.0,248.5 Q426.0,248.5 426.0,254.5 L426.0,270.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>SupportAgentRuntime36676EF7 → SupportAgentMemory5357D50E
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M1042.0,190.0 L1042.0,332.0 Q1042.0,338.0 1036.0,338.0 L220.0,338.0 Q214.0,338.0 214.0,344.0 L214.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tc4516bbf8-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>SupportAgentRuntime36676EF7 → AgentRoleF4A42D6B
+IAM Binding: assumes</title>
+</g>
+<g class="node" id="tc4516bbf8-node-BillingAgentRepositoryFD0FC6CB-64f954" data-id="BillingAgentRepositoryFD0FC6CB" filter="url(#tc4516bbf8-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_ecr_repository</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">BillingAge...itoryFD0FC6CB</text>
+<title>BillingAgentRepositoryFD0FC6CB
+Zone: PRIVATE | Category: container
+
+2 threats:
+  MEDIUM - ECR repository allows image tags to be overwritten (Tampering)
+  LOW - ECR repository does not scan images on push (Tampering)</title>
+<circle cx="282" cy="132" r="7" fill="#eab308"/><text x="282" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc4516bbf8-node-SupportAgentRepository8AE66C91-4ec4fb" data-id="SupportAgentRepository8AE66C91" filter="url(#tc4516bbf8-shadow)">
+<rect x="328" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_ecr_repository</text>
+<text x="416" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">SupportAge...itory8AE66C91</text>
+<title>SupportAgentRepository8AE66C91
+Zone: PRIVATE | Category: container
+
+2 threats:
+  MEDIUM - ECR repository allows image tags to be overwritten (Tampering)
+  LOW - ECR repository does not scan images on push (Tampering)</title>
+<circle cx="494" cy="132" r="7" fill="#eab308"/><text x="494" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc4516bbf8-node-ReportsInterpreterBB854230-ef9e24" data-id="ReportsInterpreterBB854230" filter="url(#tc4516bbf8-shadow)">
+<rect x="540" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="628" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...code_interpreter</text>
+<text x="628" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ReportsInterpreterBB854230</text>
+<title>ReportsInterpreterBB854230
+Zone: PRIVATE | Category: serverless
+
+1 threats:
+  MEDIUM - Execution role attached to an AgentCore code interpreter (Elevation of Privilege)</title>
+<circle cx="706" cy="132" r="7" fill="#eab308"/><text x="706" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" id="tc4516bbf8-node-BillingAgentRuntimeB8EACD0B-58a3cf" data-id="BillingAgentRuntimeB8EACD0B" filter="url(#tc4516bbf8-shadow)">
+<rect x="752" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="840" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="840" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">BillingAge...ntimeB8EACD0B</text>
+<title>BillingAgentRuntimeB8EACD0B
+Zone: PRIVATE | Category: serverless
+
+6 threats:
+  HIGH - Agent reaches a resource that is not its own (memory.read) (Info Disclosure)
+  HIGH - Agent reaches a resource that is not its own (memory.write) (Tampering)
+  HIGH - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
+  MEDIUM - Agent reaches a resource that is not its own (image.pull) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (runtime.invoke) (Tampering)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="918" cy="132" r="7" fill="#f97316"/><text x="918" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">6</text>
+</g>
+<g class="node" id="tc4516bbf8-node-SupportAgentRuntime36676EF7-64396f" data-id="SupportAgentRuntime36676EF7" filter="url(#tc4516bbf8-shadow)">
+<rect x="964" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="1052" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="1052" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">SupportAge...ntime36676EF7</text>
+<title>SupportAgentRuntime36676EF7
+Zone: PRIVATE | Category: serverless
+
+6 threats:
+  HIGH - Agent reaches a resource that is not its own (memory.read) (Info Disclosure)
+  HIGH - Agent reaches a resource that is not its own (memory.write) (Tampering)
+  HIGH - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
+  MEDIUM - Agent reaches a resource that is not its own (image.pull) (Info Disclosure)
+  LOW - Agent reaches a resource that is not its own (runtime.invoke) (Tampering)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="1130" cy="132" r="7" fill="#f97316"/><text x="1130" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">6</text>
+</g>
+<g class="node" id="tc4516bbf8-node-BillingAgentMemory6452B1E3-fa5d3c" data-id="BillingAgentMemory6452B1E3" filter="url(#tc4516bbf8-shadow)">
+<rect x="116" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_memory</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">BillingAgentMemory6452B1E3</text>
+<title>BillingAgentMemory6452B1E3
+Zone: DATA | Category: database
+
+1 threats:
+  LOW - AgentCore memory not encrypted with a customer managed key (Info Disclosure)</title>
+<circle cx="282" cy="266" r="7" fill="#2563eb"/><text x="282" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" id="tc4516bbf8-node-SupportAgentMemory5357D50E-2e5d44" data-id="SupportAgentMemory5357D50E" filter="url(#tc4516bbf8-shadow)">
+<rect x="328" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="416" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="416" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrockagentcore_memory</text>
+<text x="416" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">SupportAgentMemory5357D50E</text>
+<title>SupportAgentMemory5357D50E
+Zone: DATA | Category: database
+
+1 threats:
+  LOW - AgentCore memory not encrypted with a customer managed key (Info Disclosure)</title>
+<circle cx="494" cy="266" r="7" fill="#2563eb"/><text x="494" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" id="tc4516bbf8-node-WarehouseCredentials2C08DF26-8819c8" data-id="WarehouseCredentials2C08DF26" filter="url(#tc4516bbf8-shadow)">
+<rect x="540" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="628" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="628" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="628" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_secretsmanager_secret</text>
+<text x="628" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">WarehouseC...tials2C08DF26</text>
+<title>WarehouseCredentials2C08DF26
+Zone: DATA | Category: secret
+
+2 threats:
+  MEDIUM - Secrets Manager secret without rotation (Info Disclosure)
+  LOW - Secrets Manager secret not encrypted with a customer-managed KMS key (Info Disclosure)</title>
+<circle cx="706" cy="266" r="7" fill="#eab308"/><text x="706" y="270" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tc4516bbf8-node-AgentRoleF4A42D6B-ca5071" data-id="AgentRoleF4A42D6B" filter="url(#tc4516bbf8-shadow)">
+<rect x="116" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="204" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">AgentRoleF4A42D6B</text>
+<title>AgentRoleF4A42D6B
+Zone: MANAGEMENT | Category: iam
+
+6 threats:
+  HIGH - Role of an agent holds a grant on a wildcard (interpreter.invoke) (Elevation of Privilege)
+  HIGH - Role of an agent holds a grant on a wildcard (memory.read) (Elevation of Privilege)
+  HIGH - Role of an agent holds a grant on a wildcard (memory.write) (Elevation of Privilege)
+  MEDIUM - One execution role shared by several AgentCore resources (Elevation of Privilege)
+  MEDIUM - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)
+  LOW - Role of an agent holds a grant on a wildcard (runtime.invoke) (Elevation of Privilege)</title>
+<circle cx="282" cy="400" r="7" fill="#f97316"/><text x="282" y="404" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">6</text>
+</g>
+<g class="node" id="tc4516bbf8-node-AgentRoleDefaultPolicy1027F5D2-0d345f" data-id="AgentRoleDefaultPolicy1027F5D2" filter="url(#tc4516bbf8-shadow)">
+<rect x="328" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="331" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="416" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_policy</text>
+<text x="416" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">AgentRoleD...olicy1027F5D2</text>
+<title>AgentRoleDefaultPolicy1027F5D2
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tc4516bbf8-node-ReportsInterpreterRole1BD71753-80d857" data-id="ReportsInterpreterRole1BD71753" filter="url(#tc4516bbf8-shadow)">
+<rect x="540" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="543" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="628" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="628" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ReportsInt...rRole1BD71753</text>
+<title>ReportsInterpreterRole1BD71753
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="attack-paths">
+<text x="16" y="516" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="538" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="553" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="agent-paths">
+<text x="16" y="596" fill="#1e293b" font-size="12" font-weight="600">Agent Paths (5 of 10 shown)</text>
+<text x="16" y="612.0" fill="#64748b" font-size="9">The first box of each path is an agent taken to be prompt-injected (or a gateway anyone can call); the path is what it reaches that is not its own.</text>
+<g class="agent-path" data-severity="high" data-threat="39ca5bed203f">
+<text x="20" y="637" fill="#c2410c" font-size="10" font-weight="600">Agent Path A1 (High, definite): secrets.read</text>
+<g class="agent-path-stop" data-id="BillingAgentRuntimeB8EACD0B"><title>BillingAgentRuntimeB8EACD0B
+Entry: taken to be prompt-injected</title><rect x="45" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="111" y="664.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">BillingAgent</tspan><tspan x="111" dy="11">RuntimeB8EACD0B</tspan></text><text x="111" y="696" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="667" x2="289" y2="667" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc4516bbf8-arrow-path-high)"/><text x="233" y="662" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">interpreter.invoke</text>
+<g class="agent-path-stop" data-id="ReportsInterpreterBB854230"><title>ReportsInterpreterBB854230
+Hop 1: assume with interpreter.invoke (definite)
+Allowed by: bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter</title><rect x="289" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="355" y="664.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">ReportsInterpreter</tspan><tspan x="355" dy="11">BB854230</tspan></text><text x="355" y="696" fill="#475569" font-size="9" text-anchor="middle">assume, definite</text></g>
+<line x1="421" y1="667" x2="533" y2="667" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc4516bbf8-arrow-path-high)"/><text x="477" y="662" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="WarehouseCredentials2C08DF26"><title>WarehouseCredentials2C08DF26
+Hop 2: access with secrets.read (definite)
+Allowed by: secretsmanager:GetSecretValue</title><rect x="533" y="651" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="599" y="664.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="599" dy="0">Warehouse</tspan><tspan x="599" dy="11">Credentials2C08DF26</tspan></text><text x="599" y="696" fill="#475569" font-size="9" text-anchor="middle">access, definite</text></g>
+</g>
+<g class="agent-path" data-severity="high" data-threat="2233987dc144">
+<text x="20" y="726" fill="#c2410c" font-size="10" font-weight="600">Agent Path A2 (High, definite): secrets.read</text>
+<g class="agent-path-stop" data-id="SupportAgentRuntime36676EF7"><title>SupportAgentRuntime36676EF7
+Entry: taken to be prompt-injected</title><rect x="45" y="740" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="111" y="753.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">SupportAgent</tspan><tspan x="111" dy="11">Runtime36676EF7</tspan></text><text x="111" y="785" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="756" x2="289" y2="756" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc4516bbf8-arrow-path-high)"/><text x="233" y="751" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">interpreter.invoke</text>
+<g class="agent-path-stop" data-id="ReportsInterpreterBB854230"><title>ReportsInterpreterBB854230
+Hop 1: assume with interpreter.invoke (definite)
+Allowed by: bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter</title><rect x="289" y="740" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="355" y="753.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">ReportsInterpreter</tspan><tspan x="355" dy="11">BB854230</tspan></text><text x="355" y="785" fill="#475569" font-size="9" text-anchor="middle">assume, definite</text></g>
+<line x1="421" y1="756" x2="533" y2="756" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc4516bbf8-arrow-path-high)"/><text x="477" y="751" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="WarehouseCredentials2C08DF26"><title>WarehouseCredentials2C08DF26
+Hop 2: access with secrets.read (definite)
+Allowed by: secretsmanager:GetSecretValue</title><rect x="533" y="740" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="599" y="753.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="599" dy="0">Warehouse</tspan><tspan x="599" dy="11">Credentials2C08DF26</tspan></text><text x="599" y="785" fill="#475569" font-size="9" text-anchor="middle">access, definite</text></g>
+</g>
+<g class="agent-path" data-severity="high" data-threat="7d5a223d2e1c">
+<text x="20" y="815" fill="#c2410c" font-size="10" font-weight="600">Agent Path A3 (High, definite): memory.read</text>
+<g class="agent-path-stop" data-id="BillingAgentRuntimeB8EACD0B"><title>BillingAgentRuntimeB8EACD0B
+Entry: taken to be prompt-injected</title><rect x="45" y="829" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="111" y="842.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">BillingAgent</tspan><tspan x="111" dy="11">RuntimeB8EACD0B</tspan></text><text x="111" y="874" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="845" x2="289" y2="845" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc4516bbf8-arrow-path-high)"/><text x="233" y="840" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">memory.read</text>
+<g class="agent-path-stop" data-id="SupportAgentMemory5357D50E"><title>SupportAgentMemory5357D50E
+Hop 1: access with memory.read (definite)
+Allowed by: bedrock-agentcore:GetEvent</title><rect x="289" y="829" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="355" y="842.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">SupportAgent</tspan><tspan x="355" dy="11">Memory5357D50E</tspan></text><text x="355" y="874" fill="#475569" font-size="9" text-anchor="middle">access, definite</text></g>
+</g>
+<g class="agent-path" data-severity="high" data-threat="2d3a4ca49e22">
+<text x="20" y="904" fill="#c2410c" font-size="10" font-weight="600">Agent Path A4 (High, definite): memory.write</text>
+<g class="agent-path-stop" data-id="BillingAgentRuntimeB8EACD0B"><title>BillingAgentRuntimeB8EACD0B
+Entry: taken to be prompt-injected</title><rect x="45" y="918" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="111" y="931.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">BillingAgent</tspan><tspan x="111" dy="11">RuntimeB8EACD0B</tspan></text><text x="111" y="963" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="934" x2="289" y2="934" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc4516bbf8-arrow-path-high)"/><text x="233" y="929" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">memory.write</text>
+<g class="agent-path-stop" data-id="SupportAgentMemory5357D50E"><title>SupportAgentMemory5357D50E
+Hop 1: influence with memory.write (definite)
+Allowed by: bedrock-agentcore:CreateEvent</title><rect x="289" y="918" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="355" y="931.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">SupportAgent</tspan><tspan x="355" dy="11">Memory5357D50E</tspan></text><text x="355" y="963" fill="#475569" font-size="9" text-anchor="middle">influence, definite</text></g>
+</g>
+<g class="agent-path" data-severity="high" data-threat="9201ab1bd66d">
+<text x="20" y="993" fill="#c2410c" font-size="10" font-weight="600">Agent Path A5 (High, definite): memory.read</text>
+<g class="agent-path-stop" data-id="SupportAgentRuntime36676EF7"><title>SupportAgentRuntime36676EF7
+Entry: taken to be prompt-injected</title><rect x="45" y="1007" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="111" y="1020.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="111" dy="0">SupportAgent</tspan><tspan x="111" dy="11">Runtime36676EF7</tspan></text><text x="111" y="1052" fill="#475569" font-size="9" text-anchor="middle">entry point</text></g>
+<line x1="177" y1="1023" x2="289" y2="1023" stroke="#f97316" stroke-width="1.5" marker-end="url(#tc4516bbf8-arrow-path-high)"/><text x="233" y="1018" fill="#64748b" font-size="9" text-anchor="middle" class="agent-path-hop">memory.read</text>
+<g class="agent-path-stop" data-id="BillingAgentMemory6452B1E3"><title>BillingAgentMemory6452B1E3
+Hop 1: access with memory.read (definite)
+Allowed by: bedrock-agentcore:GetEvent</title><rect x="289" y="1007" width="132" height="32" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="355" y="1020.5" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle"><tspan x="355" dy="0">BillingAgent</tspan><tspan x="355" dy="11">Memory6452B1E3</tspan></text><text x="355" y="1052" fill="#475569" font-size="9" text-anchor="middle">access, definite</text></g>
+</g>
+<text x="20" y="1080" fill="#64748b" font-size="10">5 more agent paths not shown; see the JSON, Markdown or SARIF report</text>
+</g>
+<g class="threat-table">
+<text x="16" y="1122" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (27)</text>
+<rect x="16" y="1132" width="1184" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="1150" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="1150" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="269" y="1150" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="473" y="1150" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="709" y="1150" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="904" y="1150" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="1028" y="1150" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="1146" y="1150" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="1160" width="1184" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="1172" r="3" fill="#f97316"/>
+<text x="36" y="1174" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1173.5" fill="#475569" font-size="9">AgentRoleF4A42D6B</text>
+<text x="269" y="1173.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (interpreter.invoke)</tspan></text>
+<text x="473" y="1173.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role AgentRoleF4A42D6B holds</tspan><tspan x="473" dy="10">interpreter.invoke through a grant that is not</tspan><tspan x="473" dy="10">confined to named resources:</tspan><tspan x="473" dy="10">bedrock-agentcore:StartCodeInterpreterSessio...</tspan></text>
+<text x="709" y="1173.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1059: Command and Scripting</tspan><tspan x="709" dy="10">Interpreter, T1552.005: Unsecured</tspan><tspan x="709" dy="10">Credentials: Cloud Instance Metadata...</tspan></text>
+<text x="904" y="1173.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1173.5" fill="#64748b" font-size="9">template.json:42</text>
+<text x="1146" y="1173.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (interpreter.invoke): The role AgentRoleF4A42D6B holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter&#x27;s execution role&#x27;s credentials. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1210" width="1184" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1222" r="3" fill="#f97316"/>
+<text x="36" y="1224" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1223.5" fill="#475569" font-size="9">AgentRoleF4A42D6B</text>
+<text x="269" y="1223.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (memory.read)</tspan></text>
+<text x="473" y="1223.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role AgentRoleF4A42D6B holds memory.read</tspan><tspan x="473" dy="10">through a grant that is not confined to named</tspan><tspan x="473" dy="10">resources: bedrock-agentcore:GetEvent on</tspan><tspan x="473" dy="10">arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcor...</tspan></text>
+<text x="709" y="1223.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1213: Data from Information</tspan><tspan x="709" dy="10">Repositories</tspan></text>
+<text x="904" y="1223.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1223.5" fill="#64748b" font-size="9">template.json:42</text>
+<text x="1146" y="1223.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (memory.read): The role AgentRoleF4A42D6B holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Read the conversations and the extracted records another agent keeps. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1260" width="1184" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="1272" r="3" fill="#f97316"/>
+<text x="36" y="1274" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1273.5" fill="#475569" font-size="9">AgentRoleF4A42D6B</text>
+<text x="269" y="1273.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (memory.write)</tspan></text>
+<text x="473" y="1273.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role AgentRoleF4A42D6B holds memory.write</tspan><tspan x="473" dy="10">through a grant that is not confined to named</tspan><tspan x="473" dy="10">resources: bedrock-agentcore:CreateEvent on</tspan><tspan x="473" dy="10">arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcor...</tspan></text>
+<text x="709" y="1273.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1565.001: Data Manipulation: Stored</tspan><tspan x="709" dy="10">Data Manipulation</tspan></text>
+<text x="904" y="1273.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1273.5" fill="#64748b" font-size="9">template.json:42</text>
+<text x="1146" y="1273.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (memory.write): The role AgentRoleF4A42D6B holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1310" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1322" r="3" fill="#f97316"/>
+<text x="36" y="1324" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1323.5" fill="#475569" font-size="9">BillingAgentRuntimeB8EACD0B</text>
+<text x="269" y="1323.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (memory.read)</tspan></text>
+<text x="473" y="1323.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">BillingAgentRuntimeB8EACD0B is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1323.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1213: Data from Information</tspan><tspan x="709" dy="10">Repositories</tspan></text>
+<text x="904" y="1323.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1323.5" fill="#64748b" font-size="9">template.json:395</text>
+<text x="1146" y="1323.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (memory.read): BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on SupportAgentMemory5357D50E, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. BillingAgentRuntimeB8EACD0B -&gt; SupportAgentMemory5357D50E: memory.read (access, definite), allowed by bedrock-agentcore:GetEvent on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1341" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1352" r="3" fill="#f97316"/>
+<text x="36" y="1354" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1354.5" fill="#475569" font-size="9">BillingAgentRuntimeB8EACD0B</text>
+<text x="269" y="1354.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (memory.write)</tspan></text>
+<text x="473" y="1354.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">BillingAgentRuntimeB8EACD0B is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1354.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1565.001: Data Manipulation: Stored</tspan><tspan x="709" dy="10">Data Manipulation</tspan></text>
+<text x="904" y="1354.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="1354.5" fill="#64748b" font-size="9">template.json:395</text>
+<text x="1146" y="1354.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (memory.write): BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on SupportAgentMemory5357D50E, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. BillingAgentRuntimeB8EACD0B -&gt; SupportAgentMemory5357D50E: memory.write (influence, definite), allowed by bedrock-agentcore:CreateEvent on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1372" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1384" r="3" fill="#f97316"/>
+<text x="36" y="1386" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1385.5" fill="#475569" font-size="9">BillingAgentRuntimeB8EACD0B</text>
+<text x="269" y="1385.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (secrets.read)</tspan></text>
+<text x="473" y="1385.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">BillingAgentRuntimeB8EACD0B is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1385.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1385.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1385.5" fill="#64748b" font-size="9">template.json:395</text>
+<text x="1146" y="1385.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (secrets.read): BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on WarehouseCredentials2C08DF26, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. BillingAgentRuntimeB8EACD0B -&gt; ReportsInterpreterBB854230: interpreter.invoke (assume, definite), allowed by bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). 2. ReportsInterpreterBB854230 -&gt; WarehouseCredentials2C08DF26: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on &lt;node:WarehouseCredentials2C08DF26#arn&gt; (statement 0 of ReportsInterpreterRole1BD71753#Policies.0.PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1403" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1414" r="3" fill="#f97316"/>
+<text x="36" y="1416" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1416.5" fill="#475569" font-size="9">SupportAgentRuntime36676EF7</text>
+<text x="269" y="1416.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (memory.read)</tspan></text>
+<text x="473" y="1416.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">SupportAgentRuntime36676EF7 is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1416.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1213: Data from Information</tspan><tspan x="709" dy="10">Repositories</tspan></text>
+<text x="904" y="1416.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1416.5" fill="#64748b" font-size="9">template.json:442</text>
+<text x="1146" y="1416.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (memory.read): SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on BillingAgentMemory6452B1E3, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. SupportAgentRuntime36676EF7 -&gt; BillingAgentMemory6452B1E3: memory.read (access, definite), allowed by bedrock-agentcore:GetEvent on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1434" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1446" r="3" fill="#f97316"/>
+<text x="36" y="1448" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1447.5" fill="#475569" font-size="9">SupportAgentRuntime36676EF7</text>
+<text x="269" y="1447.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (memory.write)</tspan></text>
+<text x="473" y="1447.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">SupportAgentRuntime36676EF7 is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1447.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1565.001: Data Manipulation: Stored</tspan><tspan x="709" dy="10">Data Manipulation</tspan></text>
+<text x="904" y="1447.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="1447.5" fill="#64748b" font-size="9">template.json:442</text>
+<text x="1146" y="1447.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (memory.write): SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on BillingAgentMemory6452B1E3, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. SupportAgentRuntime36676EF7 -&gt; BillingAgentMemory6452B1E3: memory.write (influence, definite), allowed by bedrock-agentcore:CreateEvent on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1465" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1476" r="3" fill="#f97316"/>
+<text x="36" y="1478" fill="#c2410c" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1478.5" fill="#475569" font-size="9">SupportAgentRuntime36676EF7</text>
+<text x="269" y="1478.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (secrets.read)</tspan></text>
+<text x="473" y="1478.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">SupportAgentRuntime36676EF7 is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1478.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1478.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1478.5" fill="#64748b" font-size="9">template.json:442</text>
+<text x="1146" y="1478.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (secrets.read): SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on WarehouseCredentials2C08DF26, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. SupportAgentRuntime36676EF7 -&gt; ReportsInterpreterBB854230: interpreter.invoke (assume, definite), allowed by bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). 2. ReportsInterpreterBB854230 -&gt; WarehouseCredentials2C08DF26: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on &lt;node:WarehouseCredentials2C08DF26#arn&gt; (statement 0 of ReportsInterpreterRole1BD71753#Policies.0.PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1496" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1508" r="3" fill="#eab308"/>
+<text x="36" y="1510" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1509.5" fill="#475569" font-size="9">AgentRoleF4A42D6B</text>
+<text x="269" y="1509.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">One execution role shared by several</tspan><tspan x="269" dy="11">AgentCore resources</tspan></text>
+<text x="473" y="1509.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">Two or more AgentCore resources run as this</tspan><tspan x="473" dy="10">role.</tspan></text>
+<text x="709" y="1509.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1078.004: Valid Accounts: Cloud</tspan><tspan x="709" dy="10">Accounts</tspan></text>
+<text x="904" y="1509.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1509.5" fill="#64748b" font-size="9">template.json:42</text>
+<text x="1146" y="1509.5" fill="#64748b" font-size="9">rule</text>
+<title>One execution role shared by several AgentCore resources: Two or more AgentCore resources run as this role. The role has to hold what each of them needs, so an attacker who controls one agent, or who can run code in one code interpreter that uses the role, gets the permissions that were granted for all the others.
+
+Mitigation: Give each runtime, harness, gateway, code interpreter and browser its own role, scoped to its own resources, and pin each role to its resource with an aws:SourceArn condition in the trust policy.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1527" width="1184" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="1538" r="3" fill="#eab308"/>
+<text x="36" y="1540" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1540.5" fill="#475569" font-size="9">AgentRoleF4A42D6B</text>
+<text x="269" y="1540.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (image.pull)</tspan></text>
+<text x="473" y="1540.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role AgentRoleF4A42D6B holds image.pull</tspan><tspan x="473" dy="10">through a grant that is not confined to named</tspan><tspan x="473" dy="10">resources: ecr:BatchGetImage on</tspan><tspan x="473" dy="10">arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS:...</tspan></text>
+<text x="709" y="1540.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1540.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1540.5" fill="#64748b" font-size="9">template.json:42</text>
+<text x="1146" y="1540.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (image.pull): The role AgentRoleF4A42D6B holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetDownloadUrlForLayer on arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1577" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1588" r="3" fill="#eab308"/>
+<text x="36" y="1590" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1590.5" fill="#475569" font-size="9">BillingAgentRepositoryFD0FC6CB</text>
+<text x="269" y="1590.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">ECR repository allows image tags to</tspan><tspan x="269" dy="11">be overwritten</tspan></text>
+<text x="473" y="1590.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">image_tag_mutability is MUTABLE, which is also</tspan><tspan x="473" dy="10">the default.</tspan></text>
+<text x="709" y="1590.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1525: Implant Internal Image</text>
+<text x="904" y="1590.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="1590.5" fill="#64748b" font-size="9">template.json:4</text>
+<text x="1146" y="1590.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository allows image tags to be overwritten: image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it.
+
+Mitigation: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1608" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1620" r="3" fill="#eab308"/>
+<text x="36" y="1622" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1621.5" fill="#475569" font-size="9">BillingAgentRuntimeB8EACD0B</text>
+<text x="269" y="1621.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (image.pull)</tspan></text>
+<text x="473" y="1621.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">BillingAgentRuntimeB8EACD0B is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1621.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1621.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1621.5" fill="#64748b" font-size="9">template.json:395</text>
+<text x="1146" y="1621.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (image.pull): BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SupportAgentRepository8AE66C91, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. BillingAgentRuntimeB8EACD0B -&gt; SupportAgentRepository8AE66C91: image.pull (access, definite), allowed by ecr:BatchGetImage on arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetDownloadUrlForLayer on arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1639" width="1184" height="40.0" fill="#f8fafc"/>
+<circle cx="28" cy="1650" r="3" fill="#eab308"/>
+<text x="36" y="1652" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1652.5" fill="#475569" font-size="9">ReportsInterpreterBB854230</text>
+<text x="269" y="1652.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Execution role attached to an</tspan><tspan x="269" dy="11">AgentCore code interpreter</tspan></text>
+<text x="473" y="1652.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">An execution role is attached to the code</tspan><tspan x="473" dy="10">interpreter.</tspan></text>
+<text x="709" y="1652.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1552.005: Unsecured Credentials: Cloud</tspan><tspan x="709" dy="10">Instance Metadata API, T1059: Command</tspan><tspan x="709" dy="10">and Scripting Interpreter</tspan></text>
+<text x="904" y="1652.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1652.5" fill="#64748b" font-size="9">template.json:376</text>
+<text x="1146" y="1652.5" fill="#64748b" font-size="9">rule</text>
+<title>Execution role attached to an AgentCore code interpreter: An execution role is attached to the code interpreter. Code that runs in a session reads the role&#x27;s credentials from the microVM metadata service, in every network mode. So the role belongs to anyone allowed bedrock-agentcore:StartCodeInterpreterSession and InvokeCodeInterpreter on this interpreter, and to anyone whose input ends up as code in a session that an agent starts. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it.
+
+Mitigation: Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1679" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1690" r="3" fill="#eab308"/>
+<text x="36" y="1692" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1692.5" fill="#475569" font-size="9">SupportAgentRepository8AE66C91</text>
+<text x="269" y="1692.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">ECR repository allows image tags to</tspan><tspan x="269" dy="11">be overwritten</tspan></text>
+<text x="473" y="1692.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">image_tag_mutability is MUTABLE, which is also</tspan><tspan x="473" dy="10">the default.</tspan></text>
+<text x="709" y="1692.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1525: Implant Internal Image</text>
+<text x="904" y="1692.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="1692.5" fill="#64748b" font-size="9">template.json:13</text>
+<text x="1146" y="1692.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository allows image tags to be overwritten: image_tag_mutability is MUTABLE, which is also the default. Anyone with push access can point a tag that is already deployed (such as latest or a version number) at a different image, and the next deployment runs it.
+
+Mitigation: Set image_tag_mutability to IMMUTABLE and deploy images by tag that is never reused or by digest.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1710" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="1722" r="3" fill="#eab308"/>
+<text x="36" y="1724" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1723.5" fill="#475569" font-size="9">SupportAgentRuntime36676EF7</text>
+<text x="269" y="1723.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (image.pull)</tspan></text>
+<text x="473" y="1723.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">SupportAgentRuntime36676EF7 is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1723.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1723.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1723.5" fill="#64748b" font-size="9">template.json:442</text>
+<text x="1146" y="1723.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (image.pull): SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on BillingAgentRepositoryFD0FC6CB, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. SupportAgentRuntime36676EF7 -&gt; BillingAgentRepositoryFD0FC6CB: image.pull (access, definite), allowed by ecr:BatchGetImage on arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetDownloadUrlForLayer on arn:&lt;pseudo:AWS::Partition&gt;:ecr:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1741" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1752" r="3" fill="#eab308"/>
+<text x="36" y="1754" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1754.5" fill="#475569" font-size="9">WarehouseCredentials2C08DF26</text>
+<text x="269" y="1754.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Secrets Manager secret without</tspan><tspan x="269" dy="11">rotation</tspan></text>
+<text x="473" y="1754.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The secret has no automatic rotation</tspan><tspan x="473" dy="10">configured.</tspan></text>
+<text x="709" y="1754.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="1754.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1754.5" fill="#64748b" font-size="9">template.json:298</text>
+<text x="1146" y="1754.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret without rotation: The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful.
+
+Mitigation: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1772" width="1184" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1784" r="3" fill="#2563eb"/>
+<text x="36" y="1786" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1785.5" fill="#475569" font-size="9">AgentRoleF4A42D6B</text>
+<text x="269" y="1785.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Role of an agent holds a grant on a</tspan><tspan x="269" dy="11">wildcard (runtime.invoke)</tspan></text>
+<text x="473" y="1785.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The role AgentRoleF4A42D6B holds runtime.invoke</tspan><tspan x="473" dy="10">through a grant that is not confined to named</tspan><tspan x="473" dy="10">resources: bedrock-agentcore:InvokeAgentRuntime</tspan><tspan x="473" dy="10">on...</tspan></text>
+<text x="709" y="1785.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1078.004: Valid Accounts: Cloud</tspan><tspan x="709" dy="10">Accounts</tspan></text>
+<text x="904" y="1785.5" fill="#64748b" font-size="9"><tspan x="904" dy="0">Elevation of</tspan><tspan x="904" dy="11">Privilege</tspan></text>
+<text x="1028" y="1785.5" fill="#64748b" font-size="9">template.json:42</text>
+<text x="1146" y="1785.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Role of an agent holds a grant on a wildcard (runtime.invoke): The role AgentRoleF4A42D6B holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Invoke another agent&#x27;s runtime, which then acts on input the caller chose. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1822" width="1184" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="1834" r="3" fill="#2563eb"/>
+<text x="36" y="1836" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1835.5" fill="#475569" font-size="9">BillingAgentMemory6452B1E3</text>
+<text x="269" y="1835.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">AgentCore memory not encrypted with</tspan><tspan x="269" dy="11">a customer managed key</tspan></text>
+<text x="473" y="1835.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The memory names no KMS key, so the</tspan><tspan x="473" dy="10">conversations and the records extracted from</tspan><tspan x="473" dy="10">them are encrypted with a key the service</tspan><tspan x="473" dy="10">manages.</tspan></text>
+<text x="709" y="1835.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1835.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1835.5" fill="#64748b" font-size="9">template.json:22</text>
+<text x="1146" y="1835.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore memory not encrypted with a customer managed key: The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key&#x27;s use.
+
+Mitigation: Set the memory&#x27;s encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1872" width="1184" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1884" r="3" fill="#2563eb"/>
+<text x="36" y="1886" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1885.5" fill="#475569" font-size="9">BillingAgentRepositoryFD0FC6CB</text>
+<text x="269" y="1885.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">ECR repository does not scan images</tspan><tspan x="269" dy="11">on push</tspan></text>
+<text x="473" y="1885.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">image_scanning_configuration.scan_on_push is</tspan><tspan x="473" dy="10">not true (it is false by default), so images</tspan><tspan x="473" dy="10">are not checked for known vulnerabilities when</tspan><tspan x="473" dy="10">they are pushed.</tspan></text>
+<text x="709" y="1885.5" fill="#6d28d9" font-size="8" class="threat-mitre">-</text>
+<text x="904" y="1885.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="1885.5" fill="#64748b" font-size="9">template.json:4</text>
+<text x="1146" y="1885.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository does not scan images on push: image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show.
+
+Mitigation: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1922" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="1934" r="3" fill="#2563eb"/>
+<text x="36" y="1936" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1935.5" fill="#475569" font-size="9">BillingAgentRuntimeB8EACD0B</text>
+<text x="269" y="1935.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (runtime.invoke)</tspan></text>
+<text x="473" y="1935.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">BillingAgentRuntimeB8EACD0B is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="1935.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1078.004: Valid Accounts: Cloud</tspan><tspan x="709" dy="10">Accounts</tspan></text>
+<text x="904" y="1935.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="1935.5" fill="#64748b" font-size="9">template.json:395</text>
+<text x="1146" y="1935.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (runtime.invoke): BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on SupportAgentRuntime36676EF7, which is not its own. Invoke another agent&#x27;s runtime, which then acts on input the caller chose. Hops: 1. BillingAgentRuntimeB8EACD0B -&gt; SupportAgentRuntime36676EF7: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1953" width="1184" height="50.0" fill="#f8fafc"/>
+<circle cx="28" cy="1964" r="3" fill="#2563eb"/>
+<text x="36" y="1966" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1966.5" fill="#475569" font-size="9">SupportAgentMemory5357D50E</text>
+<text x="269" y="1966.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">AgentCore memory not encrypted with</tspan><tspan x="269" dy="11">a customer managed key</tspan></text>
+<text x="473" y="1966.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The memory names no KMS key, so the</tspan><tspan x="473" dy="10">conversations and the records extracted from</tspan><tspan x="473" dy="10">them are encrypted with a key the service</tspan><tspan x="473" dy="10">manages.</tspan></text>
+<text x="709" y="1966.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="904" y="1966.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="1966.5" fill="#64748b" font-size="9">template.json:32</text>
+<text x="1146" y="1966.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore memory not encrypted with a customer managed key: The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key&#x27;s use.
+
+Mitigation: Set the memory&#x27;s encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="2003" width="1184" height="50.0" fill="#ffffff"/>
+<circle cx="28" cy="2014" r="3" fill="#2563eb"/>
+<text x="36" y="2016" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="2016.5" fill="#475569" font-size="9">SupportAgentRepository8AE66C91</text>
+<text x="269" y="2016.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">ECR repository does not scan images</tspan><tspan x="269" dy="11">on push</tspan></text>
+<text x="473" y="2016.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">image_scanning_configuration.scan_on_push is</tspan><tspan x="473" dy="10">not true (it is false by default), so images</tspan><tspan x="473" dy="10">are not checked for known vulnerabilities when</tspan><tspan x="473" dy="10">they are pushed.</tspan></text>
+<text x="709" y="2016.5" fill="#6d28d9" font-size="8" class="threat-mitre">-</text>
+<text x="904" y="2016.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="2016.5" fill="#64748b" font-size="9">template.json:13</text>
+<text x="1146" y="2016.5" fill="#64748b" font-size="9">rule</text>
+<title>ECR repository does not scan images on push: image_scanning_configuration.scan_on_push is not true (it is false by default), so images are not checked for known vulnerabilities when they are pushed. A registry-level scanning configuration in the account scans the repository anyway, which the repository does not show.
+
+Mitigation: Set image_scanning_configuration { scan_on_push = true }, or enable enhanced scanning for the registry.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="2053" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="2064" r="3" fill="#2563eb"/>
+<text x="36" y="2066" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="2066.5" fill="#475569" font-size="9">SupportAgentRuntime36676EF7</text>
+<text x="269" y="2066.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Agent reaches a resource that is not</tspan><tspan x="269" dy="11">its own (runtime.invoke)</tspan></text>
+<text x="473" y="2066.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">SupportAgentRuntime36676EF7 is an agent and is</tspan><tspan x="473" dy="10">taken to be prompt-injected.</tspan></text>
+<text x="709" y="2066.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1078.004: Valid Accounts: Cloud</tspan><tspan x="709" dy="10">Accounts</tspan></text>
+<text x="904" y="2066.5" fill="#64748b" font-size="9">Tampering</text>
+<text x="1028" y="2066.5" fill="#64748b" font-size="9">template.json:442</text>
+<text x="1146" y="2066.5" fill="#64748b" font-size="9">agent_path</text>
+<title>Agent reaches a resource that is not its own (runtime.invoke): SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on BillingAgentRuntimeB8EACD0B, which is not its own. Invoke another agent&#x27;s runtime, which then acts on input the caller chose. Hops: 1. SupportAgentRuntime36676EF7 -&gt; BillingAgentRuntimeB8EACD0B: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="2084" width="1184" height="40.0" fill="#ffffff"/>
+<circle cx="28" cy="2096" r="3" fill="#2563eb"/>
+<text x="36" y="2098" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="2097.5" fill="#475569" font-size="9">WarehouseCredentials2C08DF26</text>
+<text x="269" y="2097.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Secrets Manager secret not encrypted</tspan><tspan x="269" dy="11">with a customer-managed KMS key</tspan></text>
+<text x="473" y="2097.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The secret uses the default AWS managed key</tspan><tspan x="473" dy="10">(aws/secretsmanager) instead of a</tspan><tspan x="473" dy="10">customer-managed KMS key.</tspan></text>
+<text x="709" y="2097.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="2097.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="2097.5" fill="#64748b" font-size="9">template.json:298</text>
+<text x="1146" y="2097.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret not encrypted with a customer-managed KMS key: The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read.
+
+Mitigation: Set kms_key_id to a customer-managed KMS key.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="2124" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="2136" r="3" fill="#94a3b8"/>
+<text x="36" y="2138" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="2137.5" fill="#475569" font-size="9">BillingAgentRuntimeB8EACD0B</text>
+<text x="269" y="2137.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">AgentCore runtime in PUBLIC network</tspan><tspan x="269" dy="11">mode</tspan></text>
+<text x="473" y="2137.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="709" y="2137.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1567: Exfiltration Over Web Service</text>
+<text x="904" y="2137.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="2137.5" fill="#64748b" font-size="9">template.json:395</text>
+<text x="1146" y="2137.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="2155" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="2166" r="3" fill="#94a3b8"/>
+<text x="36" y="2168" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="2168.5" fill="#475569" font-size="9">SupportAgentRuntime36676EF7</text>
+<text x="269" y="2168.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">AgentCore runtime in PUBLIC network</tspan><tspan x="269" dy="11">mode</tspan></text>
+<text x="473" y="2168.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="709" y="2168.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1567: Exfiltration Over Web Service</text>
+<text x="904" y="2168.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="2168.5" fill="#64748b" font-size="9">template.json:442</text>
+<text x="1146" y="2168.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="2198" width="1216" height="140" fill="#f8fafc"/>
+<line x1="0" y1="2198" x2="1216" y2="2198" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="2218" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="2235" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="2239" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="2256" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="2256" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="2264" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="2257" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="2271" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="2275" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="2289" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="2291" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="2293" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="2307" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="2311" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="2218" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="2241" x2="290" y2="2241" stroke="#94a3b8" stroke-width="1"/><polygon points="290,2238 296,2241 290,2244" fill="#94a3b8"/>
+<text x="302" y="2239" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="2259" x2="290" y2="2259" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,2256 296,2259 290,2262" fill="#3b82f6"/>
+<text x="302" y="2257" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="2277" x2="290" y2="2277" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,2274 296,2277 290,2280" fill="#f97316"/>
+<text x="302" y="2275" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="2295" x2="290" y2="2295" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,2292 296,2295 290,2298" fill="#22c55e"/>
+<text x="302" y="2293" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="2218" fill="#1e293b" font-size="10" font-weight="600">Attack and Agent Paths</text>
+<line x1="496" y1="2241" x2="526" y2="2241" stroke="#dc2626" stroke-width="2.6" filter="url(#tc4516bbf8-glow)"/><polygon points="526,2238 533,2241 526,2244" fill="#dc2626"/>
+<text x="538" y="2239" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="2253" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="2263" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="2257" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="2271" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="2281" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="2275" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<rect x="496" y="2289" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><rect x="514" y="2289" width="14" height="12" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+<text x="538" y="2293" fill="#64748b" font-size="9">Agent path box (dashed: not in input)</text>
+<text x="513" y="2313" fill="#b91c1c" font-size="10" font-weight="600" text-anchor="middle">A1</text>
+<text x="538" y="2311" fill="#64748b" font-size="9">Agent path number (listed below)</text>
+<text x="732" y="2218" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="2241" r="6" fill="#dc2626"/>
+<text x="756" y="2244" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="2259" r="6" fill="#f97316"/>
+<text x="756" y="2262" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="2277" r="6" fill="#eab308"/>
+<text x="756" y="2280" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="2295" r="6" fill="#2563eb"/>
+<text x="756" y="2298" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="2316" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="1200" y="2330" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

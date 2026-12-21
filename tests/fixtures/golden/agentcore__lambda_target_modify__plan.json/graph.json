@@ -1,0 +1,206 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.deploy",
+      "target": "aws_iam_role.deploy",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.deploy",
+      "target": "aws_iam_role.deploy",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.deploy",
+      "target": "aws_iam_role_policy.deploy",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway.tools",
+      "target": "aws_iam_role.gateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway.tools",
+      "target": "aws_iam_role.gateway",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway_target.order_lookup",
+      "target": "aws_bedrockagentcore_gateway.tools",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_gateway_target.order_lookup",
+      "target": "aws_lambda_function.order_lookup",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.deploy",
+      "target": "aws_iam_role_policy.deploy",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.gateway",
+      "target": "aws_iam_role_policy.gateway",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.order_lookup",
+      "target": "aws_iam_role_policy.order_lookup",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.deploy",
+      "target": "aws_iam_role.deploy",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.deploy",
+      "target": "aws_iam_role.deploy",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.deploy",
+      "target": "data.aws_iam_policy_document.deploy",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.gateway",
+      "target": "aws_iam_role.gateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.gateway",
+      "target": "aws_iam_role.gateway",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.gateway",
+      "target": "data.aws_iam_policy_document.gateway",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.order_lookup",
+      "target": "aws_iam_role.order_lookup",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.order_lookup",
+      "target": "aws_iam_role.order_lookup",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.order_lookup",
+      "target": "data.aws_iam_policy_document.order_lookup",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_lambda_function.order_lookup",
+      "target": "aws_iam_role.order_lookup",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_lambda_function.order_lookup",
+      "target": "aws_iam_role.order_lookup",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.deploy",
+      "target": "aws_lambda_function.order_lookup",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.gateway",
+      "target": "aws_lambda_function.order_lookup",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "data.aws_iam_policy_document.order_lookup",
+      "target": "aws_secretsmanager_secret.orders",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.deploy": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_bedrockagentcore_gateway.tools": {
+      "category": "network",
+      "zone": "dmz"
+    },
+    "aws_bedrockagentcore_gateway_target.order_lookup": {
+      "category": "network",
+      "zone": "private"
+    },
+    "aws_iam_role.deploy": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.gateway": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role.order_lookup": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.deploy": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.gateway": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_iam_role_policy.order_lookup": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "aws_lambda_function.order_lookup": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "aws_secretsmanager_secret.orders": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "data.aws_iam_policy_document.deploy": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "data.aws_iam_policy_document.gateway": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "data.aws_iam_policy_document.order_lookup": {
+      "category": "iam",
+      "zone": "management"
+    }
+  }
+}

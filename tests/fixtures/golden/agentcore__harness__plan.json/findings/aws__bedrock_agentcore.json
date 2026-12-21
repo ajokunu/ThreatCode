@@ -1,0 +1,11 @@
+[
+  {
+    "resource_address": "aws_bedrockagentcore_agent_runtime.coordinator",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

@@ -1,0 +1,22 @@
+{
+  "fixture": "deployed_gateway",
+  "recorded_by": "tests/test_agentcore/test_access_deployed.py",
+  "paths": {
+    "deployed": [
+      {
+        "rule_id": "AGENTCORE_PATH_GATEWAY_INVOKE",
+        "entry": "aws_bedrockagentcore_gateway.tools",
+        "target": "aws_bedrockagentcore_gateway_target.partner_tools",
+        "hops": [
+          [
+            "aws_bedrockagentcore_gateway.tools",
+            "aws_bedrockagentcore_gateway_target.partner_tools",
+            "influence",
+            "gateway.invoke"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ]
+  }
+}

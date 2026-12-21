@@ -1,0 +1,38 @@
+[
+  {
+    "resource_address": "module.agent[\"billing\"].module.role.aws_iam_role.this",
+    "rule_id": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+    "severity": "medium",
+    "stride": "spoofing",
+    "techniques": [
+      "T1078.004"
+    ]
+  },
+  {
+    "resource_address": "module.agent[\"support\"].module.role.aws_iam_role.this",
+    "rule_id": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+    "severity": "medium",
+    "stride": "spoofing",
+    "techniques": [
+      "T1078.004"
+    ]
+  },
+  {
+    "resource_address": "module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  },
+  {
+    "resource_address": "module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

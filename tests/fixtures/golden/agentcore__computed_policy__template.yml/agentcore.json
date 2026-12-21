@@ -1,0 +1,32 @@
+{
+  "blast_radius": [
+    {
+      "agent": "NotesRuntime",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [
+        {
+          "address": "NotesRole",
+          "detail": "NotesRolePolicy#PolicyDocument: a template parameter, set when the stack is deployed (AgentPolicyDocument)",
+          "kind": "role",
+          "reason": "policy_opaque",
+          "reason_class": "outside_the_input"
+        }
+      ],
+      "reach": [],
+      "roles": [
+        "NotesRole"
+      ],
+      "truncated": false
+    }
+  ],
+  "not_evaluable": [
+    {
+      "address": "NotesRole",
+      "detail": "NotesRolePolicy#PolicyDocument: a template parameter, set when the stack is deployed (AgentPolicyDocument)",
+      "kind": "role",
+      "reason": "policy_opaque",
+      "reason_class": "outside_the_input"
+    }
+  ]
+}

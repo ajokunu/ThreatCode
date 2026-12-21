@@ -23,6 +23,10 @@ def format_json(
     effective severity, coverage, threats most severe first, attack paths and the LLM status.
     That is exactly what ``ScanResult.to_dict()`` and ``threatcode.scan()`` return, so the CLI and
     the Python API print the same report.
+    A row of ``agent_blast_radius`` whose finding a suppression, the baseline or
+    ``--min-severity`` removed keeps its ``threat_id`` and carries ``left_out``, the cause
+    (``"suppressed"``, ``"baselined"`` or ``"min_severity"``, see ``LeftOut``); no other row
+    has the key.
     When scanner results were ingested the document also lists them under ``ingest``, so a scan
     without ingestion is still exactly the report.
     With ``include_graph`` and an analysis the document also carries the graph the engine saw,

@@ -1,0 +1,184 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRole4C2E9A17",
+      "target": "ArchiveBucket5C9D1E27",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRole4C2E9A17",
+      "target": "OrdersTable8C3B5F20",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRole4C2E9A17",
+      "target": "PayrollCredentials7B2F4D19",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRole4C2E9A17",
+      "target": "ReportsBucketE2B8C4D6",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRole4C2E9A17",
+      "target": "SealedCredentials9D4A2B71",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRole4C2E9A17",
+      "target": "SharedImagesRepository4D7E1A93",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "AnalystAgentRuntime2A7C5E91",
+      "target": "AnalystAgentRole4C2E9A17",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "ArchiveBucketPolicy0A4F7B62",
+      "target": "ArchiveBucket5C9D1E27",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "ArchiveBucketPolicy0A4F7B62",
+      "target": "ArchiveBucket5C9D1E27",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "PayrollCredentialsPolicy1E6A8C33",
+      "target": "AnalystAgentRole4C2E9A17",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "PayrollCredentialsPolicy1E6A8C33",
+      "target": "PayrollCredentials7B2F4D19",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "PayrollCredentialsPolicy1E6A8C33",
+      "target": "PayrollCredentials7B2F4D19",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterAgentRole8B1D3F60",
+      "target": "ArchiveBucket5C9D1E27",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterAgentRole8B1D3F60",
+      "target": "OrdersTable8C3B5F20",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterAgentRole8B1D3F60",
+      "target": "PayrollCredentials7B2F4D19",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterAgentRole8B1D3F60",
+      "target": "ReportsBucketE2B8C4D6",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterAgentRole8B1D3F60",
+      "target": "SealedCredentials9D4A2B71",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterAgentRole8B1D3F60",
+      "target": "SharedImagesRepository4D7E1A93",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "ReporterAgentRuntime6E3B0D48",
+      "target": "ReporterAgentRole8B1D3F60",
+      "type": "iam_binding"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SealedCredentialsPolicy3F8E6C05",
+      "target": "SealedCredentials9D4A2B71",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "SealedCredentialsPolicy3F8E6C05",
+      "target": "SealedCredentials9D4A2B71",
+      "type": "iam_binding"
+    }
+  ],
+  "nodes": {
+    "AnalystAgentRole4C2E9A17": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "AnalystAgentRuntime2A7C5E91": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ArchiveBucket5C9D1E27": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "ArchiveBucketPolicy0A4F7B62": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "OrdersTable8C3B5F20": {
+      "category": "database",
+      "zone": "data"
+    },
+    "PayrollCredentials7B2F4D19": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "PayrollCredentialsPolicy1E6A8C33": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "ReporterAgentRole8B1D3F60": {
+      "category": "iam",
+      "zone": "management"
+    },
+    "ReporterAgentRuntime6E3B0D48": {
+      "category": "serverless",
+      "zone": "private"
+    },
+    "ReportsBucketE2B8C4D6": {
+      "category": "storage",
+      "zone": "data"
+    },
+    "SealedCredentials9D4A2B71": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "SealedCredentialsPolicy3F8E6C05": {
+      "category": "secret",
+      "zone": "data"
+    },
+    "SharedImagesRepository4D7E1A93": {
+      "category": "container",
+      "zone": "private"
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "fixture": "harness",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "CoordinatorAgentRuntime299F3FD0",
+        "target": "ResearchApiKey1F5AD557",
+        "hops": [
+          [
+            "CoordinatorAgentRuntime299F3FD0",
+            "ResearchHarness13395DD3",
+            "assume",
+            "runtime.exec"
+          ],
+          [
+            "ResearchHarness13395DD3",
+            "ResearchApiKey1F5AD557",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "CoordinatorRuntime",
+        "target": "ResearchSecret",
+        "hops": [
+          [
+            "CoordinatorRuntime",
+            "ResearchHarness",
+            "assume",
+            "runtime.exec"
+          ],
+          [
+            "ResearchHarness",
+            "ResearchSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.coordinator",
+        "target": "aws_secretsmanager_secret.research",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.coordinator",
+            "aws_bedrockagentcore_harness.research",
+            "assume",
+            "runtime.exec"
+          ],
+          [
+            "aws_bedrockagentcore_harness.research",
+            "aws_secretsmanager_secret.research",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ]
+  }
+}

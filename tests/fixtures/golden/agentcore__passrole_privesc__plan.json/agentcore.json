@@ -1,0 +1,213 @@
+{
+  "agent_paths": [
+    {
+      "capability": "secrets.read",
+      "certainty": "conditional",
+      "entry": "aws_bedrockagentcore_agent_runtime.intake",
+      "hops": [
+        {
+          "assumptions": [
+            {
+              "kind": "computed_read",
+              "subject": "node:aws_iam_role.intake#arn",
+              "text": "The value is known only after apply and reads aws_iam_role.intake; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+            },
+            {
+              "kind": "open_question",
+              "subject": "call-without-bedrock-agentcore-tagresource",
+              "text": "The call is accepted without bedrock-agentcore:TagResource. The service reference lists bedrock-agentcore:TagResource for the operation CreateAgentRuntime and CreateAgentRuntimeEndpoint and CreateBrowser and CreateCodeInterpreter and CreateHarness and CreateWorkloadIdentity as well, and no source read shows that only some requests need it."
+            }
+          ],
+          "capability": "iam.pass_role_create",
+          "certainty": "conditional",
+          "destination": "aws_iam_role.pipeline",
+          "evidence": [
+            {
+              "action": "iam:PassRole",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.intake#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.intake; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::AccountId",
+                  "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                }
+              ],
+              "policy": "aws_iam_role_policy.intake#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:iam::123456789012:role/*",
+              "role": "aws_iam_role.intake",
+              "sid": "PassRoles",
+              "statement_index": 0
+            },
+            {
+              "action": "bedrock-agentcore:CreateCodeInterpreter",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.intake#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.intake; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.intake#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.intake",
+              "sid": "CreateInterpreters",
+              "statement_index": 1
+            },
+            {
+              "action": "bedrock-agentcore:StartCodeInterpreterSession",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.intake#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.intake; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::Region",
+                  "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::AccountId",
+                  "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                }
+              ],
+              "policy": "aws_iam_role_policy.intake#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*",
+              "role": "aws_iam_role.intake",
+              "sid": "UseInterpreters",
+              "statement_index": 2
+            },
+            {
+              "action": "bedrock-agentcore:InvokeCodeInterpreter",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.intake#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.intake; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::Region",
+                  "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                },
+                {
+                  "kind": "reference_value",
+                  "subject": "pseudo:AWS::AccountId",
+                  "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                }
+              ],
+              "policy": "aws_iam_role_policy.intake#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*",
+              "role": "aws_iam_role.intake",
+              "sid": "UseInterpreters",
+              "statement_index": 2
+            },
+            {
+              "action": "sts:AssumeRole",
+              "assumptions": [],
+              "policy": "aws_iam_role.pipeline#assume_role_policy",
+              "provenance": "rendered",
+              "resource": "",
+              "role": "aws_iam_role.pipeline",
+              "sid": null,
+              "statement_index": 0
+            }
+          ],
+          "kind": "assume",
+          "source": "aws_bedrockagentcore_agent_runtime.intake"
+        },
+        {
+          "assumptions": [],
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "destination": "aws_secretsmanager_secret.ledger",
+          "evidence": [
+            {
+              "action": "secretsmanager:GetSecretValue",
+              "assumptions": [
+                {
+                  "kind": "recovered_document",
+                  "subject": "data.aws_iam_policy_document.pipeline",
+                  "text": "assumed to be the document of data.aws_iam_policy_document.pipeline, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                },
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_secretsmanager_secret.ledger#arn",
+                  "text": "The value is known only after apply and reads aws_secretsmanager_secret.ledger; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.pipeline#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.pipeline; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.pipeline#policy",
+              "provenance": "recovered_assumed",
+              "resource": "<node:aws_secretsmanager_secret.ledger#arn>",
+              "role": "aws_iam_role.pipeline",
+              "sid": "ReadLedgerCredentials",
+              "statement_index": 0
+            }
+          ],
+          "kind": "access",
+          "source": "aws_iam_role.pipeline"
+        }
+      ],
+      "id": "a771f58a657b",
+      "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+      "severity": "medium",
+      "target": "aws_secretsmanager_secret.ledger"
+    }
+  ],
+  "blast_radius": [
+    {
+      "agent": "aws_bedrockagentcore_agent_runtime.intake",
+      "aggregated": [],
+      "kind": "runtime",
+      "not_evaluable": [],
+      "reach": [
+        {
+          "capability": "iam.pass_role_create",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": true,
+          "role": "aws_iam_role.intake",
+          "target": "aws_iam_role.intake",
+          "threat_id": ""
+        },
+        {
+          "capability": "iam.pass_role_create",
+          "certainty": "conditional",
+          "hops": 1,
+          "own": false,
+          "role": "aws_iam_role.intake",
+          "target": "aws_iam_role.pipeline",
+          "threat_id": ""
+        },
+        {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "hops": 2,
+          "own": false,
+          "role": "aws_iam_role.pipeline",
+          "target": "aws_secretsmanager_secret.ledger",
+          "threat_id": "a771f58a657b"
+        }
+      ],
+      "roles": [
+        "aws_iam_role.intake",
+        "aws_iam_role.pipeline"
+      ],
+      "truncated": false
+    }
+  ]
+}

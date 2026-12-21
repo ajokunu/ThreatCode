@@ -1,0 +1,12 @@
+# Known-defect 4 fixture: a CloudFormation template that ThreatCode recognizes but cannot
+# analyze. Properties must be a mapping; here it is a list, and building the graph raises.
+# `threatcode scan` reports the error; `threatcode fs` must not pass over the file in silence.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Template with a malformed Properties block
+
+Resources:
+  UploadsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      - BucketName: example-uploads
+      - AccessControl: PublicRead

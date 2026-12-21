@@ -1,0 +1,20 @@
+[
+  {
+    "resource_address": "NotesAgentMemory2B904639",
+    "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+    "severity": "low",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1530"
+    ]
+  },
+  {
+    "resource_address": "NotesAgentRuntimeFE4CBE50",
+    "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+    "severity": "info",
+    "stride": "information_disclosure",
+    "techniques": [
+      "T1567"
+    ]
+  }
+]

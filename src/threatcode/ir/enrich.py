@@ -26,6 +26,27 @@ security group), takes one Unknown entry instead: the entries the scan does know
 and only a verdict that needs the whole list stays unknown.
 The one exception is ``DEFAULTS``, which fills an absent attribute in place (see below).
 
+Evidence
+--------
+
+Enrichment runs on managed nodes of ``config`` evidence (a template, a plan, a module) and of
+``deployed`` evidence (a snapshot of a deployed account, read by
+``threatcode.parsers.agentcore_snapshot``); never on ``design`` evidence.
+A snapshot holds only what the collector read, so on a ``deployed`` node a fact is concluded only
+from values the snapshot holds, and wherever a ``config`` node would take an absence for the
+provider's default the fact is an `Unknown` instead:
+
+- ``DEFAULTS`` never fill a ``deployed`` node;
+- a companion that links to no ``deployed`` parent gives it its ``absent`` keys as `Unknown`
+  (one `Unknown` entry for an ``additive`` spec), because a snapshot holds no resource of the
+  companion's type, unless the spec says the snapshot holds the setting wherever there is one
+  (``CompanionSpec.held_when_deployed``);
+- a value marked unknown without a reference, which on a plan is a setting the provider computes
+  when nobody set it (``companions.provider_computed``), is on a snapshot a value that was not
+  collected, and is read as unknown (``deployed``).
+
+On ``config`` evidence every phase is exactly what it was before ``deployed`` evidence existed.
+
 Modules
 -------
 
@@ -75,7 +96,7 @@ tests ``enable_key_rotation equals false`` would never fire on them.
 ``DEFAULTS`` fills such an attribute in place on config-evidence nodes from those formats, only
 when the attribute is absent (and, for ``block.attribute`` paths, only when the block exists), and
 lists the filled paths in ``derived.defaults_applied``.
-It never touches plan JSON or design evidence.
+It never touches plan JSON, a snapshot of a deployed account or design evidence.
 The format of a node is read from ``graph.node_formats`` (node id to parser ``format_type``); a
 graph that does not provide it gets no defaults, because filling a plan would be wrong and the
 format cannot be guessed from the node.
@@ -90,15 +111,16 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from threatcode.diagnostics import Diagnostic, register_code
 from threatcode.ir.references import ReferenceIndex, Resolution, TypeMatcher
 from threatcode.values import Unknown, is_unknown
 
 if TYPE_CHECKING:
-    from threatcode.ir.graph import InfraGraph
+    from threatcode.ir.edges import InfraEdge
     from threatcode.ir.nodes import InfraNode
+    from threatcode.parsers.base import Evidence
 
 register_code(
     "enrich.unresolved_companion",
@@ -131,6 +153,15 @@ LITERAL_KEYS: tuple[str, ...] = (
     "secret_id",
     "role_name",
 )
+
+
+ENRICHED_EVIDENCE: frozenset[str] = frozenset({"config", "deployed"})
+"""The evidence of the nodes enrichment runs on; see "Evidence" in the module docstring."""
+
+
+def deployed(node: InfraNode) -> bool:
+    """Whether `node` comes from a snapshot of a deployed account, where an absence is unknown."""
+    return node.evidence == "deployed"
 
 
 def type_matcher(entry: str) -> TypeMatcher:
@@ -167,6 +198,11 @@ class CompanionSpec:
     one away or replace the others (the ingress rules of a security group): an unresolved
     companion then adds one Unknown entry instead of making the whole list Unknown, so an entry
     the scan does know still decides a rule that fires on it.
+    ``held_when_deployed`` says that a snapshot of a deployed account holds this setting of every
+    parent that has one: the collector reads it for each parent and writes the companion, or
+    states it on the parent itself (the policy of a bucket, the policies of a role). Only then is
+    ``absent`` a fact on a ``deployed`` parent; otherwise its keys are Unknown there (see
+    "Evidence" in the module docstring).
     """
 
     parent_type: str
@@ -178,6 +214,7 @@ class CompanionSpec:
     # False for a companion that does not configure this parent (a flow log of a subnet)
     applies: Callable[[InfraNode], bool] | None = None
     additive: bool = False
+    held_when_deployed: bool = False
 
 
 @dataclass(frozen=True)
@@ -320,16 +357,34 @@ def _unit_prefix(node_id: str) -> str:
     return head if separator else ""
 
 
+class EnrichedGraph(Protocol):
+    """What enrichment reads of a graph: ``InfraGraph``, or the lone node of ``unknown_facts``.
+
+    The units and formats of the nodes (``node_units``, ``node_formats``) are read where a
+    graph has them, and are absent from a graph of one node.
+    """
+
+    @property
+    def nodes(self) -> dict[str, InfraNode]: ...
+
+    @property
+    def diagnostics(self) -> list[Diagnostic]: ...
+
+    def edges_from(self, node_id: str) -> list[InfraEdge]: ...
+
+    def get_node(self, node_id: str) -> InfraNode | None: ...
+
+
 class EnrichContext:
     """The graph, the enrichable nodes and reference resolution scoped to a node's input."""
 
-    def __init__(self, graph: InfraGraph, index: ReferenceIndex) -> None:
+    def __init__(self, graph: EnrichedGraph, index: ReferenceIndex) -> None:
         self.graph = graph
         self._index = index
         self.nodes: list[InfraNode] = [
             node
             for _node_id, node in sorted(graph.nodes.items())
-            if node.evidence == "config" and node.mode == "managed"
+            if node.evidence in ENRICHED_EVIDENCE and node.mode == "managed"
         ]
         self._by_type: dict[str, list[InfraNode]] = {}
         for node in self.nodes:
@@ -746,7 +801,7 @@ def apply_defaults(node: InfraNode, table: Mapping[str, Mapping[str, Any]]) -> l
     return filled
 
 
-def _node_format(graph: InfraGraph, node: InfraNode) -> str | None:
+def _node_format(graph: EnrichedGraph, node: InfraNode) -> str | None:
     formats = getattr(graph, "node_formats", None)
     if isinstance(formats, Mapping):
         found = formats.get(node.id)
@@ -768,7 +823,7 @@ def enrichment_modules() -> list[ModuleType]:
     return [importlib.import_module(f"{package.__name__}.{name}") for name in names]
 
 
-def enrich(graph: InfraGraph, index: ReferenceIndex) -> None:
+def enrich(graph: EnrichedGraph, index: ReferenceIndex) -> None:
     """Add context to the nodes of a built graph; see the module docstring."""
     ctx = EnrichContext(graph, index)
     for node in graph.nodes.values():
@@ -786,7 +841,7 @@ def _run_defaults(ctx: EnrichContext, modules: Sequence[ModuleType]) -> None:
         if not table:
             continue
         for node in ctx.nodes:
-            if _node_format(ctx.graph, node) not in DEFAULT_FORMATS:
+            if deployed(node) or _node_format(ctx.graph, node) not in DEFAULT_FORMATS:
                 continue
             filled = apply_defaults(node, table)
             if filled:
@@ -802,7 +857,7 @@ def _run_companions(ctx: EnrichContext, modules: Sequence[ModuleType]) -> None:
         parents = [n for n in ctx.nodes if parent_matcher(n.resource_type)]
         for parent in parents:
             if parent.resource_type != spec.companion_type and spec.absent:
-                ctx.contribute(parent, spec.absent)
+                ctx.contribute(parent, _absent_for(spec, parent))
     for spec in specs:
         parent_matcher = type_matcher(spec.parent_type)
         parent_only = _excluding(parent_matcher, spec.companion_type)
@@ -818,6 +873,15 @@ def _run_companions(ctx: EnrichContext, modules: Sequence[ModuleType]) -> None:
                 ctx.note_supplied(parent, values)
             if link.unresolved:
                 _mark_unresolved(ctx, spec, companion, link)
+
+
+def _absent_for(spec: CompanionSpec, parent: InfraNode) -> Mapping[str, Any]:
+    """What a parent holds when no companion of ``spec`` links to it: ``absent``, or on a
+    ``deployed`` parent whose snapshot does not hold the setting, the same keys unknown."""
+    if not deployed(parent) or spec.held_when_deployed:
+        return spec.absent
+    unknown = Unknown()
+    return {key: [unknown] if spec.additive else unknown for key in spec.absent}
 
 
 def _mark_unresolved(
@@ -914,3 +978,62 @@ def _apply_relation(ctx: EnrichContext, spec: RelationSpec) -> None:
                 values[key] = merge_value(values.get(key), Unknown(reference))
         if values:
             ctx.contribute(source, values)
+
+
+# ---------------------------------------------------------------------------
+# What a snapshot leaves open
+# ---------------------------------------------------------------------------
+
+
+class _LoneNode:
+    """The graph a lone node makes: what `EnrichContext` reads of a graph, and nothing else."""
+
+    def __init__(self, node: InfraNode) -> None:
+        self.nodes = {node.id: node}
+        self.node_units: dict[str, str] = {}
+        self.node_formats: dict[str, str] = {}
+        self.diagnostics: list[Diagnostic] = []
+
+    def edges_from(self, _node_id: str) -> list[InfraEdge]:
+        return []
+
+    def get_node(self, node_id: str) -> InfraNode | None:
+        return self.nodes.get(node_id)
+
+
+def _holds_unknown(value: Any) -> bool:
+    if is_unknown(value):
+        return True
+    if isinstance(value, Mapping):
+        return any(is_unknown(item) for item in value.values())
+    if isinstance(value, list):
+        return any(is_unknown(item) for item in value)
+    return False
+
+
+def unknown_facts(
+    resource_type: str, properties: Mapping[str, Any], *, evidence: Evidence
+) -> frozenset[str]:
+    """The derived facts (``derived.<fact>``) that enrichment leaves unknown, in whole or in
+    part, on a lone managed node of this type, these properties and this evidence.
+
+    On ``deployed`` evidence, given the properties a snapshot states of a resource that has
+    nothing set (each setting it reads null, each it does not read unknown), these are the
+    facts that rest on a setting the snapshot does not hold or on a companion it never holds:
+    no snapshot decides them. On ``config`` evidence, with one property unknown and every other
+    null, they are the facts that rest on that property.
+    """
+    from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
+
+    node = InfraNode(
+        id=f"{resource_type}.probe",
+        resource_type=resource_type,
+        name="probe",
+        category=NodeCategory.UNKNOWN,
+        trust_zone=TrustZone.PRIVATE,
+        properties=copy.deepcopy(dict(properties)),
+        evidence=evidence,
+    )
+    enrich(_LoneNode(node), ReferenceIndex({node.id: node}))
+    derived = node.properties.get(DERIVED, {})
+    return frozenset(f"{DERIVED}.{key}" for key, value in derived.items() if _holds_unknown(value))

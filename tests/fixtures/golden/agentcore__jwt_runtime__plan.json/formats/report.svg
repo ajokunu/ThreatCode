@@ -1,0 +1,286 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 1033" width="1216" height="1033" role="img" aria-labelledby="tcd63f9936-title tcd63f9936-desc" font-family="Inter, system-ui, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
+<title id="tcd63f9936-title">ThreatCode threat model of plan.json</title><desc id="tcd63f9936-desc">Data flow diagram of 7 resources in 3 trust zones with 4 threats (1 medium, 1 low, 2 info) and 0 attack paths.</desc>
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="tcd63f9936-shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="tcd63f9936-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1216" height="1033"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="tcd63f9936-arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="tcd63f9936-arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="tcd63f9936-arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tcd63f9936-arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="tcd63f9936-arrow-path-critical" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker><marker id="tcd63f9936-arrow-path-high" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="tcd63f9936-arrow-path-medium" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#eab308"/></marker><marker id="tcd63f9936-arrow-path-low" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/></marker><marker id="tcd63f9936-arrow-path-info" viewBox="0 0 10 7" refX="10" refY="3.5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker></defs>
+<rect x="0" y="0" width="1216" height="1033" fill="#ffffff"/>
+<rect x="0" y="0" width="1216" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="1200" y="27" fill="#94a3b8" font-size="11" text-anchor="end">7 resources · 4 threats</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="1216" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="1216" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#eab308"/>
+<text x="33" y="67" fill="#1e293b" font-size="10" font-weight="600">1 Medium</text>
+<rect x="92" y="54" width="48" height="18" rx="9" fill="#2563eb" opacity="0.15"/>
+<circle cx="102" cy="63" r="3" fill="#2563eb"/>
+<text x="109" y="67" fill="#1e293b" font-size="10" font-weight="600">1 Low</text>
+<rect x="148" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
+<circle cx="158" cy="63" r="3" fill="#94a3b8"/>
+<text x="166" y="67" fill="#1e293b" font-size="10" font-weight="600">2 Info</text>
+<text x="1200" y="67" fill="#475569" font-size="9" text-anchor="end">Total: 4 threats across 1 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="1216" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#1d4ed8" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="230" width="1216" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="254" fill="#15803d" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="364" width="1216" height="228" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="388" fill="#6d28d9" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M234.0,190.0 L234.0,197.0 Q234.0,203.0 240.0,203.0 L622.0,203.0 Q628.0,203.0 628.0,209.0 L628.0,404.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.ledger → aws_iam_role_policy.ledger
+Dependency: depends on</title>
+</g>
+<g class="edge-group">
+<path d="M174.0,190.0 L174.0,197.0 Q174.0,203.0 180.0,203.0 L198.0,203.0 Q204.0,203.0 204.0,209.0 L204.0,270.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.ledger → aws_secretsmanager_secret.ledger
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M194.0,190.0 L194.0,245.0 Q194.0,251.0 200.0,251.0 L309.0,251.0 Q315.0,251.0 315.0,257.0 L315.0,374.0 Q315.0,380.0 309.0,380.0 L220.0,380.0 Q214.0,380.0 214.0,386.0 L214.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.ledger → aws_iam_role.ledger
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M426.0,190.0 L426.0,207.0 Q426.0,213.0 432.0,213.0 L834.0,213.0 Q840.0,213.0 840.0,219.0 L840.0,404.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.ops → aws_iam_role_policy.ops
+Dependency: depends on</title>
+</g>
+<g class="edge-group">
+<path d="M406.0,190.0 L406.0,246.0 Q406.0,251.0 411.0,251.0 L411.0,251.0 Q416.0,251.0 416.0,256.0 L416.0,404.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_bedrockagentcore_agent_runtime.ops → aws_iam_role.ops
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M648.0,458.0 L648.0,462.0 Q648.0,466.0 652.0,466.0 L1048.0,466.0 Q1052.0,466.0 1052.0,462.0 L1052.0,458.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_iam_role_policy.ledger → data.aws_iam_policy_document.ledger
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M628.0,458.0 L628.0,469.0 Q628.0,475.0 622.0,475.0 L220.0,475.0 Q214.0,475.0 214.0,469.0 L214.0,458.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role_policy.ledger → aws_iam_role.ledger
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M860.0,458.0 L860.0,478.0 Q860.0,484.0 854.0,484.0 L230.0,484.0 Q224.0,484.0 224.0,490.0 L224.0,498.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>aws_iam_role_policy.ops → data.aws_iam_policy_document.ops
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M840.0,458.0 L840.0,473.5 Q840.0,479.5 834.0,479.5 L432.0,479.5 Q426.0,479.5 426.0,473.5 L426.0,458.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role_policy.ops → aws_iam_role.ops
+Dependency: depends on
+IAM Binding: assumes</title>
+</g>
+<g class="edge-group">
+<path d="M1052.0,404.0 L1052.0,348.0 Q1052.0,342.0 1046.0,342.0 L210.0,342.0 Q204.0,342.0 204.0,336.0 L204.0,324.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>data.aws_iam_policy_document.ledger → aws_secretsmanager_secret.ledger
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M204.0,498.0 L204.0,476.5 Q204.0,470.5 210.0,470.5 L299.0,470.5 Q305.0,470.5 305.0,464.5 L305.0,219.0 Q305.0,213.0 299.0,213.0 L220.0,213.0 Q214.0,213.0 214.0,207.0 L214.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>data.aws_iam_policy_document.ops → aws_bedrockagentcore_agent_runtime.ledger
+Dependency: references</title>
+</g>
+<g class="edge-group">
+<path d="M194.0,458.0 L194.0,462.0 Q194.0,466.0 198.0,466.0 L604.0,466.0 Q608.0,466.0 608.0,462.0 L608.0,458.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.ledger → aws_iam_role_policy.ledger
+IAM Binding: has policy</title>
+</g>
+<g class="edge-group">
+<path d="M406.0,458.0 L406.0,464.5 Q406.0,470.5 412.0,470.5 L814.0,470.5 Q820.0,470.5 820.0,464.5 L820.0,458.0" fill="none" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2" stroke-linejoin="round" marker-end="url(#tcd63f9936-arrow-iam_binding)" class="edge" data-type="iam_binding" data-boundary="false"/>
+<title>aws_iam_role.ops → aws_iam_role_policy.ops
+IAM Binding: has policy</title>
+</g>
+<g class="node" id="tcd63f9936-node-aws_bedrockagentcore_agent_runtime_ledge-673494" data-id="aws_bedrockagentcore_agent_runtime.ledger" filter="url(#tcd63f9936-shadow)">
+<rect x="116" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="204" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">agent_runtime.ledger</text>
+<title>aws_bedrockagentcore_agent_runtime.ledger
+Zone: PRIVATE | Category: serverless
+
+1 threats:
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="282" cy="132" r="7" fill="#94a3b8"/><text x="282" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" id="tcd63f9936-node-aws_bedrockagentcore_agent_runtime_ops-d41f9d" data-id="aws_bedrockagentcore_agent_runtime.ops" filter="url(#tcd63f9936-shadow)">
+<rect x="328" y="136" width="176" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="416" y="157" fill="#64748b" font-size="9" text-anchor="middle">aws_bedrocka...re_agent_runtime</text>
+<text x="416" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">agent_runtime.ops</text>
+<title>aws_bedrockagentcore_agent_runtime.ops
+Zone: PRIVATE | Category: serverless
+
+1 threats:
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="494" cy="132" r="7" fill="#94a3b8"/><text x="494" y="136" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" id="tcd63f9936-node-aws_secretsmanager_secret_ledger-03474c" data-id="aws_secretsmanager_secret.ledger" filter="url(#tcd63f9936-shadow)">
+<rect x="116" y="276" width="176" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="276" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="204" cy="318" rx="88.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="204" y="291" fill="#64748b" font-size="9" text-anchor="middle">aws_secretsmanager_secret</text>
+<text x="204" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">secret.ledger</text>
+<title>aws_secretsmanager_secret.ledger
+Zone: DATA | Category: secret
+
+2 threats:
+  MEDIUM - Secrets Manager secret without rotation (Info Disclosure)
+  LOW - Secrets Manager secret not encrypted with a customer-managed KMS key (Info Disclosure)</title>
+<circle cx="282" cy="266" r="7" fill="#eab308"/><text x="282" y="270" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" id="tcd63f9936-node-aws_iam_role_ledger-39a623" data-id="aws_iam_role.ledger" filter="url(#tcd63f9936-shadow)">
+<rect x="116" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="204" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role.ledger</text>
+<title>aws_iam_role.ledger
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tcd63f9936-node-aws_iam_role_ops-d36142" data-id="aws_iam_role.ops" filter="url(#tcd63f9936-shadow)">
+<rect x="328" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="331" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="416" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role</text>
+<text x="416" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role.ops</text>
+<title>aws_iam_role.ops
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tcd63f9936-node-aws_iam_role_policy_ledger-397486" data-id="aws_iam_role_policy.ledger" filter="url(#tcd63f9936-shadow)">
+<rect x="540" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="543" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="628" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role_policy</text>
+<text x="628" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role_policy.ledger</text>
+<title>aws_iam_role_policy.ledger
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tcd63f9936-node-aws_iam_role_policy_ops-a6e140" data-id="aws_iam_role_policy.ops" filter="url(#tcd63f9936-shadow)">
+<rect x="752" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="755" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="840" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_role_policy</text>
+<text x="840" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">role_policy.ops</text>
+<title>aws_iam_role_policy.ops
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tcd63f9936-node-data_aws_iam_policy_document_ledger-0c46f8" data-id="data.aws_iam_policy_document.ledger" filter="url(#tcd63f9936-shadow)">
+<rect x="964" y="404" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="967" y="407" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="1052" y="425" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_policy_document</text>
+<text x="1052" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">policy_document.ledger</text>
+<title>data.aws_iam_policy_document.ledger
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" id="tcd63f9936-node-data_aws_iam_policy_document_ops-eb1dfc" data-id="data.aws_iam_policy_document.ops" filter="url(#tcd63f9936-shadow)">
+<rect x="116" y="498" width="176" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="501" width="170" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="204" y="519" fill="#64748b" font-size="9" text-anchor="middle">aws_iam_policy_document</text>
+<text x="204" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">policy_document.ops</text>
+<title>data.aws_iam_policy_document.ops
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="attack-paths">
+<text x="16" y="610" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
+<g class="attack-paths-empty"><text x="20" y="632" fill="#475569" font-size="11" font-weight="600">No attack paths found</text><text x="20" y="647" fill="#64748b" font-size="10">Paths follow modelled traffic and IAM reachability from an internet entry point to a data or secret store.</text></g>
+</g>
+<g class="threat-table">
+<text x="16" y="690" fill="#1e293b" font-size="12" font-weight="600">Threat Findings (4)</text>
+<rect x="16" y="700" width="1184" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="718" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="718" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="269" y="718" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="473" y="718" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="709" y="718" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="904" y="718" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="1028" y="718" fill="#ffffff" font-size="9" font-weight="600">Location</text>
+<text x="1146" y="718" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="728" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="740" r="3" fill="#eab308"/>
+<text x="36" y="742" fill="#a16207" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="741.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_secretsmanager_secret.</tspan><tspan x="90" dy="11">ledger</tspan></text>
+<text x="269" y="741.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Secrets Manager secret without</tspan><tspan x="269" dy="11">rotation</tspan></text>
+<text x="473" y="741.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The secret has no automatic rotation</tspan><tspan x="473" dy="10">configured.</tspan></text>
+<text x="709" y="741.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="741.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="741.5" fill="#64748b" font-size="9">plan.json:254</text>
+<text x="1146" y="741.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret without rotation: The secret has no automatic rotation configured. A secret that never changes stays valid for as long as it exists, so a credential that leaked months ago still works. Rotation limits how long a leaked value is useful.
+
+Mitigation: Add an aws_secretsmanager_secret_rotation resource with a rotation Lambda function and a rotation_rules schedule of 90 days or less.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="759" width="1184" height="40.0" fill="#f8fafc"/>
+<circle cx="28" cy="770" r="3" fill="#2563eb"/>
+<text x="36" y="772" fill="#1d4ed8" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="772.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_secretsmanager_secret.</tspan><tspan x="90" dy="11">ledger</tspan></text>
+<text x="269" y="772.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">Secrets Manager secret not encrypted</tspan><tspan x="269" dy="11">with a customer-managed KMS key</tspan></text>
+<text x="473" y="772.5" fill="#64748b" font-size="8" class="threat-desc"><tspan x="473" dy="0">The secret uses the default AWS managed key</tspan><tspan x="473" dy="10">(aws/secretsmanager) instead of a</tspan><tspan x="473" dy="10">customer-managed KMS key.</tspan></text>
+<text x="709" y="772.5" fill="#6d28d9" font-size="8" class="threat-mitre"><tspan x="709" dy="0">T1555.006: Credentials from Password</tspan><tspan x="709" dy="10">Stores: Cloud Secrets Management Stores</tspan></text>
+<text x="904" y="772.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="772.5" fill="#64748b" font-size="9">plan.json:254</text>
+<text x="1146" y="772.5" fill="#64748b" font-size="9">rule</text>
+<title>Secrets Manager secret not encrypted with a customer-managed KMS key: The secret uses the default AWS managed key (aws/secretsmanager) instead of a customer-managed KMS key. The secret is encrypted, but the AWS managed key cannot be restricted by a key policy you write and cannot be shared across accounts. A customer-managed key adds a second permission check and an audit trail on every read.
+
+Mitigation: Set kms_key_id to a customer-managed KMS key.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="799" width="1184" height="31.0" fill="#ffffff"/>
+<circle cx="28" cy="810" r="3" fill="#94a3b8"/>
+<text x="36" y="812" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="812.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.ledger</tspan></text>
+<text x="269" y="812.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">AgentCore runtime in PUBLIC network</tspan><tspan x="269" dy="11">mode</tspan></text>
+<text x="473" y="812.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="709" y="812.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1567: Exfiltration Over Web Service</text>
+<text x="904" y="812.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="812.5" fill="#64748b" font-size="9">plan.json:7</text>
+<text x="1146" y="812.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="830" width="1184" height="31.0" fill="#f8fafc"/>
+<circle cx="28" cy="842" r="3" fill="#94a3b8"/>
+<text x="36" y="844" fill="#475569" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="843.5" fill="#475569" font-size="9"><tspan x="90" dy="0">aws_bedrockagentcore_agent_</tspan><tspan x="90" dy="11">runtime.ops</tspan></text>
+<text x="269" y="843.5" fill="#1e293b" font-size="9"><tspan x="269" dy="0">AgentCore runtime in PUBLIC network</tspan><tspan x="269" dy="11">mode</tspan></text>
+<text x="473" y="843.5" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation.</text>
+<text x="709" y="843.5" fill="#6d28d9" font-size="8" class="threat-mitre">T1567: Exfiltration Over Web Service</text>
+<text x="904" y="843.5" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1028" y="843.5" fill="#64748b" font-size="9">plan.json:103</text>
+<text x="1146" y="843.5" fill="#64748b" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="873" width="1216" height="140" fill="#f8fafc"/>
+<line x1="0" y1="873" x2="1216" y2="873" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="893" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="910" width="30" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="914" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="931" width="30" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="931" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><ellipse cx="39" cy="939" rx="15" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="66" y="932" fill="#64748b" font-size="9">Data store (storage, database, secret)</text>
+<rect x="24" y="946" width="30" height="12" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2"/>
+<text x="66" y="950" fill="#64748b" font-size="9">Network (network, cdn, dns, messaging)</text>
+<rect x="24" y="964" width="30" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><rect x="26" y="966" width="26" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="66" y="968" fill="#64748b" font-size="9">External entity (internet, identity)</text>
+<rect x="24" y="982" width="30" height="12" rx="3" fill="#ffffff" fill-opacity="0.55" stroke="#64748b" stroke-width="1.2"/>
+<text x="66" y="986" fill="#64748b" font-size="9">Container (nested frame)</text>
+<text x="260" y="893" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="260" y1="916" x2="290" y2="916" stroke="#94a3b8" stroke-width="1"/><polygon points="290,913 296,916 290,919" fill="#94a3b8"/>
+<text x="302" y="914" fill="#64748b" font-size="9">Dependency (references)</text>
+<line x1="260" y1="934" x2="290" y2="934" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/><polygon points="290,931 296,934 290,937" fill="#3b82f6"/>
+<text x="302" y="932" fill="#64748b" font-size="9">Network flow</text>
+<line x1="260" y1="952" x2="290" y2="952" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/><polygon points="290,949 296,952 290,955" fill="#f97316"/>
+<text x="302" y="950" fill="#64748b" font-size="9">IAM binding</text>
+<line x1="260" y1="970" x2="290" y2="970" stroke="#22c55e" stroke-width="1.5"/><polygon points="290,967 296,970 290,973" fill="#22c55e"/>
+<text x="302" y="968" fill="#64748b" font-size="9">Data flow</text>
+<text x="496" y="893" fill="#1e293b" font-size="10" font-weight="600">Attack Paths</text>
+<line x1="496" y1="916" x2="526" y2="916" stroke="#dc2626" stroke-width="2.6" filter="url(#tcd63f9936-glow)"/><polygon points="526,912 533,916 526,920" fill="#dc2626"/>
+<text x="538" y="914" fill="#64748b" font-size="9">Attack path hop (color = severity)</text>
+<rect x="502" y="928" width="22" height="14" rx="3" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/><text x="513" y="938" fill="#b91c1c" font-size="9" font-weight="700" text-anchor="middle">P1</text>
+<text x="538" y="932" fill="#64748b" font-size="9">Attack path number (listed below)</text>
+<rect x="497" y="946" width="32" height="14" rx="3" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/><text x="513" y="956" fill="#92400e" font-size="8" font-weight="600" text-anchor="middle">A → B</text>
+<text x="538" y="950" fill="#64748b" font-size="9">Trust boundary crossing (flow)</text>
+<text x="732" y="893" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="740" cy="916" r="6" fill="#dc2626"/>
+<text x="756" y="919" fill="#64748b" font-size="9">Critical</text>
+<circle cx="740" cy="934" r="6" fill="#f97316"/>
+<text x="756" y="937" fill="#64748b" font-size="9">High</text>
+<circle cx="740" cy="952" r="6" fill="#eab308"/>
+<text x="756" y="955" fill="#64748b" font-size="9">Medium</text>
+<circle cx="740" cy="970" r="6" fill="#2563eb"/>
+<text x="756" y="973" fill="#64748b" font-size="9">Low</text>
+<text x="732" y="991" fill="#64748b" font-size="9">Badge number = threat count</text>
+<text x="1200" y="1005" fill="#64748b" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

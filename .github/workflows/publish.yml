@@ -50,6 +50,9 @@ jobs:
             echo "Release tag $TAG does not match the built version v$VERSION" >&2
             exit 1
           fi
+      # The wheel that is uploaded, as built here. The sdist path of the script, which checks that
+      # the sdist carries the lab and corpus kits and the AgentCore data, runs in the package job
+      # of the ci job this one needs, on the same commit.
       - name: Install the wheel in a clean venv and scan a fixture
         run: scripts/smoke_test_wheel.sh dist/*.whl
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
